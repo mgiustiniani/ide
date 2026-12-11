@@ -1,6 +1,9 @@
+/// <reference path="./kotlinLanguage.d.ts" />
+
 import { loader } from "@monaco-editor/react";
 import * as monaco from "monaco-editor/esm/vs/editor/editor.api";
 import { registerDocumentLanguages } from "../components/Editor/documentLanguages";
+import { kotlinMonarchLanguage } from "./kotlinMonarchLanguage";
 import "monaco-editor/esm/vs/basic-languages/java/java.contribution";
 // Provider registration alone does not install Monaco's keyboard, peek and Ctrl-click actions.
 import "monaco-editor/esm/vs/editor/contrib/gotoSymbol/browser/goToCommands";
@@ -9,6 +12,10 @@ import "monaco-editor/esm/vs/editor/standalone/browser/referenceSearch/standalon
 import "monaco-editor/esm/vs/editor/standalone/browser/quickAccess/standaloneCommandsQuickAccess";
 import "monaco-editor/esm/vs/editor/contrib/find/browser/findController";
 import "monaco-editor/esm/vs/editor/contrib/contextmenu/browser/contextmenu";
+import "monaco-editor/esm/vs/editor/contrib/bracketMatching/browser/bracketMatching";
+import "monaco-editor/esm/vs/editor/contrib/comment/browser/comment";
+import "monaco-editor/esm/vs/editor/contrib/folding/browser/folding";
+import "monaco-editor/esm/vs/editor/contrib/smartSelect/browser/smartSelect";
 // Java LSP providers need their Monaco UI contributions as well as registration:
 // otherwise completion, hover, and signature-help responses have nowhere to render.
 import "monaco-editor/esm/vs/editor/contrib/suggest/browser/suggestController";
@@ -49,10 +56,57 @@ export function configureLocalMonaco(): typeof monaco {
   // cast through never to keep the call compiling.
   registerDocumentLanguages(monaco as never);
 
+  monaco.languages.register({
+    id: "kotlin",
+    extensions: [".kt", ".kts"],
+    aliases: ["Kotlin", "kotlin"],
+    mimetypes: ["text/x-kotlin-source", "text/x-kotlin"],
+  });
+  monaco.languages.registerTokensProviderFactory("kotlin", {
+    async create() {
+      const { conf, language } = await import("monaco-editor/esm/vs/basic-languages/kotlin/kotlin.js");
+      const kdocOpeningLine = /^[ \t]*\/\*\*(?!\/)(?:[^*]|\*(?!\/))*$/;
+      monaco.languages.setLanguageConfiguration("kotlin", {
+        ...conf,
+        onEnterRules: [
+          {
+            beforeText: kdocOpeningLine,
+            afterText: /^[ \t]*\*\/[ \t]*$/,
+            requiresCommentToken: true,
+            action: { indentAction: monaco.languages.IndentAction.IndentOutdent, appendText: " * " },
+          },
+          {
+            beforeText: kdocOpeningLine,
+            requiresCommentToken: true,
+            action: { indentAction: monaco.languages.IndentAction.None, appendText: " * " },
+          },
+          {
+            beforeText: /^[ \t]*\*(?!\/)(?:[^*]|\*(?!\/))*$/,
+            requiresCommentToken: true,
+            action: { indentAction: monaco.languages.IndentAction.None, appendText: "* " },
+          },
+          ...(conf.onEnterRules ?? []),
+        ],
+        autoClosingPairs: [
+          ...(conf.autoClosingPairs ?? []).map(pair => ({ ...pair, notIn: ["comment", "string"] })),
+          { open: "/**", close: " */", notIn: ["string"], requiresCodeBeforeOpen: true, deleteGeneratedClose: true },
+          // A dollar starts an interpolation only when the typed brace becomes code.
+          { open: "${", close: "}", notIn: ["comment"], requiresCodeToken: true },
+          {
+            open: '"""', close: '"""', notIn: ["comment"],
+            requiresCodeToken: true, rawStringDelimiter: true, deleteGeneratedClose: true,
+          },
+        ],
+      });
+      return kotlinMonarchLanguage(language);
+    },
+  });
+
   monaco.editor.defineTheme("ide-java-dark", {
     base: "vs-dark",
     inherit: true,
     rules: [
+      { token: "delimiter.rawString", foreground: "ce9178" },
       { token: "class", foreground: "4ec9b0" },
       { token: "interface", foreground: "4ec9b0" },
       { token: "enum", foreground: "b8d7a3" },
@@ -72,6 +126,7 @@ export function configureLocalMonaco(): typeof monaco {
     base: "vs",
     inherit: true,
     rules: [
+      { token: "delimiter.rawString", foreground: "a31515" },
       { token: "class", foreground: "267f99" },
       { token: "interface", foreground: "267f99" },
       { token: "enum", foreground: "098658" },

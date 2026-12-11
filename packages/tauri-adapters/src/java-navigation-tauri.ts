@@ -235,6 +235,32 @@ export function normalizeJavaNavigation(
       platformIdentities: [...request.projectContext.platformIdentities],
     };
   } else if (data.projectContext !== undefined) throw new Error(INVALID);
+  const { sameModuleMixedDraftCallersAnalyzed, sameModuleJavaMethodReferencesAnalyzed,
+    downstreamMainKotlinFunctionAnalyzed, dependentMainModuleCount, sourceSetKind } = data;
+  const downstreamJvmDraft = downstreamMainKotlinFunctionAnalyzed === true &&
+    editorOverlay?.documents.every((document) => document.path.endsWith(".java") || document.path.endsWith(".kt")) === true;
+  if (
+    (sameModuleMixedDraftCallersAnalyzed !== undefined &&
+      (sameModuleMixedDraftCallersAnalyzed !== true ||
+        request.kind !== "references" || data.complete ||
+        !editorOverlay?.documents.some((document) => document.path.endsWith(".kt")))) ||
+    (sameModuleJavaMethodReferencesAnalyzed !== undefined &&
+      (sameModuleJavaMethodReferencesAnalyzed !== true ||
+        request.kind !== "references" || data.complete || !projectContext)) ||
+    (downstreamMainKotlinFunctionAnalyzed !== undefined &&
+      (downstreamMainKotlinFunctionAnalyzed !== true || request.kind !== "references" ||
+        data.complete || !projectContext || dependentMainModuleCount === undefined ||
+        sameModuleJavaMethodReferencesAnalyzed !== undefined || sameModuleMixedDraftCallersAnalyzed !== undefined)) ||
+    (sourceSetKind !== undefined &&
+      (sourceSetKind !== "test" || !projectContext || dependentMainModuleCount !== undefined ||
+        !(request.kind === "definition" || sameModuleJavaMethodReferencesAnalyzed === true))) ||
+    (dependentMainModuleCount !== undefined &&
+      (typeof dependentMainModuleCount !== "number" ||
+        !Number.isSafeInteger(dependentMainModuleCount) || dependentMainModuleCount < 1 ||
+        (editorOverlay !== undefined && !downstreamJvmDraft) ||
+        (sameModuleJavaMethodReferencesAnalyzed !== true && downstreamMainKotlinFunctionAnalyzed !== true)))
+  )
+    throw new Error(INVALID);
   if (
     provider.name !== "RefactorKit" ||
     provider.backend !== "eclipse-jdt-3.44-bindings-v1" ||
@@ -464,6 +490,13 @@ export function normalizeJavaNavigation(
     )
       throw new Error(INVALID);
   }
+  const { savedKotlinPropertyDefinition, savedKotlinFunctionDefinition, savedKotlinTypeDefinition } = data;
+  const savedKotlinDefinitions = [savedKotlinPropertyDefinition, savedKotlinFunctionDefinition, savedKotlinTypeDefinition]
+    .filter(value => value !== undefined);
+  if (savedKotlinDefinitions.length > 1 || (savedKotlinDefinitions.length === 1 &&
+    (savedKotlinDefinitions[0] !== true || request.kind !== "definition" || !projectContext || editorOverlay ||
+      locations.length !== 1 || !locations[0]?.path.endsWith(".kt"))))
+    throw new Error(INVALID);
   return {
     ...correlation,
     status: "ready",
@@ -479,6 +512,14 @@ export function normalizeJavaNavigation(
     snapshotHash: data.snapshotHash,
     ...(projectContext ? { projectContext } : {}),
     ...(editorOverlay ? { editorOverlay } : {}),
+    ...(savedKotlinPropertyDefinition === true ? { savedKotlinPropertyDefinition: true } : {}),
+    ...(savedKotlinFunctionDefinition === true ? { savedKotlinFunctionDefinition: true } : {}),
+    ...(savedKotlinTypeDefinition === true ? { savedKotlinTypeDefinition: true } : {}),
+    ...(sameModuleMixedDraftCallersAnalyzed === true ? { sameModuleMixedDraftCallersAnalyzed } : {}),
+    ...(sameModuleJavaMethodReferencesAnalyzed === true ? { sameModuleJavaMethodReferencesAnalyzed } : {}),
+    ...(downstreamMainKotlinFunctionAnalyzed === true ? { downstreamMainKotlinFunctionAnalyzed } : {}),
+    ...(sourceSetKind === "test" ? { sourceSetKind } : {}),
+    ...(typeof dependentMainModuleCount === "number" ? { dependentMainModuleCount } : {}),
     sourceHash: data.sourceHash,
     indexGeneration: data.indexGeneration,
     total: data.total,
@@ -655,6 +696,7 @@ export class TauriJavaNavigationAdapter implements JavaNavigationPort {
     position(request.position, request.document.text);
     if (request.editorOverlay) {
       const documents = request.editorOverlay.documents;
+      const acceptsKotlin = request.kind === "definition" || request.kind === "references";
       if (
         !request.projectContext ||
         !Array.isArray(documents) ||
@@ -668,7 +710,7 @@ export class TauriJavaNavigationAdapter implements JavaNavigationPort {
         documents.some(
           (document) =>
             !path(document.path) ||
-            !document.path.endsWith(".java") ||
+            !(document.path.endsWith(".java") || (acceptsKotlin && document.path.endsWith(".kt"))) ||
             !integer(document.version) ||
             document.version === 0 ||
             typeof document.text !== "string" ||

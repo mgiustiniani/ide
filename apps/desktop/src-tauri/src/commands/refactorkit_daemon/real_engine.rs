@@ -34,8 +34,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::commands::refactorkit::{
-    authorize_location, find_refactorkit_on_path, parse_location_line, run_capped_command,
-    CappedCommandOutput,
+    authorize_location, find_installed_refactorkit, parse_location_line, reported_refactorkit_version,
+    run_capped_command, CappedCommandOutput,
 };
 use crate::commands::workspace_registry::workspace_id_for_path;
 
@@ -100,11 +100,6 @@ const OPERATIONAL_SURFACE: [&str; 9] = [
     "extract-method",
     "change-signature",
 ];
-
-/// Source wrapper / installed engine path for the real RefactorKit CLI. The task
-/// boundary for this slice is `/home/paperboy/workspace/refactorkit` (the `refactorkit`
-/// CLI via the wrapper); the packaged installed engine path is also a candidate.
-const INSTALLED_ENGINE_SOURCE_WRAPPER: &str = "/home/paperboy/workspace/refactorkit/refactorkit";
 
 #[derive(Clone)]
 pub(super) struct RealEngineProbe {
@@ -217,6 +212,11 @@ pub(super) fn discover_real_engine() -> Result<RealEngineProbe, String> {
 }
 
 fn resolve_real_engine() -> Result<PathBuf, String> {
+    use crate::commands::refactorkit::runtime;
+    if let Some(selected) = runtime::active()? {
+        return selected.launcher(runtime::cli_name())
+            .ok_or_else(|| "The CLI launcher in the selected RefactorKit distribution is unavailable.".to_string());
+    }
     // Test-gated env override so the real-engine integration is deterministically
     // exercised by a fixture harness script without touching production discovery.
     if let Some(override_path) = env::var_os("IDE_REFACTORKIT_ENGINE") {
@@ -227,29 +227,7 @@ fn resolve_real_engine() -> Result<PathBuf, String> {
             return Ok(path.canonicalize().ok().unwrap_or_else(|| path.clone()));
         }
     }
-    // Wrapper on PATH (absolute entries only, matching the daemon convention).
-    if let Some(path) = find_refactorkit_on_path() {
-        return Ok(path);
-    }
-    // Installed engine paths.
-    for candidate in installed_engine_candidates() {
-        if executable(&candidate) {
-            return Ok(candidate
-                .canonicalize()
-                .ok()
-                .unwrap_or_else(|| candidate.clone()));
-        }
-    }
-    Err(NO_ENGINE_DISCOVERABLE.to_string())
-}
-
-fn installed_engine_candidates() -> Vec<PathBuf> {
-    let mut candidates = Vec::new();
-    if let Some(home) = env::var_os("HOME") {
-        candidates.push(PathBuf::from(home).join(".local/share/refactorkit/bin/refactorkit"));
-    }
-    candidates.push(PathBuf::from(INSTALLED_ENGINE_SOURCE_WRAPPER));
-    candidates
+    find_installed_refactorkit().ok_or_else(|| NO_ENGINE_DISCOVERABLE.to_string())
 }
 
 fn executable(path: &Path) -> bool {
@@ -291,15 +269,8 @@ fn probe_version(path: &Path) -> Result<String, String> {
         PROBE_TIMEOUT,
         MAX_OUTPUT_BYTES,
     )?;
-    let text = output
-        .stdout
-        .lines()
-        .chain(output.stderr.lines())
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .ok_or_else(|| ENGINE_UNREPORTED.to_string())?;
-    let version = parse_version(text).ok_or_else(|| ENGINE_UNREPORTED.to_string())?;
-    Ok(version)
+    let text = reported_refactorkit_version(&output).ok_or_else(|| ENGINE_UNREPORTED.to_string())?;
+    parse_version(&text).ok_or_else(|| ENGINE_UNREPORTED.to_string())
 }
 
 fn parse_version(text: &str) -> Option<String> {
@@ -2549,7 +2520,19 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ));
-        fs::write(&script, "#!/bin/sh\nexit 1\n").unwrap();
+        fs::write(
+            &script,
+            concat!(
+                "#!/bin/sh\n",
+                "if [ \"$1\" = --version ]; then\n",
+                "  printf '%s\\n' 'RefactorKit 0.7.0 (API 0.2)' >&2\n",
+                "  exit 23\n",
+                "fi\n",
+                "touch \"${0%/*}/unexpected-cli-probe\"\n",
+                "exit 1\n",
+            ),
+        )
+        .unwrap();
         let mut permissions = fs::metadata(&script).unwrap().permissions();
         permissions.set_mode(0o700);
         fs::set_permissions(&script, permissions).unwrap();
@@ -2704,7 +2687,7 @@ mod tests {
 
     #[test]
     #[cfg(unix)]
-    fn engine_unavailable_when_no_wrapper_path_or_installed_path() {
+    fn engine_unavailable_when_launcher_version_command_fails() {
         let _lock = engine_env_lock();
         let root = temp_workspace("unavailable");
         // Force the honest-unavailable branch: an engine that exists but never reports
@@ -2716,6 +2699,7 @@ mod tests {
         assert!(caps.version.is_none());
         assert!(caps.operations.is_empty());
         assert!(caps.reason.is_some());
+        assert!(!root.join("unexpected-cli-probe").exists());
         remove_engine_override();
         fs::remove_dir_all(&root).unwrap();
     }

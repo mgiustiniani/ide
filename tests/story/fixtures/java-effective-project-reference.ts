@@ -698,9 +698,34 @@ public final class Peer { public static String value() { return "unrelated"; } }
 
 export const NESTED_COMPOSITE_BUILD = "included-build/second-build";
 
+export const kotlinLexicalRenameDeclarations = `private fun calculate(lexicalSeed: Int): Int {
+    var localSeed = lexicalSeed
+    localSeed = localSeed + 1
+    return localSeed
+}
+private fun sibling(lexicalSeed: Int): Int {
+    val localSeed = lexicalSeed
+    return localSeed
+}
+private fun callBoth(): Int = calculate(lexicalSeed = 2) + sibling(lexicalSeed = 3)
+`;
+
 const mixedJvmSources = {
   "app/src/main/java/pkg/Runner.java": `package pkg;
 public final class Runner {
+    public static final String completionCaption = "java caption";
+    public static final int completionCount = 35;
+    public static final long wideValue = 15L;
+    public static final int wideInt = 7;
+    public static final float fractionValue = 3.5F;
+    public static final int fractionInt = 7;
+    public static final double preciseValue = 42.5;
+    public static final int preciseInt = 7;
+    public static int completionOperand() { return 7; }
+    public String instanceCaption = "java instance caption";
+    private String caption = "java accessor caption";
+    public String getAccessorCaption() { return caption; }
+    public void setAccessorCaption(String value) { caption = value; }
     public static void main(String[] args) {
         System.out.println("JAVA_KOTLIN_INTEROP:" + Greeter.message());
     }
@@ -716,7 +741,12 @@ public final class Runner {
 object Greeter {
     @JvmStatic fun message(): String = Runner.fromJava() + "-kotlin"
 }
-`,
+private fun savedValue(): Int = 7
+private fun readSavedValue(): Int = savedValue()
+private object Other {
+    fun savedValue(): Int = 11
+}
+${kotlinLexicalRenameDeclarations}`,
 };
 
 export function javaGradleMixedJvmReference(repositoryUrl: string): Record<string, string> {
@@ -736,6 +766,49 @@ application { mainClass = 'pkg.Runner' }
 kotlin { jvmToolchain(21) }
 `,
     ...mixedJvmSources,
+  };
+}
+
+export function javaGradleCrossModuleKotlinReference(repositoryUrl: string): Record<string, string> {
+  const repository = `maven { url = uri(${JSON.stringify(repositoryUrl)}) }`;
+  return {
+    "settings.gradle": `pluginManagement { repositories { ${repository} } }
+rootProject.name = 'mixed-jvm'
+include 'app', 'lib'
+`,
+    "gradle.properties": "org.gradle.daemon=false\norg.gradle.workers.max=2\nkotlin.compiler.execution.strategy=in-process\norg.gradle.java.installations.auto-download=false\n",
+    "app/build.gradle": `plugins { id 'application' }
+repositories { ${repository} }
+dependencies { implementation project(':lib') }
+application { mainClass = 'pkg.Runner' }
+`,
+    "lib/build.gradle": `plugins { id 'org.jetbrains.kotlin.jvm' version '2.0.21' }
+repositories { ${repository} }
+kotlin { jvmToolchain(21) }
+`,
+    "app/src/main/java/pkg/Runner.java": mixedJvmSources["app/src/main/java/pkg/Runner.java"],
+    "lib/src/main/kotlin/pkg/Greeter.kt": mixedJvmSources["app/src/main/kotlin/pkg/Greeter.kt"]
+      .replace("Runner.fromJava()", "Bridge.fromJava()"),
+    "lib/src/main/java/pkg/Bridge.java": `package pkg;
+public final class Bridge {
+    public static final String completionCaption = "java caption";
+    public static final int completionCount = 35;
+    public static final long wideValue = 15L;
+    public static final int wideInt = 7;
+    public static final float fractionValue = 3.5F;
+    public static final int fractionInt = 7;
+    public static final double preciseValue = 42.5;
+    public static final int preciseInt = 7;
+    public static int completionOperand() { return 7; }
+    public String instanceCaption = "java instance caption";
+    private String caption = "java accessor caption";
+    public String getAccessorCaption() { return caption; }
+    public void setAccessorCaption(String value) { caption = value; }
+    static String fromJava() {
+        return "java";
+    }
+}
+`,
   };
 }
 

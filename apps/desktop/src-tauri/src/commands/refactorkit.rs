@@ -16,6 +16,8 @@ use crate::commands::refactorkit_daemon::{
 use crate::commands::workspace_registry::workspace_id_for_path;
 use crate::workspace::{ensure_within_root, workspace_root};
 
+pub(crate) mod runtime;
+
 const REFACTORKIT_EXECUTABLE: &str = "refactorkit";
 const STATUS_TIMEOUT: Duration = Duration::from_secs(5);
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
@@ -206,7 +208,7 @@ fn probe_refactorkit_status() -> Result<RefactorKitStatus, String> {
                 available: false,
                 path: None,
                 version: None,
-                last_error: Some("RefactorKit was not found on an absolute PATH entry or in the standard user installation.".to_string()),
+                last_error: Some(refactorkit_unavailable_reason()),
             })
         }
     };
@@ -217,16 +219,17 @@ fn probe_refactorkit_status() -> Result<RefactorKitStatus, String> {
 
     match output {
         Ok(output) => {
-            let version =
-                parse_version_text(&output.stdout).or_else(|| parse_version_text(&output.stderr));
-            let last_error = if output.success {
-                None
-            } else {
+            let version = reported_refactorkit_version(&output);
+            let last_error = if !output.success {
                 Some(command_error_message(&output, STATUS_TIMEOUT))
+            } else if version.is_none() {
+                Some("The RefactorKit launcher did not report a usable version.".to_string())
+            } else {
+                None
             };
 
             Ok(RefactorKitStatus {
-                available: output.success,
+                available: version.is_some(),
                 path: Some(path.display().to_string()),
                 version,
                 last_error,
@@ -246,7 +249,7 @@ fn probe_refactorkit_capabilities() -> Result<RefactorKitCapabilities, String> {
         return Ok(unavailable_external_import_capabilities(
             "unknown".to_string(),
             None,
-            "RefactorKit was not found on an absolute PATH entry or in the standard user installation.".to_string(),
+            refactorkit_unavailable_reason(),
         ));
     };
     let cwd = workspace_root()?;
@@ -257,6 +260,14 @@ fn probe_refactorkit_capabilities() -> Result<RefactorKitCapabilities, String> {
         STATUS_TIMEOUT,
         MAX_OUTPUT_BYTES,
     );
+    let version_text = version_output.as_ref().ok().and_then(reported_refactorkit_version);
+    if version_text.is_none() {
+        return Ok(unavailable_external_import_capabilities(
+            "unknown".to_string(),
+            None,
+            external_import_unavailable_reason("unknown", "", true),
+        ));
+    }
     let help_output = run_capped_command(
         &executable,
         &[OsString::from("--help")],
@@ -265,9 +276,6 @@ fn probe_refactorkit_capabilities() -> Result<RefactorKitCapabilities, String> {
         MAX_OUTPUT_BYTES,
     );
 
-    let version_text = version_output.as_ref().ok().and_then(|output| {
-        parse_version_text(&output.stdout).or_else(|| parse_version_text(&output.stderr))
-    });
     let (provider_version, api_version) = version_text
         .as_deref()
         .map(parse_refactorkit_version_and_api)
@@ -281,7 +289,7 @@ fn probe_refactorkit_capabilities() -> Result<RefactorKitCapabilities, String> {
     let reason = external_import_unavailable_reason(
         &api_version,
         &help,
-        version_output.is_err() || help_output.is_err(),
+        !help_output.as_ref().is_ok_and(|output| output.success),
     );
 
     Ok(unavailable_external_import_capabilities(
@@ -556,7 +564,7 @@ fn execute_refactorkit(
     root: PathBuf,
 ) -> Result<RefactorKitCommandResult, String> {
     let executable = find_refactorkit()
-        .ok_or_else(|| "RefactorKit was not found on an absolute PATH entry or in the standard user installation.".to_string())?;
+        .ok_or_else(refactorkit_unavailable_reason)?;
     let output = run_capped_command(&executable, &args, &root, COMMAND_TIMEOUT, MAX_OUTPUT_BYTES)?;
     let locations = locations_from_output(action, &output, &root);
 
@@ -809,19 +817,21 @@ pub(crate) fn run_capped_command(
     timeout: Duration,
     output_cap: usize,
 ) -> Result<CappedCommandOutput, String> {
-    let mut child = Command::new(executable)
+    let mut command = Command::new(executable);
+    command
         .args(args)
         .current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| {
-            format!(
-                "Command execution failed for '{}': {e}",
-                executable.display()
-            )
-        })?;
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    let mut child = command.spawn().map_err(|e| {
+        format!("Command execution failed for '{}': {e}", executable.display())
+    })?;
 
     let stdout = child
         .stdout
@@ -836,43 +846,52 @@ pub(crate) fn run_capped_command(
     let stderr_thread = thread::spawn(move || read_capped(stderr, output_cap));
 
     let deadline = Instant::now() + timeout;
-    let mut timed_out = false;
+    let output_finished = || stdout_thread.is_finished() && stderr_thread.is_finished();
 
     let status = loop {
-        if let Some(status) = child
+        let status = child
             .try_wait()
-            .map_err(|e| format!("Cannot poll refactorkit status: {e}"))?
-        {
+            .map_err(|e| format!("Cannot poll refactorkit status: {e}"))?;
+        if status.is_some() && output_finished() {
             break status;
         }
 
         if Instant::now() >= deadline {
-            timed_out = true;
-            if let Err(kill_error) = child.kill() {
-                if child
-                    .try_wait()
-                    .map_err(|e| format!("Cannot poll refactorkit after kill failure: {e}"))?
-                    .is_none()
-                {
-                    return Err(format!(
-                        "Cannot kill timed-out refactorkit process: {kill_error}"
-                    ));
-                }
+            // The launcher may have exited while a descendant retains a pipe.
+            #[cfg(unix)]
+            // SAFETY: this command was started in its own process group.
+            unsafe {
+                libc::kill(-(child.id() as i32), libc::SIGKILL);
             }
-            break child
-                .wait()
-                .map_err(|e| format!("Cannot wait for timed-out refactorkit process: {e}"))?;
+            if status.is_none() {
+                if let Err(kill_error) = child.kill() {
+                    if child
+                        .try_wait()
+                        .map_err(|e| format!("Cannot poll refactorkit after kill failure: {e}"))?
+                        .is_none()
+                    {
+                        return Err(format!(
+                            "Cannot kill timed-out refactorkit process: {kill_error}"
+                        ));
+                    }
+                }
+                child
+                    .wait()
+                    .map_err(|e| format!("Cannot wait for timed-out refactorkit process: {e}"))?;
+            }
+            let drain_deadline = Instant::now() + Duration::from_millis(100);
+            while !output_finished() && Instant::now() < drain_deadline {
+                thread::sleep(Duration::from_millis(5));
+            }
+            break None;
         }
 
         thread::sleep(Duration::from_millis(25));
     };
 
-    let (stdout_bytes, stdout_truncated) = stdout_thread
-        .join()
-        .map_err(|_| "Cannot join refactorkit stdout reader".to_string())??;
-    let (stderr_bytes, stderr_truncated) = stderr_thread
-        .join()
-        .map_err(|_| "Cannot join refactorkit stderr reader".to_string())??;
+    let timed_out = status.is_none();
+    let (stdout_bytes, stdout_truncated) = finished_cli_output(stdout_thread, "stdout")?;
+    let (stderr_bytes, stderr_truncated) = finished_cli_output(stderr_thread, "stderr")?;
 
     let mut stderr_text = String::from_utf8_lossy(&stderr_bytes).to_string();
     if timed_out {
@@ -888,16 +907,26 @@ pub(crate) fn run_capped_command(
     Ok(CappedCommandOutput {
         stdout: String::from_utf8_lossy(&stdout_bytes).to_string(),
         stderr: stderr_text,
-        success: status.success() && !timed_out,
-        code: if timed_out {
-            124
-        } else {
-            status.code().unwrap_or(1)
-        },
+        success: status.is_some_and(|status| status.success()),
+        code: status.map_or(124, |status| status.code().unwrap_or(1)),
         timed_out,
         stdout_truncated,
         stderr_truncated,
     })
+}
+
+fn finished_cli_output(
+    reader: thread::JoinHandle<Result<(Vec<u8>, bool), String>>,
+    stream: &str,
+) -> Result<(Vec<u8>, bool), String> {
+    if reader.is_finished() {
+        reader
+            .join()
+            .map_err(|_| format!("Cannot join refactorkit {stream} reader"))?
+    } else {
+        // A process outside the command's group can still hold an inherited pipe.
+        Ok((Vec::new(), true))
+    }
 }
 
 fn read_capped(mut reader: impl Read, cap: usize) -> Result<(Vec<u8>, bool), String> {
@@ -945,6 +974,13 @@ fn command_error_message(output: &CappedCommandOutput, timeout: Duration) -> Str
     format!("refactorkit exited with code {}", output.code)
 }
 
+pub(super) fn reported_refactorkit_version(output: &CappedCommandOutput) -> Option<String> {
+    if !output.success || output.timed_out || output.stdout_truncated || output.stderr_truncated {
+        return None;
+    }
+    parse_version_text(&output.stdout).or_else(|| parse_version_text(&output.stderr))
+}
+
 fn parse_version_text(text: &str) -> Option<String> {
     let mut first_line = None;
     for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
@@ -960,7 +996,22 @@ pub(crate) fn find_refactorkit_on_path() -> Option<PathBuf> {
     find_executable_in_path(env::var_os("PATH").as_deref(), OsStr::new(REFACTORKIT_EXECUTABLE))
 }
 
+fn refactorkit_unavailable_reason() -> String {
+    match runtime::active() {
+        Err(error) => error.to_string(),
+        Ok(Some(_)) => "The CLI launcher in the selected RefactorKit distribution is unavailable.".to_string(),
+        Ok(None) => "RefactorKit was not found on an absolute PATH entry or in the standard user installation.".to_string(),
+    }
+}
+
 fn find_refactorkit() -> Option<PathBuf> {
+    if let Some(selected) = runtime::active().ok()? {
+        return selected.launcher(runtime::cli_name());
+    }
+    find_installed_refactorkit()
+}
+
+pub(super) fn find_installed_refactorkit() -> Option<PathBuf> {
     let search_path = env::var_os("PATH");
     let home = env::var_os("HOME").map(PathBuf::from);
     find_refactorkit_with(search_path.as_deref(), home.as_deref())
@@ -1424,6 +1475,29 @@ mod tests {
 
         assert_eq!(bytes, b"hello");
         assert!(!truncated);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cli_deadline_covers_pipes_left_open_by_a_child_process() {
+        let started = Instant::now();
+        let output = run_capped_command(
+            Path::new("/bin/sh"),
+            &[
+                OsString::from("-c"),
+                OsString::from("sleep 2 & printf ready; exit 0"),
+            ],
+            Path::new("/"),
+            Duration::from_millis(100),
+            1024,
+        )
+        .unwrap();
+        assert!(output.timed_out);
+        assert!(!output.success);
+        assert_eq!(output.code, 124);
+        assert_eq!(output.stdout, "ready");
+        assert!(!output.stdout_truncated && !output.stderr_truncated);
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 
     #[test]

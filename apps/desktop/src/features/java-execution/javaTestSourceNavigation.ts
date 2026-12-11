@@ -13,12 +13,12 @@ function javaSourceFileName(value: string): boolean {
   return value.endsWith(suffix) && javaIdentifier(value.slice(0, -suffix.length));
 }
 
-/** Return a test frame's line only when its class, Java filename, and open source all agree. */
+/** Return a test frame's line only when the reported identity and source file agree. */
 export function resolveJavaTestFailureLine(
   detail: string,
   className: string,
   sourceText: string,
-  options: { detailTruncated?: boolean; sourceIsDirty?: boolean; sourceFileName?: string } = {},
+  options: { detailTruncated?: boolean; sourceIsDirty?: boolean; sourceFileName?: string; methodName?: string } = {},
 ): number | null {
   const binaryName = className.trim();
   const binaryParts = binaryName.split(".");
@@ -33,14 +33,18 @@ export function resolveJavaTestFailureLine(
   const simpleBinaryName = binaryParts.at(-1) ?? "";
   const expectedFileName =
     options.sourceFileName ?? `${simpleBinaryName.split("$")[0] ?? simpleBinaryName}.java`;
-  if (!javaSourceFileName(expectedFileName)) return null;
+  const kotlinSource = expectedFileName.endsWith(".kt") &&
+    expectedFileName.length > 3 && !/[/\\:()\u0000-\u001f\u007f]/u.test(expectedFileName) &&
+    options.methodName !== undefined && javaIdentifier(options.methodName);
+  if (!kotlinSource && !javaSourceFileName(expectedFileName)) return null;
   const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   // StackTraceElement may prepend module[@version]/, loader/module[@version]/,
   // or loader// for an unnamed module. These labels never identify a source path.
   const component = "[^\\s/()\\\\\\u0000-\\u001f\\u007f]+";
   const runtimePrefix = `(?:(?:${component}/)?${component}/|${component}//)?`;
+  const method = options.methodName === undefined ? "[^\\s.(/]+" : escapeRegExp(options.methodName);
   const frame = new RegExp(
-    `^\\s*at\\s+${runtimePrefix}${escapeRegExp(binaryName)}\\.[^\\s.(/]+\\(${escapeRegExp(expectedFileName)}:(\\d+)\\)\\s*$`,
+    `^\\s*at\\s+${runtimePrefix}${escapeRegExp(binaryName)}\\.${method}\\(${escapeRegExp(expectedFileName)}:(\\d+)\\)\\s*$`,
   );
   const lineCount = sourceText.split(/\r\n|\r|\n/).length;
   for (const entry of detail.split(/\r\n|\r|\n/)) {

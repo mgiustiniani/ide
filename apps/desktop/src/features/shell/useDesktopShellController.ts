@@ -14,6 +14,7 @@ export interface UseDesktopShellControllerDependencies {
   getPanelActions: () => DesktopPanelActions;
   loadAiAgentCommands: () => Promise<unknown>;
   hasJavaContext: boolean;
+  hasDiagnosticNotice?: boolean;
   problemItems: readonly ProblemItem[];
 }
 
@@ -22,10 +23,11 @@ export function useDesktopShellController({
   getPanelActions,
   loadAiAgentCommands,
   hasJavaContext,
+  hasDiagnosticNotice,
   problemItems,
 }: UseDesktopShellControllerDependencies) {
   const [activeBottomTab, setActiveBottomTab] = useState<DesktopBottomTabId>("terminal");
-  const shouldShowProblems = hasJavaContext || problemItems.length > 0;
+  const shouldShowProblems = hasJavaContext || hasDiagnosticNotice === true || problemItems.length > 0;
 
   const problemSeverity = useMemo<ProblemItem["severity"]>(
     () =>

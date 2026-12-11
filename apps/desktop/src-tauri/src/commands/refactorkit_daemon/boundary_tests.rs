@@ -1353,6 +1353,51 @@ fn fake_session(root: &Path, body: &str) -> (Session, PathBuf) {
 
 #[test]
 #[cfg(unix)]
+fn daemon_sessions_keep_private_scratch_under_ide_home_and_reclaim_it_on_drop() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let _lock = daemon_env_lock();
+    let workspace = temp_workspace("daemon-scratch");
+    let body = r#"
+        printf '%s\n' "$TMPDIR" "$TEMP" "$TMP" "$REFRACTORKIT_DAEMON_TMPDIR" "${JAVA_TOOL_OPTIONS-unset}" > scratch-environment
+        touch "$TMPDIR/overlay"
+        read -r request
+        printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":true}'
+        read -r request
+    "#;
+    let (mut first, _) = fake_session(&workspace, body);
+    let read_scratch = |session: &mut Session| {
+        assert_eq!(
+            session_call(session, "server.version", json!({}), Duration::from_secs(3)).unwrap(),
+            json!(true)
+        );
+        let captured = fs::read_to_string(workspace.join("scratch-environment")).unwrap();
+        let captured: Vec<_> = captured.lines().collect();
+        let scratch = PathBuf::from(captured[0]);
+        assert_eq!(&captured[..4], &[captured[0]; 4]);
+        assert_eq!(captured[4], "unset");
+        assert_eq!(
+            scratch.parent(),
+            Some(crate::app_config::ide_home_dir().unwrap().canonicalize().unwrap().as_path())
+        );
+        assert_eq!(fs::metadata(&scratch).unwrap().permissions().mode() & 0o777, 0o700);
+        assert!(scratch.join("overlay").is_file());
+        scratch
+    };
+    let first_scratch = read_scratch(&mut first);
+    let (mut second, _) = fake_session(&workspace, body);
+    let second_scratch = read_scratch(&mut second);
+    assert_ne!(first_scratch, second_scratch);
+    drop(first);
+    assert!(!first_scratch.exists());
+    assert!(second_scratch.join("overlay").is_file());
+    drop(second);
+    assert!(!second_scratch.exists());
+    fs::remove_dir_all(workspace).unwrap();
+}
+
+#[test]
+#[cfg(unix)]
 fn emitted_json_rpc_frame_has_only_the_exact_protocol_fields() {
     let _lock = daemon_env_lock();
     let root = temp_workspace("frame");
@@ -1550,6 +1595,17 @@ fn cancellable_transport_terminates_the_owned_daemon_after_bounded_grace() {
 #[test]
 #[cfg(unix)]
 fn acknowledged_intelligence_cancellation_keeps_the_provider_session_usable() {
+    assert_acknowledged_cancellation_keeps_the_provider_session_usable("intelligence.query");
+}
+
+#[test]
+#[cfg(unix)]
+fn acknowledged_kotlin_symbol_cancellation_keeps_the_provider_session_usable() {
+    assert_acknowledged_cancellation_keeps_the_provider_session_usable("kotlin.symbols");
+}
+
+#[cfg(unix)]
+fn assert_acknowledged_cancellation_keeps_the_provider_session_usable(method: &str) {
     let _lock = daemon_env_lock();
     let root = temp_workspace("cancel-navigation-ack");
     let notification_path = root.join("cancellation.json");
@@ -1567,7 +1623,7 @@ fn acknowledged_intelligence_cancellation_keeps_the_provider_session_usable() {
 
     let error = session_call_detailed_cancellable(
         &mut session,
-        "intelligence.query",
+        method,
         json!({"requestId": "cancel-me"}),
         Duration::from_secs(3),
         &cancelled,

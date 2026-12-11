@@ -5,6 +5,27 @@ import { useWorkspaceEditorPreferences } from "./useWorkspaceEditorPreferences";
 beforeEach(() => localStorage.clear());
 
 describe("useWorkspaceEditorPreferences", () => {
+  it("persists each Kotlin hint preference and keeps it local to its workspace", () => {
+    const { result, rerender } = renderHook(({ id }) => useWorkspaceEditorPreferences(id), {
+      initialProps: { id: "one" },
+    });
+    act(() => expect(result.current.save({
+      ...result.current.preferences, showKotlinArgumentHints: false,
+    })).toBe(true));
+    expect(result.current.preferences.showKotlinArgumentHints).toBe(false);
+    expect(result.current.preferences.showKotlinTypeHints).toBeUndefined();
+    act(() => expect(result.current.save({
+      ...result.current.preferences, showKotlinTypeHints: false,
+    })).toBe(true));
+    rerender({ id: "two" });
+    expect(result.current.preferences.showKotlinArgumentHints).toBeUndefined();
+    expect(result.current.preferences.showKotlinTypeHints).toBeUndefined();
+    rerender({ id: "one" });
+    expect(result.current.preferences).toMatchObject({
+      showKotlinArgumentHints: false, showKotlinTypeHints: false,
+    });
+  });
+
   it("keeps Java typing formatting opt-in and isolated to its workspace", () => {
     const h = renderHook(({ id }) => useWorkspaceEditorPreferences(id), { initialProps: { id: "one" } });
     expect(h.result.current.preferences.formatJavaOnType).toBeUndefined();

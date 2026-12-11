@@ -332,6 +332,7 @@ fn a_dead_selected_session_is_retired_and_requires_explicit_synchronization() {
         responses,
         next_id: 0,
         capabilities: None,
+        scratch: None,
     };
     let active = Active {
         binding: fixture.binding.clone(),
@@ -349,6 +350,8 @@ fn a_dead_selected_session_is_retired_and_requires_explicit_synchronization() {
         maven_module_rename_transactions: Default::default(),
         editor_reviews: Default::default(),
         editor_transactions: Default::default(),
+        kotlin_edit_plan: None,
+        kotlin_edit_transaction: None,
     };
     let state = Arc::new(Manager::default());
     *state.active.lock().unwrap() = Some(active);
@@ -1593,7 +1596,7 @@ fn provider_qualified_context_requires_v3_and_preserves_the_provider_selector() 
     request.source_set_id = Some("main".into());
     request.provider_id = Some("maven-effective-v1".into());
     assert!(valid_required_facts(&request));
-    let params = context_params(&request, &snapshot, &fixture.sdk, "project.context.v3");
+    let params = context_params(&request, &snapshot, &fixture.sdk, "project.context.v3", &Value::Null);
     assert_eq!(params["providerId"], "maven-effective-v1");
 
     let mut response_v2 = partial(&fixture);
@@ -1639,11 +1642,22 @@ fn aggregate_gradle_composite_context_requires_explicit_sync_and_uses_the_v3_end
         &"a".repeat(64),
         &fixture.sdk,
         "project.context.aggregate",
+        &Value::Null,
     );
     assert_eq!(params["expectedSnapshotHash"], "a".repeat(64));
     assert_eq!(params["sdkHome"], fixture.sdk.to_string_lossy().as_ref());
     assert!(params.get("providerId").is_none());
     assert!(params.get("moduleId").is_none());
+    let scripts = json!({"methods":[{
+        "name":"project.context.aggregate","requiresProject":true,"writesWorkspace":false,
+        "features":{"gradleKotlinBuildScripts":true}
+    }]});
+    assert_eq!(
+        context_params(&request, &"a".repeat(64), &fixture.sdk, "project.context.aggregate", &scripts)
+            ["includeGradleKotlinBuildScripts"],
+        true
+    );
+    assert!(params.get("includeGradleKotlinBuildScripts").is_none());
 
     let mut unqualified = request.clone();
     unqualified.evaluate_gradle = None;
@@ -1690,7 +1704,7 @@ fn maven_failsafe_context_request_uses_v4_and_selects_by_source_set_kind() {
         context_method(&request, &capabilities),
         "project.context.v4"
     );
-    let params = context_params(&request, &snapshot, &fixture.sdk, "project.context.v4");
+    let params = context_params(&request, &snapshot, &fixture.sdk, "project.context.v4", &Value::Null);
     assert_eq!(params["providerId"], "maven-effective-v1");
     assert_eq!(params["moduleId"], "app");
     assert_eq!(params["sourceSetKind"], "integration-test");
@@ -1934,7 +1948,7 @@ fn v6_context_request_names_provider_module_and_source_set_without_selecting_a_s
     request.source_set_id = Some("main".into());
     let snapshot = "a".repeat(64);
 
-    let maven = context_params(&request, &snapshot, &fixture.sdk, "project.context.v6");
+    let maven = context_params(&request, &snapshot, &fixture.sdk, "project.context.v6", &Value::Null);
     assert_eq!(maven["providerId"], "maven-effective-v1");
     assert_eq!(maven["moduleId"], "app");
     assert_eq!(maven["sourceSetId"], "main");
@@ -1957,6 +1971,7 @@ fn v6_context_request_names_provider_module_and_source_set_without_selecting_a_s
         &snapshot,
         &fixture.sdk,
         "project.context.v6",
+        &Value::Null,
     );
     assert_eq!(gradle["providerId"], "gradle-effective-v1");
     assert_eq!(gradle["moduleId"], ":");
@@ -1968,6 +1983,7 @@ fn v6_context_request_names_provider_module_and_source_set_without_selecting_a_s
         &snapshot,
         &fixture.sdk,
         "project.context.v5",
+        &Value::Null,
     );
     assert!(legacy.get("providerId").is_none());
 }
@@ -2174,14 +2190,14 @@ fn required_project_facts_are_bounded_unique_and_scoped_to_one_source_set() {
     let mut request = fixture.request();
     request.required_facts = Some(vec!["compiler-options".into()]);
     assert!(valid_required_facts(&request));
-    let project_wide = context_params(&request, &"a".repeat(64), &fixture.sdk, "project.context");
+    let project_wide = context_params(&request, &"a".repeat(64), &fixture.sdk, "project.context", &Value::Null);
     assert_eq!(project_wide["requiredFacts"], json!(["compiler-options"]));
     assert!(project_wide.get("moduleId").is_none());
 
     request.module_id = Some("app".into());
     request.source_set_id = Some("main".into());
     assert!(valid_required_facts(&request));
-    let params = context_params(&request, &"a".repeat(64), &fixture.sdk, "project.context");
+    let params = context_params(&request, &"a".repeat(64), &fixture.sdk, "project.context", &Value::Null);
     assert_eq!(params["requiredFacts"], json!(["compiler-options"]));
     assert_eq!(params["moduleId"], "app");
     assert_eq!(params["sourceSetId"], "main");

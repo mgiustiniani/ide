@@ -500,10 +500,11 @@ export class NativeJavaEditorDiagnosticsSession {
     await this.#surface.tab(buildFile).click();
     await this.#surface.replace(buildFile, draftBuild);
     await this.#surface.tab(this.source("Main.java")).click();
+    const buildNotice = `Build input ${buildFile} has unsaved changes. Discard them, or save and synchronize the project before checking Java compiler errors.`;
+    await this.waitStatus(buildNotice);
+    await this.browser().$('[role="tab"][aria-label^="Problems · incomplete"]').waitForDisplayed();
     await this.command("Check Java Compiler Errors");
-    await this.waitStatus(
-      `Build input ${buildFile} has unsaved changes; save or discard them and synchronize the project before checking Java compiler errors.`,
-    );
+    await this.waitStatus(buildNotice);
     await this.#surface.tab(buildFile).click();
     await this.#surface.assertBuffer(buildFile, draftBuild);
     assert.equal(await readFile(this.file(buildFile), "utf8"), savedBuild);

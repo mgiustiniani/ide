@@ -165,10 +165,17 @@ export interface JavaDiscoveredTest {
   className: string;
   /** Method-name selections include every matching overload and invocation. */
   methodName: string | null;
+  /** Source lookup can use a descriptor only when the discovered signatures agree. */
+  methodDescriptor?: string;
+  methodSourceUnavailable?: true;
   label: string;
   /** Bounded distinct runner display names sharing this method-name selection. */
   displayNames?: string[];
   displayNameCount?: number;
+}
+export function isJavaValueSourceMethodDescriptor(value: unknown): value is string {
+  return typeof value === "string" && !/[\r\n]/u.test(value) &&
+    /^\((?:[BCDFIJSZ]|Ljava\/lang\/String;)\)V$/u.test(value);
 }
 export interface JavaTestDiscovery {
   status: "collecting" | "ready" | "partial" | "unavailable";
@@ -266,6 +273,7 @@ export interface JavaTestCaseResult {
   methodSource?: {
     className: string;
     methodName: string;
+    methodDescriptor?: string;
     /** Unambiguous compiled declaration reported by inspection with the test task’s JDK. */
     declaringClassName?: string;
     /** Code source of the executing test class, when inspected with the test JDK. */
@@ -287,6 +295,8 @@ export interface JavaTestRerunSelection {
   methodName: string | null;
 }
 export interface JavaTestResults {
+  /** Captured Kotlin source bytes before launching a synchronized test task. */
+  kotlinSourceDigests?: Record<string, string>;
   status: "collecting" | "ready" | "partial" | "unavailable";
   projectPath: string;
   buildTool: "jdk" | "maven" | "gradle";

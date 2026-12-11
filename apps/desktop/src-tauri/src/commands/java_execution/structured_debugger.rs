@@ -39,6 +39,8 @@ pub(super) fn launch_home(target: &Path) -> Option<std::path::PathBuf> {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DebugState {
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub(super) frame_source: Option<super::debugger_sources::FrameSource>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub breakpoints_muted: Option<bool>,
     #[serde(default)]

@@ -12,7 +12,7 @@ import type {
   RefactorKitAffectedFile,
 } from "@ide/contracts";
 import type { JavaProjectLayout } from "@ide/contracts";
-import type { JavaProjectContextAuthority, RefactorKitCapabilities } from "@ide/contracts";
+import type { GradleKotlinBuildScript, JavaProjectContextAuthority, RefactorKitCapabilities } from "@ide/contracts";
 import { gradleModuleRenameUpdatesLiteralDependencies, javaContextRefactoringOffered } from "@ide/contracts";
 import type { JavaProjectPathPickerPort, JavaProjectScaffoldPort } from "@ide/web-core";
 import type { RefactorKitPort } from "@ide/web-core/ports";
@@ -434,7 +434,7 @@ export function JavaProjectContextPanel({
   gradleImportEnabled = false,
   onGradleImportAuthorizationChange,
   onOpenGradleTerminal,
-  onOpenGradlePreparation,
+  onOpenJavaRun,
   onOpenMavenVerification,
   onRecoverSavedSources,
   isWriting = false,
@@ -443,6 +443,7 @@ export function JavaProjectContextPanel({
   canMoveSourceRoot,
   onMoveSourceRoot,
   onRevealGeneratedSourceRoot,
+  onOpenGradleBuildScript,
   searchController,
   searchFocusRequest,
   onSearchFocusRequestHandled,
@@ -471,7 +472,7 @@ export function JavaProjectContextPanel({
   gradleImportEnabled?: boolean;
   onGradleImportAuthorizationChange?(enabled: boolean): void;
   onOpenGradleTerminal?(projectPath: string): void;
-  onOpenGradlePreparation?(): void;
+  onOpenJavaRun?(): void;
   onOpenMavenVerification?(): void;
   onRecoverSavedSources?(request: JavaSavedSourceRecoveryRequest): Promise<void> | undefined;
   isWriting?: boolean;
@@ -480,6 +481,7 @@ export function JavaProjectContextPanel({
   canMoveSourceRoot?(sourceRoot: string): boolean;
   onMoveSourceRoot?(sourceRoot: string): void;
   onRevealGeneratedSourceRoot?(sourceRoot: string): void;
+  onOpenGradleBuildScript?(script: GradleKotlinBuildScript): void;
   searchController?: JavaProjectTextSearchController;
   searchFocusRequest?: number;
   onSearchFocusRequestHandled?(request: number): void;
@@ -518,6 +520,7 @@ export function JavaProjectContextPanel({
   ) ?? false;
   const [pathPickerError, setPathPickerError] = useState<string | null>(null);
   const gradleSettings = useRef<HTMLDetailsElement>(null);
+  const projectJdkHome = useRef<HTMLInputElement>(null);
   const gradleUserHome = useRef<HTMLInputElement>(null);
   const [isPickingPath, setIsPickingPath] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -562,6 +565,7 @@ export function JavaProjectContextPanel({
         item.set.id === context.selectedSource.sourceSetId,
     ) ??
     choices[0];
+  const gradleBuildScript = choice?.module.gradleKotlinBuildScript;
   const supportsProviderQualifiedSourceSelection =
     refactorKitCapabilities?.methods?.some(
       (method) =>
@@ -1032,6 +1036,7 @@ export function JavaProjectContextPanel({
         <div className="mt-1 flex gap-2">
           <input
             id="java-project-sdk-home"
+            ref={projectJdkHome}
             className={`${field} min-w-0 flex-1`}
             value={settings.sdkHome}
             placeholder="Full JDK directory"
@@ -1346,9 +1351,15 @@ export function JavaProjectContextPanel({
           </button>
         )
       ) : null}
-      {controller.recoveryAction === "prepare-gradle" && onOpenGradlePreparation && !isBusy && !isWriting ? (
-        <button type="button" className="mt-2 underline" onClick={onOpenGradlePreparation}>
-          Open Java Run for Gradle preparation
+      {(controller.recoveryAction === "prepare-gradle" || controller.recoveryAction === "open-gradle-build") &&
+        onOpenJavaRun && !isBusy && !isWriting ? (
+        <button type="button" className="mt-2 underline" onClick={onOpenJavaRun}>
+          {controller.recoveryAction === "prepare-gradle" ? "Open Java Run for Gradle preparation" : "Open Java Run for build output"}
+        </button>
+      ) : null}
+      {controller.recoveryAction === "edit-project-jdk" && !isBusy && !isWriting ? (
+        <button type="button" className="mt-2 underline" onClick={() => projectJdkHome.current?.focus()}>
+          Edit project JDK
         </button>
       ) : null}
       {controller.recoveryAction === "edit-gradle-user-home" && !isBusy && !isWriting ? (
@@ -1442,6 +1453,16 @@ export function JavaProjectContextPanel({
                   : "Module directory: "}
                 {choice.module.root || "Project root"}
               </p>
+              {gradleBuildScript && onOpenGradleBuildScript ? (
+                <button
+                  type="button"
+                  className="mt-1 underline disabled:opacity-50"
+                  disabled={isBusy || isWriting || context.status !== "available"}
+                  onClick={() => onOpenGradleBuildScript(gradleBuildScript)}
+                >
+                  Open build script
+                </button>
+              ) : null}
               {choice.module.coordinates ? (
                 <p className="break-all">
                   Module coordinates: {choice.module.coordinates.groupId}:

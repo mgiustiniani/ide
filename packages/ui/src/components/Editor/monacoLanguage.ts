@@ -93,7 +93,7 @@ export function getMonacoLanguage(language: EditorProps["language"], filePath: s
 
 /** A stable local URI gives every file its own Monaco model without network access. */
 export function getMonacoModelPath(filePath: string): string {
-  if (/^(?:file|refactorkit-java-source|refactorkit-java-platform-source):\/\//i.test(filePath))
+  if (/^(?:file|refactorkit-java-source|refactorkit-java-platform-source|refactorkit-kotlin-source):\/\//i.test(filePath))
     return filePath;
   const normalized = filePath.replace(/\\/g, "/").replace(/^\/+/, "");
   return encodeURI(`file:///${normalized || "__untitled__"}`);

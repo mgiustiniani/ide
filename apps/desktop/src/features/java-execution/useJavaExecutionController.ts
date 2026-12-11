@@ -1,5 +1,7 @@
 import { parseJavaStepFilters } from "./javaStepFilters";
+import { kotlinToolchainRecovery } from "../kotlin-structure/KotlinToolchainRecovery";
 import { useJavaEntryPointDiscovery } from "./useJavaEntryPointDiscovery";
+import type { KotlinMainLaunchSelection } from "./useJavaEntryPointDiscovery";
 import { isConcreteJavaTestFilter, isJavaDebuggingOperation, isJavaRepeatableExecutionOperation, isJavaTestDebugOperation } from "@ide/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
@@ -59,6 +61,10 @@ export function useJavaExecutionController({
   getSourceBreakpoints,
   projectContext,
   entryPointPort,
+  discoverKotlinEntryPoints,
+  verifyKotlinEntryPoint,
+  kotlinEntryPointRuntime,
+  kotlinCompilerRevision = 0,
   sourceExecutionEnabled = false,
   reviewSavedBuffers,
   captureCoverageSources,
@@ -71,6 +77,10 @@ export function useJavaExecutionController({
   getSourceBreakpoints?(): import("@ide/contracts").JavaSavedSourceBreakpoint[];
   sourceExecutionEnabled?: boolean;
   entryPointPort?: import("@ide/web-core/ports").JavaEntryPointPort;
+  discoverKotlinEntryPoints?: Parameters<typeof useJavaEntryPointDiscovery>[0]["discoverKotlinEntryPoints"];
+  verifyKotlinEntryPoint?: Parameters<typeof useJavaEntryPointDiscovery>[0]["verifyKotlinEntryPoint"];
+  kotlinEntryPointRuntime?: object;
+  kotlinCompilerRevision?: number;
   reviewSavedBuffers?(options?: { allowNewBuffers?: boolean }): () => void;
   captureCoverageSources?(): CoverageSourceCapture;
   projectContext?: {
@@ -163,7 +173,7 @@ export function useJavaExecutionController({
     stepFilterDraft.current = "";
     setStepFilterTextState("");
   }, [workspaceId, generation, stepFilterSessionId]);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | { cause: Error; compilerRevision: number; sdkHome?: string } | null>(null);
   const [configurationError, setConfigurationError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [classReloadPending, setClassReloadPending] = useState(false);
@@ -177,6 +187,7 @@ export function useJavaExecutionController({
     port,
     getSourceBreakpoints,
     projectContext,
+    kotlinCompilerRevision,
     reviewSavedBuffers,
     captureCoverageSources,
   });
@@ -187,6 +198,7 @@ export function useJavaExecutionController({
     port,
     getSourceBreakpoints,
     projectContext,
+    kotlinCompilerRevision,
     reviewSavedBuffers,
     captureCoverageSources,
   };
@@ -210,6 +222,11 @@ export function useJavaExecutionController({
       current.current.workspaceId === context.workspaceId &&
       current.current.generation === context.generation,
     [],
+  );
+  const isCompilerReportCurrent = useCallback(
+    (report: JavaExecutionSnapshot) => matches(report) && !starting.current &&
+      currentSnapshot.current === report && !["starting", "running"].includes(report.state),
+    [matches],
   );
 
   useEffect(() => {
@@ -462,7 +479,11 @@ export function useJavaExecutionController({
     });
   }, [changeConfigurations]);
   const start = useCallback(
-    async (operation: JavaExecutionOperation, profile = false) => {
+    async (operation: JavaExecutionOperation, profile = false, sourceTest?: {
+      isCurrent(): boolean;
+      resolve(selection: import("@ide/contracts").JavaExecutionProjectSelection): Promise<string>;
+      verifySaved(): Promise<void>;
+    }, kotlinMain?: KotlinMainLaunchSelection) => {
       const id = current.current.workspaceId;
       if (
         !id ||
@@ -476,6 +497,7 @@ export function useJavaExecutionController({
         return;
       const context = { workspaceId: id, generation: current.current.generation };
       const startedEpoch = epoch.current;
+      const compilerRevision = current.current.kotlinCompilerRevision;
       starting.current = true;
       setPending(true);
       setError(null);
@@ -520,9 +542,25 @@ export function useJavaExecutionController({
       let retainedProjectContext: JavaEffectiveProjectContext | null = null;
       let launchProjectContext: JavaEffectiveProjectContext | null = null;
       let sourceCapture: ReturnType<NonNullable<typeof captureCoverageSources>> | undefined;
+      const verifyMainSelection = () => {
+        if (kotlinMain && !kotlinMain.isCurrent())
+          throw new Error("The Kotlin main selection changed during launch preparation. Discover Kotlin mains again.");
+      };
+      const verifyTestSelection = () => {
+        if (sourceTest && !sourceTest.isCurrent())
+          throw new Error("The Kotlin test selection changed before it could be started.");
+      };
       try {
         if (!currentTrusted.current)
           throw new Error("Confirm workspace trust before executing Java code or build plugins.");
+        verifyMainSelection();
+        if (sourceTest) {
+          if (!selectedProject ||
+              !["test", "debug-test", "coverage", "integration-test", "debug-integration-test", "integration-coverage"].includes(operation) ||
+              !sourceTest.isCurrent())
+            throw new Error("Select a synchronized test source set and a saved Kotlin test method.");
+          delete launchConfiguration.testFilter;
+        }
         if (preparationTool && !preparationSettings?.sdkHome)
           throw new Error("Select the project JDK in Java Project.");
         if (preparationTool === "gradle" && !isJavaGradleSettings(gradlePreparation))
@@ -558,7 +596,7 @@ export function useJavaExecutionController({
           throw new Error("This provider does not advertise JDI socket attachment.");
         if (isJavaTestDebugOperation(operation) && (currentCapabilities.current?.debugTests !== true || (operation === "debug-integration-test" && currentCapabilities.current?.debugIntegrationTests !== true)))
           throw new Error("This native runtime does not advertise test debugging.");
-        if (isJavaTestDebugOperation(operation) && !isConcreteJavaTestFilter(launchConfiguration.testFilter))
+        if (!sourceTest && isJavaTestDebugOperation(operation) && !isConcreteJavaTestFilter(launchConfiguration.testFilter))
           throw new Error("Select one concrete test class or class#method for debugging.");
         const sourceBreakpoints =
           (operation === "debug" || isJavaTestDebugOperation(operation)) ? (current.current.getSourceBreakpoints?.() ?? []) : [];
@@ -669,6 +707,34 @@ export function useJavaExecutionController({
           if (["coverage", "integration-coverage", "discover"].includes(operation))
             retainedProjectContext = fresh;
         }
+        if (sourceTest) {
+          if (!projectAuthority || !sourceTest.isCurrent())
+            throw new Error("The Kotlin test selection changed before it could be verified.");
+          const filter = await sourceTest.resolve(projectAuthority);
+          if (!matches(context) || epoch.current !== startedEpoch) return;
+          verifyTestSelection();
+          await sourceTest.verifySaved();
+          if (!matches(context) || epoch.current !== startedEpoch) return;
+          verifyTestSelection();
+          const selectedNow = configurations.current.configurations.find(
+            item => item.id === configurations.current.selectedId,
+          );
+          if (selectedNow !== selected || !projectSettings ||
+              !current.current.projectContext ||
+              !sameJavaProjectContextSettings(projectSettings, current.current.projectContext.getSettings()))
+            throw new Error("The test launch configuration changed. Choose the Kotlin test again.");
+          if (!isConcreteJavaTestFilter(filter)) throw new Error("The Kotlin test identity is invalid.");
+          launchConfiguration.testFilter = filter;
+        }
+        if (kotlinMain) {
+          verifyMainSelection();
+          await kotlinMain.verifySaved();
+          if (!matches(context) || epoch.current !== startedEpoch) return;
+          verifyMainSelection();
+          if (!projectSettings || !current.current.projectContext ||
+              !sameJavaProjectContextSettings(projectSettings, current.current.projectContext.getSettings()))
+            throw new Error("The selected project settings changed while verifying the Kotlin main.");
+        }
         if (!currentTrusted.current)
           throw new Error("Workspace trust was withdrawn before Java execution.");
         verifySaved?.();
@@ -678,6 +744,8 @@ export function useJavaExecutionController({
         if (projectAuthority || preparationTool) current.current.projectContext?.retire?.();
         if (!currentTrusted.current)
           throw new Error("Workspace trust was withdrawn before Java execution.");
+        verifyMainSelection();
+        verifyTestSelection();
         const value = await port.start({
           ...context,
           operation,
@@ -752,7 +820,13 @@ export function useJavaExecutionController({
             .catch(() => undefined);
         }
       } catch (cause) {
-        if (matches(context) && epoch.current === startedEpoch) setError(message(cause));
+        if (matches(context) && epoch.current === startedEpoch) {
+          if (sourceTest && cause instanceof Error && kotlinToolchainRecovery(cause)) {
+            if (sourceTest.isCurrent())
+              setError({ cause, compilerRevision, sdkHome: projectSettings?.sdkHome });
+            else setError("The Kotlin test selection changed before it could be started.");
+          } else setError(message(cause));
+        }
       } finally {
         if (epoch.current === startedEpoch) {
           starting.current = false;
@@ -1481,17 +1555,21 @@ export function useJavaExecutionController({
         }
       : null;
   const entryPoints = useJavaEntryPointDiscovery({
-    port: entryPointPort, workspaceId, generation, enabled: enabled || sourceExecutionEnabled, trusted,
+    port: entryPointPort, discoverKotlinEntryPoints, verifyKotlinEntryPoint, workspaceId, generation, enabled: enabled || sourceExecutionEnabled, trusted,
     busy: pending || !!snapshot && ["starting", "running"].includes(snapshot.state),
+    kotlinCompilerRevision, kotlinEntryPointRuntime,
     selectedConfigurationId: collection.selectedId,
     configuration, projectContext, reviewSavedBuffers, updateConfiguration,
-    runSelectedConfiguration: async (expected, operation) => {
+    runSelectedConfiguration: async (expected, operation, kotlinMain) => {
       const selected = configurations.current.configurations.find(item => item.id === configurations.current.selectedId);
       if (!selected || JSON.stringify(selected.configuration) !== JSON.stringify(expected))
         throw new Error("The launch configuration changed before the discovered main could run.");
-      await start(operation);
+      await start(operation, false, undefined, kotlinMain);
     },
   });
+  const kotlinToolchainError = error && typeof error !== "string" &&
+    error.compilerRevision === kotlinCompilerRevision && error.sdkHome === projectContext?.settings.sdkHome
+    ? error.cause : undefined;
   return {
     entryPoints,
     applicationInput,
@@ -1513,6 +1591,7 @@ export function useJavaExecutionController({
     setTrusted,
     capabilities,
     snapshot,
+    isCompilerReportCurrent,
     flightRecordingSummary:
       flightRecordingSummary?.sessionId === snapshot?.sessionId ? flightRecordingSummary : null,
     flightRecordingAnalysisPending,
@@ -1523,7 +1602,8 @@ export function useJavaExecutionController({
     flightRecordingTimelinePending,
     canReadFlightRecordingTimeline: typeof port.readFlightRecordingTimeline === "function",
     readFlightRecordingTimeline,
-    error: error ?? configurationError,
+    error: (typeof error === "string" ? error : kotlinToolchainError?.message) ?? configurationError,
+    kotlinToolchainError,
     pending,
     start,
     restart,

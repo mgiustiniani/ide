@@ -104,6 +104,35 @@ fn sdk_sources_bind_current_release_standard_archive_and_actual_source_owner() {
 }
 
 #[test]
+fn kotlin_sdk_source_owner_uses_evaluated_gradle_kotlin_roots() {
+    let f = Fixture::new();
+    let path = "custom/test-kotlin/Probe.kt";
+    fs::create_dir_all(f.root.join("custom/test-kotlin")).unwrap();
+    fs::write(f.root.join(path), "val probe = java.io.StringReader(\"test\")").unwrap();
+    let mut context = f.context.clone();
+    let mut association = f.response["association"].clone();
+    association["providerId"] = json!("gradle-effective-v1");
+    association["sourceSetId"] = json!("test");
+    let association: Association = serde_json::from_value(association).unwrap();
+    let module = &mut context["modules"][0];
+    module["providerId"] = json!("gradle-effective-v1");
+    module["sourceSets"][0]["id"] = json!("test");
+    module["sourceSets"][0]["outputDirectories"] = json!(["build/classes/kotlin/test"]);
+    assert!(!source_owner(&context, path, &association, &f.root));
+    context["modules"][0]["sourceSets"][0]["kotlinSourceOwnership"] = json!({
+        "availability": "complete",
+        "origin": "gradle-evaluated-kotlin-source-directory-set",
+        "pluginId": "org.jetbrains.kotlin.jvm",
+        "compileTaskPath": ":compileTestKotlin",
+        "outputDirectory": "build/classes/kotlin/test",
+        "sourceRoots": ["custom/test-kotlin"],
+    });
+    assert!(source_owner(&context, path, &association, &f.root));
+    context["modules"][0]["sourceSets"][0]["kotlinSourceOwnership"]["outputDirectory"] = json!("build/classes/kotlin/main");
+    assert!(!source_owner(&context, path, &association, &f.root));
+}
+
+#[test]
 fn sdk_sources_keep_native_api_profile_separate_from_source_target_syntax() {
     let mut f = Fixture::new();
     f.context["modules"][0]["sourceSets"][0]["sourceLevel"] = json!(8);

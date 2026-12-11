@@ -180,6 +180,19 @@ describe("Java project scaffold wizard", () => {
     },
   );
 
+  it("keeps the selected module layout for Kotlin/JVM and uses JDK 21", async () => {
+    const { port, onLayoutChange } = setup({ buildSystem: "gradle", layout: "multi-module" });
+    fireEvent.change(screen.getByLabelText("Project type"), { target: { value: "kotlin-jvm" } });
+    fireEvent.change(screen.getByLabelText("Gradle DSL"), { target: { value: "kotlin" } });
+    expect(screen.getByLabelText("Kotlin package")).toBeTruthy();
+    expect((screen.getByLabelText("Java release") as HTMLSelectElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Create project" }));
+    await waitFor(() => expect(port.createProject).toHaveBeenCalledWith(expect.objectContaining({
+      framework: "kotlin-jvm", buildSystem: "gradle", gradleDsl: "kotlin", layout: "multi-module", javaRelease: 21,
+    })));
+    expect(onLayoutChange).not.toHaveBeenCalled();
+  });
+
   it("creates a single-module Spring Boot MVC starter with a supported Java release", async () => {
     const { port, onLayoutChange } = setup({ layout: "multi-module" });
     fireEvent.change(screen.getByLabelText("Java release"), { target: { value: "27" } });

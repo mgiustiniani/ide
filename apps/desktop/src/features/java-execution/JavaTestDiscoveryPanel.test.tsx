@@ -43,6 +43,29 @@ it("opens the discovered class without enabling test execution", async () => {
   expect(run).not.toHaveBeenCalled();
 });
 
+it("opens the exact discovered method name independently of display names and execution", async () => {
+  const openTestSource = vi.fn<OpenJavaTestSource>(async () => {});
+  const run = vi.fn();
+  const found: JavaTestDiscovery = {
+    ...discovery,
+    tests: [
+      ...discovery.tests,
+      { ...discovery.tests[1]!, id: "display-only", methodName: "dynamic(test)" },
+    ],
+  };
+  render(<JavaTestDiscoveryPanel discovery={found} disabled run={run} openTestSource={openTestSource} />);
+
+  expect(screen.queryByRole("button", { name: "Open test method p.Test#dynamic(test)" })).toBeNull();
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Open test method p.Test#selected" }));
+  });
+  expect(openTestSource).toHaveBeenCalledWith({
+    ...discovery.tests[1],
+    methodSource: { className: "p.Test", methodName: "selected" },
+  }, found, expect.any(Function));
+  expect(run).not.toHaveBeenCalled();
+});
+
 it("retires a pending source lookup when discovery is replaced", async () => {
   let rejectLookup!: (reason: Error) => void;
   const pending = new Promise<void>((_, reject) => {
@@ -51,7 +74,7 @@ it("retires a pending source lookup when discovery is replaced", async () => {
   const openTestSource = vi.fn<OpenJavaTestSource>(() => pending);
   const props = { disabled: false, run: vi.fn(), openTestSource };
   const view = render(<JavaTestDiscoveryPanel discovery={discovery} {...props} />);
-  fireEvent.click(screen.getByRole("button", { name: "Open test class p.Test" }));
+  fireEvent.click(screen.getByRole("button", { name: "Open test method p.Test#selected" }));
   const isCurrent = openTestSource.mock.calls[0][2];
   expect(isCurrent()).toBe(true);
 
@@ -62,6 +85,39 @@ it("retires a pending source lookup when discovery is replaced", async () => {
   });
   expect(screen.queryByText("Old discovery lookup failed")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Open test class p.Test" })).toBeEnabled();
+});
+
+it.each(["maven", "gradle"] as const)("opens a proven %s parameterized signature while retaining name-based group actions", async (buildTool) => {
+  const openTestSource = vi.fn<OpenJavaTestSource>(async () => {});
+  const run = vi.fn();
+  const selected = { ...discovery.tests[1]!, methodDescriptor: "(I)V" };
+  const ambiguous = { ...discovery.tests[1]!, id: "ambiguous", methodName: "overloaded", methodSourceUnavailable: true as const };
+  const found: JavaTestDiscovery = { ...discovery, buildTool, scope: buildTool === "gradle" ? "test-task" : "engines",
+    tests: [
+      discovery.tests[0]!,
+      { ...selected, id: "peer-method", className: "p.Peer", methodDescriptor: "(J)V" },
+      { ...selected, id: "csv-method", methodName: "csvTest", methodDescriptor: "(J)V" },
+      selected,
+      ambiguous,
+    ] };
+  render(<JavaTestDiscoveryPanel discovery={found} disabled={false} run={run} openTestSource={openTestSource} />);
+  expect(screen.queryByRole("button", { name: "Open test method p.Test#overloaded" })).toBeNull();
+  expect(screen.getByText("No single supported source signature")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Run method group p.Test#overloaded" }));
+  expect(run).toHaveBeenCalledWith(ambiguous.id);
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Open test method p.Test#selected" })));
+  expect(openTestSource).toHaveBeenCalledWith({
+    ...selected,
+    methodSource: { className: "p.Test", methodName: "selected", methodDescriptor: "(I)V" },
+  }, found, expect.any(Function));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Open test class p.Test" })));
+  expect(openTestSource).toHaveBeenLastCalledWith({
+    ...discovery.tests[0],
+    classMethodCandidates: [
+      { methodName: "csvTest", methodDescriptor: "(J)V" },
+      { methodName: "selected", methodDescriptor: "(I)V" },
+    ],
+  }, found, expect.any(Function));
 });
 
 it("searches all runner names while exposing one explicit method-name group", () => {

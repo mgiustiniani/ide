@@ -31,6 +31,25 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn parameterized_runner_method_uses_the_compiled_signature_and_rejects_conflicts() {
+    let fixture = Fixture::new();
+    let mut row = fixture.row();
+    row["reportName"] = json!("[2] 42");
+    row["parameterTypes"] = json!("int");
+    row["declaringClassName"] = json!("fixture.Owner");
+    let report = fixture.0.join("reports/TEST-fixture.Owner.xml");
+    let index = parse(&fixture.data(&[row.clone()]), "one", &fixture.0).unwrap();
+    assert!(matches!(
+        index.lookup(&report, "fixture.Owner", "[2] 42", "failed"),
+        Some(Method::Known { method_descriptor: Some(descriptor), .. }) if descriptor == "(I)V"
+    ));
+    let mut conflict = row.clone();
+    conflict["parameterTypes"] = json!("java.lang.String");
+    let index = parse(&fixture.data(&[row, conflict]), "one", &fixture.0).unwrap();
+    assert_eq!(index.lookup(&report, "fixture.Owner", "[2] 42", "failed"), Some(&Method::Ambiguous));
+}
+
+#[test]
 fn correlates_runner_method_source_only_with_the_same_report_class_and_name() {
     let fixture = Fixture::new();
     let index = parse(&fixture.data(&[fixture.row()]), "one", &fixture.0).unwrap();
@@ -40,6 +59,7 @@ fn correlates_runner_method_source_only_with_the_same_report_class_and_name() {
         Some(&Method::Known {
             source_class: "fixture.Owner".into(),
             name: "actualMethod".into(),
+            method_descriptor: None,
             declaring_class: None,
             test_origin: None,
             declaring_origin: None,
@@ -451,7 +471,7 @@ fn real_test_jdk_inspector_loads_newer_bytecode_without_initializing_project_cla
     }
     interface Contract { default void contractMethod() {} }
     public class Derived extends Base implements Contract {
-      void direct() {}
+      void direct(int value) {}
       public static java.lang.reflect.Method[] getMethods() { throw new AssertionError("project method invoked"); }
       public static java.lang.reflect.Method[] getDeclaredMethods() { throw new AssertionError("project method invoked"); }
     }"#).unwrap();
@@ -528,12 +548,13 @@ fn real_test_jdk_inspector_loads_newer_bytecode_without_initializing_project_cla
         response.read_exact(&mut bytes).unwrap();
         String::from_utf8(bytes).unwrap()
     }
-    for owner in ["Base", "Derived", "Contract"] {
+    for (owner, parameter) in [("Base", ""), ("Derived", "int"), ("Contract", "")] {
         assert_eq!(read_utf(&mut response), classes.to_str().unwrap());
         assert_eq!(read_utf(&mut response), owner);
         assert_eq!(read_utf(&mut response), classes.to_str().unwrap());
+        assert_eq!(read_utf(&mut response), parameter);
     }
-    for _ in 0..3 {
+    for _ in 0..4 {
         assert_eq!(read_utf(&mut response), "");
     }
     assert_eq!(response.position(), response.get_ref().len() as u64);

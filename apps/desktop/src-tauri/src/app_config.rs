@@ -75,7 +75,7 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
     (year, m, d)
 }
 
-fn user_home_dir() -> Option<PathBuf> {
+pub(crate) fn user_home_dir() -> Option<PathBuf> {
     #[cfg(windows)]
     {
         env::var_os("USERPROFILE").map(PathBuf::from).or_else(|| {

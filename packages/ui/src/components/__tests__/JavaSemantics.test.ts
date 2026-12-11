@@ -728,7 +728,7 @@ describe("Java Monaco semantics", () => {
     h.applyCodeAction.mockResolvedValue(true);
     const result = await h.providers.codeActions.provideCodeActions(
       h.model,
-      { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 5 },
+      { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 5 } as Monaco.Range,
       { markers: [], only: undefined, trigger: 1 },
       h.token,
     );
@@ -764,7 +764,7 @@ describe("Java Monaco semantics", () => {
     );
     const result = await h.providers.codeActions.provideCodeActions(
       h.model,
-      { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 5 },
+      { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 5 } as Monaco.Range,
       { markers: [], only: undefined, trigger: 1 },
       h.token,
     );

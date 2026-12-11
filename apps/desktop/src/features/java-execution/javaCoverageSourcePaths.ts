@@ -51,6 +51,10 @@ export function javaCoverageSourcePaths(
   settings: JavaProjectContextSettings,
   context: JavaEffectiveProjectContext | null | undefined,
   availableSourcePaths: readonly string[] = [],
+  options?: {
+    missingKotlinPaths?: ReadonlySet<string>;
+    onAmbiguousKotlinPath?: (openPath: string, alternatives: readonly string[]) => void;
+  },
 ): ReadonlyMap<string, string> {
   if (!results || !["ready", "partial"].includes(results.status) || context?.status !== "available")
     return new Map();
@@ -76,7 +80,13 @@ export function javaCoverageSourcePaths(
     : projectPath || inferredProjectPath(coverageProjectPath, context);
   if (sourceProjectPath === null) return new Map();
 
-  const roots: { moduleRoot: string; workspaceModulePath: string; sourceRoot: string }[] = [];
+  const roots: {
+    moduleRoot: string;
+    workspaceModulePath: string;
+    sourceRoot: string;
+    java: boolean;
+    kotlin: boolean;
+  }[] = [];
   const available = new Set(
     availableSourcePaths
       .map((path) => normalizedRelativePath(path))
@@ -88,16 +98,40 @@ export function javaCoverageSourcePaths(
     const workspaceModulePath = workspaceRelativeContext
       ? moduleRoot
       : [sourceProjectPath, moduleRoot].filter(Boolean).join("/");
+    const mains = module.sourceSets.filter((sourceSet) => sourceSet.kind === "main");
+    const main = mains.length === 1 ? mains[0] : undefined;
     for (const sourceSet of module.sourceSets) {
-      if (sourceSet.kind !== "main") continue;
+      const java = sourceSet.kind === "main";
+      const sharesMavenMainOutput = results.buildTool === "maven" &&
+        module.providerId === "maven-effective-v1" && main &&
+        (java || sourceSet.kind === "custom") &&
+        main.outputDirectories.length > 0 &&
+        sourceSet.outputDirectories.length === main.outputDirectories.length &&
+        sourceSet.outputDirectories.every((path, index) => path === main.outputDirectories[index]);
+      if (!java && !sharesMavenMainOutput) continue;
       const generatedRoots = new Set(
         sourceSet.generatedSourceRoots
           .map((root) => normalizedRelativePath(root, true))
           .filter((root): root is string => root !== null),
       );
-      for (const root of sourceSet.sourceRoots) {
+      const kotlinOwnership = results.buildTool === "gradle" &&
+        module.providerId === "gradle-effective-v1" && main === sourceSet
+        ? sourceSet.kotlinSourceOwnership
+        : undefined;
+      const gradleKotlinRoots = new Set(
+        kotlinOwnership && sourceSet.outputDirectories.includes(kotlinOwnership.outputDirectory)
+          ? kotlinOwnership.sourceRoots
+          : [],
+      );
+      for (const root of new Set([...sourceSet.sourceRoots, ...gradleKotlinRoots])) {
         const relativeRoot = normalizedRelativePath(root, true);
         if (relativeRoot === null || generatedRoots.has(relativeRoot)) continue;
+        const kotlin = gradleKotlinRoots.has(root) || Boolean(sharesMavenMainOutput && main.analysisSourceRoots.includes(root) &&
+          sourceSet.sourceRootEvidence?.some((fact) =>
+            fact.path === root && fact.providerId === module.providerId && fact.origin === "build-plugin" &&
+            fact.pluginId === "org.jetbrains.kotlin:kotlin-maven-plugin" && fact.goal !== "test-compile"));
+        const javaRoot = java && sourceSet.sourceRoots.includes(root);
+        if (!javaRoot && !kotlin) continue;
         const workspaceRoot = workspaceRelativeContext
           ? isWithin(relativeRoot, moduleRoot)
             ? relativeRoot
@@ -106,7 +140,7 @@ export function javaCoverageSourcePaths(
             ? [sourceProjectPath, relativeRoot].filter(Boolean).join("/")
             : [sourceProjectPath, moduleRoot, relativeRoot].filter(Boolean).join("/");
         if (!workspaceRoot) continue;
-        roots.push({ moduleRoot, workspaceModulePath, sourceRoot: workspaceRoot });
+        roots.push({ moduleRoot, workspaceModulePath, sourceRoot: workspaceRoot, java: javaRoot, kotlin });
       }
     }
   }
@@ -114,6 +148,7 @@ export function javaCoverageSourcePaths(
   const resolved = new Map<string, string>();
   for (const file of results.files) {
     const packagePath = normalizedRelativePath(file.packageName, true);
+    const language = file.name.endsWith(".java") ? "java" : file.name.endsWith(".kt") ? "kotlin" : null;
     const reportModuleRoot =
       file.moduleRoot === undefined || file.moduleRoot === null
         ? null
@@ -121,7 +156,8 @@ export function javaCoverageSourcePaths(
     if (
       packagePath === null ||
       (file.moduleRoot !== undefined && file.moduleRoot !== null && reportModuleRoot === null) ||
-      !file.name.endsWith(".java") ||
+      language === null ||
+      (language === "kotlin" && results.buildTool === "gradle" && reportModuleRoot === null) ||
       file.name.includes("/") ||
       file.name.includes("\\") ||
       /[\x00-\x1f\x7f]/.test(file.name)
@@ -134,6 +170,7 @@ export function javaCoverageSourcePaths(
 
     const candidates = new Set<string>();
     for (const root of roots) {
+      if (!root[language]) continue;
       if (reportModuleRoot !== null && root.moduleRoot !== reportModuleRoot) continue;
       if (mavenModulePath !== undefined && root.workspaceModulePath !== mavenModulePath) continue;
       const candidate = [root.sourceRoot, packagePath, file.name].filter(Boolean).join("/");
@@ -145,11 +182,15 @@ export function javaCoverageSourcePaths(
         candidate.length <= 4096 &&
         isWithin(candidate, reportModuleRoot === null ? coverageProjectPath : sourceProjectPath)
       )
-        candidates.add(candidate);
+        if (language === "java" || !options?.missingKotlinPaths?.has(candidate)) candidates.add(candidate);
     }
     if (candidates.size === 1) {
       const [candidate] = candidates;
       if (candidate && available.has(candidate)) resolved.set(file.id, candidate);
+    } else if (language === "kotlin" && options?.onAmbiguousKotlinPath && candidates.size > 1) {
+      const open = [...candidates].filter((candidate) => available.has(candidate));
+      if (open.length === 1)
+        options.onAmbiguousKotlinPath(open[0]!, [...candidates].filter((candidate) => candidate !== open[0]));
     }
   }
   return resolved;

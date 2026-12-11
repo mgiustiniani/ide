@@ -38,18 +38,87 @@ fn kotlin_definition_toolchain_is_opt_in_and_requires_an_advertised_saved_gradle
         "methods":[{"name":"intelligence.query","features":{"kotlinDefinitionToolchain":true}}]
     });
     assert!(!supports_kotlin_definition(&request, &capability));
+    let property_capability = json!({
+        "methods":[{"name":"intelligence.query","features":{"javaSavedUpstreamKotlinPropertyDefinition":true}}]
+    });
+    let jvm_static_capability = json!({
+        "methods":[{"name":"intelligence.query","features":{(KOTLIN_JVM_STATIC_DEFINITION):true}}]
+    });
+    let jvm_static_draft_capability = json!({
+        "methods":[{"name":"intelligence.query","features":{(KOTLIN_JVM_STATIC_DRAFT_DEFINITION):true}}]
+    });
+    assert!(!supports_saved_kotlin_definition(
+        &request,
+        &property_capability,
+        KOTLIN_PROPERTY_DEFINITION
+    ));
+    assert!(!supports_saved_kotlin_definition(
+        &request,
+        &jvm_static_capability,
+        KOTLIN_JVM_STATIC_DEFINITION
+    ));
+    request.project_context = Some(verification_context("java-project-context-v7"));
+    assert!(supports_saved_kotlin_definition(
+        &request,
+        &property_capability,
+        KOTLIN_PROPERTY_DEFINITION
+    ));
+    assert!(supports_saved_kotlin_definition(
+        &request,
+        &jvm_static_capability,
+        KOTLIN_JVM_STATIC_DEFINITION
+    ));
+    assert!(!supports_draft_kotlin_jvm_static_definition(
+        &request,
+        &jvm_static_draft_capability
+    ));
+    assert!(!supports_saved_kotlin_definition(
+        &request,
+        &property_capability,
+        KOTLIN_JVM_STATIC_DEFINITION
+    ));
+    assert!(!supports_kotlin_definition(&request, &capability));
     let mut context = verification_context("java-project-context-v3");
-    context.gradle = Some(serde_json::from_value(json!({
-        "executable":"/tools/gradle","userHome":"","projectProperties":{}
-    })).unwrap());
+    context.gradle = Some(
+        serde_json::from_value(json!({
+            "executable":"/tools/gradle","userHome":"","projectProperties":{}
+        }))
+        .unwrap(),
+    );
     request.project_context = Some(context);
     assert!(supports_kotlin_definition(&request, &capability));
-    assert!(!supports_kotlin_definition(&request, &json!({"methods":[]})));
+    assert!(!supports_kotlin_definition(
+        &request,
+        &json!({"methods":[]})
+    ));
     request.editor_overlay = Some(EditorOverlay { documents: vec![] });
     assert!(!supports_kotlin_definition(&request, &capability));
+    assert!(!supports_saved_kotlin_definition(
+        &request,
+        &property_capability,
+        KOTLIN_PROPERTY_DEFINITION
+    ));
+    assert!(!supports_saved_kotlin_definition(
+        &request,
+        &jvm_static_capability,
+        KOTLIN_JVM_STATIC_DEFINITION
+    ));
+    assert!(supports_draft_kotlin_jvm_static_definition(
+        &request,
+        &jvm_static_draft_capability
+    ));
+    assert!(!supports_draft_kotlin_jvm_static_definition(
+        &request,
+        &jvm_static_capability
+    ));
     request.editor_overlay = None;
     request.kind = "references".into();
     assert!(!supports_kotlin_definition(&request, &capability));
+    assert!(!supports_saved_kotlin_definition(
+        &request,
+        &jvm_static_capability,
+        KOTLIN_JVM_STATIC_DEFINITION
+    ));
 
     let sdk = fixture.root.join("jdk");
     let compiler = fixture.root.join("compiler.jar");
@@ -59,7 +128,10 @@ fn kotlin_definition_toolchain_is_opt_in_and_requires_an_advertised_saved_gradle
     let classpath = std::env::join_paths([&dependency]).unwrap();
     assert_eq!(kotlin_definition_toolchain(&sdk, None, None).unwrap(), None);
     assert!(kotlin_definition_toolchain(&sdk, Some(compiler.as_os_str()), None).is_err());
-    assert!(kotlin_definition_toolchain(&sdk, Some(OsStr::new("compiler.jar")), Some(&classpath)).is_err());
+    assert!(
+        kotlin_definition_toolchain(&sdk, Some(OsStr::new("compiler.jar")), Some(&classpath))
+            .is_err()
+    );
     assert_eq!(
         kotlin_definition_toolchain(&sdk, Some(compiler.as_os_str()), Some(&classpath)).unwrap(),
         Some(json!({"jdkHome":sdk,"compilerJar":compiler,"compilerClasspath":[dependency]})),
@@ -146,9 +218,19 @@ fn typed_query_snapshot_refusal_requires_correlated_request_and_no_navigation_ev
         "indexGeneration":4,
         "error":{"code":"java.context.snapshotStale","message":"Project inputs changed"}
     });
-    assert!(!navigation_reports_stale_snapshot(&refusal, &request, &snapshot_hash, 3));
+    assert!(!navigation_reports_stale_snapshot(
+        &refusal,
+        &request,
+        &snapshot_hash,
+        3
+    ));
     request.project_context = Some(context);
-    assert!(navigation_reports_stale_snapshot(&refusal, &request, &snapshot_hash, 3));
+    assert!(navigation_reports_stale_snapshot(
+        &refusal,
+        &request,
+        &snapshot_hash,
+        3
+    ));
     for (key, value) in [
         ("requestId", json!("another-request")),
         ("kind", json!("definition")),
@@ -156,11 +238,17 @@ fn typed_query_snapshot_refusal_requires_correlated_request_and_no_navigation_ev
         ("snapshotHash", json!(snapshot_hash)),
         ("locations", json!([{"path":MAIN_PATH}])),
         ("selection", json!({"path":MAIN_PATH})),
-        ("error", json!({"code":"java.context.snapshotStale","message":""})),
+        (
+            "error",
+            json!({"code":"java.context.snapshotStale","message":""}),
+        ),
     ] {
         let mut invalid = refusal.clone();
         invalid[key] = value;
-        assert!(!navigation_reports_stale_snapshot(&invalid, &request, &snapshot_hash, 3), "{invalid}");
+        assert!(
+            !navigation_reports_stale_snapshot(&invalid, &request, &snapshot_hash, 3),
+            "{invalid}"
+        );
     }
 }
 
@@ -502,6 +590,1133 @@ fn definition_raw(request: &JavaNavigationRequest) -> Value {
         "evidence": "compiler", "completeness": "semantic", "provenanceHash": "b".repeat(64),
         "sourceAuthority": {"kind": "saved-snapshot", "path": MAIN_PATH, "contentSha256": digest(MAIN.as_bytes())},
         "locations": [{"path": HELPER_PATH, "range": {"start": {"line": 1, "character": 33}, "end": {"line": 1, "character": 36}}}]})
+}
+
+#[test]
+fn java_to_kotlin_property_navigation_requires_the_attested_name_and_saved_bytes() {
+    let fixture = Fixture::new();
+    let mut request = fixture.request("definition");
+    let context = verification_context("java-project-context-v7");
+    request.project_context = Some(context.clone());
+    let path = "src/main/java/example/Values.kt";
+    let text = "package example\n/* 😀 */ var amount = 1\n";
+    fs::write(fixture.root.join(path), text).unwrap();
+    let mut raw = definition_raw(&request);
+    raw["contextSchemaVersion"] = json!(context.context_schema_version);
+    raw["contextHash"] = json!(context.context_hash);
+    raw["platformIdentities"] = json!(context.platform_identities);
+    raw["definitionOrigin"] = json!("upstream-kotlin-source");
+    raw["definitionContentSha256"] = json!({(path):digest(text.as_bytes())});
+    raw["locations"] = json!([{"path":path,
+        "range":{"start":{"line":1,"character":13},"end":{"line":1,"character":19}}}]);
+    raw["kotlinPropertyIdentity"] = json!({"kind":"property","ownerBinaryName":"example.ValuesKt",
+        "propertyName":"amount","descriptor":"I","symbolId":"verified-amount"});
+    raw["propertyDeclarationKind"] = json!("top-level");
+    raw["propertyMutability"] = json!("var");
+    raw["accessKind"] = json!("write");
+    raw["downstreamMainScope"] = json!({"buildModelProviderId":"maven-effective-v1","ownerModuleId":"lib",
+        "ownerSourceSetId":"main","consumerModuleId":"app","javaSourceSetId":"main","kotlinSourceSetId":"main"});
+    let validate = |raw| {
+        normalize(
+            raw,
+            &request,
+            &fixture.root,
+            &context.snapshot_hash,
+            2,
+            &digest(MAIN.as_bytes()),
+            "0.8.0",
+        )
+    };
+    assert_eq!(validate(raw.clone()).unwrap()["savedKotlinPropertyDefinition"], true);
+    raw["definitionOrigin"] = json!("local-kotlin-source");
+    assert!(validate(raw.clone()).is_err());
+    raw.as_object_mut().unwrap().remove("downstreamMainScope");
+    assert_eq!(validate(raw.clone()).unwrap()["savedKotlinPropertyDefinition"], true);
+    raw["propertyMutability"] = json!("val");
+    assert!(validate(raw.clone()).is_err());
+    raw["accessKind"] = json!("read");
+    assert_eq!(validate(raw.clone()).unwrap()["savedKotlinPropertyDefinition"], true);
+    raw["kotlinPropertyIdentity"]["descriptor"] = json!("J");
+    assert!(validate(raw.clone()).is_err());
+    raw["kotlinPropertyIdentity"]["descriptor"] = json!("I");
+    raw["locations"][0]["range"]["start"]["character"] = json!(12);
+    assert!(validate(raw.clone()).is_err());
+    raw["locations"][0]["range"]["start"]["character"] = json!(13);
+    fs::write(fixture.root.join(path), format!("{text}\n")).unwrap();
+    assert!(validate(raw).is_err());
+}
+
+#[test]
+fn java_to_kotlin_function_navigation_requires_the_attested_scope_name_and_saved_bytes() {
+    let fixture = Fixture::new();
+    let mut request = fixture.request("definition");
+    let context = verification_context("java-project-context-v7");
+    request.project_context = Some(context.clone());
+    let path = "src/main/java/example/Values.kt";
+    let text = "package example\n/* 😀 */ fun answer() = 1\n";
+    fs::write(fixture.root.join(path), text).unwrap();
+    let mut raw = definition_raw(&request);
+    raw["contextSchemaVersion"] = json!(context.context_schema_version);
+    raw["contextHash"] = json!(context.context_hash);
+    raw["platformIdentities"] = json!(context.platform_identities);
+    raw["definitionOrigin"] = json!("upstream-kotlin-source");
+    raw["definitionContentSha256"] = json!({(path):digest(text.as_bytes())});
+    raw["locations"] = json!([{"path":path,
+        "range":{"start":{"line":1,"character":13},"end":{"line":1,"character":19}}}]);
+    raw["functionDeclarationKind"] = json!("top-level");
+    raw["jvmIdentity"] = json!({"kind":"callable","ownerBinaryName":"example.ValuesKt",
+        "memberName":"answer","descriptor":"()I"});
+    raw["downstreamMainScope"] = json!({"buildModelProviderId":"maven-effective-v1","ownerModuleId":"lib",
+        "ownerSourceSetId":"main","consumerModuleId":"app","javaSourceSetId":"main","kotlinSourceSetId":"main"});
+    let validate = |raw| {
+        normalize(
+            raw,
+            &request,
+            &fixture.root,
+            &context.snapshot_hash,
+            2,
+            &digest(MAIN.as_bytes()),
+            "0.8.0",
+        )
+    };
+    assert_eq!(validate(raw.clone()).unwrap()["savedKotlinFunctionDefinition"], true);
+    raw["definitionOrigin"] = json!("local-kotlin-source");
+    assert!(validate(raw.clone()).is_err());
+    raw.as_object_mut().unwrap().remove("downstreamMainScope");
+    assert_eq!(validate(raw.clone()).unwrap()["savedKotlinFunctionDefinition"], true);
+    raw["functionDeclarationKind"] = json!("member");
+    assert_eq!(validate(raw.clone()).unwrap()["savedKotlinFunctionDefinition"], true);
+    raw["functionDeclarationKind"] = json!("top-level-extension");
+    assert!(validate(raw.clone()).is_err());
+    raw["jvmIdentity"]["descriptor"] = json!("(Ljava/lang/String;I)I");
+    assert_eq!(validate(raw.clone()).unwrap()["savedKotlinFunctionDefinition"], true);
+    raw["locations"][0]["range"]["start"]["character"] = json!(12);
+    assert!(validate(raw.clone()).is_err());
+    raw["locations"][0]["range"]["start"]["character"] = json!(13);
+    fs::write(fixture.root.join(path), format!("{text}\n")).unwrap();
+    assert!(validate(raw).is_err());
+}
+
+#[test]
+fn java_test_definition_requires_evidence_and_the_captured_kotlin_destination() {
+    let fixture = Fixture::new();
+    let mut request = fixture.request("definition");
+    let context = verification_context("java-project-context-v7");
+    request.project_context = Some(context.clone());
+    let path = "src/test/kotlin/example/Answers.kt";
+    let file = fixture.root.join(path);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, "fun answer() = 41\n").unwrap();
+    let draft = "\nfun /* 😀 */ answer() = 42\n";
+    let start = "fun /* 😀 */ ".encode_utf16().count();
+    request.editor_overlay = Some(EditorOverlay {
+        documents: vec![
+            Document { path: MAIN_PATH.into(), text: MAIN.into(), version: 12 },
+            Document { path: path.into(), text: draft.into(), version: 21 },
+        ],
+    });
+    let mut raw = definition_raw(&request);
+    raw["contextSchemaVersion"] = json!(context.context_schema_version);
+    raw["contextHash"] = json!(context.context_hash);
+    raw["platformIdentities"] = json!(context.platform_identities);
+    raw["providerSnapshotHash"] = json!("f".repeat(64));
+    raw["sourceAuthority"] = json!({"kind":"immutable-editor-overlay","baseSnapshotHash":context.snapshot_hash,
+        "overlayHash":"e".repeat(64),"documents":[
+            {"path":MAIN_PATH,"version":12,"contentSha256":digest(MAIN.as_bytes())},
+            {"path":path,"version":21,"contentSha256":digest(draft.as_bytes())},
+        ]});
+    raw["sourceSetKind"] = json!("test");
+    raw["javaEvidence"] = json!("saved-main-source-classes");
+    raw["definitionOrigin"] = json!("local-kotlin-draft");
+    raw["functionDeclarationKind"] = json!("top-level");
+    raw["jvmIdentity"] = json!({"kind":"callable","ownerBinaryName":"example.AnswersKt",
+        "memberName":"answer","descriptor":"()I"});
+    raw["definitionContentSha256"] = json!({(path):digest(draft.as_bytes())});
+    raw["locations"] = json!([{"path":path,
+        "range":{"start":{"line":1,"character":start},"end":{"line":1,"character":start + 6}}}]);
+    let validate = |raw| normalize(raw, &request, &fixture.root, &context.snapshot_hash, 2,
+        &digest(MAIN.as_bytes()), "0.8.0");
+    let result = validate(raw.clone()).unwrap();
+    assert_eq!(result["sourceSetKind"], "test");
+    assert_eq!(result["locations"], raw["locations"]);
+    assert!(result.get("savedKotlinFunctionDefinition").is_none());
+    for (field, invalid) in [
+        ("javaEvidence", json!("unattested")),
+        ("definitionOrigin", json!("local-kotlin-source")),
+        ("definitionContentSha256", json!({(path):digest(b"fun answer() = 41\n")})),
+    ] {
+        let mut forged = raw.clone();
+        forged[field] = invalid;
+        assert!(validate(forged).is_err(), "{field}");
+    }
+}
+
+#[test]
+fn java_to_kotlin_type_navigation_requires_the_attested_scope_identity_and_saved_bytes() {
+    let fixture = Fixture::new();
+    let mut request = fixture.request("definition");
+    let context = verification_context("java-project-context-v7");
+    request.project_context = Some(context.clone());
+    let path = "lib/src/main/kotlin/example/Models.kt";
+    let line = "/* 😀 */ class PublicAnswer(val value: Int)";
+    let text = format!("package example\n{line}\n");
+    let file = fixture.root.join(path);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, &text).unwrap();
+    let start = line[..line.find("PublicAnswer").unwrap()].encode_utf16().count();
+    let mut raw = definition_raw(&request);
+    raw["contextSchemaVersion"] = json!(context.context_schema_version);
+    raw["contextHash"] = json!(context.context_hash);
+    raw["platformIdentities"] = json!(context.platform_identities);
+    raw["definitionOrigin"] = json!("upstream-kotlin-source");
+    raw["definitionContentSha256"] = json!({(path):digest(text.as_bytes())});
+    raw["locations"] = json!([{"path":path,
+        "range":{"start":{"line":1,"character":start},"end":{"line":1,"character":start + 12}}}]);
+    raw["typeDeclarationKind"] = json!("top-level");
+    raw["downstreamMainScope"] = json!({"buildModelProviderId":"maven-effective-v1","ownerModuleId":"lib",
+        "ownerSourceSetId":"main","consumerModuleId":"app","javaSourceSetId":"main","kotlinSourceSetId":"main"});
+    let validate = |raw| {
+        normalize(
+            raw,
+            &request,
+            &fixture.root,
+            &context.snapshot_hash,
+            2,
+            &digest(MAIN.as_bytes()),
+            "0.8.0",
+        )
+    };
+    for (kind, member, descriptor) in [("type", "", "Lexample/PublicAnswer;"), ("callable", "<init>", "(I)V")] {
+        raw["jvmIdentity"] = json!({"kind":kind,"ownerBinaryName":"example.PublicAnswer",
+            "memberName":member,"descriptor":descriptor});
+        assert_eq!(validate(raw.clone()).unwrap()["savedKotlinTypeDefinition"], true);
+    }
+    raw["jvmIdentity"]["descriptor"] = json!("()V");
+    assert!(validate(raw.clone()).is_err());
+    raw["definitionOrigin"] = json!("local-kotlin-source");
+    assert!(validate(raw.clone()).is_err());
+    raw.as_object_mut().unwrap().remove("downstreamMainScope");
+    assert_eq!(validate(raw.clone()).unwrap()["savedKotlinTypeDefinition"], true);
+    raw["jvmIdentity"]["descriptor"] = json!("(J)V");
+    assert!(validate(raw.clone()).is_err());
+    raw["jvmIdentity"]["descriptor"] = json!("(I)V");
+    fs::write(file, format!("{text}\n")).unwrap();
+    assert!(validate(raw).is_err());
+}
+
+#[test]
+fn java_to_named_kotlin_navigation_checks_the_source_name_and_saved_bytes() {
+    let fixture = Fixture::new();
+    let mut request = fixture.request("definition");
+    let context = verification_context("java-project-context-v7");
+    request.project_context = Some(context.clone());
+    let path = "src/main/java/example/Answer.kt";
+    let row = r#"@JvmName("scoreJvm") fun /* 😀 */ score(value: Int) = value"#;
+    let text = format!("package example\n{row}\n");
+    let start = row[..row.find("score(value").unwrap()].encode_utf16().count();
+    fs::write(fixture.root.join(path), &text).unwrap();
+    let mut raw = definition_raw(&request);
+    raw["contextSchemaVersion"] = json!(context.context_schema_version);
+    raw["contextHash"] = json!(context.context_hash);
+    raw["platformIdentities"] = json!(context.platform_identities);
+    raw["definitionOrigin"] = json!("local-kotlin-source");
+    raw["definitionContentSha256"] = json!({(path):digest(text.as_bytes())});
+    raw["locations"] = json!([{"path":path,"range":{
+        "start":{"line":1,"character":start},"end":{"line":1,"character":start+5},
+    }}]);
+    raw["kotlinSourceName"] = json!("score");
+    raw["jvmIdentity"] = json!({"kind":"callable","ownerBinaryName":"example.AnswerKt",
+        "memberName":"scoreJvm","descriptor":"(I)I"});
+    let validate = |raw| {
+        normalize(raw, &request, &fixture.root, &context.snapshot_hash, 2,
+            &digest(MAIN.as_bytes()), "0.8.0")
+    };
+    assert_eq!(validate(raw.clone()).unwrap()["locations"], raw["locations"]);
+    for (key, value) in [
+        ("kotlinSourceName", json!("scoreJvm")),
+        ("jvmStaticBridgeIdentity", json!({})),
+        ("locations", json!([])),
+    ] {
+        let mut invalid = raw.clone();
+        invalid[key] = value;
+        assert!(validate(invalid).is_err());
+    }
+    let mut wrong_range = raw.clone();
+    wrong_range["locations"][0]["range"]["start"]["character"] = json!(start - 1);
+    assert!(validate(wrong_range).is_err());
+    let moved = format!("\n\n{text}");
+    let mut draft_request = request.clone();
+    draft_request.editor_overlay = Some(EditorOverlay {
+        documents: vec![
+            Document { path: MAIN_PATH.into(), text: MAIN.into(), version: 12 },
+            Document { path: path.into(), text: moved.clone(), version: 16 },
+        ],
+    });
+    let mut draft = raw.clone();
+    draft["sourceAuthority"] = json!({"kind":"immutable-editor-overlay", "baseSnapshotHash":context.snapshot_hash,
+        "overlayHash":"e".repeat(64), "documents":[{"path":MAIN_PATH,"version":12,"contentSha256":digest(MAIN.as_bytes())},
+            {"path":path,"version":16,"contentSha256":digest(moved.as_bytes())}]});
+    draft["providerSnapshotHash"] = json!("f".repeat(64));
+    draft["definitionOrigin"] = json!("local-kotlin-draft");
+    draft["definitionContentSha256"] = json!({(path):digest(moved.as_bytes())});
+    draft["locations"][0]["range"]["start"]["line"] = json!(3);
+    draft["locations"][0]["range"]["end"]["line"] = json!(3);
+    let validate_draft = |raw| normalize(raw, &draft_request, &fixture.root, &context.snapshot_hash, 2,
+        &digest(MAIN.as_bytes()), "0.8.0");
+    assert_eq!(validate_draft(draft.clone()).unwrap()["locations"], draft["locations"]);
+    draft["definitionOrigin"] = json!("local-kotlin-source");
+    assert!(validate_draft(draft).is_err());
+    fs::write(fixture.root.join(path), format!("{text}\n")).unwrap();
+    assert!(validate(raw).is_err());
+}
+
+#[test]
+fn java_to_jvm_static_navigation_requires_the_attested_bridge_and_saved_declaration() {
+    let fixture = Fixture::new();
+    let mut request = fixture.request("definition");
+    let context = verification_context("java-project-context-v7");
+    request.project_context = Some(context.clone());
+    let path = "src/main/java/example/Answer.kt";
+    let row =
+        "class Answer { companion object { @JvmStatic fun /* 😀 */ score(value: Int) = value } }";
+    let text = format!("package example\n{row}\n");
+    let start = row[..row.find("score").unwrap()].encode_utf16().count();
+    fs::write(fixture.root.join(path), &text).unwrap();
+    let mut raw = definition_raw(&request);
+    raw["contextSchemaVersion"] = json!(context.context_schema_version);
+    raw["contextHash"] = json!(context.context_hash);
+    raw["platformIdentities"] = json!(context.platform_identities);
+    raw["definitionOrigin"] = json!("local-kotlin-source");
+    raw["definitionContentSha256"] = json!({(path):digest(text.as_bytes())});
+    raw["locations"] = json!([{"path":path,"range":{
+        "start":{"line":1,"character":start},"end":{"line":1,"character":start+5},
+    }}]);
+    raw["functionDeclarationKind"] = json!("companion");
+    raw["jvmIdentity"] = json!({"kind":"callable","ownerBinaryName":"example.Answer$Companion",
+        "memberName":"score","descriptor":"(I)I"});
+    raw["jvmStaticBridgeIdentity"] = json!({"kind":"callable","ownerBinaryName":"example.Answer",
+        "memberName":"score","descriptor":"(I)I"});
+    let validate = |raw| {
+        normalize(
+            raw,
+            &request,
+            &fixture.root,
+            &context.snapshot_hash,
+            2,
+            &digest(MAIN.as_bytes()),
+            "0.8.0",
+        )
+    };
+    let accepted = validate(raw.clone()).unwrap();
+    assert_eq!(accepted["locations"], raw["locations"]);
+    for (key, value) in [
+        ("definitionOrigin", json!("upstream-kotlin-source")),
+        ("downstreamMainScope", json!({})),
+        ("jvmStaticBridgeIdentity", Value::Null),
+        ("functionDeclarationKind", json!("member")),
+        ("locations", json!([])),
+    ] {
+        let mut unmatched = raw.clone();
+        unmatched[key] = value;
+        assert!(validate(unmatched).is_err());
+    }
+    let mut wrong_descriptor = raw.clone();
+    wrong_descriptor["jvmStaticBridgeIdentity"]["descriptor"] = json!("(J)I");
+    assert!(validate(wrong_descriptor).is_err());
+    let mut wrong_range = raw.clone();
+    wrong_range["locations"][0]["range"]["start"]["character"] = json!(start - 1);
+    assert!(validate(wrong_range).is_err());
+    let mut draft_request = request.clone();
+    draft_request.editor_overlay = Some(EditorOverlay {
+        documents: vec![Document {
+            path: MAIN_PATH.into(),
+            text: MAIN.into(),
+            version: 12,
+        }],
+    });
+    let mut draft_raw = raw.clone();
+    draft_raw["sourceAuthority"] = json!({"kind":"immutable-editor-overlay",
+        "baseSnapshotHash":context.snapshot_hash,"overlayHash":"e".repeat(64),
+        "documents":[{"path":MAIN_PATH,"version":12,"contentSha256":digest(MAIN.as_bytes())}]});
+    draft_raw["providerSnapshotHash"] = json!("f".repeat(64));
+    let normalize_draft = |raw| {
+        normalize(
+            raw,
+            &draft_request,
+            &fixture.root,
+            &context.snapshot_hash,
+            2,
+            &digest(MAIN.as_bytes()),
+            "0.8.0",
+        )
+    };
+    assert_eq!(
+        normalize_draft(draft_raw.clone()).unwrap()["locations"],
+        raw["locations"]
+    );
+    draft_raw["sourceAuthority"]["documents"][0]["version"] = json!(7);
+    assert!(normalize_draft(draft_raw).is_err());
+
+    let mixed_capabilities = json!({"methods":[{"name":"intelligence.query",
+        "features":{(KOTLIN_JVM_STATIC_MIXED_DRAFT_DEFINITION):true}}]});
+    let java_only_capabilities = json!({"methods":[{"name":"intelligence.query",
+        "features":{(KOTLIN_JVM_STATIC_DRAFT_DEFINITION):true}}]});
+    assert!(!supports_draft_kotlin_jvm_static_definition(&draft_request, &mixed_capabilities));
+    let draft_text = format!("package example\n\n{row}\n");
+    draft_request.editor_overlay.as_mut().unwrap().documents.push(Document {
+        path: path.into(), text: draft_text.clone(), version: 21,
+    });
+    assert!(validate_request(&draft_request, &fixture.root).is_ok());
+    assert!(supports_draft_kotlin_jvm_static_definition(&draft_request, &mixed_capabilities));
+    assert!(!supports_draft_kotlin_jvm_static_definition(&draft_request, &java_only_capabilities));
+    let mut mixed_raw = raw.clone();
+    mixed_raw["providerSnapshotHash"] = json!("f".repeat(64));
+    mixed_raw["sourceAuthority"] = json!({"kind":"immutable-editor-overlay",
+        "baseSnapshotHash":context.snapshot_hash,"overlayHash":"e".repeat(64),
+        "documents":[
+            {"path":MAIN_PATH,"version":12,"contentSha256":digest(MAIN.as_bytes())},
+            {"path":path,"version":21,"contentSha256":digest(draft_text.as_bytes())},
+        ],
+    });
+    mixed_raw["definitionOrigin"] = json!("local-kotlin-draft");
+    mixed_raw["locations"][0]["range"]["start"]["line"] = json!(2);
+    mixed_raw["locations"][0]["range"]["end"]["line"] = json!(2);
+    mixed_raw["definitionContentSha256"][path] = json!(digest(draft_text.as_bytes()));
+    let normalize_mixed = |raw| normalize(
+        raw, &draft_request, &fixture.root, &context.snapshot_hash, 2,
+        &digest(MAIN.as_bytes()), "0.8.0",
+    );
+    let result = normalize_mixed(mixed_raw.clone()).unwrap();
+    assert_eq!(result["locations"], mixed_raw["locations"]);
+    assert_eq!(result["sourceFiles"], json!([{"path":path,"text":draft_text}]));
+    let mut wrong_origin = mixed_raw.clone();
+    wrong_origin["definitionOrigin"] = json!("local-kotlin-source");
+    assert!(normalize_mixed(wrong_origin).is_err());
+    mixed_raw["definitionContentSha256"][path] = json!(digest(text.as_bytes()));
+    assert!(normalize_mixed(mixed_raw).is_err());
+    fs::write(fixture.root.join(path), format!("{text}\n")).unwrap();
+    assert!(validate(raw).is_err());
+}
+
+#[test]
+#[ignore = "requires packaged RefactorKit, a mixed Maven template and an invalid Kotlin compiler configuration"]
+fn java_navigation_uses_jdt_with_an_unavailable_optional_kotlin_compiler() {
+    let _env = super::super::daemon_env_test_lock();
+    let fixture = Fixture::new();
+    fs::remove_dir_all(fixture.root.join("src")).unwrap();
+    let template = PathBuf::from(std::env::var_os("IDE_KOTLIN_MIXED_MAVEN_PROJECT").unwrap());
+    let sdk = fs::canonicalize(std::env::var_os("IDE_KOTLIN_STRUCTURE_TEST_JDK").unwrap()).unwrap();
+    let repository = std::env::var("IDE_KOTLIN_MIXED_MAVEN_REPOSITORY").unwrap();
+    let diagnostic = configured_kotlin_toolchain(&sdk).unwrap_err();
+    let caller = "app/src/main/java/pkg/Caller.java";
+    let kotlin = "app/src/main/kotlin/pkg/Support.kt";
+    let text = "package pkg; public class Caller { int run() { return control(); } int control() { return 42; } }";
+    let kotlin_text = "package pkg\nfun support() = 42\n";
+    for (path, contents) in [(caller, text), (kotlin, kotlin_text)] {
+        let path = fixture.root.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, contents).unwrap();
+    }
+    for path in ["pom.xml", "app/pom.xml"] {
+        fs::copy(template.join(path), fixture.root.join(path)).unwrap();
+    }
+    let mut session = spawn_session(&fixture.binding.workspace_id, 1, &fixture.root).unwrap();
+    let queried = (|| {
+        let (capabilities, model, initial) =
+            open_mixed_maven_navigation_context(&mut session, &fixture.root, &sdk, &repository)?;
+        assert!(advertises_kotlin_definition(&capabilities, KOTLIN_JVM_STATIC_DEFINITION));
+        assert!(advertises_kotlin_definition(&capabilities, KOTLIN_JVM_STATIC_MIXED_DRAFT_DEFINITION));
+        let mut opened = Some(initial);
+        let verification = (String::from("project.context.aggregate"), json!({}));
+        let mut request = fixture.request("definition");
+        request.project_context = Some(model);
+        request.document.path = caller.into();
+        request.document.text = text.into();
+        request.position = Position { line: 0, character: text.find("control()").unwrap() as u64 };
+        let mut query = |request: &JavaNavigationRequest, saved| query_session(
+            &fixture.binding, request, request, &fixture.root, Some(&sdk), text, saved,
+            &mut session, &capabilities, &mut opened, Some(&verification), &AtomicBool::new(false),
+        );
+        let ordinary = query(&request, None)?;
+        assert_eq!(ordinary["status"], "ready", "{ordinary}");
+        let start = text.rfind("control()").unwrap();
+        assert_eq!(ordinary["locations"], json!([{"path":caller,"range":{
+            "start":{"line":0,"character":start}, "end":{"line":0,"character":start+"control".len()},
+        }}]));
+
+        request.request_id = "mixed-draft-compiler-unavailable".into();
+        request.editor_overlay = Some(EditorOverlay { documents: vec![
+            request.document.clone(),
+            Document { path: kotlin.into(), text: kotlin_text.replace("42", "43"), version: 8 },
+        ] });
+        let saved = [(caller.into(), digest(text.as_bytes())), (kotlin.into(), digest(kotlin_text.as_bytes()))];
+        let mixed = query(&request, Some(&saved))?;
+        assert_eq!(mixed["status"], "unavailable", "{mixed}");
+        assert_eq!(mixed["refusalCode"], "kotlin.compilerSettingsRequired");
+        assert_eq!(mixed["message"], diagnostic);
+        assert!(mixed.get("locations").is_none());
+        Ok::<_, String>(())
+    })();
+    terminate(&mut session.child);
+    queried.unwrap();
+    assert_eq!(fs::read_to_string(fixture.root.join(caller)).unwrap(), text);
+    assert_eq!(fs::read_to_string(fixture.root.join(kotlin)).unwrap(), kotlin_text);
+    assert!(!fixture.root.join("app/target").exists());
+}
+
+#[test]
+#[ignore = "requires the packaged Java-to-Kotlin static bridge daemon and an offline Maven Kotlin template"]
+fn saved_java_static_bridge_opens_the_kotlin_companion_in_a_mixed_module() {
+    let _env = super::super::daemon_env_test_lock();
+    check_java_static_bridge(false, StaticBridgeQuery::SavedDefinition);
+    check_java_static_bridge(true, StaticBridgeQuery::SavedDefinition);
+}
+
+#[test]
+#[ignore = "requires the packaged Java overlay static bridge daemon and an offline Maven Kotlin template"]
+fn java_draft_static_bridge_uses_both_current_buffers_and_opens_saved_kotlin() {
+    let _env = super::super::daemon_env_test_lock();
+    check_java_static_bridge(false, StaticBridgeQuery::DraftDefinition);
+    check_java_static_bridge(true, StaticBridgeQuery::DraftDefinition);
+}
+
+#[test]
+#[ignore = "requires the packaged Java-to-Kotlin static bridge references daemon and an offline Maven Kotlin template"]
+fn java_saved_static_bridge_references_include_the_kotlin_calls() {
+    let _env = super::super::daemon_env_test_lock();
+    check_java_static_bridge(false, StaticBridgeQuery::SavedReferences);
+}
+
+#[test]
+#[ignore = "requires the packaged static bridge references daemon and a buildable offline mixed Maven template"]
+fn java_saved_static_bridge_references_include_the_kotlin_calls_after_build() {
+    let _env = super::super::daemon_env_test_lock();
+    check_java_static_bridge(true, StaticBridgeQuery::SavedReferences);
+}
+
+#[test]
+#[ignore = "requires packaged Java draft JVM references and an offline Maven Kotlin template"]
+fn java_draft_static_bridge_references_track_the_overload_in_both_buffers() {
+    let _env = super::super::daemon_env_test_lock();
+    check_java_static_bridge(false, StaticBridgeQuery::DraftReferences);
+    check_java_static_bridge(true, StaticBridgeQuery::DraftReferences);
+}
+
+#[test]
+#[ignore = "requires packaged mixed Java/Kotlin draft JVM references and offline Maven"]
+fn java_cursor_finds_static_bridge_references_in_java_and_kotlin_drafts() {
+    let _env = super::super::daemon_env_test_lock();
+    check_java_static_bridge(false, StaticBridgeQuery::MixedDraftReferences);
+    check_java_static_bridge(true, StaticBridgeQuery::MixedDraftReferences);
+}
+
+#[test]
+#[ignore = "requires packaged mixed Java/Kotlin draft JVM definitions and offline Maven"]
+fn java_cursor_opens_the_bound_companion_in_saved_and_draft_kotlin() {
+    let _env = super::super::daemon_env_test_lock();
+    check_java_static_bridge(false, StaticBridgeQuery::MixedDraftDefinition);
+    check_java_static_bridge(true, StaticBridgeQuery::MixedDraftDefinition);
+}
+
+#[test]
+#[ignore = "requires packaged Java method references and an offline mixed Maven template"]
+fn java_cursor_finds_saved_and_draft_java_method_calls_in_both_languages() {
+    let _env = super::super::daemon_env_test_lock();
+    for warm in [false, true] {
+        check_java_method_references(warm);
+    }
+}
+
+fn check_java_method_references(warm: bool) {
+    let fixture = Fixture::new();
+    fs::remove_dir_all(fixture.root.join("src")).unwrap();
+    let template = PathBuf::from(std::env::var_os("IDE_KOTLIN_MIXED_MAVEN_PROJECT").unwrap());
+    let sdk = fs::canonicalize(std::env::var_os("IDE_KOTLIN_STRUCTURE_TEST_JDK").unwrap()).unwrap();
+    let repository = std::env::var("IDE_KOTLIN_MIXED_MAVEN_REPOSITORY").unwrap();
+    let target = "app/src/main/java/pkg/Target.java";
+    let caller = "app/src/main/java/pkg/Caller.java";
+    let helper = "app/src/main/java/pkg/Input.java";
+    let kotlin = "app/src/main/kotlin/pkg/Calls.kt";
+    let java_target = concat!(
+        "package pkg;\npublic class Target {\n",
+        "    public static String /* 😀 */ score(int value) { return \"int\"; }\n",
+        "    public static String /* 😀 */ score(String value) { return value; }\n}\n",
+    );
+    let java_caller = "package pkg;\npublic class Caller { String run() { return /* 😀 */ Target.score(Input.value()); } }\n";
+    let java_helper = "package pkg; public class Input { static int value() { return 7; } }\n";
+    let kotlin_source = concat!(
+        "package pkg\nimport pkg.Target.score as viaScore\n",
+        "fun direct() = /* 😀 */ Target.score(41)\n",
+        "fun throughAlias() = /* 😀 */ viaScore(\"saved\")\n",
+    );
+    let files = [(target, java_target), (caller, java_caller), (helper, java_helper), (kotlin, kotlin_source)];
+    for (path, text) in files {
+        let destination = fixture.root.join(path);
+        fs::create_dir_all(destination.parent().unwrap()).unwrap();
+        fs::write(destination, text).unwrap();
+    }
+    for path in ["pom.xml", "app/pom.xml"] {
+        fs::copy(template.join(path), fixture.root.join(path)).unwrap();
+    }
+    let classes = ["Target.class", "Caller.class", "Input.class", "CallsKt.class"]
+        .map(|name| fixture.root.join("app/target/classes/pkg").join(name));
+    let compiled = if warm {
+        let output = std::process::Command::new(std::env::var_os("IDE_KOTLIN_EXTENSION_RENAME_MAVEN").unwrap())
+            .env("JAVA_HOME", &sdk).current_dir(&fixture.root)
+            .args(["-o", "-q", &format!("-Dmaven.repo.local={repository}"), "compile"])
+            .output().unwrap();
+        assert!(output.status.success(), "{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        Some(classes.each_ref().map(|path| fs::read(path).unwrap()))
+    } else { None };
+    let moved_target = format!("\n{java_target}");
+    let moved_kotlin = format!("\n{kotlin_source}");
+    let changed_kotlin = moved_kotlin.replace("viaScore(\"saved\")", "viaScore(9)");
+    let changed_helper = java_helper.replace("int value() { return 7;", "String value() { return \"draft\";");
+    let document = |path: &str, text: &str, version| Document { path: path.into(), text: text.into(), version };
+    let position = |text: &str, line: usize, token: &str| {
+        let row = text.lines().nth(line).unwrap();
+        Position { line: line as u64, character: row[..row.find(token).unwrap()].encode_utf16().count() as u64 }
+    };
+    let mut session = spawn_session(&fixture.binding.workspace_id, 1, &fixture.root).unwrap();
+    let queried = (|| {
+        let (capabilities, model, initial) = open_mixed_maven_navigation_context(&mut session, &fixture.root, &sdk, &repository)?;
+        let mut opened = Some(initial);
+        let context_verification = (String::from("project.context.aggregate"), json!({}));
+        let mut results = Vec::new();
+        let captures = [
+            (caller, java_caller, 1, false, None),
+            (target, java_target, 3, true, None),
+            (target, java_target, 3, true, Some(vec![document(target, &moved_target, 12)])),
+            (caller, java_caller, 1, false, Some(vec![document(caller, java_caller, 13),
+                document(helper, &changed_helper, 14), document(kotlin, &moved_kotlin, 15)])),
+            (caller, java_caller, 1, false, Some(vec![document(caller, java_caller, 13),
+                document(helper, &changed_helper, 14), document(kotlin, &changed_kotlin, 16)])),
+            (target, java_target, 3, false, Some(vec![document(target, java_target, 17),
+                document(kotlin, &moved_kotlin, 18)])),
+        ];
+        for (index, (path, saved, line, include_declaration, documents)) in captures.into_iter().enumerate() {
+            let mut request = fixture.request("references");
+            request.request_id = format!("java-method-references-{index}");
+            request.project_context = Some(model.clone());
+            request.document = documents.as_ref().map_or_else(|| document(path, saved, 11), |capture| capture[0].clone());
+            request.include_declaration = include_declaration;
+            request.position = position(&request.document.text, line, "score");
+            let captured_saved = documents.as_ref().map(|documents| documents.iter().map(|document| {
+                let (_, text) = files.iter().find(|(path, _)| *path == document.path).unwrap();
+                (document.path.clone(), digest(text.as_bytes()))
+            }).collect::<Vec<_>>());
+            request.editor_overlay = documents.map(|documents| EditorOverlay { documents });
+            assert_eq!(request.document.path, path);
+            validate_request(&request, &fixture.root)?;
+            results.push(query_session(&fixture.binding, &request, &request, &fixture.root, Some(&sdk),
+                saved, captured_saved.as_deref(), &mut session, &capabilities, &mut opened,
+                Some(&context_verification), &AtomicBool::new(false))?);
+        }
+        Ok::<_, String>(results)
+    })();
+    terminate(&mut session.child);
+    let results = queried.unwrap_or_else(|error| panic!("warm={warm}: {error}"));
+    let location = |path: &str, text: &str, line, token: &str| {
+        let point = position(text, line, token);
+        json!({"path":path,"range":{
+            "start":{"line":point.line,"character":point.character},
+            "end":{"line":point.line,"character":point.character+token.encode_utf16().count() as u64},
+        }})
+    };
+    let draft_alias = location(kotlin, &moved_kotlin, 4, "viaScore");
+    let java_call = location(caller, java_caller, 1, "score");
+    let saved_kotlin_call = location(kotlin, kotlin_source, 2, "score");
+    for (index, result) in results.iter().enumerate() {
+        let expected = match index {
+            0 => vec![java_call.clone(), saved_kotlin_call.clone()],
+            1 => vec![location(target, java_target, 3, "score"), location(kotlin, kotlin_source, 3, "viaScore")],
+            2 => vec![java_call.clone(), location(target, &moved_target, 3, "score"), saved_kotlin_call.clone()],
+            3 => vec![java_call.clone(), draft_alias.clone()],
+            4 => vec![java_call.clone()],
+            _ => vec![draft_alias.clone()],
+        };
+        assert_eq!(result["status"], "ready", "warm={warm}: {result}");
+        assert_eq!(result["sameModuleJavaMethodReferencesAnalyzed"], true, "{result}");
+        assert_eq!(result["complete"], false, "{result}");
+        let locations = result["locations"].as_array().unwrap();
+        assert_eq!(locations.len(), expected.len(), "{result}");
+        assert!(expected.iter().all(|location| locations.contains(location)), "{result}");
+        let expected_kotlin = match index {
+            0..=2 => Some(kotlin_source),
+            3 | 5 => Some(moved_kotlin.as_str()),
+            _ => None,
+        };
+        if let Some(text) = expected_kotlin {
+            assert!(result["sourceFiles"].as_array().unwrap().contains(&json!({"path":kotlin,"text":text})));
+        }
+    }
+    for (path, text) in files { assert_eq!(fs::read_to_string(fixture.root.join(path)).unwrap(), text); }
+    if let Some(before) = compiled {
+        assert_eq!(classes.map(|path| fs::read(path).unwrap()), before);
+    } else {
+        assert!(!fixture.root.join("app/target").exists());
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StaticBridgeQuery {
+    SavedDefinition,
+    DraftDefinition,
+    MixedDraftDefinition,
+    DraftReferences,
+    MixedDraftReferences,
+    SavedReferences,
+}
+
+fn open_mixed_maven_navigation_context(
+    session: &mut Session,
+    root: &Path,
+    sdk: &Path,
+    repository: &str,
+) -> Result<(Value, ProjectContext, (String, u64)), String> {
+    use super::super::transport::session_call;
+    let capabilities = session_call(
+        session,
+        "server.capabilities",
+        json!({}),
+        REQUEST_TIMEOUT,
+    )?;
+    let project = session_call(
+        session,
+        "project.open",
+        json!({
+            "root": root, "mavenRepository": repository, "resolveDependencies": false,
+        }),
+        REQUEST_TIMEOUT,
+    )?;
+    let snapshot = project["snapshotHash"]
+        .as_str()
+        .ok_or("Missing project snapshot")?;
+    let aggregate = session_call(
+        session,
+        "project.context.aggregate",
+        json!({
+            "sdkHome":sdk, "expectedSnapshotHash":snapshot,
+        }),
+        REQUEST_TIMEOUT,
+    )?;
+    if aggregate["status"] != "available" {
+        return Err(format!(
+            "The fixture did not supply a Java project context: {aggregate}"
+        ));
+    }
+    let model = ProjectContext {
+        project_path: String::new(),
+        sdk_home: sdk.to_string_lossy().into_owned(),
+        maven_repository: repository.into(),
+        active_maven_profiles: vec![],
+        inactive_maven_profiles: vec![],
+        snapshot_hash: snapshot.into(),
+        context_hash: aggregate["contextHash"]
+            .as_str()
+            .ok_or("Missing context hash")?
+            .into(),
+        context_schema_version: aggregate["schemaVersion"]
+            .as_str()
+            .ok_or("Missing context schema")?
+            .into(),
+        platform_identities: aggregate["sdk"]
+            .as_array()
+            .ok_or("Missing SDK evidence")?
+            .iter()
+            .map(|row| {
+                row["identitySha256"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .ok_or("Missing SDK identity")
+            })
+            .collect::<Result<Vec<_>, _>>()?,
+        gradle: None,
+    };
+    let generation = session_call(session, "index.status", json!({}), REQUEST_TIMEOUT)?
+        ["generation"]
+        .as_u64()
+        .ok_or("Missing project generation")?;
+    Ok((capabilities, model, (snapshot.into(), generation)))
+}
+
+fn check_java_static_bridge(warm: bool, query: StaticBridgeQuery) {
+    let mixed_definition = query == StaticBridgeQuery::MixedDraftDefinition;
+    let mixed_drafts = mixed_definition || query == StaticBridgeQuery::MixedDraftReferences;
+    let references = matches!(
+        query,
+        StaticBridgeQuery::SavedReferences | StaticBridgeQuery::DraftReferences | StaticBridgeQuery::MixedDraftReferences
+    );
+    let fixture = Fixture::new();
+    fs::remove_dir_all(fixture.root.join("src")).unwrap();
+    let template = PathBuf::from(std::env::var_os("IDE_KOTLIN_MIXED_MAVEN_PROJECT").unwrap());
+    let sdk = fs::canonicalize(std::env::var_os("IDE_KOTLIN_STRUCTURE_TEST_JDK").unwrap()).unwrap();
+    let repository = std::env::var("IDE_KOTLIN_MIXED_MAVEN_REPOSITORY").unwrap();
+    let caller = "app/src/main/java/pkg/JavaStaticCaller.java";
+    let target = "app/src/main/kotlin/pkg/StaticAnswer.kt";
+    let calls = "app/src/main/kotlin/pkg/Calls.kt";
+    let peer = "app/src/main/java/pkg/JavaStaticPeer.java";
+    let java = concat!(
+        "package pkg;\n",
+        "public final class JavaStaticCaller {\n",
+        "    public static int selected() { return /* 😀 */ StaticAnswer.score(41); }\n",
+        "    public static int control() { return JavaStaticCaller.score(\"text\"); }\n",
+        "    public static int score(String text) { return text.length(); }\n",
+        "}\n",
+    );
+    let saved_java;
+    let java = if mixed_definition {
+        saved_java = java.replace("StaticAnswer.score(41)", "OtherStaticAnswer.score(CallsKt.input())");
+        saved_java.as_str()
+    } else {
+        java
+    };
+    let kotlin = concat!(
+        "package pkg\n",
+        "class StaticAnswer { companion object { @JvmStatic fun /* 😀 */ score(value: Int) = value + 1 } }\n",
+        "fun kotlinControl(): Int = JavaStaticCaller.score(\"control\")\n",
+        "class OtherStaticAnswer { companion object {\n",
+        "    @JvmStatic fun /* 😀 */ score(value: Int) = value + 2\n",
+        "    @JvmStatic fun score(text: String) = text.length\n",
+        "} }\n",
+        "fun direct(): Int = /* 😀 */ StaticAnswer.score(41)\n",
+        "fun qualified(): Int = StaticAnswer.Companion.score(21)\n",
+        "fun other(): Int = OtherStaticAnswer.score(41)\n",
+        "fun otherString(): Int = OtherStaticAnswer.Companion.score(\"other\")\n",
+    );
+    let peer_text = "package pkg; public class JavaStaticPeer { public static String input() { return \"saved\"; } }\n";
+    let draft = if mixed_definition {
+        java.to_owned()
+    } else {
+        java.replace(
+            "StaticAnswer.score(41)",
+            if mixed_drafts {
+                "OtherStaticAnswer.score(JavaStaticPeer.input() + CallsKt.input())"
+            } else {
+                "OtherStaticAnswer.score(JavaStaticPeer.input())"
+            },
+        )
+    };
+    let peer_draft = peer_text.replace(
+        "String input() { return \"saved\";",
+        "int input() { return 7;",
+    );
+    let calls_saved = "package pkg\nfun input(): Int = 7\n";
+    let calls_int = format!("{calls_saved}fun added(): Int = /* 😀 */ OtherStaticAnswer.score(21)\n");
+    let calls_string = calls_int.replace("score(21)", "score(\"draft\")");
+    let string_input = calls_string.replace("input(): Int = 7", "input(): String = \"draft\"");
+    let moved_kotlin = format!("\n\n{kotlin}");
+    for path in ["pom.xml", "app/pom.xml", caller, target, peer] {
+        let destination = fixture.root.join(path);
+        fs::create_dir_all(destination.parent().unwrap()).unwrap();
+        match path {
+            path if path == caller => fs::write(destination, java).unwrap(),
+            path if path == target => fs::write(destination, kotlin).unwrap(),
+            path if path == peer => fs::write(destination, peer_text).unwrap(),
+            _ => {
+                fs::copy(template.join(path), destination).unwrap();
+            }
+        }
+    }
+    if mixed_drafts {
+        fs::write(fixture.root.join(calls), calls_saved).unwrap();
+    }
+    let compiled_sources = [
+        "StaticAnswer.class",
+        "OtherStaticAnswer.class",
+        "OtherStaticAnswer$Companion.class",
+        "JavaStaticPeer.class",
+    ]
+    .map(|class| fixture.root.join("app/target/classes/pkg").join(class));
+    let compiled_before = if warm {
+        let output = std::process::Command::new(
+            std::env::var_os("IDE_KOTLIN_EXTENSION_RENAME_MAVEN").unwrap(),
+        )
+        .env("JAVA_HOME", &sdk)
+        .current_dir(&fixture.root)
+        .args([
+            "-o",
+            "-q",
+            &format!("-Dmaven.repo.local={repository}"),
+            "compile",
+        ])
+        .output()
+        .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        Some(
+            compiled_sources
+                .each_ref()
+                .map(|path| fs::read(path).unwrap()),
+        )
+    } else {
+        None
+    };
+    let position = |text: &str, line: usize| {
+        let row = text.lines().nth(line).unwrap();
+        Position {
+            line: line as u64,
+            character: row[..row.find("score").unwrap()].encode_utf16().count() as u64,
+        }
+    };
+    let mut session = spawn_session(&fixture.binding.workspace_id, 1, &fixture.root).unwrap();
+    let queried = (|| {
+        let (capabilities, model, initial) =
+            open_mixed_maven_navigation_context(&mut session, &fixture.root, &sdk, &repository)?;
+        let mut opened = Some(initial);
+        let context_verification = (String::from("project.context.aggregate"), json!({}));
+        // The ordinary Java control must omit the cross-language opt-in.
+        let mut legacy_capabilities = capabilities.clone();
+        for method in legacy_capabilities["methods"].as_array_mut().unwrap() {
+            if method["name"] == "intelligence.query" {
+                method["features"].as_object_mut().unwrap().remove(JAVA_METHOD_SAVED_REFERENCES);
+            }
+        }
+        let mut results = Vec::new();
+        for line in [2, 3] {
+            let mut request = fixture.request(if references {
+                "references"
+            } else {
+                "definition"
+            });
+            request.include_declaration = false;
+            request.request_id = format!("jvm-static-saved-{line}");
+            request.project_context = Some(model.clone());
+            request.document.path = caller.into();
+            request.document.text = java.into();
+            request.position = position(java, line);
+            results.push(query_session(
+                &fixture.binding,
+                &request,
+                &request,
+                &fixture.root,
+                Some(&sdk),
+                java,
+                None,
+                &mut session,
+                if line == 3 { &legacy_capabilities } else { &capabilities },
+                &mut opened,
+                Some(&context_verification),
+                &AtomicBool::new(false),
+            )?);
+        }
+        let captures: &[(&str, u64, Option<(&str, u64)>)] = match query {
+            StaticBridgeQuery::DraftDefinition => &[(&peer_draft, 24, None)],
+            StaticBridgeQuery::DraftReferences => &[(&peer_draft, 24, None), (peer_text, 25, None)],
+            StaticBridgeQuery::MixedDraftReferences => &[
+                (&peer_draft, 24, Some((&calls_int, 31))),
+                (&peer_draft, 24, Some((&calls_string, 32))),
+                (peer_text, 25, Some((&calls_string, 32))),
+                (&peer_draft, 26, Some((&string_input, 33))),
+            ],
+            StaticBridgeQuery::MixedDraftDefinition => &[
+                (&peer_draft, 24, Some((&calls_int, 31))),
+                (&peer_draft, 24, Some((&string_input, 33))),
+                (&peer_draft, 24, Some((&string_input, 33))),
+            ],
+            _ => &[],
+        };
+        for (index, &(peer_frame, version, kotlin_frame)) in captures.iter().enumerate() {
+            let mut request = fixture.request(if references {
+                "references"
+            } else {
+                "definition"
+            });
+            request.include_declaration = false;
+            request.request_id = format!("jvm-static-draft-{index}");
+            request.project_context = Some(model.clone());
+            request.document.path = caller.into();
+            request.document.text = draft.clone();
+            request.position = position(&draft, 2);
+            let mut documents = vec![Document {
+                path: caller.into(), text: draft.clone(), version: 12,
+            }];
+            let mut captured_saved = vec![(caller.into(), digest(java.as_bytes()))];
+            if !mixed_definition {
+                documents.push(Document {
+                    path: peer.into(),
+                    text: peer_frame.into(),
+                    version,
+                });
+                captured_saved.push((peer.into(), digest(peer_text.as_bytes())));
+            }
+            if let Some((text, version)) = kotlin_frame {
+                documents.push(Document {
+                    path: calls.into(), text: text.into(), version,
+                });
+                captured_saved.push((calls.into(), digest(calls_saved.as_bytes())));
+            }
+            if mixed_definition && index == 2 {
+                documents.push(Document {
+                    path: target.into(), text: moved_kotlin.clone(), version: 41,
+                });
+                captured_saved.push((target.into(), digest(kotlin.as_bytes())));
+            }
+            request.editor_overlay = Some(EditorOverlay { documents });
+            validate_request(&request, &fixture.root)?;
+            results.push(query_session(
+                &fixture.binding,
+                &request,
+                &request,
+                &fixture.root,
+                Some(&sdk),
+                java,
+                Some(&captured_saved),
+                &mut session,
+                &capabilities,
+                &mut opened,
+                Some(&context_verification),
+                &AtomicBool::new(false),
+            )?);
+        }
+        Ok::<_, String>(results)
+    })();
+    terminate(&mut session.child);
+    let results = queried.unwrap();
+    let location = |path: &str, point: Position| {
+        json!({"path":path,"range":{
+            "start":{"line":point.line,"character":point.character},
+            "end":{"line":point.line,"character":point.character+5},
+        }})
+    };
+    if references {
+        let result = &results[0];
+        assert_eq!(result["status"], "ready", "warm={warm}: {result}");
+        assert_eq!(result["complete"], false, "{result}");
+        assert_eq!(result["total"], 3, "{result}");
+        let locations = result["locations"].as_array().unwrap();
+        assert_eq!(locations.len(), 3);
+        for expected in [
+            location(caller, position(java, 2)),
+            location(target, position(kotlin, 7)),
+            location(target, position(kotlin, 8)),
+        ] {
+            assert!(
+                locations.contains(&expected),
+                "Missing {expected}: {result}"
+            );
+        }
+        let control = &results[1];
+        assert_eq!(control["status"], "ready", "{control}");
+        assert!(control.get("sameModuleJavaMethodReferencesAnalyzed").is_none());
+        assert_eq!(
+            control["locations"],
+            json!([location(caller, position(java, 3))]),
+            "{control}"
+        );
+    } else {
+        for (result, expected) in [
+            (&results[0], location(target, position(kotlin, if mixed_definition { 4 } else { 1 }))),
+            (&results[1], location(caller, position(java, 4))),
+        ] {
+            assert_eq!(result["status"], "ready", "{result}");
+            assert_eq!(result["locations"], json!([expected]), "{result}");
+        }
+    }
+    if query == StaticBridgeQuery::DraftDefinition {
+        let result = &results[2];
+        assert_eq!(result["status"], "ready", "{result}");
+        assert_eq!(
+            result["locations"],
+            json!([location(target, position(kotlin, 4))])
+        );
+    }
+    for (index, result) in results.iter().skip(2).enumerate() {
+        assert_eq!(result["status"], "ready", "warm={warm}: {result}");
+        if mixed_definition {
+            let (text, line) = match index {
+                0 => (kotlin, 4),
+                1 => (kotlin, 5),
+                _ => (moved_kotlin.as_str(), 7),
+            };
+            assert_eq!(result["locations"], json!([location(target, position(text, line))]));
+            assert_eq!(result["sourceFiles"], json!([{"path":target,"text":text}]));
+            let (helper, version) = if index == 0 { (&calls_int, 31) } else { (&string_input, 33) };
+            let documents = result["editorOverlay"]["documents"].as_array().unwrap();
+            assert_eq!(documents.len(), if index == 2 { 3 } else { 2 });
+            assert!(documents.contains(&json!({
+                "path":caller,"version":12,"contentSha256":digest(java.as_bytes()),
+            })));
+            assert!(documents.contains(&json!({
+                "path":calls,"version":version,"contentSha256":digest(helper.as_bytes()),
+            })));
+            if index == 2 {
+                assert!(documents.contains(&json!({
+                    "path":target,"version":41,"contentSha256":digest(moved_kotlin.as_bytes()),
+                })));
+            }
+            continue;
+        }
+        if references {
+            assert_eq!(result["complete"], false, "{result}");
+            let expected_count = if mixed_drafts && index != 1 { 3 } else { 2 };
+            assert_eq!(result["total"], expected_count, "{result}");
+            let locations = result["locations"].as_array().unwrap();
+            assert_eq!(locations.len(), expected_count as usize, "{result}");
+            assert!(
+                locations.contains(&location(caller, position(&draft, 2))),
+                "{result}"
+            );
+            let string_bridge = if mixed_drafts { index >= 2 } else { index == 1 };
+            assert!(locations.contains(&location(target, position(kotlin, if string_bridge { 10 } else { 9 }))), "{result}");
+            let files = result["sourceFiles"].as_array().unwrap();
+            assert!(
+                files.contains(&json!({"path":caller,"text":draft})),
+                "{result}"
+            );
+            assert!(
+                files.contains(&json!({"path":target,"text":kotlin})),
+                "{result}"
+            );
+            if mixed_drafts {
+                assert_eq!(result["sameModuleMixedDraftCallersAnalyzed"], true, "{result}");
+                let (text, version) = match index {
+                    0 => (&calls_int, 31),
+                    3 => (&string_input, 33),
+                    _ => (&calls_string, 32),
+                };
+                assert_eq!(locations.contains(&location(calls, position(text, 2))), index != 1);
+                assert_eq!(files.contains(&json!({"path":calls,"text":text})), index != 1);
+                assert!(result["editorOverlay"]["documents"].as_array().unwrap().contains(&json!({
+                    "path":calls,"version":version,"contentSha256":digest(text.as_bytes()),
+                })));
+            }
+        }
+        let (peer_frame, version) = match (mixed_drafts, index) {
+            (_, 0) | (true, 1) => (peer_draft.as_str(), 24),
+            (true, 3) => (peer_draft.as_str(), 26),
+            _ => (peer_text, 25),
+        };
+        let documents = result["editorOverlay"]["documents"].as_array().unwrap();
+        assert_eq!(documents.len(), if mixed_drafts { 3 } else { 2 });
+        assert!(documents.contains(
+            &json!({"path":caller,"version":12,"contentSha256":digest(draft.as_bytes())})
+        ));
+        assert!(documents.contains(
+            &json!({"path":peer,"version":version,"contentSha256":digest(peer_frame.as_bytes())})
+        ));
+    }
+    assert_eq!(fs::read_to_string(fixture.root.join(caller)).unwrap(), java);
+    assert_eq!(
+        fs::read_to_string(fixture.root.join(target)).unwrap(),
+        kotlin
+    );
+    assert_eq!(
+        fs::read_to_string(fixture.root.join(peer)).unwrap(),
+        peer_text
+    );
+    if mixed_drafts {
+        assert_eq!(fs::read_to_string(fixture.root.join(calls)).unwrap(), calls_saved);
+    }
+    if let Some(before) = compiled_before {
+        assert_eq!(compiled_sources.map(|path| fs::read(path).unwrap()), before);
+    } else {
+        assert!(!fixture.root.join("app/target").exists());
+    }
 }
 
 #[test]
@@ -1196,6 +2411,333 @@ fn reference_limits_preserve_semantic_completeness_separately_from_truncation() 
     .unwrap();
     assert_eq!(result["complete"], true);
     assert_eq!(result["truncated"], true);
+}
+
+#[test]
+fn named_kotlin_references_check_both_language_tokens_and_exact_digests() {
+    let fixture = Fixture::new();
+    let mut request = fixture.request("references");
+    let context = verification_context("java-project-context-v7");
+    request.project_context = Some(context.clone());
+    let path = "src/main/java/example/Answer.kt";
+    let text = "val answer = /* 😀 */ score(41)\n";
+    fs::write(fixture.root.join(path), text).unwrap();
+    let site = |path: &str, text: &str, line: usize, name: &str| {
+        let row = text.lines().nth(line).unwrap();
+        let start = row[..row.find(name).unwrap()].encode_utf16().count();
+        json!({"path":path,"range":{"start":{"line":line,"character":start},
+            "end":{"line":line,"character":start+name.len()}}})
+    };
+    let mut raw = definition_raw(&request);
+    raw["contextSchemaVersion"] = json!(context.context_schema_version);
+    raw["contextHash"] = json!(context.context_hash);
+    raw["platformIdentities"] = json!(context.platform_identities);
+    raw.as_object_mut().unwrap().remove("locations");
+    raw["references"] = json!([site(MAIN_PATH, MAIN, 1, "sum"), site(path, text, 0, "score")]);
+    raw["referenceContentSha256"] = json!({(MAIN_PATH):digest(MAIN.as_bytes()),(path):digest(text.as_bytes())});
+    raw["sourceSetKind"] = json!("main");
+    raw["kotlinSourceName"] = json!("score");
+    raw["jvmIdentity"] = json!({"kind":"callable","ownerBinaryName":"example.AnswerKt",
+        "memberName":"sum","descriptor":"(I)I"});
+    raw["completeness"] = json!("partial");
+    raw["complete"] = json!(false);
+    raw["total"] = json!(2);
+    raw["returned"] = json!(2);
+    raw["truncated"] = json!(false);
+    raw["warningCount"] = json!(0);
+    let validate = |raw| normalize(raw, &request, &fixture.root, &context.snapshot_hash, 2,
+        &digest(MAIN.as_bytes()), "0.8.0");
+    assert_eq!(validate(raw.clone()).unwrap()["locations"], raw["references"]);
+    let mut wrong_java_name = raw.clone();
+    wrong_java_name["jvmIdentity"]["memberName"] = json!("other");
+    assert!(validate(wrong_java_name).is_err());
+    let mut wrong_kotlin_name = raw.clone();
+    wrong_kotlin_name["kotlinSourceName"] = json!("other");
+    assert!(validate(wrong_kotlin_name).is_err());
+    let mut wrong_digest = raw.clone();
+    wrong_digest["referenceContentSha256"][path] = json!(digest(b"stale"));
+    assert!(validate(wrong_digest).is_err());
+
+    let changed = format!("\n{text}");
+    let mut draft_request = request.clone();
+    draft_request.editor_overlay = Some(EditorOverlay { documents: vec![
+        Document { path: MAIN_PATH.into(), text: MAIN.into(), version: 12 },
+        Document { path: path.into(), text: changed.clone(), version: 16 },
+    ] });
+    raw["providerSnapshotHash"] = json!("f".repeat(64));
+    raw["sourceAuthority"] = json!({"kind":"immutable-editor-overlay", "baseSnapshotHash":context.snapshot_hash,
+        "overlayHash":"e".repeat(64), "documents":[{"path":MAIN_PATH,"version":12,"contentSha256":digest(MAIN.as_bytes())},
+            {"path":path,"version":16,"contentSha256":digest(changed.as_bytes())}]});
+    raw["references"][1] = site(path, &changed, 1, "score");
+    raw["referenceContentSha256"][path] = json!(digest(changed.as_bytes()));
+    let result = normalize(raw.clone(), &draft_request, &fixture.root, &context.snapshot_hash, 2,
+        &digest(MAIN.as_bytes()), "0.8.0").unwrap();
+    assert_eq!(result["locations"], raw["references"]);
+    assert_eq!(result["sameModuleMixedDraftCallersAnalyzed"], true);
+}
+
+#[test]
+fn jvm_static_references_require_admission_and_exact_partial_results() {
+    let fixture = Fixture::new();
+    let mut request = fixture.request("references");
+    let capabilities = json!({"methods":[{"name":"intelligence.query",
+        "features":{(SAVED_JVM_STATIC_COMPANION_REFERENCES):true}}]});
+    let draft_capabilities = json!({"methods":[{"name":"intelligence.query",
+        "features":{(KOTLIN_JVM_STATIC_DRAFT_REFERENCES):true}}]});
+    assert!(!supports_jvm_static_references(&request, &capabilities));
+    let context = verification_context("java-project-context-v7");
+    request.project_context = Some(context.clone());
+    assert!(supports_jvm_static_references(&request, &capabilities));
+    assert!(!supports_jvm_static_references(
+        &request,
+        &draft_capabilities
+    ));
+    assert!(!supports_jvm_static_references(&request, &json!({})));
+    request.editor_overlay = Some(EditorOverlay { documents: vec![] });
+    assert!(!supports_jvm_static_references(&request, &capabilities));
+    assert!(supports_jvm_static_references(
+        &request,
+        &draft_capabilities
+    ));
+    request.editor_overlay = None;
+
+    let path = "src/main/kotlin/Answer.kt";
+    let text = "val answer = /* 😀 */ Answer.score(41)\n";
+    let start = text[..text.find("score").unwrap()].encode_utf16().count();
+    fs::create_dir_all(fixture.root.join(path).parent().unwrap()).unwrap();
+    fs::write(fixture.root.join(path), text).unwrap();
+    let mut raw = definition_raw(&request);
+    raw["contextSchemaVersion"] = json!(context.context_schema_version);
+    raw["contextHash"] = json!(context.context_hash);
+    raw["platformIdentities"] = json!(context.platform_identities);
+    raw.as_object_mut().unwrap().remove("locations");
+    raw["references"] = json!([{"path":path,"range":{
+        "start":{"line":0,"character":start},"end":{"line":0,"character":start+5},
+    }}]);
+    raw["referenceContentSha256"] = json!({(path):digest(text.as_bytes())});
+    raw["sourceSetKind"] = json!("main");
+    raw["functionDeclarationKind"] = json!("companion");
+    raw["jvmIdentity"] = json!({"kind":"callable","ownerBinaryName":"example.Answer$Companion",
+        "memberName":"score","descriptor":"(I)I"});
+    raw["jvmStaticBridgeIdentity"] = json!({"kind":"callable","ownerBinaryName":"example.Answer",
+        "memberName":"score","descriptor":"(I)I"});
+    raw["completeness"] = json!("partial");
+    raw["complete"] = json!(false);
+    raw["total"] = json!(2);
+    raw["returned"] = json!(1);
+    raw["truncated"] = json!(true);
+    raw["warningCount"] = json!(0);
+    let validate = |raw| {
+        normalize(
+            raw,
+            &request,
+            &fixture.root,
+            &context.snapshot_hash,
+            2,
+            &digest(MAIN.as_bytes()),
+            "0.8.0",
+        )
+    };
+    let result = validate(raw.clone()).unwrap();
+    assert_eq!(result["locations"], raw["references"]);
+    assert_eq!(result["complete"], false);
+    assert_eq!(result["truncated"], true);
+    let mut unmarked = raw.clone();
+    for field in [
+        "jvmStaticBridgeIdentity",
+        "jvmIdentity",
+        "functionDeclarationKind",
+    ] {
+        unmarked.as_object_mut().unwrap().remove(field);
+    }
+    unmarked["completeness"] = json!("semantic");
+    assert!(validate(unmarked).is_err());
+    let mut saved_java_method = raw.clone();
+    saved_java_method.as_object_mut().unwrap().remove("functionDeclarationKind");
+    saved_java_method.as_object_mut().unwrap().remove("jvmStaticBridgeIdentity");
+    saved_java_method["sameModuleJavaMethodReferencesAnalyzed"] = json!(true);
+    saved_java_method["jvmIdentity"]["ownerBinaryName"] = json!("example.Answer");
+    let saved_result = validate(saved_java_method.clone()).unwrap();
+    assert_eq!(saved_result["sameModuleJavaMethodReferencesAnalyzed"], true);
+    assert!(saved_result.get("editorOverlay").is_none());
+    saved_java_method["sourceAuthority"]["contentSha256"] = json!(digest(b"stale"));
+    assert!(validate(saved_java_method).is_err());
+    for (key, value) in [
+        ("complete", json!(true)),
+        ("completeness", json!("semantic")),
+        ("sourceSetKind", json!("test")),
+        ("referenceContentSha256", json!({(path):digest(b"stale")})),
+        ("jvmStaticBridgeIdentity", Value::Null),
+        (
+            "references",
+            json!([{"path":path,"range":{
+                "start":{"line":0,"character":start-1},"end":{"line":0,"character":start+4},
+            }}]),
+        ),
+    ] {
+        let mut invalid = raw.clone();
+        invalid[key] = value;
+        assert!(validate(invalid).is_err(), "Accepted invalid {key}");
+    }
+    let mut draft_request = request.clone();
+    let draft_text = MAIN.replace("new Helper().sum(1)", "Answer.score(41)");
+    let peer_text = format!("{HELPER}\n// Current peer\n");
+    draft_request.document.text = draft_text.clone();
+    draft_request.editor_overlay = Some(EditorOverlay {
+        documents: vec![
+            Document {
+                path: MAIN_PATH.into(),
+                text: draft_text.clone(),
+                version: 12,
+            },
+            Document {
+                path: HELPER_PATH.into(),
+                text: peer_text.clone(),
+                version: 18,
+            },
+        ],
+    });
+    let draft_line = draft_text.lines().nth(1).unwrap();
+    let start = draft_line[..draft_line.find("score").unwrap()]
+        .encode_utf16()
+        .count();
+    let java_location = json!({"path":MAIN_PATH,"range":{
+        "start":{"line":1,"character":start},"end":{"line":1,"character":start+5},
+    }});
+    raw["references"]
+        .as_array_mut()
+        .unwrap()
+        .push(java_location.clone());
+    raw["referenceContentSha256"][MAIN_PATH] = json!(digest(draft_text.as_bytes()));
+    raw["sourceAuthority"] = json!({"kind":"immutable-editor-overlay",
+        "baseSnapshotHash":context.snapshot_hash,"overlayHash":"e".repeat(64),
+        "documents":[{"path":MAIN_PATH,"version":12,"contentSha256":digest(draft_text.as_bytes())},
+            {"path":HELPER_PATH,"version":18,"contentSha256":digest(peer_text.as_bytes())}]});
+    raw["providerSnapshotHash"] = json!("f".repeat(64));
+    raw["returned"] = json!(2);
+    raw["truncated"] = json!(false);
+    let validate_overlay = |raw| {
+        normalize(
+            raw,
+            &draft_request,
+            &fixture.root,
+            &context.snapshot_hash,
+            2,
+            &digest(draft_text.as_bytes()),
+            "0.8.0",
+        )
+    };
+    let result = validate_overlay(raw.clone()).unwrap();
+    assert_eq!(result["locations"][1], java_location);
+    assert!(result["sourceFiles"]
+        .as_array()
+        .unwrap()
+        .contains(&json!({"path":MAIN_PATH,"text":draft_text})));
+    assert_eq!(
+        result["editorOverlay"]["documents"],
+        raw["sourceAuthority"]["documents"]
+    );
+    let mut stale_peer = raw.clone();
+    stale_peer["sourceAuthority"]["documents"][1]["version"] = json!(17);
+    assert!(validate_overlay(stale_peer).is_err());
+    let mut stale_java = raw.clone();
+    stale_java["referenceContentSha256"][MAIN_PATH] = json!(digest(MAIN.as_bytes()));
+    assert!(validate_overlay(stale_java).is_err());
+
+    let kotlin_draft = format!("// Unsaved\n{text}");
+    draft_request.editor_overlay.as_mut().unwrap().documents.push(Document {
+        path: path.into(), text: kotlin_draft.clone(), version: 23,
+    });
+    let mixed_capabilities = json!({"methods":[{"name":"intelligence.query",
+        "features":{(KOTLIN_JVM_STATIC_MIXED_DRAFT_REFERENCES):true}}]});
+    assert!(!supports_jvm_static_references(&draft_request, &draft_capabilities));
+    assert!(supports_jvm_static_references(&draft_request, &mixed_capabilities));
+    assert!(validate_request(&draft_request, &fixture.root).is_ok());
+    let mut hierarchy = draft_request.clone();
+    hierarchy.kind = "callHierarchy".into();
+    hierarchy.direction = Some("outgoing".into());
+    assert!(validate_request(&hierarchy, &fixture.root).is_err());
+
+    raw["references"][0]["range"]["start"]["line"] = json!(1);
+    raw["references"][0]["range"]["end"]["line"] = json!(1);
+    raw["referenceContentSha256"][path] = json!(digest(kotlin_draft.as_bytes()));
+    raw["sourceAuthority"]["documents"].as_array_mut().unwrap().push(json!({
+        "path":path,"version":23,"contentSha256":digest(kotlin_draft.as_bytes())
+    }));
+    let validate_mixed = |raw| normalize(
+        raw, &draft_request, &fixture.root, &context.snapshot_hash, 2,
+        &digest(draft_text.as_bytes()), "0.8.0",
+    );
+    assert!(validate_mixed(raw.clone()).is_err());
+    raw["sameModuleMixedDraftCallersAnalyzed"] = json!(true);
+    let result = validate_mixed(raw.clone()).unwrap();
+    assert_eq!(result["sameModuleMixedDraftCallersAnalyzed"], true);
+    assert_eq!(result["locations"], raw["references"]);
+    assert!(result["sourceFiles"].as_array().unwrap().contains(&json!({
+        "path":path,"text":kotlin_draft,
+    })));
+    let mut ordinary = raw.clone();
+    for key in [
+        "functionDeclarationKind", "jvmIdentity", "jvmStaticBridgeIdentity",
+        "sameModuleMixedDraftCallersAnalyzed", "referenceContentSha256",
+    ] {
+        ordinary.as_object_mut().unwrap().remove(key);
+    }
+    ordinary["references"] = json!([java_location]);
+    ordinary["total"] = json!(1);
+    ordinary["returned"] = json!(1);
+    ordinary["complete"] = json!(true);
+    ordinary["completeness"] = json!("semantic");
+    let result = validate_mixed(ordinary).unwrap();
+    assert_eq!(result["complete"], true);
+    assert!(result.get("sameModuleMixedDraftCallersAnalyzed").is_none());
+    let mut stale_capture = raw.clone();
+    stale_capture["sourceAuthority"]["documents"][2]["contentSha256"] = json!(digest(text.as_bytes()));
+    assert!(validate_mixed(stale_capture).is_err());
+
+    let method_capabilities = json!({"methods":[{"name":"intelligence.query",
+        "features":{(JAVA_METHOD_DRAFT_REFERENCES):true}}]});
+    let saved_method_capabilities = json!({"methods":[{"name":"intelligence.query",
+        "features":{(JAVA_METHOD_SAVED_REFERENCES):true}}]});
+    assert!(supports_java_method_references(&draft_request, &method_capabilities));
+    assert!(!supports_java_method_references(&draft_request, &mixed_capabilities));
+    assert!(!supports_java_method_references(&request, &method_capabilities));
+    assert!(supports_java_method_references(&request, &saved_method_capabilities));
+    assert!(!supports_java_method_references(&draft_request, &saved_method_capabilities));
+    let alias = kotlin_draft.replace("Answer.score", "viaScore");
+    let mut alias_request = draft_request.clone();
+    alias_request.editor_overlay.as_mut().unwrap().documents[2].text = alias.clone();
+    for key in ["functionDeclarationKind", "jvmStaticBridgeIdentity", "sameModuleMixedDraftCallersAnalyzed"] {
+        raw.as_object_mut().unwrap().remove(key);
+    }
+    raw["sameModuleJavaMethodReferencesAnalyzed"] = json!(true);
+    raw["jvmIdentity"]["ownerBinaryName"] = json!("example.Answer");
+    let alias_line = alias.lines().nth(1).unwrap();
+    let alias_start = alias_line[..alias_line.find("viaScore").unwrap()].encode_utf16().count();
+    raw["references"][0]["range"] = json!({
+        "start":{"line":1,"character":alias_start},"end":{"line":1,"character":alias_start+8},
+    });
+    raw["references"][0]["sourceName"] = json!("viaScore");
+    raw["referenceContentSha256"][path] = json!(digest(alias.as_bytes()));
+    raw["sourceAuthority"]["documents"][2]["contentSha256"] = json!(digest(alias.as_bytes()));
+    let validate_method = |raw| normalize(
+        raw, &alias_request, &fixture.root, &context.snapshot_hash, 2,
+        &digest(draft_text.as_bytes()), "0.8.0",
+    );
+    let result = validate_method(raw.clone()).unwrap();
+    assert_eq!(result["sameModuleJavaMethodReferencesAnalyzed"], true);
+    assert_eq!(result["locations"][0]["range"], raw["references"][0]["range"]);
+    assert!(result["sourceFiles"].as_array().unwrap().contains(&json!({"path":path,"text":alias})));
+    for (key, value) in [("complete", json!(true)), ("sourceSetKind", json!("test"))] {
+        let mut invalid = raw.clone();
+        invalid[key] = value;
+        assert!(validate_method(invalid).is_err());
+    }
+    let mut wrong_alias = raw.clone();
+    wrong_alias["references"][0]["sourceName"] = json!("otherAlias");
+    assert!(validate_method(wrong_alias).is_err());
+    raw["references"][1]["sourceName"] = json!("viaScore");
+    assert!(validate_method(raw).is_err());
 }
 
 #[test]

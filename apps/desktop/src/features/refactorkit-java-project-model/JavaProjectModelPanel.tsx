@@ -7,6 +7,7 @@ import type {
 import type { JavaProjectContextController } from "./useJavaProjectContextController";
 import type { JavaProjectTextSearchController } from "./useJavaProjectTextSearchController";
 import type {
+  GradleKotlinBuildScript,
   JavaProjectContextAuthority,
   JavaSavedSourceRecoveryRequest,
   RefactorKitAffectedFile,
@@ -38,7 +39,7 @@ export function JavaProjectModelPanel({
   gradleImportEnabled,
   onGradleImportAuthorizationChange,
   onOpenGradleTerminal,
-  onOpenGradlePreparation,
+  onOpenJavaRun,
   onOpenMavenVerification,
   onRecoverSavedSources,
   isWriting,
@@ -53,6 +54,7 @@ export function JavaProjectModelPanel({
   canMoveSourceRoot,
   onMoveSourceRoot,
   onRevealGeneratedSourceRoot,
+  onOpenGradleBuildScript,
   workspaceId,
   generation,
   workspaceRootPath,
@@ -81,7 +83,7 @@ export function JavaProjectModelPanel({
   gradleImportEnabled?: boolean;
   onGradleImportAuthorizationChange?(enabled: boolean): void;
   onOpenGradleTerminal?(projectPath: string): void;
-  onOpenGradlePreparation?(): void;
+  onOpenJavaRun?(): void;
   onOpenMavenVerification?(): void;
   onRecoverSavedSources?(request: JavaSavedSourceRecoveryRequest): Promise<void> | undefined;
   isWriting?: boolean;
@@ -96,6 +98,7 @@ export function JavaProjectModelPanel({
   canMoveSourceRoot?(sourceRoot: string): boolean;
   onMoveSourceRoot?(sourceRoot: string): void;
   onRevealGeneratedSourceRoot?(sourceRoot: string): void;
+  onOpenGradleBuildScript?(script: GradleKotlinBuildScript): void;
   workspaceId?: string | null;
   generation?: number;
   workspaceRootPath?: string | null;
@@ -133,7 +136,7 @@ export function JavaProjectModelPanel({
         gradleImportEnabled={gradleImportEnabled}
         onGradleImportAuthorizationChange={onGradleImportAuthorizationChange}
         onOpenGradleTerminal={onOpenGradleTerminal}
-        onOpenGradlePreparation={onOpenGradlePreparation}
+        onOpenJavaRun={onOpenJavaRun}
         onOpenMavenVerification={onOpenMavenVerification}
         onRecoverSavedSources={onRecoverSavedSources}
         isWriting={isWriting}
@@ -141,6 +144,7 @@ export function JavaProjectModelPanel({
         canMoveSourceRoot={canMoveSourceRoot}
         onMoveSourceRoot={onMoveSourceRoot}
         onRevealGeneratedSourceRoot={onRevealGeneratedSourceRoot}
+        onOpenGradleBuildScript={onOpenGradleBuildScript}
         searchController={searchController}
         searchFocusRequest={searchFocusRequest}
         onSearchFocusRequestHandled={onSearchFocusRequestHandled}

@@ -2,6 +2,35 @@ import { describe, expect, it } from "vitest";
 import { normalizeJavaDebuggerState } from "./java-debugger-state";
 import { debuggerState } from "./java-debugger-state.test-fixtures";
 describe("JDI state boundary", () => {
+  it("admits a captured source only for the selected suspended frame and its line", () => {
+    const state = {
+      ...debuggerState(),
+      reason: "breakpoint",
+      frameSource: {
+        path: "app/src/main/kotlin/pkg/Main.kt",
+        line: debuggerState().frames[0].line,
+        contentSha256: "a".repeat(64),
+      },
+    };
+    expect(normalizeJavaDebuggerState(state, "running")).toEqual(state);
+    const caller = {
+      ...state,
+      selectedFrameId: state.frames[1].id,
+      frameSource: { ...state.frameSource, path: "app/src/main/java/pkg/Main.java", line: state.frames[1].line },
+    };
+    expect(normalizeJavaDebuggerState(caller, "running")).toEqual(caller);
+    for (const changed of [
+      { status: "running" },
+      { selectedFrameId: state.frames[1].id },
+      { frameSource: { ...state.frameSource, path: "../Main.kt" } },
+      { frameSource: { ...state.frameSource, line: 9999 } },
+      { frameSource: { ...state.frameSource, contentSha256: "malformed" } },
+    ]) {
+      expect(() => normalizeJavaDebuggerState({ ...state, ...changed }, "running")).toThrow(
+        "structured Java debugger state",
+      );
+    }
+  });
   it("admits frame-drop stops and rejects removal without a suspended selection and visible caller", () => {
     const state = { ...debuggerState(), reason: "frame-drop", canDropFrame: true };
     expect(normalizeJavaDebuggerState(state, "running")).toEqual(state);

@@ -12,7 +12,9 @@ export interface JavaNavigationContext {
 
 export interface JavaNavigationRequest extends JavaNavigationContext {
   projectContext?: JavaProjectOperationContext;
-  /** Immutable open Java buffers; requires explicit SDK context and provider capability. */
+  /** Resolve the saved Kotlin declaration for an explicit refactoring review from Java. */
+  reviewKotlinTarget?: "type" | "function" | "property" | "returnType";
+  /** Immutable editor buffers. Kotlin buffers require the mixed JVM capability for the query. */
   editorOverlay?: { documents: { path: string; text: string; version: number }[] };
   requestId: string;
   kind:
@@ -81,7 +83,7 @@ export interface JavaCallHierarchyItem {
 
 export type JavaNavigationItem = JavaNavigationSymbolItem | JavaCallHierarchyItem;
 
-/** Provider attestation of one immutable Java editor document inventory. */
+/** Provider attestation of one immutable editor document inventory. */
 export interface JavaEditorOverlayAttestation {
   baseSnapshotHash: string;
   providerSnapshotHash: string;
@@ -116,6 +118,17 @@ export type JavaNavigationResult = JavaNavigationCorrelation &
         total: number;
         truncated: boolean;
         complete: boolean;
+        sameModuleMixedDraftCallersAnalyzed?: true;
+        sameModuleJavaMethodReferencesAnalyzed?: true;
+        downstreamMainKotlinFunctionAnalyzed?: true;
+        sourceSetKind?: "test";
+        dependentMainModuleCount?: number;
+        /** The native bridge verified a saved Kotlin property declaration for this Java accessor. */
+        savedKotlinPropertyDefinition?: true;
+        /** The native bridge verified a saved upstream Kotlin function for this call. */
+        savedKotlinFunctionDefinition?: true;
+        /** The native bridge verified a saved upstream Kotlin class for this type or constructor. */
+        savedKotlinTypeDefinition?: true;
         warningCount: number;
         snapshotHash: string;
         projectContext?: JavaProjectContextAttestation;

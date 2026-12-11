@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import type { JavaTestCaseResult, JavaTestResults } from "@ide/contracts";
-import { useJavaTestSourceRequest } from "./useJavaTestSourceAction";
+import { KotlinToolchainRecoveryActions } from "../kotlin-structure/KotlinToolchainRecovery";
+import { useJavaTestSourceRequest, type KotlinTestSourceRecovery } from "./useJavaTestSourceAction";
 
 export function JavaTestResultsPanel({
   results,
@@ -9,6 +10,7 @@ export function JavaTestResultsPanel({
   canDebugFailed = false,
   debugFailed,
   openTestSource,
+  kotlinRecovery,
 }: {
   results: JavaTestResults;
   canRerun: boolean;
@@ -16,9 +18,10 @@ export function JavaTestResultsPanel({
   canDebugFailed?: boolean;
   debugFailed?(): void;
   openTestSource?(test: JavaTestCaseResult, results: JavaTestResults, isCurrent: () => boolean): Promise<void>;
+  kotlinRecovery?: KotlinTestSourceRecovery;
 }) {
   const { summary } = results;
-  const { openingTestId, sourceError, openSource } = useJavaTestSourceRequest(results, openTestSource);
+  const { openingTestId, sourceError, openSource } = useJavaTestSourceRequest(results, openTestSource, kotlinRecovery?.scope);
   const [search, setSearch] = useState("");
   const [outcome, setOutcome] = useState("all");
   const [order, setOrder] = useState("failures");
@@ -113,13 +116,14 @@ export function JavaTestResultsPanel({
             </div>
           )}
           <p className="text-xs">
-            Rerun uses this session’s project and build settings after saving your edits. A method selection runs all matching overloads and invocations. Tests with
-            descriptive or parameterized names rerun their whole class.
+            Rerun saves your edits and uses this session’s project and build settings. A method
+            selection runs all matching overloads and parameterized invocations.
           </p>
           {results.rerunReason && summary.failed + summary.error > 0 && (
             <p role="status">{results.rerunReason}</p>
           )}
-          {sourceError && <p role="status">{sourceError}</p>}
+          {sourceError && <p role="status">{sourceError.message}</p>}
+          {sourceError && kotlinRecovery && <KotlinToolchainRecoveryActions error={sourceError} open={kotlinRecovery.open} />}
           <label>
             Search reported tests
             <input

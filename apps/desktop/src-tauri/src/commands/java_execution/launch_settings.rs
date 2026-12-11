@@ -56,7 +56,6 @@ impl LaunchFile {
             .map_err(|_| "Cannot write private Java launch settings.")?;
         Ok(owned)
     }
-    #[cfg(unix)]
     pub(super) fn managed_directory(&mut self) -> &Path {
         self.owns_directory_contents = true;
         &self.directory

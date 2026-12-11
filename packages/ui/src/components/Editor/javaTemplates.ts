@@ -1,5 +1,6 @@
 import type * as Monaco from "monaco-editor/esm/vs/editor/editor.api";
 import type { JavaEffectiveProjectContext } from "@ide/contracts";
+import { registerEditorTemplates } from "./editorTemplates";
 
 const JAVA_TEMPLATES = [
   {
@@ -213,45 +214,11 @@ export function registerJavaTemplates({
   /** Used to match project-relative provider roots when the editor path is workspace-relative. */
   projectPath?: string;
 }): Monaco.IDisposable {
-  return api.languages.registerCompletionItemProvider("java", {
-    provideCompletionItems(candidate, position, context) {
-      if (candidate !== model || model.isDisposed()) return { suggestions: [] };
-
-      const word = model.getWordAtPosition(position);
-      const prefix =
-        word && position.column > word.startColumn
-          ? model.getValueInRange({
-              startLineNumber: position.lineNumber,
-              startColumn: word.startColumn,
-              endLineNumber: position.lineNumber,
-              endColumn: position.column,
-            })
-          : "";
-      const explicitlyInvoked = context.triggerKind === 0;
-      if (!prefix && !explicitlyInvoked) return { suggestions: [] };
-
-      const range = word
-        ? new api.Range(position.lineNumber, word.startColumn, position.lineNumber, word.endColumn)
-        : new api.Range(position.lineNumber, position.column, position.lineNumber, position.column);
-
-      const templates = [
-        ...JAVA_TEMPLATES,
-        ...testFrameworkTemplates(filePath, projectContext, projectPath),
-      ];
-      return {
-        suggestions: templates
-          .filter((template) => template.label.startsWith(prefix.toLowerCase()))
-          .map((template) => ({
-            label: template.label,
-            detail: template.detail,
-            kind: api.languages.CompletionItemKind.Snippet,
-            filterText: template.label,
-            sortText: `00-template-${template.label}`,
-            insertText: template.insertText,
-            insertTextRules: api.languages.CompletionItemInsertTextRule.InsertAsSnippet,
-            range,
-          })),
-      };
-    },
+  return registerEditorTemplates({
+    api, model, language: "java",
+    templates: () => [
+      ...JAVA_TEMPLATES,
+      ...testFrameworkTemplates(filePath, projectContext, projectPath),
+    ],
   });
 }

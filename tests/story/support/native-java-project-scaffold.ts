@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
-import { access, constants, cp, mkdir, readFile, readdir, realpath, stat, writeFile } from "node:fs/promises";
+import { access, constants, cp, mkdir, readFile, readdir, realpath, stat, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -114,6 +114,19 @@ export class NativeJavaProjectScaffoldSession {
       classFileMajor: number;
       jdkMajor: number;
       applicationOutput: string;
+    }[],
+    kotlinStartersRunInIde: [] as {
+      project: string;
+      tool: "maven" | "gradle";
+      launcher: string;
+      testCases: number;
+    }[],
+    kotlinStarters: [] as {
+      project: string;
+      tool: "maven" | "gradle";
+      dsl?: "groovy" | "kotlin";
+      layout: "single-module" | "multi-module";
+      testCases?: number;
     }[],
     scaffoldBuilds: [] as {
       project: string;
@@ -790,6 +803,242 @@ export class NativeJavaProjectScaffoldSession {
       timeout: 5_000,
     });
     this.#proof.projectTreeRefreshed = true;
+  }
+
+  async createKotlinJvmStarters(forJavaRun = false): Promise<void> {
+    await this.openWizard({ refactorKit: forJavaRun });
+    const browser = this.app().browser();
+    const dialog = browser.$('[role="dialog"][aria-labelledby="java-project-wizard-title"]');
+    const builds = [
+      { tool: "maven" as const, label: "maven" },
+      { tool: "gradle" as const, label: "gradle-groovy", dsl: "groovy" as const },
+      { tool: "gradle" as const, label: "gradle-kotlin", dsl: "kotlin" as const },
+    ];
+    for (const { tool, label, dsl } of builds) {
+      for (const layout of ["single-module", "multi-module"] as const) {
+        if (forJavaRun && label !== (layout === "single-module" ? "maven" : "gradle-kotlin"))
+          continue;
+        if (this.#proof.kotlinStarters.length > 0) {
+          await browser.$('[role="tab"][aria-label="Java Project"]').click();
+          await browser.$(tool === "maven" ? "button=New Maven project" : "button=New Gradle project").click();
+          await dialog.waitForDisplayed();
+        }
+        const project = `kotlin-${label}-${layout}`;
+        await dialog.$("label=Project type").$("select").selectByAttribute("value", "kotlin-jvm");
+        await dialog.$("label=Project layout").$("select").selectByAttribute("value", layout);
+        if (dsl) await dialog.$("label=Gradle DSL").$("select").selectByAttribute("value", dsl);
+        const folder = tool === "maven" ? "Project folder and artifact ID" : "Project folder and Gradle root project name";
+        await pasteNativeText(this.app(), dialog.$(`label=${folder}`).$("input"), project);
+        await pasteNativeText(this.app(), dialog.$("label=Kotlin package").$("input"), "dev.example.starter");
+        const release = dialog.$("label=Java release").$("select");
+        assert.equal(await release.getValue(), "21");
+        assert.equal(await release.isEnabled(), false);
+        await dialog.$("button=Create project").click();
+        await dialog.waitForDisplayed({ reverse: true, timeout: 10_000 });
+        const panel = browser.$('section[aria-label="Java project context"]');
+        await browser.waitUntil(async () => await panel.$("#java-project-directory").getValue() === project);
+        const root = path.join(this.workspace(), project);
+        const app = layout === "multi-module" ? path.join(root, "app") : root;
+        assert.match(await readFile(path.join(app, "src/main/kotlin/dev/example/starter/App.kt"), "utf8"), /fun main\(\)/u);
+        await access(path.join(app, "src/test/kotlin/dev/example/starter/AppTest.kt"));
+        await assert.rejects(access(path.join(app, tool === "maven" ? "target" : "build")), { code: "ENOENT" });
+        if (dsl) {
+          const wrapper = await readFile(path.join(root, "gradle/wrapper/gradle-wrapper.properties"), "utf8");
+          assert.match(wrapper, /gradle-8\.10\.2-bin\.zip/u);
+          assert.match(wrapper, /distributionSha256Sum=31c55713e40233a8303827ceb42ca48a47267a0ad4bab9177123121e71524c26/u);
+        } else {
+          const wrapper = await readFile(path.join(root, ".mvn/wrapper/maven-wrapper.properties"), "utf8");
+          assert.match(wrapper, /apache-maven-3\.10\.0-bin\.zip/u);
+        }
+        this.#proof.kotlinStarters.push({ project, tool, dsl, layout });
+      }
+    }
+  }
+
+  async runKotlinJvmStartersFromIde(): Promise<void> {
+    const jdk = await this.fullJdk(process.env.IDE_JAVA_CONTEXT_TEST_JDK ?? "", "Kotlin/JVM");
+    const mavenRepository = await this.configuredDirectory("IDE_JAVA_CONTEXT_MAVEN_REPOSITORY");
+    const gradleRepository = await this.configuredDirectory("IDE_JAVA_MIXED_GRADLE_REPOSITORY");
+    const gradle = await this.configuredExecutable("IDE_JAVA_CONTEXT_TEST_GRADLE", "/usr/bin/gradle");
+    const app = this.app();
+    const browser = app.browser();
+    assert.ok(this.#lease);
+    const sampleRepository = path.join(this.#lease.paths.root, "kotlin-starter-maven-repository");
+    await cp(mavenRepository, sampleRepository, {
+      recursive: true,
+      mode: constants.COPYFILE_FICLONE,
+      filter: (source) => source !== path.join(mavenRepository, ".locks"),
+    });
+    const gradleHome = path.join(this.#lease.paths.root, "kotlin-starter-gradle");
+    const initDirectory = path.join(gradleHome, "init.d");
+    await mkdir(initDirectory, { recursive: true });
+    await cp(
+      await this.createKotlinGradleInitScript(sampleRepository, gradleRepository),
+      path.join(initDirectory, "kotlin-starter-offline.gradle"),
+    );
+
+    for (const starter of this.#proof.kotlinStarters) {
+      const gradleBuild = starter.tool === "gradle";
+      const provider = gradleBuild ? "gradle-effective-v1" : "maven-effective-v1";
+      const root = path.join(this.workspace(), starter.project);
+      const project = browser.$('section[aria-label="Java project context"]');
+      const execution = browser.$('section[aria-label="Java execution"]');
+      await browser.$('[role="tab"][aria-label="Java Project"]').click();
+      await pasteNativeText(app, project.$("#java-project-directory"), starter.project);
+      await pasteNativeText(app, project.$('input[placeholder="Full JDK directory"]'), jdk);
+      const settings = project.$(`.//details[summary='${gradleBuild ? "Gradle" : "Maven"} settings']`);
+      if (await settings.getAttribute("open") === null) await settings.$("summary").click();
+      if (gradleBuild) {
+        const wrapper = await readFile(path.join(root, "gradle/wrapper/gradle-wrapper.properties"), "utf8");
+        const distribution = /^distributionUrl=(.+)$/mu.exec(wrapper)?.[1]?.replaceAll("\\:", ":");
+        assert.ok(distribution);
+        // The wrapper keys its distribution cache by the URL, even for mirrors of the same ZIP.
+        const wrapperKey = BigInt(`0x${createHash("md5").update(distribution).digest("hex")}`).toString(36);
+        const verifiedDistribution = path.dirname(path.dirname(gradle));
+        const readyName = "gradle-8.10.2-bin.zip.ok";
+        const slot = path.join(gradleHome, "wrapper/dists/gradle-8.10.2-bin", wrapperKey);
+        await mkdir(slot, { recursive: true });
+        await cp(path.join(path.dirname(verifiedDistribution), readyName), path.join(slot, readyName));
+        await symlink(verifiedDistribution, path.join(slot, "gradle-8.10.2"), "dir");
+        await pasteNativeText(app, settings.$('input[placeholder="Absolute Gradle or wrapper executable"]'), path.join(root, "gradlew"));
+        await pasteNativeText(app, settings.$('input[placeholder="Gradle default user home"]'), gradleHome);
+      } else {
+        await pasteNativeText(app, settings.$('input[placeholder="Engine default local repository"]'), sampleRepository);
+      }
+
+      const synchronize = async (evaluate = false) => {
+        await browser.$('[role="tab"][aria-label="Java Project"]').click();
+        await project.$(evaluate ? "button=Evaluate Gradle project" : "button=Synchronize project").click();
+        let failure = "";
+        await browser.waitUntil(async () => {
+          const error = project.$('[role="alert"]');
+          failure = await error.isExisting() ? await error.getText() : "";
+          return !!failure || (await project.getText()).includes(`${provider} · available`);
+        }, { timeout: 120_000, interval: 100, timeoutMsg: `${starter.project} did not synchronize` });
+        if (failure) throw new Error(failure);
+      };
+      const selectSourceSet = async (sourceSet: "main" | "test") => {
+        await browser.$('[role="tab"][aria-label="Java Run"]').click();
+        const field = execution.$("label=Synchronized module and source set").$("select");
+        const options = await field.$$("option").getElements();
+        const matches: number[] = [];
+        for (let index = 0; index < options.length; index += 1) {
+          const option = options[index]!;
+          const value = await option.getAttribute("value");
+          if (!value) continue;
+          const [id, module, sourceSetId] = JSON.parse(value);
+          if (id === provider && sourceSetId === sourceSet && (!gradleBuild || module === ":app"))
+            matches.push(index);
+        }
+        assert.equal(matches.length, 1, `Expected one ${sourceSet} source set for the app in ${starter.project}`);
+        await field.selectByIndex(matches[0]!);
+      };
+      const waitExecution = async (operation: "run" | "test") => {
+        let succeeded = false;
+        await browser.waitUntil(async () => {
+          const statuses = await readNativeJavaExecutionStatuses(browser);
+          succeeded = statuses.some(status => status.startsWith(`${operation}: succeeded`));
+          return succeeded || statuses.some(status => status.startsWith(`${operation}: failed`)) ||
+            await execution.$('[role="alert"]').isDisplayed();
+        }, { timeout: 180_000, interval: 100, timeoutMsg: `${operation} did not complete for ${starter.project}` });
+        if (!succeeded) throw new Error(await execution.getText());
+      };
+
+      await synchronize(gradleBuild);
+      const appRoot = gradleBuild ? path.join(root, "app") : root;
+      const classFile = path.join(appRoot, gradleBuild ? "build/classes/kotlin/main" : "target/classes", "dev/example/starter/AppKt.class");
+      await assert.rejects(access(classFile), { code: "ENOENT" });
+      await selectSourceSet("main");
+      const trust = execution.$("label*=I trust this workspace").$("input");
+      if (!await trust.isSelected()) {
+        assert.equal(await execution.$("button=Run").isEnabled(), false);
+        await trust.click();
+      }
+      const discover = execution.$("button=Discover Kotlin mains");
+      await discover.waitForEnabled({ timeout: 10_000 });
+      await discover.click();
+      const results = execution.$('[aria-label="Kotlin main classes"]');
+      let discoveryFailure = "";
+      await browser.waitUntil(async () => {
+        const panel = execution.$('section[aria-label="Main-class discovery"]');
+        const status = panel.$('[role="status"]');
+        const message = await status.isDisplayed() ? await status.getText() : "";
+        discoveryFailure = message.startsWith("Discovering") ? "" : message;
+        return !!discoveryFailure || await results.isDisplayed();
+      }, { timeout: 120_000, interval: 100 });
+      if (discoveryFailure) throw new Error(discoveryFailure);
+      const candidates = await results.$$("button").getElements();
+      assert.equal(candidates.length, 1);
+      assert.match(await candidates[0]!.getText(), /^dev\.example\.starter\.AppKt · .*\/App\.kt$/u);
+      await assert.rejects(access(classFile), { code: "ENOENT" });
+      await candidates[0]!.click();
+      await browser.waitUntil(async () => await execution.$("label=Main class").$("input").getValue() === "dev.example.starter.AppKt");
+      const run = execution.$("button=Run");
+      await run.waitForEnabled({ timeout: 10_000 });
+      await run.click();
+      await waitExecution("run");
+      this.assertApplicationOutput(await execution.$('[aria-label="Java console output"]').getText(), starter.project);
+      assert.equal((await readFile(classFile)).readUInt16BE(6), 65);
+
+      await synchronize();
+      await selectSourceSet("test");
+      const test = execution.$("button=Run tests");
+      await test.waitForEnabled({ timeout: 10_000 });
+      await test.click();
+      await waitExecution("test");
+      const report = path.join(appRoot, gradleBuild ? "build/test-results/test" : "target/surefire-reports", "TEST-dev.example.starter.AppTest.xml");
+      const testCases = await this.assertTestReport(starter.project, report);
+      assert.equal(testCases, 1);
+      assert.match(await readFile(report, "utf8"), /returnsGreeting/u);
+      this.#proof.kotlinStartersRunInIde.push({ project: starter.project, tool: starter.tool, launcher: "dev.example.starter.AppKt", testCases });
+    }
+  }
+
+  async buildTestAndRunKotlinJvmStarters(): Promise<void> {
+    const jdk = await this.fullJdk(process.env.IDE_JAVA_CONTEXT_MAVEN_JDK ?? process.env.IDE_JAVA_CONTEXT_TEST_JDK ?? process.env.JAVA_HOME ?? "", "Kotlin/JVM");
+    const maven = await this.configuredExecutable("IDE_JAVA_CONTEXT_TEST_MAVEN", "/usr/bin/mvn");
+    const gradle = await this.configuredExecutable("IDE_JAVA_CONTEXT_TEST_GRADLE", "/usr/bin/gradle");
+    const mavenRepository = await this.configuredDirectory("IDE_JAVA_CONTEXT_MAVEN_REPOSITORY");
+    const gradleRepository = await this.configuredDirectory("IDE_JAVA_MIXED_GRADLE_REPOSITORY");
+    const gradleHome = await this.configuredDirectory("IDE_JAVA_CONTEXT_GRADLE_USER_HOME");
+    const init = await this.createKotlinGradleInitScript(mavenRepository, gradleRepository);
+    for (const starter of this.#proof.kotlinStarters) {
+      const { project, tool, layout } = starter;
+      const root = path.join(this.workspace(), project);
+      const multi = layout === "multi-module";
+      const app = multi ? path.join(root, "app") : root;
+      let output: string;
+      if (tool === "maven") {
+        const test = await this.runBuildCommand(
+          `${project}-test`, maven, ["-B", "-o", `-Dmaven.repo.local=${mavenRepository}`, "test"], root, jdk,
+        );
+        assert.match(test, /BUILD SUCCESS/u);
+        const classpath = [
+          path.join(app, "target/classes"),
+          ...(multi ? [path.join(root, "library/target/classes")] : []),
+          path.join(mavenRepository, "org/jetbrains/kotlin/kotlin-stdlib/2.0.21/kotlin-stdlib-2.0.21.jar"),
+        ].join(path.delimiter);
+        output = await this.runBuildCommand(`${project}-run`, path.join(jdk, "bin/java"), ["-cp", classpath, "dev.example.starter.AppKt"], root, jdk);
+      } else {
+        output = await this.runBuildCommand(`${project}-test-run`, gradle, [
+          "--offline", "--no-daemon", "--console=plain", "--max-workers=2", "-g", gradleHome,
+          "--init-script", init, "test", multi ? ":app:run" : "run",
+        ], root, jdk);
+        assert.match(output, /BUILD SUCCESSFUL/u);
+      }
+      this.assertApplicationOutput(output, project);
+      const reports = tool === "maven" ? "target/surefire-reports" : "build/test-results/test";
+      const classDir = tool === "maven" ? "target/classes" : "build/classes/kotlin/main";
+      const bytecode = await readFile(path.join(app, classDir, "dev/example/starter/AppKt.class"));
+      assert.equal(bytecode.readUInt16BE(6), 65, "Kotlin main must target Java 21");
+      const appTests = await this.assertTestReport(project, path.join(app, reports, "TEST-dev.example.starter.AppTest.xml"));
+      const libraryTests = multi
+        ? await this.assertTestReport(project, path.join(root, "library", reports, "TEST-dev.example.starter.GreetingTest.xml"))
+        : 0;
+      assert.equal(appTests, 1);
+      assert.equal(libraryTests, multi ? 1 : 0);
+      starter.testCases = appTests + libraryTests;
+    }
   }
 
   async buildTestAndRunCompatibleStarters(): Promise<void> {
@@ -1750,6 +1999,17 @@ export class NativeJavaProjectScaffoldSession {
     assert.equal(entries.length, 1);
     await access(path.join(cache, entries[0]!, "gradle-9.8.0/bin/gradle"));
     return version;
+  }
+
+  private async createKotlinGradleInitScript(mavenRepository: string, gradleRepository: string): Promise<string> {
+    const init = await this.createGradleLocalMavenRepositoryInitScript(mavenRepository);
+    const pluginRepository = pathToFileURL(gradleRepository).href.replaceAll("'", "%27");
+    await writeFile(init, `
+gradle.startParameter.offline = true
+gradle.beforeSettings { settings -> settings.pluginManagement.repositories.maven { url = new URI('${pluginRepository}') } }
+gradle.beforeProject { project -> project.repositories.maven { url = new URI('${pluginRepository}') } }
+`, { flag: "a" });
+    return init;
   }
 
   private async createGradleLocalMavenRepositoryInitScript(repository?: string): Promise<string> {

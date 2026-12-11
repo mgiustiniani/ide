@@ -49,13 +49,17 @@ export interface JavaFormatterProfile {
   profileName: string;
 }
 
-/** Workspace-scoped indentation and optional Eclipse formatter profile. */
+/** Workspace-scoped editor settings. */
 export interface WorkspaceEditorPreferences {
   tabSize: number;
   insertSpaces: boolean;
   javaFormatterProfile?: JavaFormatterProfile;
   /** Opt in to server-provided Java formatting after typing; disabled when omitted. */
   formatJavaOnType?: boolean;
+  /** Show Kotlin argument names before positional arguments. Enabled when omitted. */
+  showKotlinArgumentHints?: boolean;
+  /** Show Kotlin inferred types beside declarations. Enabled when omitted. */
+  showKotlinTypeHints?: boolean;
 }
 
 export const DEFAULT_WORKSPACE_EDITOR_PREFERENCES: Readonly<WorkspaceEditorPreferences> =

@@ -3,6 +3,126 @@ use sha2::Digest;
 use std::fs;
 
 struct Fixture(PathBuf);
+
+#[test]
+fn debugger_includes_kotlin_maven_roots_for_the_selected_output_only() {
+    let fixture = Fixture::new();
+    let java = "app/src/main/java";
+    let kotlin = "app/src/main/kotlin";
+    let tests = "app/src/test/kotlin";
+    let generated = "app/src/main/extra";
+    for root in [java, kotlin, tests, generated] {
+        fs::create_dir_all(fixture.0.join(root)).unwrap();
+    }
+    let kotlin_set = |id: &str, root: &str, output: &str, plugin: &str| json!({
+        "id":id, "kind":"custom", "sourceRoots":[root], "analysisSourceRoots":[java, root],
+        "outputDirectories":[output], "sourceRootEvidence":[{
+            "path":root, "providerId":"maven-effective-v1", "origin":"build-plugin", "pluginId":plugin
+        }]
+    });
+    let plugin = "org.jetbrains.kotlin:kotlin-maven-plugin";
+    let modules = [json!({
+        "id":"app", "providerId":"maven-effective-v1",
+        "sourceSets":[
+            {"id":"main","kind":"main","sourceRoots":[java],"outputDirectories":["app/target/classes"]},
+            kotlin_set("maven-custom-main-kotlin", kotlin, "app/target/classes", plugin),
+            kotlin_set("maven-custom-test-kotlin", tests, "app/target/test-classes", plugin),
+            kotlin_set("maven-custom-helper", generated, "app/target/classes", "org.codehaus.mojo:build-helper-maven-plugin")
+        ]
+    })];
+    let captured = debugger_source_roots(&fixture.0, &modules, &fixture.selection(), &[], &mut HashMap::new()).unwrap();
+    assert_eq!(captured, [fixture.0.join(java), fixture.0.join(kotlin)]);
+}
+
+#[test]
+fn maven_test_debugger_maps_the_runtime_main_output_to_java_and_kotlin() {
+    let fixture = Fixture::new();
+    let main_java = "app/src/main/java";
+    let main_kotlin = "app/src/main/kotlin";
+    let test_java = "app/src/test/java";
+    let main_output = "app/target/classes";
+    for root in [main_java, main_kotlin, test_java] {
+        fs::create_dir_all(fixture.0.join(root)).unwrap();
+    }
+    let mut modules = [json!({
+        "id":"app", "providerId":"maven-effective-v1",
+        "sourceSets":[
+            {"id":"main","kind":"main","sourceRoots":[main_java],"outputDirectories":[main_output]},
+            {"id":"test","kind":"test","sourceRoots":[test_java],"analysisSourceRoots":[main_java,main_kotlin,test_java],"outputDirectories":["app/target/test-classes"]},
+            {"id":"kotlin-main","kind":"custom","sourceRoots":[main_kotlin],
+                "analysisSourceRoots":[main_java,main_kotlin],"outputDirectories":[main_output],
+                "sourceRootEvidence":[{"path":main_kotlin,"providerId":"maven-effective-v1",
+                    "origin":"build-plugin","pluginId":"org.jetbrains.kotlin:kotlin-maven-plugin"}]}
+        ]
+    })];
+    let mut selection = fixture.selection();
+    selection.source_set_id = "test".into();
+    let entries = [];
+    let captured = debugger_source_roots(&fixture.0, &modules, &selection, &entries, &mut HashMap::new()).unwrap();
+    assert_eq!(captured, [fixture.0.join(main_java), fixture.0.join(test_java), fixture.0.join(main_kotlin)]);
+
+    modules[0]["sourceSets"][2]["sourceRootEvidence"][0]["pluginId"] = json!("unrelated-plugin");
+    let captured = debugger_source_roots(&fixture.0, &modules, &selection, &entries, &mut HashMap::new()).unwrap();
+    assert_eq!(captured, [fixture.0.join(test_java)]);
+}
+
+#[test]
+fn debugger_requires_selected_or_runtime_owned_gradle_kotlin_output() {
+    let fixture = Fixture::new();
+    let kotlin = "app/src/debug-kotlin";
+    let output = "app/build/classes/kotlin/main";
+    fs::create_dir_all(fixture.0.join(kotlin)).unwrap();
+    let mut selection = fixture.selection();
+    selection.provider_id = "gradle-effective-v1".into();
+    let mut context = fixture.context();
+    context["snapshotHash"] = json!("a".repeat(64));
+    context["sdk"] = json!([{"home":fixture.0,"identitySha256":"b".repeat(64)}]);
+    context["modules"][0]["providerId"] = json!("gradle-effective-v1");
+    context["modules"][0]["sourceSets"][0]["outputDirectories"] = json!([output]);
+    let project = project_paths(&fixture.0, &fixture.0, &fixture.0, &context, &selection, false).unwrap();
+
+    let mut ownership = context.clone();
+    ownership["schemaVersion"] = json!("java-project-context-v3");
+    ownership["status"] = json!("available");
+    ownership["contextHash"] = json!("c".repeat(64));
+    let fact = json!({
+        "availability":"complete", "origin":"gradle-evaluated-kotlin-source-directory-set",
+        "pluginId":"org.jetbrains.kotlin.jvm", "sourceRoots":[kotlin], "outputDirectory":output,
+        "compileTaskPath":":app:compileKotlin"
+    });
+    ownership["modules"][0]["sourceSets"][1]["kotlinSourceOwnership"] = fact.clone();
+    assert!(gradle_kotlin_debugger_roots(&ownership, &context, &project, &selection, &fixture.0).unwrap().is_empty());
+    ownership["modules"][0]["sourceSets"][0]["kotlinSourceOwnership"] = fact;
+    assert_eq!(
+        gradle_kotlin_debugger_roots(&ownership, &context, &project, &selection, &fixture.0).unwrap(),
+        [fixture.0.join(kotlin)]
+    );
+    let mut test = selection.clone();
+    test.source_set_id = "test".into();
+    ownership["modules"][0]["sourceSets"][1].as_object_mut().unwrap().remove("kotlinSourceOwnership");
+    context["modules"][0]["sourceSets"][1]["runtimeClasspath"] = json!([{
+        "path":output,"providerId":"gradle-effective-v1","moduleId":"app","sourceSetId":"main",
+        "fingerprint":"missing"
+    }]);
+    let worker = project_paths(&fixture.0, &fixture.0, &fixture.0, &context, &test, false).unwrap();
+    assert_eq!(
+        gradle_kotlin_debugger_roots(&ownership, &context, &worker, &test, &fixture.0).unwrap(),
+        [fixture.0.join(kotlin)]
+    );
+    let mut conflicting = context["modules"][0]["sourceSets"][1]["runtimeClasspath"][0].clone();
+    conflicting["moduleId"] = json!("peer");
+    context["modules"][0]["sourceSets"][1]["runtimeClasspath"].as_array_mut().unwrap().push(conflicting);
+    assert!(
+        gradle_kotlin_debugger_roots(&ownership, &context, &worker, &test, &fixture.0).unwrap().is_empty()
+    );
+
+    let mut stale = ownership.clone();
+    stale["snapshotHash"] = json!("d".repeat(64));
+    assert!(gradle_kotlin_debugger_roots(&stale, &context, &project, &selection, &fixture.0).is_err());
+    ownership["modules"][0]["sourceSets"][0]["kotlinSourceOwnership"]["sourceRoots"] = json!(["../foreign"]);
+    assert!(gradle_kotlin_debugger_roots(&ownership, &context, &project, &selection, &fixture.0).is_err());
+}
+
 impl Fixture {
     fn new() -> Self {
         let mut random = [0u8; 16];
@@ -578,6 +698,62 @@ fn debugger_roots_follow_provider_outputs_in_the_runtime_classpath() {
 }
 
 #[test]
+fn kotlin_debugger_uses_the_archive_producer_in_the_selected_gradle_context() {
+    let fixture = Fixture::new();
+    let root = fixture.0.join("gradle");
+    for path in ["app/classes", "library/custom-kotlin", "peer/custom-kotlin"] {
+        fs::create_dir_all(root.join(path)).unwrap();
+    }
+    fs::write(root.join("library.jar"), b"fixture").unwrap();
+    let mut selection = fixture.selection();
+    selection.provider_id = "gradle-effective-v1".into();
+    selection.context.project_path = "gradle".into();
+    let provider = &selection.provider_id;
+    let dependency = json!({"path":"gradle/library.jar","providerId":provider,
+        "moduleId":"library","sourceSetId":"main","dependencyScope":"compile",
+        "fingerprint":"a".repeat(64)});
+    let module = |id: &str, prefix: &str| {
+        let source = format!("{prefix}{id}/custom-kotlin");
+        let output = format!("{prefix}{id}/classes");
+        json!({"id":id,"root":format!("{prefix}{id}"),"buildRoot":prefix.trim_end_matches('/'),
+            "projectPath":format!(":{id}"),"providerId":provider,"sourceSets":[{
+                "id":"main","kind":"main","outputDirectories":[output],"sourceRoots":[],
+                "kotlinSourceOwnership":{"availability":"complete","origin":"gradle-evaluated-kotlin-source-directory-set",
+                    "pluginId":"org.jetbrains.kotlin.jvm","compileTaskPath":format!(":{id}:compileKotlin"),
+                    "sourceRoots":[source],"outputDirectory":output}
+        }]})
+    };
+    let mut context = json!({"schemaVersion":"java-project-context-v3","status":"available",
+        "contextHash":"b".repeat(64),"snapshotHash":"c".repeat(64),"sdk":[],
+        "providers":[{"providerId":provider,"status":"available"}],
+        "modules":[
+            {"id":"app","root":"gradle/app","buildRoot":"gradle","projectPath":":app","providerId":provider,
+                "sourceSets":[{"id":"main","kind":"main","outputDirectories":["gradle/app/classes"],
+                    "runtimeClasspath":[dependency],"moduleDependencies":[{"moduleId":"library","scope":"compile"}]}]},
+            module("library", "gradle/"), module("peer", "gradle/")
+        ]});
+    let mut ownership = context.clone();
+    ownership["modules"][0]["root"] = json!("app");
+    ownership["modules"][0]["buildRoot"] = json!(".");
+    ownership["modules"][1] = module("library", "");
+    ownership["modules"][2] = module("peer", "");
+    let resolve = |context: &Value, ownership: &Value| {
+        let project = project_paths(&fixture.0, &root, &fixture.0, context, &selection, true).unwrap();
+        gradle_kotlin_debugger_roots(ownership, context, &project, &selection, &fixture.0)
+    };
+    assert_eq!(resolve(&context, &ownership).unwrap(), [root.join("library/custom-kotlin")]);
+    let mut mismatched = ownership.clone();
+    mismatched["modules"][1]["root"] = json!("peer");
+    assert!(resolve(&context, &mismatched).is_err());
+    mismatched["modules"][1]["sourceSets"][0].as_object_mut().unwrap().remove("kotlinSourceOwnership");
+    assert!(resolve(&context, &mismatched).unwrap().is_empty());
+    let mut conflict = dependency;
+    conflict["moduleId"] = json!("peer");
+    context["modules"][0]["sourceSets"][0]["runtimeClasspath"].as_array_mut().unwrap().push(conflict);
+    assert!(resolve(&context, &ownership).unwrap().is_empty());
+}
+
+#[test]
 fn gradle_debugger_uses_only_the_project_archive_producer_in_the_runtime_classpath() {
     let f = Fixture::new();
     let provider = "gradle-effective-v1";
@@ -713,6 +889,44 @@ fn test_debugger_captures_runtime_sources_before_the_build_tool_compiles() {
     let resolved = project_paths(&f.0, &f.0, &f.0, &context, &selection, false).unwrap();
     assert_eq!(resolved.debugger_source_roots, vec![f.0.join("app/src/main/java"), f.0.join("app/src/test/java")]);
     assert!(resolved.runtime_classpath.is_empty());
+}
+
+#[test]
+fn failsafe_debugger_includes_kotlin_from_the_shared_test_compilation() {
+    let fixture = Fixture::new();
+    let mut selection = fixture.selection();
+    selection.source_set_id = "integration".into();
+    let standard = "app/src/test/java";
+    let integration = "app/src/integration-test/java";
+    let kotlin = "app/src/test/kotlin";
+    let peer = "app/src/peer/kotlin";
+    let output = "app/target/test-classes";
+    for path in [standard, integration, kotlin, peer] {
+        fs::create_dir_all(fixture.0.join(path)).unwrap();
+    }
+    let analysis = json!([standard, integration, kotlin]);
+    let mut modules = vec![json!({
+        "id": selection.module_id, "providerId": selection.provider_id,
+        "sourceSets": [
+            {"id":"test", "kind":"test", "sourceRoots":[standard], "analysisSourceRoots":analysis, "outputDirectories":[output]},
+            {"id":"integration", "kind":"integration-test", "sourceRoots":[integration], "analysisSourceRoots":analysis, "outputDirectories":[output]},
+            {"id":"kotlin", "kind":"custom", "sourceRoots":[kotlin], "analysisSourceRoots":analysis,
+                "outputDirectories":[output], "sourceRootEvidence":[{"path":kotlin, "providerId":"maven-effective-v1",
+                    "origin":"build-plugin", "pluginId":"org.jetbrains.kotlin:kotlin-maven-plugin"}]},
+            {"id":"peer", "kind":"custom", "sourceRoots":[peer], "analysisSourceRoots":[standard, peer],
+                "outputDirectories":[output], "sourceRootEvidence":[{"path":peer, "providerId":"maven-effective-v1",
+                    "origin":"build-plugin", "pluginId":"org.jetbrains.kotlin:kotlin-maven-plugin"}]}
+        ]
+    })];
+    let roots = |modules: &[Value]| {
+        debugger_source_roots(&fixture.0, modules, &selection, &[], &mut HashMap::new()).unwrap()
+    };
+    assert_eq!(roots(&modules), [fixture.0.join(integration), fixture.0.join(kotlin)]);
+    modules[0]["sourceSets"][1]["outputDirectories"] = json!(["app/target/integration-classes"]);
+    assert_eq!(roots(&modules), [fixture.0.join(integration)]);
+    modules[0]["sourceSets"][1]["outputDirectories"] = json!([output]);
+    modules[0]["sourceSets"][1]["analysisSourceRoots"] = json!([integration]);
+    assert_eq!(roots(&modules), [fixture.0.join(integration)]);
 }
 
 #[test]

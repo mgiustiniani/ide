@@ -19,6 +19,7 @@ export function registerJavaDebugger({
   getCurrentDebugger(): JavaEditorDebugger | undefined;
   onStatus?(status: "loading" | "ready" | "unavailable"): void;
 }): Monaco.IDisposable & { refresh(): void } {
+  const language = filePath.endsWith(".kt") ? "Kotlin" : "Java";
   const decorations = editor.createDecorationsCollection();
   let disposed = false;
   let sequence = 0;
@@ -71,7 +72,7 @@ export function registerJavaDebugger({
                   ? "java-debug-breakpoint-verified"
                   : "java-debug-breakpoint-pending",
             glyphMarginHoverMessage: {
-              value: `Java source breakpoint: ${point.enabled === false ? "disabled" : point.verified ? "verified" : "pending"}`,
+              value: `${language} source breakpoint: ${point.enabled === false ? "disabled" : point.verified ? "verified" : "pending"}`,
             },
             stickiness: api.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
           },
@@ -149,7 +150,7 @@ export function registerJavaDebugger({
   });
   const action = editor.addAction({
     id: "ide.java.debugger.toggleSourceBreakpoint",
-    label: "Toggle Java source breakpoint",
+    label: `Toggle ${language} source breakpoint`,
     keybindings: [api.KeyCode.F9],
     contextMenuGroupId: "navigation",
     contextMenuOrder: 1.5,
@@ -159,7 +160,7 @@ export function registerJavaDebugger({
     debugging.mode === "live" && debugging.canRunToCursor
       ? editor.addAction({
           id: "ide.java.debugger.runToCursor",
-          label: "Run Java to Cursor",
+          label: `Run ${language} to Cursor`,
           contextMenuGroupId: "navigation",
           contextMenuOrder: 1.6,
           run: async () => {

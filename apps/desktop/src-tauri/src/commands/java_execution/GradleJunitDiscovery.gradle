@@ -1,0 +1,80 @@
+def ideJunitInterceptor = 'org.junit.platform.launcher.LauncherInterceptor'
+def ideJunitInterceptorProperty = 'junit.platform.launcher.interceptors.enabled'
+
+def ideReadJunitConfiguration = { stream ->
+    // This optional integration must preserve the project's launcher configuration.
+    byte[] data = stream.readNBytes(65537)
+    if (data.length > 65536) return true
+    def settings = new Properties()
+    settings.load(new ByteArrayInputStream(data))
+    settings.containsKey(ideJunitInterceptorProperty)
+}
+
+def ideRegisterJunitDiscovery = { testTask ->
+    try {
+        def property = '-D' + ideJunitInterceptorProperty
+        if (testTask.allJvmArgs.any { it == property || it.startsWith(property + '=') }) return false
+        def javaOptions = ['JAVA_TOOL_OPTIONS', 'JDK_JAVA_OPTIONS', '_JAVA_OPTIONS']
+        if (javaOptions.any { testTask.environment[it]?.toString()?.contains(ideJunitInterceptorProperty) }) return false
+        def files = testTask.classpath.files
+        if (files.size() > 4096) return false
+        def serviceEntry = 'META-INF/services/' + ideJunitInterceptor
+        def launcherEntry = ideJunitInterceptor.replace('.', '/') + '.class'
+        def launcherPresent = false
+        for (def file : files) {
+            if (file.isDirectory()) {
+                if (new File(file, serviceEntry).exists() || new File(file, 'IdeGradleJunitDiscovery.class').exists()) return false
+                def config = new File(file, 'junit-platform.properties')
+                if (config.isFile() && config.withInputStream(ideReadJunitConfiguration)) return false
+                launcherPresent |= new File(file, launcherEntry).isFile()
+            } else if (file.isFile() && file.name.endsWith('.jar')) {
+                def jar = new java.util.zip.ZipFile(file)
+                try {
+                    if (jar.getEntry(serviceEntry) != null || jar.getEntry('IdeGradleJunitDiscovery.class') != null) return false
+                    def config = jar.getEntry('junit-platform.properties')
+                    if (config != null && jar.getInputStream(config).withCloseable(ideReadJunitConfiguration)) return false
+                    launcherPresent |= jar.getEntry(launcherEntry) != null
+                } finally {
+                    jar.close()
+                }
+            }
+        }
+        if (!launcherPresent) return false
+        def compiler = javax.tools.ToolProvider.getSystemJavaCompiler()
+        if (compiler == null) return false
+        def diagnostics = new ByteArrayOutputStream()
+        def classpath = files.collect { it.path }.join(File.pathSeparator)
+        if (compiler.run(null, diagnostics, diagnostics, '-source', '8', '-target', '8',
+                '-Xlint:-options', '-proc:none', '-implicit:none', '-classpath', classpath,
+                '-d', ideDiscovery.junitClasses, ideDiscovery.junitSource) != 0) return false
+        testTask.classpath += testTask.project.files(ideDiscovery.junitClasses)
+        testTask.systemProperty(ideJunitInterceptorProperty, 'true')
+        testTask.systemProperty('ide.gradle.junit.discovery.file', ideDiscovery.junitMethods)
+        testTask.systemProperty('ide.gradle.junit.discovery.request', ideDiscovery.requestId)
+        return true
+    } catch (Exception ignored) {
+        return false
+    } catch (LinkageError ignored) {
+        return false
+    }
+}
+
+def ideMergeJunitDiscovery = { discovered ->
+    def file = new File(ideDiscovery.junitMethods)
+    if (file.length() > 2 * 1024 * 1024) throw new org.gradle.api.GradleException('JUnit discovery output limit exceeded.')
+    def verifiedRows = new LinkedHashMap()
+    def matchingEvents = new HashSet()
+    file.eachLine('UTF-8') { line ->
+        def values = line.split('\\t', -1)
+        if (values[0] != ideDiscovery.requestId || values.length != 6) throw new org.gradle.api.GradleException('JUnit discovery metadata was invalid or exceeded its limit.')
+        def decoded = values[1..5].collect { new String(Base64.decoder.decode(it), 'UTF-8') }
+        def (className, methodName, label, legacy, parameterTypes) = decoded
+        if (verifiedRows.size() >= 10000) throw new org.gradle.api.GradleException('JUnit discovery result limit exceeded.')
+        verifiedRows[[className, methodName, label, parameterTypes]] =
+            [className: className, methodName: methodName, label: label, parameterTypes: parameterTypes]
+        matchingEvents.add([className, legacy, label])
+        matchingEvents.add([className, methodName, label])
+    }
+    discovered.removeAll { row -> matchingEvents.contains([row.className, row.methodName, row.label]) }
+    discovered.addAll(verifiedRows.values())
+}

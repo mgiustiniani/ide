@@ -25,11 +25,13 @@ import {
 } from "./javaNavigation";
 import { registerJavaDebugger } from "./javaDebugger";
 import { registerJavaCoverage } from "./javaCoverage";
-import { registerJavaFileActions } from "./javaFileActions";
-import { registerJavaReferencesAction } from "./javaReferencesAction";
+import { registerJavaFileActions, registerJavaKotlinRenameActions } from "./javaFileActions";
+import { kotlinReviewActions, registerKotlinCallHierarchyAction, registerKotlinDocumentSymbolsAction, registerKotlinImplementationsAction, registerKotlinInlineMethodAction, registerKotlinInlineVariableAction, registerKotlinRenameAction, registerKotlinTypeHierarchyAction, registerReferencesAction } from "./referencesAction";
+import { registerKotlinDraftProviders } from "./kotlinDraftAssist";
 import { registerJavaDefinitionAction } from "./javaDefinitionAction";
 import { registerJavaSemanticProviders, registerJavaOnTypeFormattingProvider } from "./javaSemantics";
 import { registerJavaTemplates } from "./javaTemplates";
+import { registerKotlinTemplates } from "./kotlinTemplates";
 import { getMonacoLanguage, getMonacoModelPath } from "./monacoLanguage";
 
 export { getMonacoLanguage, getMonacoModelPath } from "./monacoLanguage";
@@ -40,6 +42,7 @@ type MonacoCodeEditorProps = Pick<
   EditorProps,
   | "content"
   | "diagnosticOwner"
+  | "diagnosticText"
   | "diagnostics"
   | "documentIdentity"
   | "filePath"
@@ -47,17 +50,41 @@ type MonacoCodeEditorProps = Pick<
   | "javaSemantics"
   | "javaTemplateProjectContext"
   | "javaTemplateProjectPath"
+  | "kotlinTestTemplateFrameworks"
   | "javaNavigation"
   | "javaDebugger"
   | "javaLaunch"
   | "javaCoverage"
+  | "kotlinUsageHighlights"
   | "javaFileActions"
+  | "javaKotlinRenameActions"
   | "language"
   | "onChange"
   | "onWorkspaceDocumentChanges"
   | "onCursorPositionChange"
   | "onFindJavaReferences"
+  | "onShowKotlinCallHierarchy"
+  | "onShowKotlinTypeHierarchy"
+  | "onFindKotlinImplementations"
+  | "onFindKotlinReferences"
+  | "onSearchKotlinDocumentSymbols"
+  | "onReviewKotlinRename"
+  | "onReviewKotlinExtractMethod"
+  | "onReviewKotlinExtractVariable"
+  | "onReviewKotlinInlineVariable"
+  | "onReviewKotlinInlineMethod"
+  | "kotlinDraftAssist"
+  | "kotlinDraftAssistRevision"
+  | "kotlinDraftFormatting"
+  | "kotlinDraftSelectionFormatting"
+  | "kotlinDraftOrganizeImports"
+  | "kotlinDraftQuickFix"
+  | "onKotlinBufferCommandsChange"
+  | "kotlinSemanticHighlightingScope"
+  | "kotlinParameterHintLines"
   | "onGoToJavaDefinition"
+  | "onGoToKotlinDefinition"
+  | "onGoToKotlinTypeDefinition"
   | "onNavigateJavaDefinition"
   | "onRevealHandled"
   | "revealRequest"
@@ -346,16 +373,40 @@ export function MonacoCodeEditor({
   javaSemantics,
   javaTemplateProjectContext,
   javaTemplateProjectPath,
+  kotlinTestTemplateFrameworks,
   javaNavigation,
   javaDebugger,
   javaLaunch,
   javaCoverage,
+  kotlinUsageHighlights,
   javaFileActions,
+  javaKotlinRenameActions,
   onChange,
   onWorkspaceDocumentChanges,
   onCursorPositionChange,
   onFindJavaReferences,
+  onShowKotlinCallHierarchy,
+  onShowKotlinTypeHierarchy,
+  onFindKotlinImplementations,
+  onFindKotlinReferences,
+  onSearchKotlinDocumentSymbols,
+  onReviewKotlinRename,
+  onReviewKotlinExtractMethod,
+  onReviewKotlinExtractVariable,
+  onReviewKotlinInlineVariable,
+  onReviewKotlinInlineMethod,
+  kotlinDraftAssist,
+  kotlinDraftAssistRevision,
+  kotlinDraftFormatting,
+  kotlinDraftSelectionFormatting,
+  kotlinDraftOrganizeImports,
+  kotlinDraftQuickFix,
+  onKotlinBufferCommandsChange,
+  kotlinSemanticHighlightingScope,
+  kotlinParameterHintLines,
   onGoToJavaDefinition,
+  onGoToKotlinDefinition,
+  onGoToKotlinTypeDefinition,
   onNavigateJavaDefinition,
   onRevealHandled,
   onFailure,
@@ -364,11 +415,13 @@ export function MonacoCodeEditor({
   diagnostics = [],
   documentIdentity,
   diagnosticOwner = "language-diagnostics",
+  diagnosticText,
   workspaceEditorPreferences,
 }: MonacoCodeEditorProps): JSX.Element {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const editorRef = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null);
   const syncingExternalContentRef = useRef(false);
+  const synchronizedLinesRef = useRef<{ model: Monaco.editor.ITextModel; count: number } | null>(null);
   const cursorCallbackRef = useRef(onCursorPositionChange);
   cursorCallbackRef.current = onCursorPositionChange;
   const monacoRef = useRef<typeof Monaco | null>(null);
@@ -378,6 +431,19 @@ export function MonacoCodeEditor({
     api: typeof Monaco;
   } | null>(null);
   const semanticsRef = useRef<JavaEditorSemantics | undefined>(javaSemantics);
+  const kotlinDraftAssistRef = useRef(kotlinDraftAssist);
+  kotlinDraftAssistRef.current = kotlinDraftAssist;
+  const kotlinDraftProvidersRef = useRef<ReturnType<typeof registerKotlinDraftProviders>>();
+  const showKotlinArgumentHints = workspaceEditorPreferences?.showKotlinArgumentHints !== false;
+  const showKotlinTypeHints = workspaceEditorPreferences?.showKotlinTypeHints !== false;
+  const kotlinInlayHintVisibility = useRef({ showKotlinArgumentHints, showKotlinTypeHints });
+  const lastKotlinDraftAssistRevision = useRef(kotlinDraftAssistRevision);
+  const hasKotlinDraftAssist = kotlinDraftAssist !== undefined;
+  const canReviewKotlinRename = onReviewKotlinRename !== undefined;
+  const canReviewKotlinExtractVariable = onReviewKotlinExtractVariable !== undefined;
+  const canReviewKotlinExtractMethod = onReviewKotlinExtractMethod !== undefined;
+  const canReviewKotlinInlineVariable = onReviewKotlinInlineVariable !== undefined;
+  const canReviewKotlinInlineMethod = onReviewKotlinInlineMethod !== undefined;
   const navigationRef = useRef<JavaEditorNavigation | undefined>(javaNavigation);
   const navigateJavaDefinitionRef = useRef(onNavigateJavaDefinition);
   navigateJavaDefinitionRef.current = onNavigateJavaDefinition;
@@ -389,6 +455,9 @@ export function MonacoCodeEditor({
   navigationRef.current = javaNavigation;
   const debuggerRef = useRef(javaDebugger);
   const hasJavaLaunch = Boolean(javaLaunch);
+  const hasKotlinTestLaunch = Boolean(javaLaunch?.testAtCursor);
+  const hasKotlinTestDebug = javaLaunch?.testAtCursor?.debugAvailable === true;
+  const hasKotlinTestCoverage = javaLaunch?.testAtCursor?.coverageAvailable === true;
   const javaLaunchWorkspaceId = javaLaunch?.context.workspaceId;
   const javaLaunchGeneration = javaLaunch?.context.generation;
   const launchRef = useRef(javaLaunch);
@@ -398,6 +467,8 @@ export function MonacoCodeEditor({
   debuggerRef.current = javaDebugger;
   const fileActionsRef = useRef(javaFileActions);
   fileActionsRef.current = javaFileActions;
+  const javaKotlinRenameActionsRef = useRef(javaKotlinRenameActions);
+  javaKotlinRenameActionsRef.current = javaKotlinRenameActions;
   const [fileActionStatus, setFileActionStatus] = useState<string | null>(null);
   const [javaNavigationStatus, setJavaNavigationStatus] = useState<string | null>(null);
   const [layoutReady, setLayoutReady] = useState(false);
@@ -500,27 +571,35 @@ export function MonacoCodeEditor({
       if (
         !model ||
         typeof model.getValue !== "function" ||
-        model.uri.toString() !== expectedModelPath ||
-        model.getValue() === content
+        model.uri.toString() !== expectedModelPath
       )
         return;
 
-      // A model can be reattached while the server restarts. Reconcile the visible
-      // editor with the accepted buffer even if Monaco's controlled-value update
-      // ran before that model was ready.
-      syncingExternalContentRef.current = true;
-      try {
-        const edits = [
-          { range: model.getFullModelRange(), text: content, forceMoveMarkers: true },
-        ];
-        if (!editor.executeEdits("editor-buffer-sync", edits)) {
-          // The accepted buffer can change while a workspace write keeps the
-          // editor read-only. Model edits preserve undo without enabling input.
-          model.pushEditOperations(editor.getSelections() ?? [], edits, () => null);
+      if (model.getValue() !== content) {
+        // The controlled-value update can run before a reattached model is ready.
+        syncingExternalContentRef.current = true;
+        try {
+          const edits = [
+            { range: model.getFullModelRange(), text: content, forceMoveMarkers: true },
+          ];
+          if (!editor.executeEdits("editor-buffer-sync", edits)) {
+            // Model edits preserve undo when a workspace write keeps the editor read-only.
+            model.pushEditOperations(editor.getSelections() ?? [], edits, () => null);
+          }
+          editor.pushUndoStop();
+        } finally {
+          syncingExternalContentRef.current = false;
         }
-        editor.pushUndoStop();
-      } finally {
-        syncingExternalContentRef.current = false;
+      }
+
+      const count = model.getLineCount();
+      const previous = synchronizedLinesRef.current;
+      synchronizedLinesRef.current = { model, count };
+      if (previous?.model === model && count < previous.count) {
+        // Monaco allows scrolling past the end. When text disappears, keep the remaining lines in view.
+        const lastLineBottom = editor.getBottomForLineNumber(count);
+        const limit = Math.max(0, lastLineBottom - editor.getLayoutInfo().height);
+        if (editor.getScrollTop() > limit) editor.setScrollTop(limit);
       }
     };
     synchronizeModel();
@@ -538,6 +617,7 @@ export function MonacoCodeEditor({
     if (editor?.getModel()?.uri.toString() === canonicalModelPath()) editor.focus();
   }, [canonicalModelPath, pendingMemberSelection]);
   const monacoLanguage = useMemo(() => getMonacoLanguage(language, filePath), [filePath, language]);
+  const hasKotlinMainLaunch = monacoLanguage === "kotlin" && javaLaunch?.available === true;
 
   const layoutEditor = useCallback(
     (preferredSize?: { width: number; height: number }): void => {
@@ -853,7 +933,8 @@ export function MonacoCodeEditor({
     const model = editor?.getModel();
     const diagnosticsMatchActiveFile =
       !hasDiagnosticDocumentIdentity || diagnosticDocumentPath === filePath;
-    if (!mounted || !api || !model || !diagnosticsMatchActiveFile) return;
+    if (!mounted || !api || !model || !diagnosticsMatchActiveFile ||
+        (diagnosticText !== undefined && model.getValue() !== diagnosticText)) return;
 
     const owner = diagnosticOwner.trim() || "language-diagnostics";
     api.editor.setModelMarkers(
@@ -863,7 +944,7 @@ export function MonacoCodeEditor({
     );
     markerRegistrationRef.current = { model, owner, api };
 
-    return () => {
+    const clear = () => {
       if (
         markerRegistrationRef.current?.model === model &&
         markerRegistrationRef.current.owner === owner
@@ -872,9 +953,15 @@ export function MonacoCodeEditor({
         markerRegistrationRef.current = null;
       }
     };
+    const onChange = diagnosticText === undefined ? undefined : model.onDidChangeContent(clear);
+    return () => {
+      onChange?.dispose();
+      clear();
+    };
   }, [
     diagnosticDocumentPath,
     diagnosticOwner,
+    diagnosticText,
     diagnostics,
     filePath,
     hasDiagnosticDocumentIdentity,
@@ -882,16 +969,23 @@ export function MonacoCodeEditor({
     mounted,
   ]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const editor = editorRef.current;
     const api = monacoRef.current;
-    if (!mounted || !editor || !api || monacoLanguage !== "java") return;
+    if (!mounted || !editor || !api ||
+      (monacoLanguage !== "java" && monacoLanguage !== "kotlin") ||
+      (monacoLanguage === "kotlin" && readOnly)) return;
     let registration: Monaco.IDisposable | undefined;
     const register = () => {
       registration?.dispose();
       registration = undefined;
       const model = editor.getModel();
       if (!model || model.isDisposed()) return;
+      if (monacoLanguage === "kotlin") {
+        if (model.uri.toString() === api.Uri.parse(modelPath).toString())
+          registration = registerKotlinTemplates({ api, model, filePath, testFrameworks: kotlinTestTemplateFrameworks });
+        return;
+      }
       registration = registerJavaTemplates({
         api,
         model,
@@ -905,14 +999,17 @@ export function MonacoCodeEditor({
     return () => {
       change.dispose();
       registration?.dispose();
+      if (monacoLanguage === "kotlin") editor.trigger("kotlin-templates", "hideSuggestWidget", undefined);
     };
   }, [
     filePath,
     javaTemplateProjectContext,
     javaTemplateProjectPath,
+    kotlinTestTemplateFrameworks,
     modelPath,
     monacoLanguage,
     mounted,
+    readOnly,
   ]);
 
   useEffect(() => {
@@ -1064,19 +1161,79 @@ export function MonacoCodeEditor({
   }, [mounted, filePath, navigationWorkspace, navigationGeneration, hasJavaSemantics, monacoLanguage, modelPath]);
 
   useEffect(() => {
-    const api=monacoRef.current, editor=editorRef.current;
-    const launch = launchRef.current;
-    if(!mounted || !api || !editor || !launch || monacoLanguage!=="java" || readOnly) return;
-    const model=editor.getModel();
-    if(!model || model.uri.toString()!==api.Uri.parse(modelPath).toString()) return;
-    const registration=registerJavaLaunch({editor,model,filePath,launch,getCurrentLaunch:()=>launchRef.current,onStatus:setFileActionStatus});
-    return ()=>registration.dispose();
-  },[mounted,filePath,hasJavaLaunch,javaLaunchWorkspaceId,javaLaunchGeneration,monacoLanguage,modelPath,readOnly]);
+    const api = monacoRef.current;
+    const editor = editorRef.current;
+    if (!mounted || !api || !editor || !hasJavaLaunch || readOnly ||
+      (monacoLanguage !== "java" && monacoLanguage !== "kotlin")) return;
+    let registration: Monaco.IDisposable | undefined;
+    const register = () => {
+      registration?.dispose();
+      registration = undefined;
+      const launch = launchRef.current;
+      const model = editor.getModel();
+      if (!launch || !model || model.uri.toString() !== api.Uri.parse(modelPath).toString()) return;
+      registration = registerJavaLaunch({
+        editor, model, filePath, launch, languageId: monacoLanguage,
+        getCurrentLaunch: () => launchRef.current, onStatus: setFileActionStatus,
+        onCommandsChange: monacoLanguage === "kotlin"
+          ? (path, commands) => onKotlinBufferCommandsChange?.(path, commands, "launch")
+          : undefined,
+      });
+    };
+    const modelChanged = editor.onDidChangeModel(register);
+    register();
+    return () => {
+      modelChanged.dispose();
+      registration?.dispose();
+    };
+  }, [mounted, filePath, hasJavaLaunch, hasKotlinMainLaunch, hasKotlinTestLaunch, hasKotlinTestDebug, hasKotlinTestCoverage,
+    javaLaunchWorkspaceId, javaLaunchGeneration, monacoLanguage, modelPath, readOnly, onKotlinBufferCommandsChange]);
+
+  useLayoutEffect(() => {
+    const api = monacoRef.current;
+    const editor = editorRef.current;
+    if (!mounted || !api || !editor || monacoLanguage !== "kotlin" || readOnly || !onKotlinBufferCommandsChange) return;
+    const expectedUri = api.Uri.parse(modelPath).toString();
+    const actions = [
+      ["editor.action.commentLine", "Toggle Kotlin Line Comment"],
+      ["editor.action.blockComment", "Toggle Kotlin Block Comment"],
+      ["editor.fold", "Fold Kotlin Block"],
+      ["editor.unfold", "Unfold Kotlin Block"],
+      ["editor.action.smartSelect.expand", "Expand Kotlin Selection"],
+      ["editor.action.smartSelect.shrink", "Shrink Kotlin Selection"],
+      ["editor.action.jumpToBracket", "Go to Matching Kotlin Bracket"],
+    ] as const;
+    let activeModel: Monaco.editor.ITextModel | null = null;
+    const publish = () => {
+      const model = editor.getModel();
+      activeModel = model;
+      const commands = model?.uri.toString() === expectedUri ? actions.flatMap(([id, label]) => {
+        const action = editor.getAction(id);
+        return action ? [{
+          id, label, category: "Kotlin",
+          run: () => {
+            if (activeModel !== model || model.isDisposed() || editor.getModel() !== model ||
+                editor.getRawOptions().readOnly) return;
+            editor.focus();
+            if (action.isSupported()) return action.run();
+          },
+        }] : [];
+      }) : [];
+      onKotlinBufferCommandsChange(filePath, commands, "structure");
+    };
+    const modelChanged = editor.onDidChangeModel(publish);
+    publish();
+    return () => {
+      activeModel = null;
+      modelChanged.dispose();
+      onKotlinBufferCommandsChange(filePath, [], "structure");
+    };
+  }, [mounted, monacoLanguage, readOnly, filePath, modelPath, onKotlinBufferCommandsChange]);
 
   useEffect(() => {
     const api = monacoRef.current,
       editor = editorRef.current;
-    if (!mounted || !api || !editor || !javaDebugger || monacoLanguage !== "java") return;
+    if (!mounted || !api || !editor || !javaDebugger || (monacoLanguage !== "java" && monacoLanguage !== "kotlin")) return;
     let registration: Monaco.IDisposable | undefined;
     const register = () => {
       registration?.dispose();
@@ -1109,7 +1266,8 @@ export function MonacoCodeEditor({
   useEffect(() => {
     const api = monacoRef.current,
       editor = editorRef.current;
-    if (!mounted || !api || !editor || !javaCoverage || monacoLanguage !== "java") return;
+    if (!mounted || !api || !editor || !javaCoverage ||
+        (monacoLanguage !== "java" && monacoLanguage !== "kotlin")) return;
     let registration: Monaco.IDisposable | undefined;
     const register = () => {
       registration?.dispose();
@@ -1137,88 +1295,234 @@ export function MonacoCodeEditor({
     };
   }, [mounted, filePath, javaCoverage, monacoLanguage, modelPath]);
 
+  useLayoutEffect(() => {
+    const api = monacoRef.current;
+    const editor = editorRef.current;
+    if (!mounted || !api || !editor || !kotlinUsageHighlights) return;
+    const decorations = editor.createDecorationsCollection();
+    const expectedUri = api.Uri.parse(modelPath).toString();
+    const refresh = () => {
+      const model = editor.getModel();
+      if (!model || model.uri.toString() !== expectedUri || model.getValue() !== kotlinUsageHighlights.text) {
+        decorations.clear();
+        return;
+      }
+      decorations.set(kotlinUsageHighlights.ranges.map(({ start, end }) => ({
+        range: new api.Range(start.line + 1, start.character + 1, end.line + 1, end.character + 1),
+        options: {
+          inlineClassName: "kotlin-verified-usage",
+          stickiness: api.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
+        },
+      })));
+    };
+    const modelChanged = editor.onDidChangeModel(refresh);
+    const contentChanged = editor.onDidChangeModelContent(() => decorations.clear());
+    refresh();
+    return () => {
+      modelChanged.dispose();
+      contentChanged.dispose();
+      decorations.clear();
+    };
+  }, [mounted, modelPath, kotlinUsageHighlights]);
+
   useEffect(() => {
     setFileActionStatus(null);
     const api = monacoRef.current,
       editor = editorRef.current;
-    if (!mounted || !api || !editor || !javaFileActions || monacoLanguage !== "java") return;
-    let registration: Monaco.IDisposable | undefined;
+    if (!mounted || !api || !editor || (!javaFileActions && !javaKotlinRenameActions) || monacoLanguage !== "java") return;
+    let registrations: Monaco.IDisposable[] = [];
+    const dispose = () => {
+      registrations.forEach(registration => registration.dispose());
+      registrations = [];
+    };
     const register = () => {
-      registration?.dispose();
-      registration = undefined;
+      dispose();
       const model = editor.getModel();
-      if (model && model.uri.toString() === api.Uri.parse(modelPath).toString())
-        registration = registerJavaFileActions({
-          api,
-          editor,
-          model,
-          filePath,
-          actions: javaFileActions,
-          getCurrentActions: () => fileActionsRef.current,
-          onStatus: setFileActionStatus,
-        });
+      if (!model || model.uri.toString() !== api.Uri.parse(modelPath).toString()) return;
+      if (javaFileActions) registrations.push(registerJavaFileActions({
+        api,
+        editor,
+        model,
+        filePath,
+        actions: javaFileActions,
+        getCurrentActions: () => fileActionsRef.current,
+        onStatus: setFileActionStatus,
+      }));
+      if (javaKotlinRenameActions) registrations.push(registerJavaKotlinRenameActions({
+        editor,
+        model,
+        filePath,
+        actions: javaKotlinRenameActions,
+        getCurrentActions: () => javaKotlinRenameActionsRef.current,
+        onStatus: setFileActionStatus,
+      }));
     };
     const change = editor.onDidChangeModel(register);
     register();
     return () => {
       change.dispose();
-      registration?.dispose();
+      dispose();
     };
-  }, [mounted, filePath, javaFileActions, monacoLanguage, modelPath]);
+  }, [mounted, filePath, javaFileActions, javaKotlinRenameActions, monacoLanguage, modelPath]);
 
-  useEffect(() => {
-    const api = monacoRef.current,
-      editor = editorRef.current;
-    if (!mounted || !api || !editor || !onFindJavaReferences || monacoLanguage !== "java") return;
-    let registration: Monaco.IDisposable | undefined;
+  useLayoutEffect(() => {
+    kotlinInlayHintVisibility.current = { showKotlinArgumentHints, showKotlinTypeHints };
+    kotlinDraftProvidersRef.current?.setInlayHintVisibility(showKotlinArgumentHints, showKotlinTypeHints);
+  }, [showKotlinArgumentHints, showKotlinTypeHints]);
+
+  useLayoutEffect(() => {
+    const api = monacoRef.current;
+    const editor = editorRef.current;
+    if (!mounted || !api || !editor || monacoLanguage !== "kotlin") return;
+    if (lastKotlinDraftAssistRevision.current !== kotlinDraftAssistRevision) {
+      lastKotlinDraftAssistRevision.current = kotlinDraftAssistRevision;
+      editor.trigger("kotlin-draft-assist", "hideSuggestWidget", undefined);
+      editor.trigger("kotlin-draft-assist", "closeParameterHints", undefined);
+      // The pinned Monaco hover contribution has no dismiss command.
+      editor.getContribution<Monaco.editor.IEditorContribution & { _hideWidgets?(): void }>(
+        "editor.contrib.contentHover",
+      )?._hideWidgets?.();
+    }
+    if (!hasKotlinDraftAssist) return;
+    const reviewCommands = [
+      ...(canReviewKotlinRename ? [kotlinReviewActions.rename] : []),
+      ...(canReviewKotlinExtractVariable ? [kotlinReviewActions.extractVariable] : []),
+      ...(canReviewKotlinExtractMethod ? [kotlinReviewActions.extractMethod] : []),
+      ...(canReviewKotlinInlineVariable ? [kotlinReviewActions.inlineVariable] : []),
+      ...(canReviewKotlinInlineMethod ? [kotlinReviewActions.inlineMethod] : []),
+    ];
     const register = () => {
-      registration?.dispose();
-      registration = undefined;
+      kotlinDraftProvidersRef.current?.dispose();
+      kotlinDraftProvidersRef.current = undefined;
       const model = editor.getModel();
       if (model && model.uri.toString() === api.Uri.parse(modelPath).toString()) {
-        registration = registerJavaReferencesAction({
-          api,
-          editor,
-          model,
-          filePath,
-          onFindReferences: onFindJavaReferences,
+        kotlinDraftProvidersRef.current = registerKotlinDraftProviders({
+          api, editor, model, path: filePath, getAssist: () => kotlinDraftAssistRef.current,
+          formatting: kotlinDraftFormatting,
+          selectionFormatting: kotlinDraftSelectionFormatting,
+          organizeImports: kotlinDraftOrganizeImports,
+          quickFix: kotlinDraftQuickFix,
+          semanticHighlighting: kotlinSemanticHighlightingScope !== undefined,
+          parameterHintLines: kotlinParameterHintLines,
+          reviewCommands,
+          onCommandsChange: onKotlinBufferCommandsChange,
         });
+        const visibility = kotlinInlayHintVisibility.current;
+        kotlinDraftProvidersRef.current.setInlayHintVisibility(
+          visibility.showKotlinArgumentHints, visibility.showKotlinTypeHints,
+        );
       }
     };
     const change = editor.onDidChangeModel(register);
     register();
     return () => {
       change.dispose();
-      registration?.dispose();
+      kotlinDraftProvidersRef.current?.dispose();
+      kotlinDraftProvidersRef.current = undefined;
     };
-  }, [mounted, filePath, monacoLanguage, modelPath, onFindJavaReferences]);
+  }, [mounted, monacoLanguage, hasKotlinDraftAssist, kotlinDraftAssistRevision, kotlinDraftFormatting, kotlinDraftSelectionFormatting,
+    kotlinDraftOrganizeImports, kotlinDraftQuickFix, kotlinSemanticHighlightingScope, kotlinParameterHintLines, modelPath, filePath, onKotlinBufferCommandsChange,
+    canReviewKotlinRename, canReviewKotlinExtractVariable, canReviewKotlinExtractMethod,
+    canReviewKotlinInlineVariable, canReviewKotlinInlineMethod]);
 
   useEffect(() => {
     const api = monacoRef.current,
       editor = editorRef.current;
-    if (!mounted || !api || !editor || !onGoToJavaDefinition || monacoLanguage !== "java") return;
-    let registration: Monaco.IDisposable | undefined;
+    if (monacoLanguage !== "java" && monacoLanguage !== "kotlin") return;
+    const language = monacoLanguage;
+    const onFindReferences = language === "kotlin" ? onFindKotlinReferences : onFindJavaReferences;
+    const onSearchSymbols = language === "kotlin" ? onSearchKotlinDocumentSymbols : undefined;
+    const onCallHierarchy = language === "kotlin" ? onShowKotlinCallHierarchy : undefined;
+    const onTypeHierarchy = language === "kotlin" ? onShowKotlinTypeHierarchy : undefined;
+    const onImplementations = language === "kotlin" ? onFindKotlinImplementations : undefined;
+    const onRename = language === "kotlin" ? onReviewKotlinRename : undefined;
+    const onExtract = language === "kotlin" ? onReviewKotlinExtractVariable : undefined;
+    const onExtractMethod = language === "kotlin" ? onReviewKotlinExtractMethod : undefined;
+    const onInline = language === "kotlin" ? onReviewKotlinInlineVariable : undefined;
+    const onInlineMethod = language === "kotlin" ? onReviewKotlinInlineMethod : undefined;
+    if (!mounted || !api || !editor || (!onFindReferences && !onSearchSymbols && !onImplementations && !onTypeHierarchy && !onCallHierarchy && !onRename && !onExtract && !onExtractMethod && !onInline && !onInlineMethod)) return;
+    let registrations: Monaco.IDisposable[] = [];
+    const dispose = () => {
+      registrations.forEach(registration => registration.dispose());
+      registrations = [];
+    };
     const register = () => {
-      registration?.dispose();
-      registration = undefined;
+      dispose();
       const model = editor.getModel();
       if (model && model.uri.toString() === api.Uri.parse(modelPath).toString()) {
-        registration = registerJavaDefinitionAction({
-          api,
-          editor,
-          model,
-          filePath,
-          onGoToDefinition: onGoToJavaDefinition,
+        const options = { api, editor, model, filePath };
+        if (onFindReferences)
+          registrations.push(registerReferencesAction({ ...options, language, onFindReferences }));
+        if (onSearchSymbols) registrations.push(registerKotlinDocumentSymbolsAction(options, onSearchSymbols));
+        if (onCallHierarchy) registrations.push(registerKotlinCallHierarchyAction(options, onCallHierarchy));
+        if (onTypeHierarchy) registrations.push(registerKotlinTypeHierarchyAction(options, onTypeHierarchy));
+        if (onImplementations) registrations.push(registerKotlinImplementationsAction(options, onImplementations));
+        if (onRename) registrations.push(registerKotlinRenameAction(options, onRename));
+        if (onInline) registrations.push(registerKotlinInlineVariableAction(options, onInline));
+        if (onInlineMethod) registrations.push(registerKotlinInlineMethodAction(options, onInlineMethod));
+        const registerExtraction = ({ id, label }: { id: string; label: string },
+          onSelection: NonNullable<EditorProps["onReviewKotlinExtractVariable"]>) => editor.addAction({
+          id, label,
+          contextMenuGroupId: "1_modification",
+          precondition: "editorLangId == kotlin && editorHasSelection && !editorReadonly",
+          async run() {
+            const selection = editor.getSelection();
+            if (editor.getModel() !== model || model.isDisposed() || !selection || selection.isEmpty()) return;
+            const cancellation = new AbortController();
+            const selectionChanges = editor.onDidChangeCursorSelection(event => {
+              if (!selection.equalsSelection(event.selection)) cancellation.abort();
+            });
+            try {
+              await onSelection(filePath, {
+                start: { line: selection.startLineNumber - 1, character: selection.startColumn - 1 },
+                end: { line: selection.endLineNumber - 1, character: selection.endColumn - 1 },
+              }, model.getValue(), cancellation.signal);
+            } finally {
+              selectionChanges.dispose();
+            }
+          },
         });
+        if (onExtract) registrations.push(registerExtraction(kotlinReviewActions.extractVariable, onExtract));
+        if (onExtractMethod) registrations.push(registerExtraction(kotlinReviewActions.extractMethod, onExtractMethod));
       }
     };
     const change = editor.onDidChangeModel(register);
     register();
     return () => {
       change.dispose();
-      registration?.dispose();
+      dispose();
     };
-  }, [mounted, filePath, monacoLanguage, modelPath, onGoToJavaDefinition]);
+  }, [mounted, filePath, monacoLanguage, modelPath, onFindJavaReferences, onFindKotlinReferences, onSearchKotlinDocumentSymbols, onFindKotlinImplementations, onShowKotlinTypeHierarchy, onShowKotlinCallHierarchy,
+    onReviewKotlinRename, onReviewKotlinExtractVariable, onReviewKotlinExtractMethod, onReviewKotlinInlineVariable, onReviewKotlinInlineMethod]);
+
+  useEffect(() => {
+    const api = monacoRef.current,
+      editor = editorRef.current;
+    const language = monacoLanguage;
+    if (language !== "java" && language !== "kotlin") return;
+    const onGoToDefinition = language === "kotlin" ? onGoToKotlinDefinition : onGoToJavaDefinition;
+    const onGoToTypeDefinition = language === "kotlin" ? onGoToKotlinTypeDefinition : undefined;
+    if (!mounted || !api || !editor || (!onGoToDefinition && !onGoToTypeDefinition)) return;
+    let registrations: Monaco.IDisposable[] = [];
+    const dispose = () => registrations.splice(0).forEach(registration => registration.dispose());
+    const register = () => {
+      dispose();
+      const model = editor.getModel();
+      if (!model || model.uri.toString() !== api.Uri.parse(modelPath).toString()) return;
+      if (onGoToDefinition) registrations.push(registerJavaDefinitionAction({
+        api, editor, model, filePath, language, onGoToDefinition,
+      }));
+      if (onGoToTypeDefinition) registrations.push(registerJavaDefinitionAction({
+        api, editor, model, filePath, language, onGoToDefinition: onGoToTypeDefinition, typeDefinition: true,
+      }));
+    };
+    const change = editor.onDidChangeModel(register);
+    register();
+    return () => {
+      change.dispose();
+      dispose();
+    };
+  }, [mounted, filePath, monacoLanguage, modelPath, onGoToJavaDefinition, onGoToKotlinDefinition, onGoToKotlinTypeDefinition]);
 
   useEffect(() => {
     const editor = editorRef.current;
@@ -1332,7 +1636,7 @@ export function MonacoCodeEditor({
       )}
       {javaDebugger && (
         <span
-          aria-label="Java source debugger"
+          aria-label={monacoLanguage === "kotlin" ? "Kotlin source debugger" : "Java source debugger"}
           className="pointer-events-none absolute right-6 top-1 z-10 rounded bg-[var(--surface-editor)] px-2 text-xs text-[var(--text-secondary)]"
         >
           {debugSourceStatus === "ready"
@@ -1364,7 +1668,7 @@ export function MonacoCodeEditor({
           theme={detectTheme()}
           saveViewState
           keepCurrentModel={
-            !/^(?:refactorkit-java-source|refactorkit-java-platform-source):\/\//.test(filePath)
+            !/^(?:refactorkit-java-source|refactorkit-java-platform-source|refactorkit-kotlin-source):\/\//.test(filePath)
           }
           onMount={handleMount}
           onChange={(value) => {
@@ -1388,6 +1692,9 @@ export function MonacoCodeEditor({
             fontSize: 14,
             formatOnPaste: false,
             glyphMargin: true,
+            inlayHints: {
+              enabled: monacoLanguage === "kotlin" && !showKotlinArgumentHints && !showKotlinTypeHints ? "off" : "on",
+            },
             lineHeight: 21,
             lineNumbers: "on",
             matchBrackets: "always",

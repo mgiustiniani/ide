@@ -8,6 +8,7 @@ import type { FileNode } from "@ide/contracts";
 import type { FormEvent } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createJavaTypeDraft, type JavaTypeKind } from "./javaTypeSource";
+import { createKotlinFileDraft, kotlinFileKindLabels, kotlinPackageForDirectory, type KotlinFileKind } from "./kotlinFileSource";
 import { FileTreeFolder } from "./FileTreeFolder";
 import { FileTreeItem } from "./FileTreeItem";
 
@@ -45,6 +46,9 @@ export interface FileTreeProps {
     draft: ReturnType<typeof createJavaTypeDraft>,
     sourceRoot?: string,
   ) => void | Promise<void>;
+  /** Creates a Kotlin file in the selected directory and opens its draft. */
+  onCreateKotlinFile?: (directoryNode: FileNode, draft: ReturnType<typeof createKotlinFileDraft>) => void | Promise<void>;
+  kotlinSourceRootForDirectory?: (directoryPath: string) => string | null;
   /** Provider-backed source context for the selected directory, or null when ambiguous. */
   javaTypeProjectContextForDirectory?: (directoryPath: string) => JavaTypeProjectContext | null;
 }
@@ -69,7 +73,7 @@ interface DirectoryMenuState {
 }
 
 interface CreateEntryDialogState {
-  kind: "file" | "folder" | "java-type";
+  kind: "file" | "folder" | "java-type" | "kotlin-file";
   node: FileNode;
   returnFocus: HTMLElement;
 }
@@ -107,6 +111,8 @@ export function FileTree({
   onCreateFile,
   onCreateFolder,
   onCreateJavaType,
+  onCreateKotlinFile,
+  kotlinSourceRootForDirectory,
   javaTypeProjectContextForDirectory,
 }: FileTreeProps): JSX.Element {
   const [menu, setMenu] = useState<DirectoryMenuState | null>(null);
@@ -114,9 +120,16 @@ export function FileTree({
   const [createEntryName, setCreateEntryName] = useState("");
   const [createJavaPackage, setCreateJavaPackage] = useState("");
   const [createJavaTypeKind, setCreateJavaTypeKind] = useState<JavaTypeKind>("class");
+  const [createKotlinPackage, setCreateKotlinPackage] = useState("");
+  const [createKotlinKind, setCreateKotlinKind] = useState<KotlinFileKind>("class");
   const [createEntryError, setCreateEntryError] = useState<string | null>(null);
   const [creatingEntry, setCreatingEntry] = useState(false);
   const compactSource = createJavaTypeKind === "compact-source";
+  const creatingKotlinFile = createEntryDialog?.kind === "kotlin-file";
+  const hasDirectoryActions = onPasteJavaClass || onCreateFile || onCreateFolder || onCreateJavaType || onCreateKotlinFile;
+  const entryNameLabel = createEntryDialog?.kind === "java-type"
+    ? createJavaTypeKind === "module" ? "Module name" : compactSource ? "Source name" : "Type name"
+    : createEntryDialog?.kind === "folder" ? "Folder name" : "File name";
   const menuItemRef = useRef<HTMLButtonElement>(null);
   const createEntryInputRef = useRef<HTMLInputElement>(null);
   const restoreCreateDialogFocusRef = useRef<HTMLElement | null>(null);
@@ -174,7 +187,8 @@ export function FileTree({
     if (
       (createEntryDialog.kind === "file" && !onCreateFile) ||
       (createEntryDialog.kind === "folder" && !onCreateFolder) ||
-      (createEntryDialog.kind === "java-type" && !onCreateJavaType)
+      (createEntryDialog.kind === "java-type" && !onCreateJavaType) ||
+      (creatingKotlinFile && !onCreateKotlinFile)
     )
       return;
     const name = createEntryName.trim();
@@ -224,6 +238,8 @@ export function FileTree({
         } else {
           await onCreateJavaType?.(createEntryDialog.node, draft);
         }
+      } else if (creatingKotlinFile) {
+        await onCreateKotlinFile?.(createEntryDialog.node, createKotlinFileDraft(name, createKotlinPackage, createKotlinKind));
       } else if (createEntryDialog.kind === "file") {
         await onCreateFile?.(createEntryDialog.node, name);
       } else {
@@ -291,7 +307,7 @@ export function FileTree({
             onSelectDirectory={onSelectDirectory}
             onFocusDirectory={onFocusDirectory}
             onOpenDirectoryMenu={
-              onPasteJavaClass || onCreateFile || onCreateFolder || onCreateJavaType
+              hasDirectoryActions
                 ? (directoryNode, row, point) => {
                     setMenu({
                       node: directoryNode,
@@ -313,7 +329,7 @@ export function FileTree({
           />
         ),
       )}
-      {menu && (onPasteJavaClass || onCreateFile || onCreateFolder || onCreateJavaType) && (
+      {menu && hasDirectoryActions && (
         <>
           <div
             className="fixed inset-0 z-40"
@@ -357,10 +373,30 @@ export function FileTree({
                 New File…
               </button>
             )}
+            {onCreateKotlinFile && (
+              <button
+                ref={onCreateFile ? undefined : menuItemRef}
+                type="button"
+                role="menuitem"
+                className="w-full rounded px-2 py-1.5 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--highlight-bg)] focus:bg-[var(--highlight-bg)]"
+                onClick={() => {
+                  setCreateEntryName("");
+                  setCreateKotlinPackage(kotlinPackageForDirectory(
+                    menu.node.path, kotlinSourceRootForDirectory?.(menu.node.path) ?? null,
+                  ));
+                  setCreateKotlinKind("class");
+                  setCreateEntryError(null);
+                  setCreateEntryDialog({ kind: "kotlin-file", node: menu.node, returnFocus: menu.returnFocus });
+                  setMenu(null);
+                }}
+              >
+                New Kotlin File…
+              </button>
+            )}
             {onCreateJavaType && (
               <>
                 <button
-                  ref={onCreateFile || onCreateFolder ? undefined : menuItemRef}
+                  ref={onCreateFile || onCreateKotlinFile || onCreateFolder ? undefined : menuItemRef}
                   type="button"
                   role="menuitem"
                   className="w-full rounded px-2 py-1.5 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--highlight-bg)] focus:bg-[var(--highlight-bg)]"
@@ -412,7 +448,7 @@ export function FileTree({
             )}
             {onCreateFolder && (
               <button
-                ref={onCreateFile ? undefined : menuItemRef}
+                ref={onCreateFile || onCreateKotlinFile ? undefined : menuItemRef}
                 type="button"
                 role="menuitem"
                 className="w-full rounded px-2 py-1.5 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--highlight-bg)] focus:bg-[var(--highlight-bg)]"
@@ -450,7 +486,8 @@ export function FileTree({
       {createEntryDialog &&
         ((createEntryDialog.kind === "file" && onCreateFile) ||
           (createEntryDialog.kind === "folder" && onCreateFolder) ||
-          (createEntryDialog.kind === "java-type" && onCreateJavaType)) && (
+          (createEntryDialog.kind === "java-type" && onCreateJavaType) ||
+          (creatingKotlinFile && onCreateKotlinFile)) && (
           <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4">
             <form
               role="dialog"
@@ -496,7 +533,7 @@ export function FileTree({
                     : compactSource
                       ? "Create compact Java source"
                       : "Create Java type"
-                  : "Create " + createEntryDialog.kind}
+                  : creatingKotlinFile ? "Create Kotlin file" : "Create " + createEntryDialog.kind}
               </h2>
               <p className="mb-3 text-xs text-[var(--text-muted)]">
                 In {createEntryDialog.node.path}
@@ -505,30 +542,12 @@ export function FileTree({
                 htmlFor="file-tree-create-name"
                 className="mb-1 block text-sm text-[var(--text-primary)]"
               >
-                {createEntryDialog.kind === "file"
-                  ? "File name"
-                  : createEntryDialog.kind === "java-type"
-                    ? createJavaTypeKind === "module"
-                      ? "Module name"
-                      : compactSource
-                        ? "Source name"
-                        : "Type name"
-                    : "Folder name"}
+                {entryNameLabel}
               </label>
               <input
                 ref={createEntryInputRef}
                 id="file-tree-create-name"
-                aria-label={
-                  createEntryDialog.kind === "file"
-                    ? "File name"
-                    : createEntryDialog.kind === "java-type"
-                      ? createJavaTypeKind === "module"
-                        ? "Module name"
-                        : compactSource
-                          ? "Source name"
-                          : "Type name"
-                      : "Folder name"
-                }
+                aria-label={entryNameLabel}
                 aria-invalid={Boolean(createEntryError)}
                 aria-describedby={createEntryError ? "file-tree-create-error" : undefined}
                 className="w-full rounded border border-[var(--border-default)] bg-[var(--surface-background)] px-3 py-2 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--border-focus)]"
@@ -536,6 +555,35 @@ export function FileTree({
                 onChange={(event) => setCreateEntryName(event.target.value)}
                 disabled={creatingEntry}
               />
+              {creatingKotlinFile && (
+                <>
+                  <label htmlFor="file-tree-create-kotlin-kind" className="mb-1 mt-3 block text-sm text-[var(--text-primary)]">
+                    Template
+                  </label>
+                  <select
+                    id="file-tree-create-kotlin-kind"
+                    className="w-full rounded border border-[var(--border-default)] bg-[var(--surface-background)] px-3 py-2 text-sm text-[var(--text-primary)]"
+                    value={createKotlinKind}
+                    onChange={(event) => setCreateKotlinKind(event.target.value as KotlinFileKind)}
+                    disabled={creatingEntry}
+                  >
+                    {Object.entries(kotlinFileKindLabels).map(([kind, label]) => (
+                      <option key={kind} value={kind}>{label}</option>
+                    ))}
+                  </select>
+                  <label htmlFor="file-tree-create-kotlin-package" className="mb-1 mt-3 block text-sm text-[var(--text-primary)]">
+                    Package name (optional)
+                  </label>
+                  <input
+                    id="file-tree-create-kotlin-package"
+                    className="w-full rounded border border-[var(--border-default)] bg-[var(--surface-background)] px-3 py-2 text-sm text-[var(--text-primary)]"
+                    value={createKotlinPackage}
+                    onChange={(event) => setCreateKotlinPackage(event.target.value)}
+                    disabled={creatingEntry}
+                    spellCheck={false}
+                  />
+                </>
+              )}
               {createEntryDialog.kind === "java-type" && createJavaTypeKind === "module" && (
                 <>
                   <p className="mt-2 text-xs text-[var(--text-muted)]">

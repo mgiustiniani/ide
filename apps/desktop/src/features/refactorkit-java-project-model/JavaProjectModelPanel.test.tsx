@@ -282,6 +282,10 @@ describe("JavaProjectModelPanel", () => {
   it("connects the Java project panel to the workspace-scoped Maven scaffold port", async () => {
     const controller = await renderControllerPanel("");
     const contextController: JavaProjectContextController = {
+      getProjectSyncRequirement: () => undefined,
+      requireSynchronizationAfterGit: vi.fn(),
+      isSynchronizing: () => false,
+      getContextRevision: () => 0,
       reviewForSourceNavigation: vi.fn(),
       settings: {
         projectPath: "",

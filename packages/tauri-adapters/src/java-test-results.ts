@@ -1,4 +1,4 @@
-import { isConcreteJavaTestFilter, isJavaRuntimeIdentifier } from "@ide/contracts";
+import { isConcreteJavaTestFilter, isJavaRuntimeIdentifier, isJavaValueSourceMethodDescriptor } from "@ide/contracts";
 import type { JavaTestCaseResult, JavaTestResults } from "@ide/contracts";
 
 const states = ["passed", "failed", "error", "skipped", "flaky"] as const;
@@ -43,6 +43,12 @@ export function normalizeJavaTestResults(value: unknown, executionState: string)
     !(data.rerunReason === null || bounded(data.rerunReason, 4096, false))
   )
     return invalid();
+  if (data.kotlinSourceDigests !== undefined) {
+    const digests = Object.entries(object(data.kotlinSourceDigests));
+    if (data.status !== "ready" || data.buildTool === "jdk" || digests.length > 256 ||
+        digests.some(([path, digest]) => !relative(path) || !path.endsWith(".kt") ||
+          typeof digest !== "string" || !/^[0-9a-f]{64}$/.test(digest))) return invalid();
+  }
   const summary = object(data.summary);
   const observed: Record<JavaTestCaseResult["state"] | "total", number> = {
     total: 0,
@@ -82,7 +88,12 @@ export function normalizeJavaTestResults(value: unknown, executionState: string)
         return invalid();
       if (test.methodSource !== undefined) {
         const source = object(test.methodSource);
-        if (data.status !== "ready" || data.buildTool !== "gradle" || test.state === "flaky" ||
+        const valueSourceDescriptor = isJavaValueSourceMethodDescriptor(source.methodDescriptor);
+        const mavenSource = data.buildTool === "maven" && valueSourceDescriptor &&
+          source.className === test.className && source.declaringClassName === source.className &&
+          source.testOrigin === undefined && source.declaringOrigin === undefined;
+        if (data.status !== "ready" || (data.buildTool !== "gradle" && !mavenSource) || test.state === "flaky" ||
+            (source.methodDescriptor !== undefined && !valueSourceDescriptor) ||
             !bounded(source.className, 512, false) || !bounded(source.methodName, 512, false) ||
             !isConcreteJavaTestFilter(source.className) || source.className.includes("#") ||
             !isJavaRuntimeIdentifier(source.methodName)) return invalid();

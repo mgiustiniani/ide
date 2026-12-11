@@ -27,6 +27,62 @@ const expandedPaths = new Set<string>();
 // ── Tests ───────────────────────────────────────────────────────────────
 
 describe("FileTree", () => {
+  it("creates a Kotlin declaration draft in the chosen folder after validating its package", async () => {
+    const directory = { ...makeNode("test-support", "folder"), path: "test/kotlin/example/when/test-support" };
+    const onCreateKotlinFile = vi.fn(async () => undefined);
+    render(React.createElement(FileTree, {
+      nodes: [directory], expandedPaths, selectedFilePath: null,
+      onSelect: vi.fn(), onToggle: vi.fn(), onCreateKotlinFile,
+      kotlinSourceRootForDirectory: () => "test/kotlin",
+    }));
+    const row = screen.getByRole("treeitem", { name: "test-support, Folder" });
+    await userEvent.pointer({ target: row, keys: "[MouseRight]" });
+    await userEvent.click(screen.getByRole("menuitem", { name: "New Kotlin File…" }));
+    await userEvent.type(screen.getByRole("textbox", { name: "File name" }), "Δelta.kt");
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Template" }), "interface");
+    const packageInput = screen.getByRole("textbox", { name: "Package name (optional)" });
+    expect(packageInput).toHaveProperty("value", "example.`when`.`test-support`");
+    await userEvent.clear(packageInput);
+    await userEvent.type(packageInput, "example.when");
+    await userEvent.click(screen.getByRole("button", { name: "Create" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("dot-separated Kotlin identifiers");
+    expect(onCreateKotlinFile).not.toHaveBeenCalled();
+
+    await userEvent.clear(packageInput);
+    await userEvent.type(packageInput, "example.`a/b`");
+    await userEvent.click(screen.getByRole("button", { name: "Create" }));
+    expect(onCreateKotlinFile).not.toHaveBeenCalled();
+
+    await userEvent.clear(packageInput);
+    await userEvent.type(packageInput, "example.`when`.`display name`");
+    await userEvent.click(screen.getByRole("button", { name: "Create" }));
+    expect(onCreateKotlinFile).toHaveBeenCalledExactlyOnceWith(directory, {
+      fileName: "Δelta.kt", source: "package example.`when`.`display name`\n\ninterface Δelta {\n}\n",
+    });
+    expect(screen.queryByRole("dialog", { name: "Create Kotlin file" })).toBeNull();
+  });
+
+  it.each([
+    ["Data class", "data class Example(val value: String)\n"],
+    ["Enum class", "enum class Example {\n}\n"],
+    ["Annotation class", "annotation class Example\n"],
+  ])("creates the selected Kotlin %s template in the default package", async (label, source) => {
+    const directory = makeNode("kotlin", "folder");
+    const onCreateKotlinFile = vi.fn(async () => undefined);
+    render(React.createElement(FileTree, {
+      nodes: [directory], expandedPaths, selectedFilePath: null,
+      onSelect: vi.fn(), onToggle: vi.fn(), onCreateKotlinFile,
+      kotlinSourceRootForDirectory: () => directory.path,
+    }));
+    await userEvent.pointer({ target: screen.getByRole("treeitem", { name: "kotlin, Folder" }), keys: "[MouseRight]" });
+    await userEvent.click(screen.getByRole("menuitem", { name: "New Kotlin File…" }));
+    await userEvent.type(screen.getByRole("textbox", { name: "File name" }), "Example");
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Template" }), screen.getByRole("option", { name: label }));
+    expect(screen.getByRole("textbox", { name: "Package name (optional)" })).toHaveProperty("value", "");
+    await userEvent.click(screen.getByRole("button", { name: "Create" }));
+    expect(onCreateKotlinFile).toHaveBeenCalledExactlyOnceWith(directory, { fileName: "Example.kt", source });
+  });
+
   it("should render empty state when nodes array is empty", () => {
     render(
       React.createElement(FileTree, {

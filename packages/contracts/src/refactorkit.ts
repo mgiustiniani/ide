@@ -9,6 +9,13 @@ import type {
 import type { JavaFormatterProfile } from "./editor";
 
 /** Runtime availability reported by a concrete RefactorKit adapter/backend. */
+export interface RefactorKitRuntimePreference {
+  savedRoot: string | null;
+  activeRoot: string | null;
+  restartRequired: boolean;
+  error: string | null;
+}
+
 export interface RefactorKitStatus {
   available: boolean;
   path?: string;

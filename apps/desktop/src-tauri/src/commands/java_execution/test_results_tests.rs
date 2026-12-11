@@ -376,6 +376,18 @@ fn reactor_rerun_scopes_homonyms_and_keeps_distinct_module_filters() {
     );
     assert_eq!(result.failed_selections().unwrap(), ["example.SampleTest#fails"]);
 
+    fs::write(
+        library.join("TEST-Sample.xml"),
+        PASSED.replace("passes", "fails(int)[1]"),
+    ).unwrap();
+    let mut result = tracker.finish("reactor");
+    result.scope_maven_reactor_rerun(None);
+    assert_eq!(
+        result.maven_rerun_projects().unwrap().unwrap(),
+        BTreeMap::from([(PathBuf::from("app"), "example.SampleTest#fails".into())])
+    );
+
+    fs::write(library.join("TEST-Sample.xml"), same_method_passed).unwrap();
     fs::write(library.join("TEST-Other.xml"), FAILED.replace("SampleTest", "OtherTest")).unwrap();
     let mut result = tracker.finish("reactor");
     result.scope_maven_reactor_rerun(None);

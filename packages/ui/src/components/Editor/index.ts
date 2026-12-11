@@ -9,6 +9,10 @@ export type {
   JavaEditorLaunch,
   JavaEditorCoverage,
   JavaEditorFileActions,
+  JavaEditorKotlinRenameActions,
+  JavaKotlinRenameTarget,
+  JavaKotlinReviewKind,
+  KotlinDraftAssist,
 } from "./Editor";
 export type {
   DiagnosticCounts,
@@ -21,6 +25,7 @@ export type {
 
 export { EditorTab } from "./EditorTab";
 export type { EditorTabProps } from "./EditorTab";
+export type { KotlinTestTemplateFramework } from "./kotlinTemplates";
 
 export { WelcomePage } from "./WelcomePage";
 export type { WelcomePageProps } from "./WelcomePage";

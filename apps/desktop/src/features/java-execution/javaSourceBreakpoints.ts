@@ -31,7 +31,7 @@ export function validSourcePath(value: unknown): boolean {
   return (
     typeof value === "string" &&
     new TextEncoder().encode(value).length <= 1024 &&
-    value.endsWith(".java") &&
+    (value.endsWith(".java") || value.endsWith(".kt")) &&
     !value.startsWith("/") &&
     !value.includes("\\") &&
     !value.includes(":") &&
@@ -69,7 +69,7 @@ export function sourcePathInWorkspace(root: string, path: string): string {
   if (validSourcePath(file)) return file;
   const relative = file.startsWith(`${directory}/`) ? file.slice(directory.length + 1) : "";
   if (!validSourcePath(relative))
-    throw new Error("Choose a Java source inside the current workspace.");
+    throw new Error("Choose a Java or Kotlin source inside the current workspace.");
   return relative;
 }
 export async function sourceFingerprint(text: string): Promise<string> {

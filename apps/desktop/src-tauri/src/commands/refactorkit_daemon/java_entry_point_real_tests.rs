@@ -275,7 +275,7 @@ fn real_entry_point_service_preserves_scope_sources_and_cancellation() {
         })).unwrap();
         let service = JavaExecutionProjectContext::new(&state);
         let execution = service
-            .resolve(&fixture.binding, 1, &selection, false, false)
+            .resolve(&fixture.binding, 1, &selection, false, false, false)
             .unwrap();
         assert_eq!(execution.build_tool, "jdk");
         let compiler = execution.declared_jdk.unwrap();

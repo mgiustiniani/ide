@@ -1,15 +1,17 @@
 import { reports } from "../../../../../packages/tauri-adapters/src/java-test-results.test-fixtures";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { JavaExecutionPanel } from "./JavaExecutionPanel";
 import type { JavaExecutionController } from "./useJavaExecutionController";
 import { debuggerState } from "../../../../../packages/tauri-adapters/src/java-debugger-state.test-fixtures";
 import { coverage } from "../../../../../packages/tauri-adapters/src/java-coverage.test-fixtures";
+import { KotlinCompilerSettingsRequiredError, KotlinProjectJdkRequiredError } from "@ide/contracts";
 
 function controller(): JavaExecutionController {
   return {
-    entryPoints: {launchProfile:"classic-declared-v1",setLaunchProfile:vi.fn(),cancel:vi.fn(),sourcePath:undefined,sourceOperation:undefined,sourceAvailable:false,available:false,pending:false,message:undefined,result:undefined,discover:vi.fn(),select:vi.fn()},
+    entryPoints: {launchProfile:"classic-declared-v1",setLaunchProfile:vi.fn(),cancel:vi.fn(),sourcePath:undefined,sourceOperation:undefined,sourceAvailable:false,available:false,pending:false,message:undefined,result:undefined,discover:vi.fn(),select:vi.fn(),
+      kotlinAvailable:false,kotlinSourceAvailable:false,kotlinResult:undefined,kotlinToolchainError:undefined,discoverKotlin:vi.fn(),selectKotlin:vi.fn()},
     applicationInput: { draft: "", setDraft: vi.fn(), sendLine: vi.fn(), close: vi.fn(), resume: vi.fn(),
       busy: false, error: null, hasQueue: false, pendingBytes: 0, uncertain: false, open: false,
       eof: false, acceptedBytes: 0, state: undefined, reason: undefined },
@@ -59,6 +61,7 @@ function controller(): JavaExecutionController {
       reason: null,
     },
     snapshot: null,
+    isCompilerReportCurrent: vi.fn(),
     flightRecordingSummary: null,
     flightRecordingAnalysisPending: false,
     canAnalyzeFlightRecording: true,
@@ -68,6 +71,7 @@ function controller(): JavaExecutionController {
     canReadFlightRecordingTimeline: true,
     readFlightRecordingTimeline: vi.fn(async () => undefined),
     error: null,
+    kotlinToolchainError: undefined,
     pending: false,
     classReloadPending: false,
     classReloadBuild: null,
@@ -86,6 +90,64 @@ function controller(): JavaExecutionController {
   };
 }
 describe("Java execution panel", () => {
+  it("opens the appropriate settings for Kotlin launch recovery and excludes unrelated errors", () => {
+    const data = controller();
+    data.configuration.projectModule = { moduleId: "app", sourceSetId: "main" };
+    const onOpenJavaProject = vi.fn();
+    const onOpenKotlinCompilerSettings = vi.fn();
+    data.entryPoints.kotlinToolchainError = new KotlinCompilerSettingsRequiredError("Choose a Kotlin compiler.");
+    data.entryPoints.message = data.entryPoints.kotlinToolchainError.message;
+    const view = render(<JavaExecutionPanel controller={data} onOpenJavaProject={onOpenJavaProject}
+      onOpenKotlinCompilerSettings={onOpenKotlinCompilerSettings} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open Kotlin compiler settings" }));
+    expect(onOpenKotlinCompilerSettings).toHaveBeenCalledOnce();
+
+    data.entryPoints.kotlinToolchainError = undefined;
+    data.entryPoints.message = undefined;
+    data.kotlinToolchainError = new KotlinProjectJdkRequiredError("Choose a supported JDK.");
+    data.error = data.kotlinToolchainError.message;
+    view.rerender(<JavaExecutionPanel controller={data} onOpenJavaProject={onOpenJavaProject}
+      onOpenKotlinCompilerSettings={onOpenKotlinCompilerSettings} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open Java Project" }));
+    expect(onOpenJavaProject).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("button", { name: "Open Kotlin compiler settings" })).toBeNull();
+  });
+
+  it.each(["discovery", "report"] as const)("retries test source recovery from the same %s after changing compiler", async surface => {
+    const data = controller();
+    const error = new KotlinCompilerSettingsRequiredError("Choose a Kotlin compiler before opening the source.");
+    const onOpenTestSource = vi.fn(async () => {}).mockRejectedValueOnce(error);
+    const onOpenKotlinCompilerSettings = vi.fn();
+    const onOpenJavaProject = vi.fn();
+    data.snapshot = {
+      workspaceId: "one", generation: 1, sessionId: "test-source", state: "succeeded", exitCode: 0,
+      output: "", outputTruncated: false, operation: surface === "discovery" ? "discover" : "test",
+      ...(surface === "discovery" ? { testDiscovery: {
+        status: "ready", buildTool: "maven", projectPath: "app", scope: "engines", message: null,
+        tests: [{ id: "case", kind: "class", className: "pkg.KotlinTest", methodName: null, label: "KotlinTest" }],
+      } } : { testResults: reports() }),
+    };
+    const panel = (revision: number) => <JavaExecutionPanel controller={data} onOpenTestSource={onOpenTestSource}
+      onOpenJavaProject={onOpenJavaProject} onOpenKotlinCompilerSettings={onOpenKotlinCompilerSettings}
+      kotlinCompilerRevision={revision} />;
+    const view = render(panel(0));
+    if (surface === "report") {
+      const details = screen.getByLabelText("Java test results").querySelectorAll("details");
+      for (const element of details) element.open = true;
+    }
+    const open = surface === "discovery"
+      ? screen.getByRole("button", { name: "Open test class pkg.KotlinTest" })
+      : screen.getAllByRole("button", { name: /^Open source for / })[0]!;
+    await act(async () => { fireEvent.click(open); });
+    fireEvent.click(await screen.findByRole("button", { name: "Open Kotlin compiler settings" }));
+    expect(onOpenKotlinCompilerSettings).toHaveBeenCalledOnce();
+    expect(screen.getByText(error.message)).toBeVisible();
+    view.rerender(panel(1));
+    expect(screen.queryByText(error.message)).toBeNull();
+    await act(async () => { fireEvent.click(open); });
+    expect(onOpenTestSource).toHaveBeenCalledTimes(2);
+  });
+
   it("presents explicit launcher profiles, inherited owners and excluded construction", async () => {
     const { javaProjectContextResponse } = await import("../../../../../tests/story/fixtures/java-project-context-response");
     const { modernEntryPointRequest, modernEntryPointResult } = await import("../../../../../packages/tauri-adapters/src/java-entry-point-v2.test-fixtures");

@@ -462,7 +462,7 @@ const javaReferenceBackendAppImageNativeGui = {
 };
 const javaProjectContextNativeGui = {
   ...common,
-  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and not @native-java-project-scaffold and not @native-java-text-search and not @native-java-entry-points and not @native-java-declared-project and not @native-java-editor-diagnostics and not @native-java-editor-sdk26-diagnostics and not @native-java-project-execution and not @native-java-project-working-directory and not @native-java-gradle-diagnostics and not @native-java-maven-preparation and not @native-java-project-wrapper and not @native-java-project-custom-output and not @native-java-gradle-project-execution and not @native-java-gradle-composite and not @native-java-gradle-mixed-jvm and not @native-java-gradle-kotlin-definition and not @native-java-maven-mixed-jvm and not @native-java-gradle-custom-source-set and not @native-java-maven-failsafe-context and not @native-java-gradle-kotlin-dsl and not @native-java-project-debugger and not @native-java-selected-test-debugger and not @native-java-failed-test-debugger and not @native-java-framework-test-debugger and not @native-java-project-tests and not @native-java-project-jupiter-tests and not @native-java-project-testng-tests and not @native-java-project-mixed-engines and not @native-java-project-coverage and not @native-java-test-templates and not @native-java-test-templates-gradle and not @native-java-maven-module-rename and not @native-java-gradle-project-model and not @native-java-gradle-preview and not @native-java-gradle-jpms-v5 and not @native-java-maven-jpms-v5 and not @native-java-unsupported-release-context and not @native-java26-scaffold-build and not @native-java26-scaffold-wrapper-build and not @native-java27-scaffold-wrapper-build and not @native-java26-supported-context and not @native-java27-supported-context and not @native-java27-preview-source-ownership and not @native-java27-v7-owner-only-source-ownership and not @native-java27-v7-jdtls-definition and not @native-java-git-branch-context and not @native-java-git-rebase-context and not @native-java-reference-backend and not @native-java-modular-source-creation and not @native-java-compact-source and @desktop and @native-gui and not @web",
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-java-project-context-inspection and @desktop and @native-gui and not @web",
   worldParameters: targets.desktopTauriWebdriver,
 };
 const javaGradleProjectModelNativeGui = {
@@ -520,6 +520,18 @@ const javaProjectScaffoldNativeGui = {
   ...common,
   tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-java-project-scaffold and not @native-java-spring-boot-starter and not @native-java-spring-boot-gradle-starter and @desktop and @native-gui and not @web",
   worldParameters: targets.desktopTauriWebdriver,
+};
+const kotlinJvmScaffoldNativeGui = {
+  ...javaProjectScaffoldNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-jvm-scaffold and @desktop and @native-gui and not @web",
+};
+const kotlinJvmScaffoldRunNativeGui = {
+  ...kotlinJvmScaffoldNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-jvm-scaffold-run and @desktop and @native-gui and not @web",
+};
+const kotlinJvmScaffoldRunAppImageNativeGui = {
+  ...kotlinJvmScaffoldRunNativeGui,
+  worldParameters: targets.desktopTauriAppImageWebdriver,
 };
 const javaSpringBootStarterAppImageNativeGui = {
   ...common,
@@ -751,6 +763,1238 @@ const javaGradleKotlinDefinitionAppImageNativeGui = {
   worldParameters: targets.desktopTauriAppImageWebdriver,
   failFast: true,
 };
+const kotlinGradleReadsAppImageNativeGui = {
+  ...javaGradleKotlinDefinitionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-gradle-reads and @desktop and @native-gui and not @web",
+};
+const kotlinMavenReadsAppImageNativeGui = {
+  ...kotlinGradleReadsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-maven-reads and @desktop and @native-gui and not @web",
+};
+const kotlinDependencySourceAppImageNativeGui = {
+  ...kotlinMavenReadsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-dependency-source and @desktop and @native-gui and not @web",
+};
+const kotlinAttachedExpressionTypeDefinitionAppImageNativeGui = {
+  ...kotlinDependencySourceAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-attached-expression-type-definition and @desktop and @native-gui and not @web",
+};
+const kotlinPlatformExpressionTypeDefinitionAppImageNativeGui = {
+  ...kotlinAttachedExpressionTypeDefinitionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-platform-expression-type-definition and @desktop and @native-gui and not @web",
+};
+const refactorKitRuntimeSelectionAppImageNativeGui = {
+  ...kotlinPlatformExpressionTypeDefinitionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-refactorkit-runtime-selection and @desktop and @native-gui and not @web",
+};
+const kotlinDependencySourceCancellationAppImageNativeGui = {
+  ...kotlinDependencySourceAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-dependency-source-cancellation and @desktop and @native-gui and not @web",
+};
+const kotlinDependencyPropertyAppImageNativeGui = {
+  ...kotlinMavenReadsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-dependency-property and @desktop and @native-gui and not @web",
+};
+const kotlinDependencySuspendAppImageNativeGui = {
+  ...kotlinMavenReadsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-dependency-suspend and @desktop and @native-gui and not @web",
+};
+const kotlinDependencyGenericReceiverAppImageNativeGui = {
+  ...kotlinMavenReadsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-dependency-generic-receiver and @desktop and @native-gui and not @web",
+};
+const kotlinTypedHoverAppImageNativeGui = {
+  ...kotlinMavenReadsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-typed-hover and @desktop and @native-gui and not @web",
+};
+const kotlinValueHoverAppImageNativeGui = {
+  ...kotlinMavenReadsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-value-hover and @desktop and @native-gui and not @web",
+};
+const kotlinReceiverCompletionAppImageNativeGui = {
+  ...kotlinMavenReadsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-receiver-completion and @desktop and @native-gui and not @web",
+};
+const kotlinArgumentNameCompletionAppImageNativeGui = {
+  ...kotlinMavenReadsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-argument-name-completion and @desktop and @native-gui and not @web",
+};
+const kotlinConstructorInferenceCompletionAppImageNativeGui = {
+  ...kotlinMavenReadsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-constructor-inference-completion and @desktop and @native-gui and not @web",
+};
+const kotlinDependencyArgumentCompletionAppImageNativeGui = {
+  ...kotlinMavenReadsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-dependency-argument-completion and @desktop and @native-gui and not @web",
+};
+const kotlinLexicalCompletionAppImageNativeGui = {
+  ...kotlinMavenReadsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-lexical-completion and @desktop and @native-gui and not @web",
+};
+const kotlinArithmeticCompletionAppImageNativeGui = {
+  ...kotlinMavenReadsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-arithmetic-completion and @desktop and @native-gui and not @web",
+};
+const kotlinTypedArithmeticCompletionAppImageNativeGui = {
+  ...kotlinMavenReadsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-typed-arithmetic-completion and @desktop and @native-gui and not @web",
+};
+const kotlinAliasCompletionAppImageNativeGui = {
+  ...kotlinMavenReadsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-alias-completion and @desktop and @native-gui and not @web",
+};
+const kotlinObjectAliasNavigationAppImageNativeGui = {
+  ...kotlinMavenReadsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-object-alias-navigation and @desktop and @native-gui and not @web",
+};
+const kotlinSavedObjectAliasNavigationAppImageNativeGui = {
+  ...kotlinMavenReadsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-saved-object-alias-navigation and @desktop and @native-gui and not @web",
+};
+const kotlinWorkspaceGenericSignatureAppImageNativeGui = {
+  ...kotlinMavenReadsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-workspace-generic-signature and @desktop and @native-gui and not @web",
+};
+const kotlinBinarySignatureAppImageNativeGui = {
+  ...kotlinGradleReadsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-binary-signature and @desktop and @native-gui and not @web",
+};
+const kotlinLexicalRenameAppImageNativeGui = {
+  ...kotlinGradleReadsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-lexical-rename and @desktop and @native-gui and not @web",
+};
+const kotlinPublicJvmRenameAppImageNativeGui = {
+  ...kotlinLexicalRenameAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-public-jvm-rename and not @native-kotlin-public-jvm-rename-reciprocal and @desktop and @native-gui and not @web",
+};
+const kotlinPublicJvmMemberFunctionRenameAppImageNativeGui = {
+  ...kotlinPublicJvmRenameAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-public-jvm-member-function-rename and @desktop and @native-gui and not @web",
+};
+const kotlinPublicJvmExtensionFunctionRenameAppImageNativeGui = {
+  ...kotlinPublicJvmRenameAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-public-jvm-extension-function-rename and @desktop and @native-gui and not @web",
+};
+const kotlinTypeAliasDefinitionAppImageNativeGui = {
+  ...kotlinPublicJvmExtensionFunctionRenameAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-type-alias-definition and @desktop and @native-gui and not @web",
+};
+const kotlinGeneratedDataMemberDefinitionAppImageNativeGui = {
+  ...kotlinTypeAliasDefinitionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-generated-data-member-definition and @desktop and @native-gui and not @web",
+};
+const kotlinTestToMainGeneratedDataMemberDefinitionAppImageNativeGui = {
+  ...kotlinGeneratedDataMemberDefinitionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-test-to-main-generated-data-member-definition and @desktop and @native-gui and not @web",
+};
+const kotlinDataClassCopyArgumentReferencesAppImageNativeGui = {
+  ...kotlinGeneratedDataMemberDefinitionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-data-class-copy-argument-references and @desktop and @native-gui and not @web",
+};
+const kotlinTypeAliasUsagesAppImageNativeGui = {
+  ...kotlinTypeAliasDefinitionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-type-alias-usages and @desktop and @native-gui and not @web",
+};
+const kotlinPublicJvmSuspendExtensionRenameAppImageNativeGui = {
+  ...kotlinPublicJvmExtensionFunctionRenameAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-public-jvm-suspend-extension-rename and @desktop and @native-gui and not @web",
+};
+const kotlinPublicJvmSuspendFunctionRenameAppImageNativeGui = {
+  ...kotlinPublicJvmMemberFunctionRenameAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-public-jvm-suspend-function-rename and @desktop and @native-gui and not @web",
+};
+const kotlinPublicJvmFixedNameFunctionRenameAppImageNativeGui = {
+  ...kotlinPublicJvmRenameAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-public-jvm-fixed-name-function-rename and @desktop and @native-gui and not @web",
+};
+const kotlinReciprocalPublicJvmRenameAppImageNativeGui = {
+  ...kotlinPublicJvmRenameAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-public-jvm-rename-reciprocal and @desktop and @native-gui and not @web",
+};
+const kotlinPublicJvmPropertyRenameAppImageNativeGui = {
+  ...kotlinLexicalRenameAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-public-jvm-property-rename and @desktop and @native-gui and not @web",
+};
+const kotlinPublicJvmDependencyPropertyRenameAppImageNativeGui = {
+  ...kotlinPublicJvmPropertyRenameAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-public-jvm-dependency-property-rename and @desktop and @native-gui and not @web",
+};
+const kotlinPublicJvmTypeRenameAppImageNativeGui = {
+  ...kotlinPublicJvmRenameAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-public-jvm-type-rename and not @native-kotlin-public-jvm-type-rename-constructor-argument and @desktop and @native-gui and not @web",
+};
+const kotlinPublicJvmConstructorArgumentRenameAppImageNativeGui = {
+  ...kotlinPublicJvmTypeRenameAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-public-jvm-type-rename-constructor-argument and @desktop and @native-gui and not @web",
+};
+const kotlinPublicJvmImportedTypeRenameAppImageNativeGui = {
+  ...kotlinPublicJvmTypeRenameAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-public-jvm-imported-type-rename and @desktop and @native-gui and not @web",
+};
+const kotlinPublicJvmAliasedTypeRenameAppImageNativeGui = {
+  ...kotlinPublicJvmImportedTypeRenameAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-public-jvm-aliased-type-rename and @desktop and @native-gui and not @web",
+};
+const kotlinPublicJvmDependencyFunctionRenameAppImageNativeGui = {
+  ...kotlinPublicJvmRenameAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-public-jvm-dependency-function-rename and @desktop and @native-gui and not @web",
+};
+const kotlinPublicJvmDependencyTypeRenameAppImageNativeGui = {
+  ...kotlinPublicJvmImportedTypeRenameAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-public-jvm-dependency-type-rename and @desktop and @native-gui and not @web",
+};
+const kotlinPublicJvmDependencyTypeUsagesAppImageNativeGui = {
+  ...kotlinPublicJvmImportedTypeRenameAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-public-jvm-dependency-type-usages and @desktop and @native-gui and not @web",
+};
+const kotlinPublicJvmDependencyPropertyNavigationAppImageNativeGui = {
+  ...kotlinPublicJvmImportedTypeRenameAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-public-jvm-dependency-property-navigation and @desktop and @native-gui and not @web",
+};
+const kotlinStandaloneScriptAppImageNativeGui = {
+  ...kotlinPublicJvmDependencyPropertyNavigationAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-standalone-script and @desktop and @native-gui and not @web",
+};
+const gradleKotlinBuildScriptNavigationAppImageNativeGui = {
+  ...kotlinStandaloneScriptAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-gradle-kotlin-build-script-navigation and @desktop and @native-gui and not @web",
+};
+const gradleKotlinScriptSyntaxAppImageNativeGui = {
+  ...kotlinStandaloneScriptAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-gradle-kotlin-script-syntax and @desktop and @native-gui and not @web",
+};
+const kotlinScriptFormatAppImageNativeGui = {
+  ...kotlinStandaloneScriptAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-script-format and @desktop and @native-gui and not @web",
+};
+const kotlinStandaloneScriptDraftAppImageNativeGui = {
+  ...kotlinStandaloneScriptAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-standalone-script-draft and @desktop and @native-gui and not @web",
+};
+const kotlinStandaloneScriptOutlineHoverAppImageNativeGui = {
+  ...kotlinStandaloneScriptAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-standalone-script-outline-hover and @desktop and @native-gui and not @web",
+};
+const kotlinStandaloneScriptAssistanceAppImageNativeGui = {
+  ...kotlinStandaloneScriptAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-standalone-script-assistance and @desktop and @native-gui and not @web",
+};
+const kotlinStandaloneScriptUsagesAppImageNativeGui = {
+  ...kotlinStandaloneScriptAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-standalone-script-usages and @desktop and @native-gui and not @web",
+};
+const kotlinStandaloneScriptCallHierarchyAppImageNativeGui = {
+  ...kotlinStandaloneScriptAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-standalone-script-call-hierarchy and @desktop and @native-gui and not @web",
+};
+const kotlinStandaloneScriptTypeNavigationAppImageNativeGui = {
+  ...kotlinStandaloneScriptAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-standalone-script-type-navigation and @desktop and @native-gui and not @web",
+};
+const kotlinStandaloneScriptTypeDeclarationsAppImageNativeGui = {
+  ...kotlinStandaloneScriptAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-standalone-script-type-declarations and @desktop and @native-gui and not @web",
+};
+const kotlinStandaloneScriptsAppImageNativeGui = {
+  ...kotlinStandaloneScriptAppImageNativeGui,
+  failFast: false,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @desktop and @native-gui and not @web and (" +
+    "@native-kotlin-standalone-script or @native-kotlin-standalone-script-draft or " +
+    "@native-kotlin-standalone-script-outline-hover or @native-kotlin-standalone-script-assistance or " +
+    "@native-kotlin-standalone-script-usages or @native-kotlin-standalone-script-call-hierarchy or " +
+    "@native-kotlin-standalone-script-type-navigation or @native-kotlin-standalone-script-type-declarations)",
+};
+const kotlinExtensionNavigationAppImageNativeGui = {
+  ...kotlinStandaloneScriptAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-extension-navigation and @desktop and @native-gui and not @web",
+};
+const kotlinSuspendNavigationAppImageNativeGui = {
+  ...kotlinStandaloneScriptAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-suspend-navigation and @desktop and @native-gui and not @web",
+};
+const javaKotlinDependencyPropertyDefinitionAppImageNativeGui = {
+  ...kotlinPublicJvmImportedTypeRenameAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-java-kotlin-dependency-property-definition and @desktop and @native-gui and not @web",
+};
+const javaKotlinJvmStaticDefinitionAppImageNativeGui = {
+  ...kotlinPublicJvmImportedTypeRenameAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-java-kotlin-jvm-static-definition and @desktop and @native-gui and not @web",
+};
+const javaKotlinJvmNameDefinitionAppImageNativeGui = {
+  ...javaKotlinJvmStaticDefinitionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-java-kotlin-jvm-name-definition and @desktop and @native-gui and not @web",
+};
+const javaKotlinJvmNameDraftDefinitionAppImageNativeGui = {
+  ...javaKotlinJvmNameDefinitionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-java-kotlin-jvm-name-draft-definition and @desktop and @native-gui and not @web",
+};
+const javaKotlinJvmStaticDraftDefinitionAppImageNativeGui = {
+  ...javaKotlinJvmStaticDefinitionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-java-kotlin-jvm-static-draft-definition and @desktop and @native-gui and not @web",
+};
+const javaKotlinJvmStaticMixedDraftDefinitionAppImageNativeGui = {
+  ...javaKotlinJvmStaticDefinitionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-java-kotlin-jvm-static-mixed-draft-definition and @desktop and @native-gui and not @web",
+};
+const javaKotlinJvmNameUsagesAppImageNativeGui = {
+  ...javaKotlinJvmNameDefinitionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-java-kotlin-jvm-name-usages and @desktop and @native-gui and not @web",
+};
+const javaKotlinJvmNameDraftUsagesAppImageNativeGui = {
+  ...javaKotlinJvmNameUsagesAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-java-kotlin-jvm-name-draft-usages and @desktop and @native-gui and not @web",
+};
+const javaKotlinJvmStaticUsagesAppImageNativeGui = {
+  ...javaKotlinJvmStaticDefinitionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-java-kotlin-jvm-static-usages and @desktop and @native-gui and not @web",
+};
+const kotlinDraftSavedJavaJvmStaticUsagesAppImageNativeGui = {
+  ...javaKotlinJvmStaticUsagesAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-draft-saved-java-jvm-static-usages and @desktop and @native-gui and not @web",
+};
+const javaDraftKotlinJvmStaticUsagesAppImageNativeGui = {
+  ...javaKotlinJvmStaticDraftDefinitionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-java-draft-kotlin-jvm-static-usages and @desktop and @native-gui and not @web",
+};
+const kotlinSavedJavaDraftJvmStaticUsagesAppImageNativeGui = {
+  ...javaDraftKotlinJvmStaticUsagesAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-saved-java-draft-jvm-static-usages and @desktop and @native-gui and not @web",
+};
+const kotlinJavaMixedDraftJvmStaticUsagesAppImageNativeGui = {
+  ...kotlinSavedJavaDraftJvmStaticUsagesAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-java-mixed-draft-jvm-static-usages and @desktop and @native-gui and not @web",
+};
+const javaMixedDraftKotlinJvmStaticUsagesAppImageNativeGui = {
+  ...kotlinSavedJavaDraftJvmStaticUsagesAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-java-mixed-draft-kotlin-jvm-static-usages and @desktop and @native-gui and not @web",
+};
+const javaKotlinMethodUsagesAppImageNativeGui = {
+  ...javaMixedDraftKotlinJvmStaticUsagesAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-java-kotlin-method-usages and @desktop and @native-gui and not @web",
+};
+const kotlinJavaMethodUsagesAppImageNativeGui = {
+  ...javaKotlinMethodUsagesAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-java-method-usages and @desktop and @native-gui and not @web",
+};
+const kotlinJavaMethodDefinitionAppImageNativeGui = {
+  ...kotlinJavaMethodUsagesAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-java-method-definition and @desktop and @native-gui and not @web",
+};
+const kotlinUpstreamKotlinTypeDefinitionAppImageNativeGui = {
+  ...kotlinPublicJvmImportedTypeRenameAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-upstream-kotlin-type-definition and @desktop and @native-gui and not @web",
+};
+const kotlinCrossModuleDraftDiagnosticsAppImageNativeGui = {
+  ...kotlinPublicJvmImportedTypeRenameAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-cross-module-draft-diagnostics and @desktop and @native-gui and not @web",
+};
+const kotlinCrossModuleDraftCompletionAppImageNativeGui = {
+  ...kotlinPublicJvmImportedTypeRenameAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-cross-module-draft-completion and @desktop and @native-gui and not @web",
+};
+const kotlinCrossModuleDraftCallAssistanceAppImageNativeGui = {
+  ...kotlinPublicJvmImportedTypeRenameAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-cross-module-draft-call-assistance and @desktop and @native-gui and not @web",
+};
+const kotlinCrossModuleDraftImportAppImageNativeGui = {
+  ...kotlinPublicJvmImportedTypeRenameAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-cross-module-draft-import and @desktop and @native-gui and not @web",
+};
+const kotlinCrossModuleDraftDefinitionAppImageNativeGui = {
+  ...kotlinPublicJvmImportedTypeRenameAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-cross-module-draft-definition and @desktop and @native-gui and not @web",
+};
+const kotlinDraftSavedUpstreamDefinitionAppImageNativeGui = {
+  ...kotlinCrossModuleDraftDefinitionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-draft-to-saved-upstream-definition and @desktop and @native-gui and not @web",
+};
+const kotlinDraftUpstreamTypeDefinitionAppImageNativeGui = {
+  ...kotlinCrossModuleDraftDefinitionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-draft-upstream-type-definition and @desktop and @native-gui and not @web",
+};
+const kotlinTransitiveTypeUsagesAppImageNativeGui = {
+  ...kotlinCrossModuleDraftDefinitionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-transitive-type-usages and @desktop and @native-gui and not @web",
+};
+const kotlinDraftUsagesAppImageNativeGui = {
+  ...kotlinCrossModuleDraftDefinitionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-draft-usages and @desktop and @native-gui and not @web",
+};
+const kotlinTestDraftUsagesAppImageNativeGui = {
+  ...kotlinDraftUsagesAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-test-draft-usages and @desktop and @native-gui and not @web",
+};
+const kotlinDraftMemberUsagesAppImageNativeGui = {
+  ...kotlinDraftUsagesAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-draft-member-usages and @desktop and @native-gui and not @web",
+};
+const kotlinDraftCompanionUsagesAppImageNativeGui = {
+  ...kotlinDraftUsagesAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-draft-companion-usages and @desktop and @native-gui and not @web",
+};
+const kotlinDraftJvmStaticCompanionUsagesAppImageNativeGui = {
+  ...kotlinDraftUsagesAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-draft-jvm-static-companion-usages and @desktop and @native-gui and not @web",
+};
+const kotlinDraftTypeUsagesAppImageNativeGui = {
+  ...kotlinDraftUsagesAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-draft-type-usages and @desktop and @native-gui and not @web",
+};
+const kotlinDraftPropertyUsagesAppImageNativeGui = {
+  ...kotlinDraftUsagesAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-draft-property-usages and @desktop and @native-gui and not @web",
+};
+const kotlinDraftMemberPropertyUsagesAppImageNativeGui = {
+  ...kotlinDraftUsagesAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-draft-member-property-usages and @desktop and @native-gui and not @web",
+};
+const kotlinDraftConstructorPropertyUsagesAppImageNativeGui = {
+  ...kotlinDraftUsagesAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-draft-constructor-property-usages and @desktop and @native-gui and not @web",
+};
+const kotlinDraftMutablePropertyUsagesAppImageNativeGui = {
+  ...kotlinDraftUsagesAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-draft-mutable-property-usages and @desktop and @native-gui and not @web",
+};
+const kotlinDraftMutableConstructorPropertyUsagesAppImageNativeGui = {
+  ...kotlinDraftUsagesAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-draft-mutable-constructor-property-usages and @desktop and @native-gui and not @web",
+};
+const kotlinDraftReadWritePropertyUsagesAppImageNativeGui = {
+  ...kotlinDraftUsagesAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-draft-read-write-property-usages and @desktop and @native-gui and not @web",
+};
+const kotlinDraftReadWriteConstructorPropertyUsagesAppImageNativeGui = {
+  ...kotlinDraftUsagesAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-draft-read-write-constructor-property-usages and @desktop and @native-gui and not @web",
+};
+const kotlinDraftReadWriteTopLevelPropertyUsagesAppImageNativeGui = {
+  ...kotlinDraftUsagesAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-draft-read-write-top-level-property-usages and @desktop and @native-gui and not @web",
+};
+const kotlinDraftImplementationsAppImageNativeGui = {
+  ...kotlinDraftUsagesAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-draft-implementations and @desktop and @native-gui and not @web",
+};
+const kotlinDraftTypeHierarchyAppImageNativeGui = {
+  ...kotlinDraftUsagesAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-draft-type-hierarchy and @desktop and @native-gui and not @web",
+};
+const kotlinDraftCallHierarchyAppImageNativeGui = {
+  ...kotlinDraftUsagesAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-draft-call-hierarchy and @desktop and @native-gui and not @web",
+};
+const kotlinDraftDownstreamTypeUsagesAppImageNativeGui = {
+  ...kotlinDraftUsagesAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-draft-downstream-type-usages and @desktop and @native-gui and not @web",
+};
+const kotlinDraftSavedUpstreamJavaDefinitionAppImageNativeGui = {
+  ...kotlinDraftSavedUpstreamDefinitionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-draft-to-saved-upstream-java-definition and @desktop and @native-gui and not @web",
+};
+const jvmDownstreamJavaMethodUsagesAppImageNativeGui = {
+  ...kotlinDraftSavedUpstreamJavaDefinitionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-jvm-downstream-java-method-usages and @desktop and @native-gui and not @web",
+};
+const kotlinJavaDependencyDiagnosticsAppImageNativeGui = {
+  ...kotlinDraftSavedUpstreamJavaDefinitionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-java-dependency-diagnostics and @desktop and @native-gui and not @web",
+};
+const kotlinWorkspaceDependencyDiagnosticsAppImageNativeGui = {
+  ...kotlinJavaDependencyDiagnosticsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-kotlin-dependency-diagnostics and @desktop and @native-gui and not @web",
+};
+const kotlinUpstreamDraftDiagnosticsAppImageNativeGui = {
+  ...kotlinWorkspaceDependencyDiagnosticsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-upstream-draft-diagnostics and @desktop and @native-gui and not @web",
+};
+const kotlinUpstreamJavaDraftDiagnosticsAppImageNativeGui = {
+  ...kotlinUpstreamDraftDiagnosticsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-upstream-java-draft-diagnostics and @desktop and @native-gui and not @web",
+};
+const kotlinWorkspaceDependencyImportAppImageNativeGui = {
+  ...kotlinUpstreamDraftDiagnosticsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-workspace-dependency-import and @desktop and @native-gui and not @web",
+};
+const kotlinImportReferenceSitesAppImageNativeGui = {
+  ...kotlinWorkspaceDependencyImportAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-import-reference-sites and @desktop and @native-gui and not @web",
+};
+const kotlinImportTopLevelFunctionsAppImageNativeGui = {
+  ...kotlinImportReferenceSitesAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-import-top-level-functions and @desktop and @native-gui and not @web",
+};
+const kotlinImportExtensionFunctionsAppImageNativeGui = {
+  ...kotlinImportTopLevelFunctionsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-import-extension-functions and @desktop and @native-gui and not @web",
+};
+const kotlinImportCallShapesAppImageNativeGui = {
+  ...kotlinImportExtensionFunctionsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-import-call-shapes and @desktop and @native-gui and not @web",
+};
+const kotlinImportObjectFunctionsAppImageNativeGui = {
+  ...kotlinImportExtensionFunctionsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-import-object-functions and @desktop and @native-gui and not @web",
+};
+const kotlinImportCompanionFunctionsAppImageNativeGui = {
+  ...kotlinImportExtensionFunctionsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-import-companion-functions and @desktop and @native-gui and not @web",
+};
+const kotlinWorkspaceDependencyJavaImportAppImageNativeGui = {
+  ...kotlinWorkspaceDependencyImportAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-workspace-dependency-java-import and @desktop and @native-gui and not @web",
+};
+const kotlinImportJavaStaticFunctionsAppImageNativeGui = {
+  ...kotlinWorkspaceDependencyJavaImportAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-import-java-static-functions and @desktop and @native-gui and not @web",
+};
+const kotlinWorkspaceDependencyCompletionAppImageNativeGui = {
+  ...kotlinUpstreamDraftDiagnosticsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-workspace-dependency-completion and @desktop and @native-gui and not @web",
+};
+const kotlinUpstreamCallAssistanceAppImageNativeGui = {
+  ...kotlinUpstreamDraftDiagnosticsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-upstream-call-assistance and @desktop and @native-gui and not @web",
+};
+const kotlinUpstreamJavaCallAssistanceAppImageNativeGui = {
+  ...kotlinUpstreamCallAssistanceAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-upstream-java-call-assistance and @desktop and @native-gui and not @web",
+};
+const kotlinSameSourceSetDraftDefinitionAppImageNativeGui = {
+  ...kotlinPublicJvmImportedTypeRenameAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-same-source-set-draft-definition and not @native-kotlin-test-draft-definition and @desktop and @native-gui and not @web",
+};
+const kotlinTestDraftDefinitionAppImageNativeGui = {
+  ...kotlinSameSourceSetDraftDefinitionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-test-draft-definition and @desktop and @native-gui and not @web",
+};
+const kotlinDraftToSavedDefinitionAppImageNativeGui = {
+  ...kotlinSameSourceSetDraftDefinitionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-draft-to-saved-definition and @desktop and @native-gui and not @web",
+};
+const kotlinDraftMemberDefinitionAppImageNativeGui = {
+  ...kotlinDraftToSavedDefinitionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-draft-member-definition and @desktop and @native-gui and not @web",
+};
+const kotlinDraftCompanionDefinitionAppImageNativeGui = {
+  ...kotlinDraftToSavedDefinitionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-draft-companion-definition and @desktop and @native-gui and not @web",
+};
+const kotlinDraftJvmStaticCompanionDefinitionAppImageNativeGui = {
+  ...kotlinDraftToSavedDefinitionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-draft-jvm-static-companion-definition and @desktop and @native-gui and not @web",
+};
+const kotlinMutableDelegatedPropertyNavigationAppImageNativeGui = {
+  ...kotlinDraftUsagesAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-mutable-delegated-property-navigation and @desktop and @native-gui and not @web",
+};
+const kotlinDelegatedMemberNavigationAppImageNativeGui = {
+  ...kotlinDraftUsagesAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-delegated-member-navigation and @desktop and @native-gui and not @web",
+};
+const kotlinPropertyImportAliasAppImageNativeGui = {
+  ...kotlinDraftUsagesAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-property-import-alias and @desktop and @native-gui and not @web",
+};
+const kotlinDelegatedPropertyNavigationAppImageNativeGui = {
+  ...kotlinDraftUsagesAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-delegated-property-navigation and @desktop and @native-gui and not @web",
+};
+const kotlinDraftPropertyDefinitionAppImageNativeGui = {
+  ...kotlinDraftUsagesAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-draft-property-definition and @desktop and @native-gui and not @web",
+};
+const kotlinDraftMemberPropertyDefinitionAppImageNativeGui = {
+  ...kotlinDraftUsagesAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-draft-member-property-definition and @desktop and @native-gui and not @web",
+};
+const kotlinDraftConstructorPropertyDefinitionAppImageNativeGui = {
+  ...kotlinDraftUsagesAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-draft-constructor-property-definition and @desktop and @native-gui and not @web",
+};
+const kotlinDraftMutablePropertyDefinitionAppImageNativeGui = {
+  ...kotlinDraftUsagesAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-draft-mutable-property-definition and @desktop and @native-gui and not @web",
+};
+const kotlinDraftMutableConstructorPropertyDefinitionAppImageNativeGui = {
+  ...kotlinDraftUsagesAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-draft-mutable-constructor-property-definition and @desktop and @native-gui and not @web",
+};
+const kotlinDraftMutableTopLevelPropertyDefinitionAppImageNativeGui = {
+  ...kotlinDraftUsagesAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-draft-mutable-top-level-property-definition and @desktop and @native-gui and not @web",
+};
+const kotlinDraftReadWritePropertyDefinitionAppImageNativeGui = {
+  ...kotlinDraftUsagesAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-draft-read-write-property-definition and @desktop and @native-gui and not @web",
+};
+const kotlinDraftReadWriteConstructorPropertyDefinitionAppImageNativeGui = {
+  ...kotlinDraftUsagesAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-draft-read-write-constructor-property-definition and @desktop and @native-gui and not @web",
+};
+const kotlinDraftReadWriteTopLevelPropertyDefinitionAppImageNativeGui = {
+  ...kotlinDraftUsagesAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-draft-read-write-top-level-property-definition and @desktop and @native-gui and not @web",
+};
+const kotlinDraftTypeDefinitionAppImageNativeGui = {
+  ...kotlinDraftToSavedDefinitionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-draft-type-definition and @desktop and @native-gui and not @web",
+};
+const kotlinDraftJavaDefinitionAppImageNativeGui = {
+  ...kotlinDraftToSavedDefinitionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-draft-java-definition and @desktop and @native-gui and not @web",
+};
+const kotlinDraftJavaOverlayDefinitionAppImageNativeGui = {
+  ...kotlinDraftToSavedDefinitionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-draft-java-overlay-definition and @desktop and @native-gui and not @web",
+};
+const kotlinDraftJavaOverlayUsagesAppImageNativeGui = {
+  ...kotlinDraftToSavedDefinitionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-draft-java-overlay-usages and @desktop and @native-gui and not @web",
+};
+const javaDraftJavaMethodUsagesAppImageNativeGui = {
+  ...kotlinDraftToSavedDefinitionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-java-draft-java-method-usages and @desktop and @native-gui and not @web",
+};
+const javaSavedJavaMethodUsagesAppImageNativeGui = {
+  ...kotlinDraftToSavedDefinitionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-java-saved-java-method-usages and @desktop and @native-gui and not @web",
+};
+const kotlinControlClickDefinitionAppImageNativeGui = {
+  ...kotlinDraftJavaDefinitionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-control-click-definition and @desktop and @native-gui and not @web",
+};
+const kotlinOwningTestJavaNavigationAppImageNativeGui = {
+  ...kotlinDraftJavaDefinitionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-owning-test-java-navigation and @desktop and @native-gui and not @web",
+};
+const kotlinMixedTestOverloadNavigationAppImageNativeGui = {
+  ...kotlinOwningTestJavaNavigationAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-mixed-test-overload-navigation and @desktop and @native-gui and not @web",
+};
+const kotlinReciprocalTestDraftNavigationAppImageNativeGui = {
+  ...kotlinOwningTestJavaNavigationAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-reciprocal-test-draft-navigation and @desktop and @native-gui and not @web",
+};
+const javaOwningTestKotlinNavigationAppImageNativeGui = {
+  ...kotlinOwningTestJavaNavigationAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-java-owning-test-kotlin-navigation and @desktop and @native-gui and not @web",
+};
+const kotlinReciprocalTestDiagnosticsAppImageNativeGui = {
+  ...kotlinOwningTestJavaNavigationAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-reciprocal-test-diagnostics and @desktop and @native-gui and not @web",
+};
+const kotlinReciprocalTestMissingImportAppImageNativeGui = {
+  ...kotlinOwningTestJavaNavigationAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-reciprocal-test-missing-import and @desktop and @native-gui and not @web",
+};
+const kotlinReciprocalTestSignatureHelpAppImageNativeGui = {
+  ...kotlinOwningTestJavaNavigationAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-reciprocal-test-signature-help and @desktop and @native-gui and not @web",
+};
+const kotlinTestDraftMainJavaDefinitionAppImageNativeGui = {
+  ...kotlinDraftJavaDefinitionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-draft-test-to-main-java-definition and @desktop and @native-gui and not @web",
+};
+const kotlinOrganizeImportsAppImageNativeGui = {
+  ...kotlinGradleReadsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-organize-imports and @desktop and @native-gui and not @web",
+};
+const kotlinReviewCapabilitiesAppImageNativeGui = {
+  ...kotlinOrganizeImportsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-review-capabilities and @desktop and @native-gui and not @web",
+};
+const kotlinExternalFieldImportsAppImageNativeGui = {
+  ...kotlinOrganizeImportsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-external-field-imports and @desktop and @native-gui and not @web",
+};
+const kotlinMissingImportAppImageNativeGui = {
+  ...kotlinOrganizeImportsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-add-missing-import and @desktop and @native-gui and not @web",
+};
+const kotlinImportBinaryStaticFunctionsAppImageNativeGui = {
+  ...kotlinMissingImportAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-import-binary-static-functions and @desktop and @native-gui and not @web",
+};
+const kotlinMoveAppImageNativeGui = {
+  ...kotlinLexicalRenameAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-move and @desktop and @native-gui and not @web",
+};
+const kotlinMixedMoveAppImageNativeGui = {
+  ...kotlinMoveAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-move-mixed and @desktop and @native-gui and not @web",
+};
+const kotlinSafeDeleteAppImageNativeGui = {
+  ...kotlinMoveAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-safe-delete and @desktop and @native-gui and not @web",
+};
+const kotlinExtractVariableAppImageNativeGui = {
+  ...kotlinMoveAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-extract-variable and @desktop and @native-gui and not @web",
+};
+const kotlinExtractVariableUnavailableAppImageNativeGui = {
+  ...kotlinExtractVariableAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-extract-variable-unavailable and @desktop and @native-gui and not @web",
+};
+const kotlinInlineVariableAppImageNativeGui = {
+  ...kotlinExtractVariableAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-inline-variable and @desktop and @native-gui and not @web",
+};
+const kotlinImplementationsAppImageNativeGui = {
+  ...kotlinExtractVariableAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-implementations and @desktop and @native-gui and not @web",
+};
+const kotlinTestSourceSetAppImageNativeGui = {
+  ...kotlinImplementationsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-test-source-set and @desktop and @native-gui and not @web",
+};
+const kotlinTestSourceSetBeforeBuildAppImageNativeGui = {
+  ...kotlinTestSourceSetAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-test-source-set-before-build and @desktop and @native-gui and not @web",
+};
+const kotlinTestUsagesAppImageNativeGui = {
+  ...kotlinTestSourceSetAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-test-usages and @desktop and @native-gui and not @web",
+};
+const kotlinOwnedTestUsagesAppImageNativeGui = {
+  ...kotlinTestSourceSetAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-owned-test-usages and @desktop and @native-gui and not @web",
+};
+const kotlinTestDraftAssistAppImageNativeGui = {
+  ...kotlinTestSourceSetAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-test-draft-assist and @desktop and @native-gui and not @web",
+};
+const kotlinDraftDiagnosticsAppImageNativeGui = {
+  ...kotlinTestDraftAssistAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-draft-diagnostics and @desktop and @native-gui and not @web",
+};
+const kotlinAutomaticSavedDiagnosticsAppImageNativeGui = {
+  ...kotlinDraftDiagnosticsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-automatic-saved-diagnostics and @desktop and @native-gui and not @web",
+};
+const kotlinMixedDraftDiagnosticsAppImageNativeGui = {
+  ...kotlinTestDraftAssistAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-mixed-draft-diagnostics and @desktop and @native-gui and not @web",
+};
+const kotlinMixedDraftCallAssistanceAppImageNativeGui = {
+  ...kotlinTestDraftAssistAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-mixed-draft-call-assistance and @desktop and @native-gui and not @web",
+};
+const kotlinJavaDraftImportAppImageNativeGui = {
+  ...kotlinTestDraftAssistAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-java-draft-import and @desktop and @native-gui and not @web",
+};
+const kotlinTestDraftOutlineAppImageNativeGui = {
+  ...kotlinDraftDiagnosticsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-test-draft-outline and @desktop and @native-gui and not @web",
+};
+const kotlinWorkspaceSymbolsAppImageNativeGui = {
+  ...kotlinTestDraftOutlineAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-project-symbols and @desktop and @native-gui and not @web",
+};
+const kotlinParameterHintsAppImageNativeGui = {
+  ...kotlinWorkspaceSymbolsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-parameter-hints and @desktop and @native-gui and not @web",
+};
+const kotlinExpressionTypeDefinitionAppImageNativeGui = {
+  ...kotlinWorkspaceSymbolsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-expression-type-definition and @desktop and @native-gui and not @web",
+};
+const kotlinUpstreamExpressionTypeDefinitionAppImageNativeGui = {
+  ...kotlinExpressionTypeDefinitionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-upstream-expression-type-definition and @desktop and @native-gui and not @web",
+};
+const kotlinDraftUpstreamExpressionTypeDefinitionAppImageNativeGui = {
+  ...kotlinUpstreamExpressionTypeDefinitionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-draft-upstream-expression-type-definition and @desktop and @native-gui and not @web",
+};
+const kotlinJavaExpressionTypeDefinitionAppImageNativeGui = {
+  ...kotlinExpressionTypeDefinitionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-java-expression-type-definition and @desktop and @native-gui and not @web",
+};
+const kotlinTestJavaDraftTypeDefinitionAppImageNativeGui = {
+  ...kotlinJavaExpressionTypeDefinitionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-test-java-draft-type-definition and @desktop and @native-gui and not @web",
+};
+const kotlinUpstreamJavaExpressionTypeDefinitionAppImageNativeGui = {
+  ...kotlinJavaExpressionTypeDefinitionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-upstream-java-expression-type-definition and @desktop and @native-gui and not @web",
+};
+const kotlinFileCreationAppImageNativeGui = {
+  ...kotlinWorkspaceSymbolsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-file-creation and @desktop and @native-gui and not @web",
+};
+const kotlinMultiFileDraftAppImageNativeGui = {
+  ...kotlinDraftDiagnosticsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-multi-file-draft and @desktop and @native-gui and not @web",
+};
+const kotlinMultiFileDraftActionsAppImageNativeGui = {
+  ...kotlinMultiFileDraftAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-multi-file-draft-actions and @desktop and @native-gui and not @web",
+};
+const kotlinTestDraftImportAppImageNativeGui = {
+  ...kotlinTestSourceSetAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-test-draft-import and @desktop and @native-gui and not @web",
+};
+const kotlinTestStructuralNavigationAppImageNativeGui = {
+  ...kotlinTestSourceSetAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-test-structural and @desktop and @native-gui and not @web",
+};
+const kotlinTestRenameAppImageNativeGui = {
+  ...kotlinTestSourceSetAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-test-rename and @desktop and @native-gui and not @web",
+};
+const kotlinTestLexicalRenameAppImageNativeGui = {
+  ...kotlinTestRenameAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-test-lexical-rename and @desktop and @native-gui and not @web",
+};
+const kotlinPrivatePropertyRenameAppImageNativeGui = {
+  ...kotlinTestRenameAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-private-property-rename and @desktop and @native-gui and not @web",
+};
+const kotlinPrivatePropertyRenameExtensionsAppImageNativeGui = {
+  ...kotlinPrivatePropertyRenameAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-private-property-rename-extensions and @desktop and @native-gui and not @web",
+};
+const kotlinPrivateConstructorPropertyRenameAppImageNativeGui = {
+  ...kotlinPrivatePropertyRenameAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-private-constructor-property-rename and @desktop and @native-gui and not @web",
+};
+const kotlinPrivateCompoundConstructorPropertyRenameAppImageNativeGui = {
+  ...kotlinPrivatePropertyRenameAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-private-compound-constructor-property-rename and @desktop and @native-gui and not @web",
+};
+const kotlinPrivateStandardLazyPropertyRenameAppImageNativeGui = {
+  ...kotlinPrivateCompoundConstructorPropertyRenameAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-private-standard-lazy-property-rename and @desktop and @native-gui and not @web",
+};
+const kotlinPrivateMemberFunctionRenameAppImageNativeGui = {
+  ...kotlinPrivateCompoundConstructorPropertyRenameAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-private-member-function-rename and @desktop and @native-gui and not @web",
+};
+const kotlinPrivateExtensionFunctionRenameAppImageNativeGui = {
+  ...kotlinPrivateMemberFunctionRenameAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-private-extension-function-rename and @desktop and @native-gui and not @web",
+};
+const kotlinPrivateSuspendFunctionRenameAppImageNativeGui = {
+  ...kotlinPrivateMemberFunctionRenameAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-private-suspend-function-rename and @desktop and @native-gui and not @web",
+};
+const kotlinPrivateJvmNameFunctionRenameAppImageNativeGui = {
+  ...kotlinPrivateSuspendFunctionRenameAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-private-jvmname-function-rename and @desktop and @native-gui and not @web",
+};
+const kotlinTestSafeDeleteAppImageNativeGui = {
+  ...kotlinTestSourceSetAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-test-safe-delete and @desktop and @native-gui and not @web",
+};
+const kotlinTestOrganizeImportsAppImageNativeGui = {
+  ...kotlinTestSourceSetAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-test-organize-imports and @desktop and @native-gui and not @web",
+};
+const kotlinTestFormatAppImageNativeGui = {
+  ...kotlinTestSourceSetAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-test-format and @desktop and @native-gui and not @web",
+};
+const kotlinDraftOrganizeImportsAppImageNativeGui = {
+  ...kotlinTestSourceSetAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-draft-organize-imports and @desktop and @native-gui and not @web",
+};
+const kotlinTestLocalVariableAppImageNativeGui = {
+  ...kotlinTestSourceSetAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-test-local-variable and @desktop and @native-gui and not @web",
+};
+const kotlinTestManagedMethodsAppImageNativeGui = {
+  ...kotlinTestLocalVariableAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-test-managed-methods and @desktop and @native-gui and not @web",
+};
+const kotlinInlineCallableBindingAppImageNativeGui = {
+  ...kotlinTestManagedMethodsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-inline-callable-binding and @desktop and @native-gui and not @web",
+};
+const kotlinReorderParametersAppImageNativeGui = {
+  ...kotlinTestManagedMethodsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-reorder-parameters and @desktop and @native-gui and not @web",
+};
+const kotlinConstructorReorderAppImageNativeGui = {
+  ...kotlinReorderParametersAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-constructor-reorder and @desktop and @native-gui and not @web",
+};
+const kotlinConstructorAddRemoveAppImageNativeGui = {
+  ...kotlinConstructorReorderAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-constructor-add-remove and @desktop and @native-gui and not @web",
+};
+const kotlinSecondaryConstructorEditsAppImageNativeGui = {
+  ...kotlinConstructorReorderAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-secondary-constructor-edits and @desktop and @native-gui and not @web",
+};
+const kotlinPrivateMemberParameterEditsAppImageNativeGui = {
+  ...kotlinConstructorReorderAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-private-member-parameter-edits and @desktop and @native-gui and not @web",
+};
+const kotlinPrivateExtensionParameterEditsAppImageNativeGui = {
+  ...kotlinConstructorReorderAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-private-extension-parameter-edits and @desktop and @native-gui and not @web",
+};
+const kotlinPrivateSuspendParameterEditsAppImageNativeGui = {
+  ...kotlinConstructorReorderAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-private-suspend-parameter-edits and @desktop and @native-gui and not @web",
+};
+const kotlinPrivateJvmNameParameterEditsAppImageNativeGui = {
+  ...kotlinConstructorReorderAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-private-jvmname-parameter-edits and @desktop and @native-gui and not @web",
+};
+const kotlinPublicParameterRenameAppImageNativeGui = {
+  ...kotlinConstructorReorderAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-public-parameter-rename and @desktop and @native-gui and not @web",
+};
+const kotlinPublicSuspendParameterRenameAppImageNativeGui = {
+  ...kotlinConstructorReorderAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-public-suspend-parameter-rename and @desktop and @native-gui and not @web",
+};
+const kotlinPublicConstructorParameterRenameAppImageNativeGui = {
+  ...kotlinConstructorReorderAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-public-constructor-parameter-rename and @desktop and @native-gui and not @web",
+};
+const kotlinPrivateMemberParameterRenameAppImageNativeGui = {
+  ...kotlinConstructorReorderAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-private-member-parameter-rename and @desktop and @native-gui and not @web",
+};
+const kotlinPrivateExtensionParameterRenameAppImageNativeGui = {
+  ...kotlinConstructorReorderAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-private-extension-parameter-rename and @desktop and @native-gui and not @web",
+};
+const kotlinPrivateConstructorParameterRenameAppImageNativeGui = {
+  ...kotlinConstructorReorderAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-private-constructor-parameter-rename and @desktop and @native-gui and not @web",
+};
+const kotlinSuspendAndJvmNameParameterRenameAppImageNativeGui = {
+  ...kotlinConstructorReorderAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-private-suspend-jvmname-parameter-rename and @desktop and @native-gui and not @web",
+};
+const kotlinAddParameterAppImageNativeGui = {
+  ...kotlinReorderParametersAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-add-parameter and @desktop and @native-gui and not @web",
+};
+const kotlinRemoveParameterAppImageNativeGui = {
+  ...kotlinAddParameterAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-remove-parameter and @desktop and @native-gui and not @web",
+};
+const kotlinChangeParameterTypeAppImageNativeGui = {
+  ...kotlinRemoveParameterAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-change-parameter-type and @desktop and @native-gui and not @web",
+};
+const kotlinTestChangeParameterTypeAppImageNativeGui = {
+  ...kotlinChangeParameterTypeAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-test-change-parameter-type and @desktop and @native-gui and not @web",
+};
+const kotlinTestRemoveParameterAppImageNativeGui = {
+  ...kotlinRemoveParameterAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-test-remove-parameter and @desktop and @native-gui and not @web",
+};
+const kotlinTestAddParameterAppImageNativeGui = {
+  ...kotlinAddParameterAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-test-add-parameter and @desktop and @native-gui and not @web",
+};
+const kotlinTestReorderParametersAppImageNativeGui = {
+  ...kotlinReorderParametersAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-test-reorder-parameters and @desktop and @native-gui and not @web",
+};
+const kotlinUpstreamJavaDefinitionAppImageNativeGui = {
+  ...kotlinImplementationsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-upstream-java-definition and @desktop and @native-gui and not @web",
+};
+const kotlinCallHierarchyAppImageNativeGui = {
+  ...kotlinImplementationsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-call-hierarchy and @desktop and @native-gui and not @web",
+};
+const kotlinTypeHierarchyAppImageNativeGui = {
+  ...kotlinImplementationsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-type-hierarchy and @desktop and @native-gui and not @web",
+};
+const kotlinImplementationsBeforeBuildAppImageNativeGui = {
+  ...kotlinImplementationsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-implementations-before-build and @desktop and @native-gui and not @web",
+};
+const kotlinExtractMethodProposalAppImageNativeGui = {
+  ...kotlinExtractVariableAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-extract-method-proposal and @desktop and @native-gui and not @web",
+};
+const kotlinManagedExtractMethodAppImageNativeGui = {
+  ...kotlinExtractMethodProposalAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-managed-extract-method and @desktop and @native-gui and not @web",
+};
+const kotlinInlineMethodProposalAppImageNativeGui = {
+  ...kotlinInlineVariableAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-inline-method-proposal and @desktop and @native-gui and not @web",
+};
+const kotlinManagedInlineMethodAppImageNativeGui = {
+  ...kotlinInlineMethodProposalAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-managed-inline-method and @desktop and @native-gui and not @web",
+};
+const kotlinProjectImportsAppImageNativeGui = {
+  ...kotlinMissingImportAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-project-imports and @desktop and @native-gui and not @web",
+};
+const kotlinFormatDocumentAppImageNativeGui = {
+  ...kotlinGradleReadsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-format-document and @desktop and @native-gui and not @web",
+};
+const kotlinFormatSelectionAppImageNativeGui = {
+  ...kotlinFormatDocumentAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-format-selection and @desktop and @native-gui and not @web",
+};
+const kotlinEditorAppImageNativeGui = {
+  ...common,
+  tags: "@native-kotlin-editor and not @native-kotlin-structural-editing and not @native-kotlin-automatic-pairs and not @native-kotlin-import-preamble and not @native-kotlin-test-templates and not @native-kotlin-modified-click and not @native-kotlin-usages-discovery and not @native-kotlin-structural-navigation-discovery and not @native-kotlin-script-discovery and not @native-kotlin-symbol-discovery and not @native-kotlin-legacy-classpath and not @native-kotlin-jdk-recovery and not @native-kotlin-gradle-outline and not @native-kotlin-project-symbol-recovery and not @native-kotlin-reciprocal-outline and not @native-kotlin-draft-outline and not @native-kotlin-enum-outline and not @native-kotlin-diagnostic-priority and not @native-kotlin-definition-cancellation and not @native-kotlin-usages-cancellation and not @native-kotlin-implementations-cancellation and not @native-kotlin-hierarchy-cancellation and not @native-kotlin-test-production-usages and not @native-kotlin-script-navigation-cancellation and @desktop and @native-gui and not @web",
+  worldParameters: targets.desktopTauriAppImageWebdriver,
+  failFast: true,
+};
+const kotlinCompilerCacheAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-compiler-cache and @desktop and @native-gui and not @web",
+};
+const kotlinStructuralEditingAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-structural-editing and @desktop and @native-gui and not @web",
+};
+const kotlinAutomaticPairsAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-automatic-pairs and @desktop and @native-gui and not @web",
+};
+const kotlinImportPreambleAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-import-preamble and @desktop and @native-gui and not @web",
+};
+const kotlinReturnTypeAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-return-type and @desktop and @native-gui and not @web",
+};
+const kotlinMemberReturnTypeAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-member-return-type and @desktop and @native-gui and not @web",
+};
+const kotlinExtensionReturnTypeAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-extension-return-type and @desktop and @native-gui and not @web",
+};
+const kotlinSafeCallReturnTypeAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-safe-call-return-type and @desktop and @native-gui and not @web",
+};
+const kotlinBlockReturnTypeAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-block-return-type and @desktop and @native-gui and not @web",
+};
+const kotlinSuspendReturnTypeAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-suspend-return-type and @desktop and @native-gui and not @web",
+};
+const kotlinJvmNameReturnTypeAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-jvm-name-return-type and @desktop and @native-gui and not @web",
+};
+const kotlinSuspendReceiverReturnTypeAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-suspend-receiver-return-type and @desktop and @native-gui and not @web",
+};
+const kotlinRecursiveReturnTypeAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-recursive-return-type and @desktop and @native-gui and not @web",
+};
+const kotlinOverloadedReturnTypeAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-overloaded-return-type and @desktop and @native-gui and not @web",
+};
+const kotlinCheckedReturnTypeAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-checked-return-type and @desktop and @native-gui and not @web",
+};
+const kotlinInferredReturnTypeAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-inferred-return-type and @desktop and @native-gui and not @web",
+};
+const kotlinNullableReturnTypeAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-nullable-return-type and @desktop and @native-gui and not @web",
+};
+const kotlinPublicReturnTypeAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-public-return-type and @desktop and @native-gui and not @web",
+};
+const kotlinPublicMultifileReturnAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-public-multifile-return and @desktop and @native-gui and not @web",
+};
+const kotlinPublicNarrowReturnAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-public-narrow-return and @desktop and @native-gui and not @web",
+};
+const kotlinPublicBlockReturnAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-public-block-return and @desktop and @native-gui and not @web",
+};
+const kotlinPublicExtensionReturnAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-public-extension-return and @desktop and @native-gui and not @web",
+};
+const kotlinPublicMemberReturnAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-public-member-return and @desktop and @native-gui and not @web",
+};
+const kotlinPublicJvmNameReturnAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-public-jvmname-return and @desktop and @native-gui and not @web",
+};
+const kotlinPublicSuspendReturnAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-public-suspend-return and @desktop and @native-gui and not @web",
+};
+const kotlinPublicNullableReturnAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-public-nullable-return and @desktop and @native-gui and not @web",
+};
+const kotlinPublicDownstreamReturnAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-public-downstream-return and @desktop and @native-gui and not @web",
+};
+const kotlinPublicDownstreamNullableReturnAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-public-downstream-nullable-return and @desktop and @native-gui and not @web",
+};
+const kotlinPublicDownstreamExtensionReturnAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-public-downstream-extension-return and @desktop and @native-gui and not @web",
+};
+const kotlinPublicDownstreamJvmNameReturnAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-public-downstream-jvmname-return and @desktop and @native-gui and not @web",
+};
+const kotlinPublicDownstreamMemberReturnAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-public-downstream-member-return and @desktop and @native-gui and not @web",
+};
+const kotlinPublicDownstreamSuspendReturnAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-public-downstream-suspend-return and @desktop and @native-gui and not @web",
+};
+const kotlinReturnFromDownstreamCallAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-return-from-downstream-call and @desktop and @native-gui and not @web",
+};
+const kotlinReturnWithPrerequisitesAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-return-with-prerequisites and @desktop and @native-gui and not @web",
+};
+const kotlinReturnFromJavaCallAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-return-from-java-call and @desktop and @native-gui and not @web",
+};
+const kotlinDownstreamNamedReturnJavaAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-downstream-named-return-java and @desktop and @native-gui and not @web",
+};
+const kotlinReturnFromJavaJvmNameAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-return-from-java-jvmname and @desktop and @native-gui and not @web",
+};
+const kotlinReturnFromTransitiveJavaAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-return-from-transitive-java and @desktop and @native-gui and not @web",
+};
+const kotlinAddFirstParameterAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-add-first-parameter and @desktop and @native-gui and not @web",
+};
+const kotlinRemoveLastParameterAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-remove-last-parameter and @desktop and @native-gui and not @web",
+};
+const kotlinTestTemplatesAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-test-templates and @desktop and @native-gui and not @web",
+};
+const kotlinModifiedClickAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-modified-click and @desktop and @native-gui and not @web",
+};
+const kotlinUsagesDiscoveryAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-usages-discovery and @desktop and @native-gui and not @web",
+};
+const kotlinStructuralNavigationDiscoveryAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-structural-navigation-discovery and @desktop and @native-gui and not @web",
+};
+const kotlinScriptDiscoveryAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-script-discovery and @desktop and @native-gui and not @web",
+};
+const kotlinSymbolDiscoveryAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-symbol-discovery and @desktop and @native-gui and not @web",
+};
+const kotlinJdkRecoveryAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-jdk-recovery and @desktop and @native-gui and not @web",
+};
+const kotlinGradleOutlineAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-gradle-outline and @desktop and @native-gui and not @web",
+};
+const kotlinProjectSymbolRecoveryAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-project-symbol-recovery and @desktop and @native-gui and not @web",
+};
+const kotlinReciprocalOutlineAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-reciprocal-outline and @desktop and @native-gui and not @web",
+};
+const kotlinDraftOutlineAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-draft-outline and @desktop and @native-gui and not @web",
+};
+const kotlinEnumOutlineAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-enum-outline and @desktop and @native-gui and not @web",
+};
+const kotlinDiagnosticPriorityAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-diagnostic-priority and @desktop and @native-gui and not @web",
+};
+const kotlinDraftDefinitionCancellationAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-definition-cancellation and @desktop and @native-gui and not @web",
+};
+const kotlinUsagesCancellationAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-usages-cancellation and @desktop and @native-gui and not @web",
+};
+const kotlinImplementationsCancellationAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-implementations-cancellation and @desktop and @native-gui and not @web",
+};
+const kotlinHierarchyCancellationAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-hierarchy-cancellation and @desktop and @native-gui and not @web",
+};
+const kotlinTestProductionUsagesAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-test-production-usages and @desktop and @native-gui and not @web",
+};
+const kotlinScriptNavigationCancellationAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-script-navigation-cancellation and @desktop and @native-gui and not @web",
+};
+const kotlinBrowserHighlighting = {
+  ...common,
+  tags: "@REQ-IDE-KOTLIN-LANGUAGE-001 and @kotlin-browser-highlighting and @web",
+  worldParameters: targets.web,
+};
+const kotlinLegacyClasspathAppImageNativeGui = {
+  ...kotlinEditorAppImageNativeGui,
+  tags: "@native-kotlin-editor and @native-kotlin-legacy-classpath and @desktop and @native-gui and not @web",
+};
 const javaMavenMixedJvmNativeGui = {
   ...javaGradleMixedJvmNativeGui,
   tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-java-maven-mixed-jvm and @desktop and @native-gui and not @web",
@@ -760,6 +2004,163 @@ const javaMixedJvmAppImageNativeGui = {
   tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and (@native-java-gradle-mixed-jvm or @native-java-maven-mixed-jvm) and @desktop and @native-gui and not @web",
   worldParameters: targets.desktopTauriAppImageWebdriver,
   failFast: true,
+};
+const kotlinSourceDebuggerAppImageNativeGui = {
+  ...javaMixedJvmAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-source-debugger and @desktop and @native-gui and not @web",
+};
+const kotlinEditorExecutionShortcutsAppImageNativeGui = {
+  ...javaMixedJvmAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-editor-execution-shortcuts and @desktop and @native-gui and not @web",
+};
+const gradleKotlinScriptBuildLocationsAppImageNativeGui = {
+  ...javaMixedJvmAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-gradle-kotlin-script-build-locations and @desktop and @native-gui and not @web",
+};
+const kotlinCompilerLocationsAppImageNativeGui = {
+  ...javaMixedJvmAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-compiler-locations and @desktop and @native-gui and not @web",
+};
+const kotlinMainLaunchAppImageNativeGui = {
+  ...kotlinSourceDebuggerAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-main-launch and @desktop and @native-gui and not @web",
+};
+const kotlinMainDiscoveryNativeGui = {
+  ...kotlinMainLaunchAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-main-discovery and @desktop and @native-gui and not @web",
+  worldParameters: targets.desktopTauriWebdriver,
+};
+const kotlinMainDiscoveryAppImageNativeGui = {
+  ...kotlinMainDiscoveryNativeGui,
+  worldParameters: targets.desktopTauriAppImageWebdriver,
+};
+const kotlinEditorSourceLaunchNativeGui = {
+  ...kotlinMainDiscoveryNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-editor-source-launch and @desktop and @native-gui and not @web",
+};
+const kotlinEditorSourceLaunchAppImageNativeGui = {
+  ...kotlinEditorSourceLaunchNativeGui,
+  worldParameters: targets.desktopTauriAppImageWebdriver,
+};
+const kotlinEditorSourceScopeAppImageNativeGui = {
+  ...kotlinEditorSourceLaunchAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-editor-source-scope and @desktop and @native-gui and not @web",
+};
+const kotlinTestDebuggerAppImageNativeGui = {
+  ...javaMixedJvmAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-test-debugger and @desktop and @native-gui and not @web",
+};
+const kotlinLibraryTestDebuggerAppImageNativeGui = {
+  ...javaMixedJvmAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-library-test-debugger and @desktop and @native-gui and not @web",
+};
+const kotlinIncludedLibraryTestDebuggerAppImageNativeGui = {
+  ...javaMixedJvmAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-included-library-test-debugger and @desktop and @native-gui and not @web",
+};
+const kotlinTestSourceAppImageNativeGui = {
+  ...javaMixedJvmAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-test-source and @desktop and @native-gui and not @web",
+};
+const kotlinTestReportCompilerRecoveryAppImageNativeGui = {
+  ...kotlinTestSourceAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-test-report-compiler-recovery and @desktop and @native-gui and not @web",
+};
+const kotlinTestAtCursorAppImageNativeGui = {
+  ...javaMixedJvmAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-test-at-cursor and @desktop and @native-gui and not @web",
+};
+const kotlinTestAtCursorCompilerRecoveryAppImageNativeGui = {
+  ...kotlinTestAtCursorAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-test-at-cursor-compiler-recovery and @desktop and @native-gui and not @web",
+};
+const kotlinJupiterTestAtCursorAppImageNativeGui = {
+  ...javaMixedJvmAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-jupiter-at-cursor and @desktop and @native-gui and not @web",
+};
+const kotlinValueSourceTestAtCursorAppImageNativeGui = {
+  ...javaMixedJvmAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-value-source-at-cursor and @desktop and @native-gui and not @web",
+};
+const kotlinParameterizedTestReportAppImageNativeGui = {
+  ...javaMixedJvmAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-parameterized-test-report and @desktop and @native-gui and not @web",
+};
+const kotlinMavenParameterizedTestReportAppImageNativeGui = {
+  ...javaMixedJvmAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-maven-parameterized-test-report and @desktop and @native-gui and not @web",
+};
+const kotlinFailsafeParameterizedTestReportAppImageNativeGui = {
+  ...javaMixedJvmAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-failsafe-parameterized-test-report and @desktop and @native-gui and not @web",
+};
+const kotlinFailsafeTestAtCursorAppImageNativeGui = {
+  ...javaMixedJvmAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-failsafe-test-at-cursor and @desktop and @native-gui and not @web",
+};
+const kotlinFailsafeCoverageAppImageNativeGui = {
+  ...javaMixedJvmAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-failsafe-coverage and @desktop and @native-gui and not @web",
+};
+const kotlinGradleCoverageAppImageNativeGui = {
+  ...javaMixedJvmAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-gradle-coverage and @desktop and @native-gui and not @web",
+};
+const kotlinGradleDependencyCoverageAppImageNativeGui = {
+  ...javaMixedJvmAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-gradle-dependency-coverage and @desktop and @native-gui and not @web",
+};
+const kotlinTestCoverageAtCursorAppImageNativeGui = {
+  ...javaMixedJvmAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-test-coverage-at-cursor and @desktop and @native-gui and not @web",
+};
+const kotlinSourceSteppingAppImageNativeGui = {
+  ...javaMixedJvmAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-source-stepping and @desktop and @native-gui and not @web",
+};
+const kotlinHotSwapAppImageNativeGui = {
+  ...javaMixedJvmAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-hotswap and @desktop and @native-gui and not @web",
+};
+const kotlinTestBreakpointConditionsAppImageNativeGui = {
+  ...javaMixedJvmAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-test-breakpoint-conditions and @desktop and @native-gui and not @web",
+};
+const kotlinTestRunToCursorAppImageNativeGui = {
+  ...javaMixedJvmAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-test-run-to-cursor and @desktop and @native-gui and not @web",
+};
+const kotlinTestFailureLocationAppImageNativeGui = {
+  ...javaMixedJvmAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-test-failure-location and @desktop and @native-gui and not @web",
+};
+const kotlinParameterizedTestRerunAppImageNativeGui = {
+  ...javaMixedJvmAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-parameterized-test-rerun and @desktop and @native-gui and not @web",
+};
+const kotlinParameterizedTestDebugFailedAppImageNativeGui = {
+  ...javaMixedJvmAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-parameterized-test-debug-failed and @desktop and @native-gui and not @web",
+};
+const kotlinMixedTestAtCursorAppImageNativeGui = {
+  ...javaMixedJvmAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-mixed-test-at-cursor and @desktop and @native-gui and not @web",
+};
+const kotlinMixedTestSourceAppImageNativeGui = {
+  ...javaMixedJvmAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-mixed-test-source and @desktop and @native-gui and not @web",
+};
+const kotlinJavaCallsKotlinTestSourceAppImageNativeGui = {
+  ...javaMixedJvmAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-java-calls-kotlin-test-source and @desktop and @native-gui and not @web",
+};
+const kotlinJavaKotlinTestCycleAppImageNativeGui = {
+  ...javaMixedJvmAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-kotlin-java-kotlin-test-cycle and @desktop and @native-gui and not @web",
+};
+const kotlinMavenSourceDebuggerAppImageNativeGui = {
+  ...kotlinSourceDebuggerAppImageNativeGui,
+  tags: `${kotlinSourceDebuggerAppImageNativeGui.tags} and @native-kotlin-source-debugger-maven`,
 };
 const javaGradleCompositeExecutionNativeGui = {
   ...common,
@@ -1772,6 +3173,9 @@ export {
   javaProjectTestTemplatesNativeGui,
   javaProjectTestTemplatesGradleNativeGui,
   javaProjectScaffoldNativeGui,
+  kotlinJvmScaffoldNativeGui,
+  kotlinJvmScaffoldRunNativeGui,
+  kotlinJvmScaffoldRunAppImageNativeGui,
   javaSpringBootStarterAppImageNativeGui,
   javaSpringBootGradleStarterAppImageNativeGui,
   java26ScaffoldNativeGui,
@@ -1818,8 +3222,353 @@ export {
   javaGradleMixedJvmNativeGui,
   javaGradleKotlinDefinitionNativeGui,
   javaGradleKotlinDefinitionAppImageNativeGui,
+  kotlinGradleReadsAppImageNativeGui,
+  kotlinMavenReadsAppImageNativeGui,
+  kotlinBinarySignatureAppImageNativeGui,
+  kotlinDependencySourceAppImageNativeGui,
+  kotlinAttachedExpressionTypeDefinitionAppImageNativeGui,
+  kotlinPlatformExpressionTypeDefinitionAppImageNativeGui,
+  refactorKitRuntimeSelectionAppImageNativeGui,
+  kotlinDependencySourceCancellationAppImageNativeGui,
+  kotlinDependencyPropertyAppImageNativeGui,
+  kotlinDependencySuspendAppImageNativeGui,
+  kotlinDependencyGenericReceiverAppImageNativeGui,
+  kotlinWorkspaceGenericSignatureAppImageNativeGui,
+  kotlinTypedHoverAppImageNativeGui,
+  kotlinValueHoverAppImageNativeGui,
+  kotlinReceiverCompletionAppImageNativeGui,
+  kotlinArgumentNameCompletionAppImageNativeGui,
+  kotlinConstructorInferenceCompletionAppImageNativeGui,
+  kotlinDependencyArgumentCompletionAppImageNativeGui,
+  kotlinLexicalCompletionAppImageNativeGui,
+  kotlinArithmeticCompletionAppImageNativeGui,
+  kotlinTypedArithmeticCompletionAppImageNativeGui,
+  kotlinAliasCompletionAppImageNativeGui,
+  kotlinObjectAliasNavigationAppImageNativeGui,
+  kotlinSavedObjectAliasNavigationAppImageNativeGui,
+  kotlinLexicalRenameAppImageNativeGui,
+  kotlinPublicJvmRenameAppImageNativeGui,
+  kotlinPublicJvmMemberFunctionRenameAppImageNativeGui,
+  kotlinPublicJvmExtensionFunctionRenameAppImageNativeGui,
+  kotlinPublicJvmFixedNameFunctionRenameAppImageNativeGui,
+  kotlinPublicJvmSuspendFunctionRenameAppImageNativeGui,
+  kotlinTypeAliasUsagesAppImageNativeGui,
+  kotlinTypeAliasDefinitionAppImageNativeGui,
+  kotlinGeneratedDataMemberDefinitionAppImageNativeGui,
+  kotlinTestToMainGeneratedDataMemberDefinitionAppImageNativeGui,
+  kotlinDataClassCopyArgumentReferencesAppImageNativeGui,
+  kotlinPublicJvmSuspendExtensionRenameAppImageNativeGui,
+  kotlinReciprocalPublicJvmRenameAppImageNativeGui,
+  kotlinPublicJvmTypeRenameAppImageNativeGui,
+  kotlinPublicJvmPropertyRenameAppImageNativeGui,
+  kotlinPublicJvmDependencyPropertyRenameAppImageNativeGui,
+  kotlinPublicJvmConstructorArgumentRenameAppImageNativeGui,
+  kotlinPublicJvmImportedTypeRenameAppImageNativeGui,
+  kotlinPublicJvmAliasedTypeRenameAppImageNativeGui,
+  kotlinPublicJvmDependencyFunctionRenameAppImageNativeGui,
+  kotlinPublicJvmDependencyTypeRenameAppImageNativeGui,
+  kotlinPublicJvmDependencyTypeUsagesAppImageNativeGui,
+  kotlinPublicJvmDependencyPropertyNavigationAppImageNativeGui,
+  kotlinStandaloneScriptAppImageNativeGui,
+  gradleKotlinBuildScriptNavigationAppImageNativeGui,
+  gradleKotlinScriptSyntaxAppImageNativeGui,
+  kotlinScriptFormatAppImageNativeGui,
+  kotlinStandaloneScriptDraftAppImageNativeGui,
+  kotlinStandaloneScriptOutlineHoverAppImageNativeGui,
+  kotlinStandaloneScriptAssistanceAppImageNativeGui,
+  kotlinStandaloneScriptUsagesAppImageNativeGui,
+  kotlinStandaloneScriptCallHierarchyAppImageNativeGui,
+  kotlinStandaloneScriptTypeNavigationAppImageNativeGui,
+  kotlinStandaloneScriptsAppImageNativeGui,
+  kotlinStandaloneScriptTypeDeclarationsAppImageNativeGui,
+  kotlinExtensionNavigationAppImageNativeGui,
+  kotlinSuspendNavigationAppImageNativeGui,
+  javaKotlinDependencyPropertyDefinitionAppImageNativeGui,
+  javaKotlinJvmStaticDefinitionAppImageNativeGui,
+  javaKotlinJvmNameDefinitionAppImageNativeGui,
+  javaKotlinJvmNameDraftDefinitionAppImageNativeGui,
+  javaKotlinJvmStaticDraftDefinitionAppImageNativeGui,
+  javaKotlinJvmStaticMixedDraftDefinitionAppImageNativeGui,
+  javaDraftKotlinJvmStaticUsagesAppImageNativeGui,
+  kotlinSavedJavaDraftJvmStaticUsagesAppImageNativeGui,
+  kotlinJavaMixedDraftJvmStaticUsagesAppImageNativeGui,
+  kotlinJavaMethodDefinitionAppImageNativeGui,
+  kotlinJavaMethodUsagesAppImageNativeGui,
+  javaKotlinMethodUsagesAppImageNativeGui,
+  javaMixedDraftKotlinJvmStaticUsagesAppImageNativeGui,
+  javaKotlinJvmStaticUsagesAppImageNativeGui,
+  javaKotlinJvmNameUsagesAppImageNativeGui,
+  javaKotlinJvmNameDraftUsagesAppImageNativeGui,
+  kotlinDraftSavedJavaJvmStaticUsagesAppImageNativeGui,
+  kotlinUpstreamKotlinTypeDefinitionAppImageNativeGui,
+  kotlinCrossModuleDraftDiagnosticsAppImageNativeGui,
+  kotlinCrossModuleDraftCompletionAppImageNativeGui,
+  kotlinCrossModuleDraftCallAssistanceAppImageNativeGui,
+  kotlinCrossModuleDraftImportAppImageNativeGui,
+  kotlinCrossModuleDraftDefinitionAppImageNativeGui,
+  kotlinDraftSavedUpstreamDefinitionAppImageNativeGui,
+  kotlinDraftUpstreamTypeDefinitionAppImageNativeGui,
+  kotlinTransitiveTypeUsagesAppImageNativeGui,
+  kotlinDraftSavedUpstreamJavaDefinitionAppImageNativeGui,
+  jvmDownstreamJavaMethodUsagesAppImageNativeGui,
+  kotlinJavaDependencyDiagnosticsAppImageNativeGui,
+  kotlinWorkspaceDependencyDiagnosticsAppImageNativeGui,
+  kotlinUpstreamDraftDiagnosticsAppImageNativeGui,
+  kotlinWorkspaceDependencyImportAppImageNativeGui,
+  kotlinImportReferenceSitesAppImageNativeGui,
+  kotlinImportTopLevelFunctionsAppImageNativeGui,
+  kotlinImportExtensionFunctionsAppImageNativeGui,
+  kotlinImportCallShapesAppImageNativeGui,
+  kotlinImportObjectFunctionsAppImageNativeGui,
+  kotlinImportCompanionFunctionsAppImageNativeGui,
+  kotlinWorkspaceDependencyJavaImportAppImageNativeGui,
+  kotlinImportJavaStaticFunctionsAppImageNativeGui,
+  kotlinWorkspaceDependencyCompletionAppImageNativeGui,
+  kotlinUpstreamCallAssistanceAppImageNativeGui,
+  kotlinUpstreamJavaCallAssistanceAppImageNativeGui,
+  kotlinUpstreamJavaDraftDiagnosticsAppImageNativeGui,
+  kotlinDraftUsagesAppImageNativeGui,
+  kotlinTestDraftUsagesAppImageNativeGui,
+  kotlinDraftMemberUsagesAppImageNativeGui,
+  kotlinDraftCompanionUsagesAppImageNativeGui,
+  kotlinDraftJvmStaticCompanionUsagesAppImageNativeGui,
+  kotlinDraftTypeUsagesAppImageNativeGui,
+  kotlinDraftPropertyUsagesAppImageNativeGui,
+  kotlinDraftMemberPropertyUsagesAppImageNativeGui,
+  kotlinDraftConstructorPropertyUsagesAppImageNativeGui,
+  kotlinDraftMutablePropertyUsagesAppImageNativeGui,
+  kotlinDraftMutableConstructorPropertyUsagesAppImageNativeGui,
+  kotlinDraftReadWritePropertyUsagesAppImageNativeGui,
+  kotlinDraftReadWriteConstructorPropertyUsagesAppImageNativeGui,
+  kotlinDraftReadWriteTopLevelPropertyUsagesAppImageNativeGui,
+  kotlinDraftDownstreamTypeUsagesAppImageNativeGui,
+  kotlinDraftImplementationsAppImageNativeGui,
+  kotlinDraftTypeHierarchyAppImageNativeGui,
+  kotlinDraftCallHierarchyAppImageNativeGui,
+  kotlinSameSourceSetDraftDefinitionAppImageNativeGui,
+  kotlinTestDraftDefinitionAppImageNativeGui,
+  kotlinDraftToSavedDefinitionAppImageNativeGui,
+  kotlinDraftMemberDefinitionAppImageNativeGui,
+  kotlinDraftCompanionDefinitionAppImageNativeGui,
+  kotlinDraftJvmStaticCompanionDefinitionAppImageNativeGui,
+  kotlinDraftTypeDefinitionAppImageNativeGui,
+  kotlinMutableDelegatedPropertyNavigationAppImageNativeGui,
+  kotlinDelegatedMemberNavigationAppImageNativeGui,
+  kotlinPropertyImportAliasAppImageNativeGui,
+  kotlinDelegatedPropertyNavigationAppImageNativeGui,
+  kotlinDraftPropertyDefinitionAppImageNativeGui,
+  kotlinDraftMemberPropertyDefinitionAppImageNativeGui,
+  kotlinDraftConstructorPropertyDefinitionAppImageNativeGui,
+  kotlinDraftMutablePropertyDefinitionAppImageNativeGui,
+  kotlinDraftMutableConstructorPropertyDefinitionAppImageNativeGui,
+  kotlinDraftMutableTopLevelPropertyDefinitionAppImageNativeGui,
+  kotlinDraftReadWritePropertyDefinitionAppImageNativeGui,
+  kotlinDraftReadWriteConstructorPropertyDefinitionAppImageNativeGui,
+  kotlinDraftReadWriteTopLevelPropertyDefinitionAppImageNativeGui,
+  kotlinDraftJavaDefinitionAppImageNativeGui,
+  kotlinDraftJavaOverlayDefinitionAppImageNativeGui,
+  kotlinDraftJavaOverlayUsagesAppImageNativeGui,
+  javaDraftJavaMethodUsagesAppImageNativeGui,
+  javaSavedJavaMethodUsagesAppImageNativeGui,
+  kotlinControlClickDefinitionAppImageNativeGui,
+  kotlinTestDraftMainJavaDefinitionAppImageNativeGui,
+  kotlinOwningTestJavaNavigationAppImageNativeGui,
+  kotlinMixedTestOverloadNavigationAppImageNativeGui,
+  kotlinReciprocalTestDraftNavigationAppImageNativeGui,
+  javaOwningTestKotlinNavigationAppImageNativeGui,
+  kotlinReciprocalTestDiagnosticsAppImageNativeGui,
+  kotlinReciprocalTestMissingImportAppImageNativeGui,
+  kotlinReciprocalTestSignatureHelpAppImageNativeGui,
+  kotlinOrganizeImportsAppImageNativeGui,
+  kotlinReviewCapabilitiesAppImageNativeGui,
+  kotlinExternalFieldImportsAppImageNativeGui,
+  kotlinMissingImportAppImageNativeGui,
+  kotlinImportBinaryStaticFunctionsAppImageNativeGui,
+  kotlinProjectImportsAppImageNativeGui,
+  kotlinMoveAppImageNativeGui,
+  kotlinMixedMoveAppImageNativeGui,
+  kotlinSafeDeleteAppImageNativeGui,
+  kotlinExtractVariableAppImageNativeGui,
+  kotlinExtractVariableUnavailableAppImageNativeGui,
+  kotlinInlineVariableAppImageNativeGui,
+  kotlinInlineMethodProposalAppImageNativeGui,
+  kotlinExtractMethodProposalAppImageNativeGui,
+  kotlinManagedExtractMethodAppImageNativeGui,
+  kotlinManagedInlineMethodAppImageNativeGui,
+  kotlinReorderParametersAppImageNativeGui,
+  kotlinConstructorReorderAppImageNativeGui,
+  kotlinConstructorAddRemoveAppImageNativeGui,
+  kotlinSecondaryConstructorEditsAppImageNativeGui,
+  kotlinPrivateMemberParameterEditsAppImageNativeGui,
+  kotlinPrivateExtensionParameterEditsAppImageNativeGui,
+  kotlinPrivateSuspendParameterEditsAppImageNativeGui,
+  kotlinPrivateJvmNameParameterEditsAppImageNativeGui,
+  kotlinPublicParameterRenameAppImageNativeGui,
+  kotlinPublicConstructorParameterRenameAppImageNativeGui,
+  kotlinPublicSuspendParameterRenameAppImageNativeGui,
+  kotlinPrivateMemberParameterRenameAppImageNativeGui,
+  kotlinPrivateExtensionParameterRenameAppImageNativeGui,
+  kotlinPrivateConstructorParameterRenameAppImageNativeGui,
+  kotlinSuspendAndJvmNameParameterRenameAppImageNativeGui,
+  kotlinAddParameterAppImageNativeGui,
+  kotlinRemoveParameterAppImageNativeGui,
+  kotlinChangeParameterTypeAppImageNativeGui,
+  kotlinTestChangeParameterTypeAppImageNativeGui,
+  kotlinTestRemoveParameterAppImageNativeGui,
+  kotlinTestAddParameterAppImageNativeGui,
+  kotlinTestReorderParametersAppImageNativeGui,
+  kotlinImplementationsAppImageNativeGui,
+  kotlinTypeHierarchyAppImageNativeGui,
+  kotlinCallHierarchyAppImageNativeGui,
+  kotlinTestSourceSetAppImageNativeGui,
+  kotlinTestSourceSetBeforeBuildAppImageNativeGui,
+  kotlinTestUsagesAppImageNativeGui,
+  kotlinOwnedTestUsagesAppImageNativeGui,
+  kotlinTestDraftAssistAppImageNativeGui,
+  kotlinTestDraftOutlineAppImageNativeGui,
+  kotlinWorkspaceSymbolsAppImageNativeGui,
+  kotlinParameterHintsAppImageNativeGui,
+  kotlinExpressionTypeDefinitionAppImageNativeGui,
+  kotlinUpstreamExpressionTypeDefinitionAppImageNativeGui,
+  kotlinDraftUpstreamExpressionTypeDefinitionAppImageNativeGui,
+  kotlinJavaExpressionTypeDefinitionAppImageNativeGui,
+  kotlinTestJavaDraftTypeDefinitionAppImageNativeGui,
+  kotlinUpstreamJavaExpressionTypeDefinitionAppImageNativeGui,
+  kotlinFileCreationAppImageNativeGui,
+  kotlinDraftDiagnosticsAppImageNativeGui,
+  kotlinAutomaticSavedDiagnosticsAppImageNativeGui,
+  kotlinMixedDraftDiagnosticsAppImageNativeGui,
+  kotlinMixedDraftCallAssistanceAppImageNativeGui,
+  kotlinJavaDraftImportAppImageNativeGui,
+  kotlinMultiFileDraftAppImageNativeGui,
+  kotlinMultiFileDraftActionsAppImageNativeGui,
+  kotlinTestDraftImportAppImageNativeGui,
+  kotlinTestStructuralNavigationAppImageNativeGui,
+  kotlinTestRenameAppImageNativeGui,
+  kotlinTestLexicalRenameAppImageNativeGui,
+  kotlinPrivatePropertyRenameAppImageNativeGui,
+  kotlinPrivatePropertyRenameExtensionsAppImageNativeGui,
+  kotlinPrivateConstructorPropertyRenameAppImageNativeGui,
+  kotlinPrivateCompoundConstructorPropertyRenameAppImageNativeGui,
+  kotlinPrivateStandardLazyPropertyRenameAppImageNativeGui,
+  kotlinPrivateMemberFunctionRenameAppImageNativeGui,
+  kotlinPrivateExtensionFunctionRenameAppImageNativeGui,
+  kotlinPrivateSuspendFunctionRenameAppImageNativeGui,
+  kotlinPrivateJvmNameFunctionRenameAppImageNativeGui,
+  kotlinTestSafeDeleteAppImageNativeGui,
+  kotlinTestOrganizeImportsAppImageNativeGui,
+  kotlinDraftOrganizeImportsAppImageNativeGui,
+  kotlinTestFormatAppImageNativeGui,
+  kotlinTestLocalVariableAppImageNativeGui,
+  kotlinTestManagedMethodsAppImageNativeGui,
+  kotlinInlineCallableBindingAppImageNativeGui,
+  kotlinUpstreamJavaDefinitionAppImageNativeGui,
+  kotlinImplementationsBeforeBuildAppImageNativeGui,
+  kotlinFormatDocumentAppImageNativeGui,
+  kotlinFormatSelectionAppImageNativeGui,
+  kotlinEditorAppImageNativeGui,
+  kotlinCompilerCacheAppImageNativeGui,
+  kotlinStructuralEditingAppImageNativeGui,
+  kotlinAutomaticPairsAppImageNativeGui,
+  kotlinImportPreambleAppImageNativeGui,
+  kotlinReturnTypeAppImageNativeGui,
+  kotlinMemberReturnTypeAppImageNativeGui,
+  kotlinExtensionReturnTypeAppImageNativeGui,
+  kotlinSafeCallReturnTypeAppImageNativeGui,
+  kotlinBlockReturnTypeAppImageNativeGui,
+  kotlinSuspendReturnTypeAppImageNativeGui,
+  kotlinJvmNameReturnTypeAppImageNativeGui,
+  kotlinSuspendReceiverReturnTypeAppImageNativeGui,
+  kotlinRecursiveReturnTypeAppImageNativeGui,
+  kotlinOverloadedReturnTypeAppImageNativeGui,
+  kotlinCheckedReturnTypeAppImageNativeGui,
+  kotlinInferredReturnTypeAppImageNativeGui,
+  kotlinNullableReturnTypeAppImageNativeGui,
+  kotlinPublicReturnTypeAppImageNativeGui,
+  kotlinPublicMultifileReturnAppImageNativeGui,
+  kotlinPublicNarrowReturnAppImageNativeGui,
+  kotlinPublicBlockReturnAppImageNativeGui,
+  kotlinPublicExtensionReturnAppImageNativeGui,
+  kotlinPublicMemberReturnAppImageNativeGui,
+  kotlinPublicJvmNameReturnAppImageNativeGui,
+  kotlinPublicSuspendReturnAppImageNativeGui,
+  kotlinPublicNullableReturnAppImageNativeGui,
+  kotlinPublicDownstreamReturnAppImageNativeGui,
+  kotlinPublicDownstreamNullableReturnAppImageNativeGui,
+  kotlinPublicDownstreamExtensionReturnAppImageNativeGui,
+  kotlinPublicDownstreamJvmNameReturnAppImageNativeGui,
+  kotlinPublicDownstreamMemberReturnAppImageNativeGui,
+  kotlinPublicDownstreamSuspendReturnAppImageNativeGui,
+  kotlinReturnFromDownstreamCallAppImageNativeGui,
+  kotlinReturnWithPrerequisitesAppImageNativeGui,
+  kotlinReturnFromJavaCallAppImageNativeGui,
+  kotlinDownstreamNamedReturnJavaAppImageNativeGui,
+  kotlinReturnFromJavaJvmNameAppImageNativeGui,
+  kotlinReturnFromTransitiveJavaAppImageNativeGui,
+  kotlinAddFirstParameterAppImageNativeGui,
+  kotlinRemoveLastParameterAppImageNativeGui,
+  kotlinTestTemplatesAppImageNativeGui,
+  kotlinModifiedClickAppImageNativeGui,
+  kotlinUsagesDiscoveryAppImageNativeGui,
+  kotlinStructuralNavigationDiscoveryAppImageNativeGui,
+  kotlinScriptDiscoveryAppImageNativeGui,
+  kotlinSymbolDiscoveryAppImageNativeGui,
+  kotlinJdkRecoveryAppImageNativeGui,
+  kotlinGradleOutlineAppImageNativeGui,
+  kotlinProjectSymbolRecoveryAppImageNativeGui,
+  kotlinReciprocalOutlineAppImageNativeGui,
+  kotlinDraftOutlineAppImageNativeGui,
+  kotlinEnumOutlineAppImageNativeGui,
+  kotlinDiagnosticPriorityAppImageNativeGui,
+  kotlinDraftDefinitionCancellationAppImageNativeGui,
+  kotlinUsagesCancellationAppImageNativeGui,
+  kotlinImplementationsCancellationAppImageNativeGui,
+  kotlinHierarchyCancellationAppImageNativeGui,
+  kotlinTestProductionUsagesAppImageNativeGui,
+  kotlinScriptNavigationCancellationAppImageNativeGui,
+  kotlinBrowserHighlighting,
+  kotlinLegacyClasspathAppImageNativeGui,
   javaMavenMixedJvmNativeGui,
   javaMixedJvmAppImageNativeGui,
+  kotlinSourceDebuggerAppImageNativeGui,
+  kotlinEditorExecutionShortcutsAppImageNativeGui,
+  gradleKotlinScriptBuildLocationsAppImageNativeGui,
+  kotlinCompilerLocationsAppImageNativeGui,
+  kotlinMainLaunchAppImageNativeGui,
+  kotlinMainDiscoveryNativeGui,
+  kotlinMainDiscoveryAppImageNativeGui,
+  kotlinEditorSourceLaunchNativeGui,
+  kotlinEditorSourceLaunchAppImageNativeGui,
+  kotlinEditorSourceScopeAppImageNativeGui,
+  kotlinTestDebuggerAppImageNativeGui,
+  kotlinLibraryTestDebuggerAppImageNativeGui,
+  kotlinIncludedLibraryTestDebuggerAppImageNativeGui,
+  kotlinTestSourceAppImageNativeGui,
+  kotlinTestReportCompilerRecoveryAppImageNativeGui,
+  kotlinTestAtCursorAppImageNativeGui,
+  kotlinTestAtCursorCompilerRecoveryAppImageNativeGui,
+  kotlinJupiterTestAtCursorAppImageNativeGui,
+  kotlinValueSourceTestAtCursorAppImageNativeGui,
+  kotlinParameterizedTestReportAppImageNativeGui,
+  kotlinMavenParameterizedTestReportAppImageNativeGui,
+  kotlinFailsafeParameterizedTestReportAppImageNativeGui,
+  kotlinFailsafeTestAtCursorAppImageNativeGui,
+  kotlinFailsafeCoverageAppImageNativeGui,
+  kotlinGradleCoverageAppImageNativeGui,
+  kotlinGradleDependencyCoverageAppImageNativeGui,
+  kotlinTestCoverageAtCursorAppImageNativeGui,
+  kotlinSourceSteppingAppImageNativeGui,
+  kotlinHotSwapAppImageNativeGui,
+  kotlinTestBreakpointConditionsAppImageNativeGui,
+  kotlinTestRunToCursorAppImageNativeGui,
+  kotlinTestFailureLocationAppImageNativeGui,
+  kotlinParameterizedTestRerunAppImageNativeGui,
+  kotlinParameterizedTestDebugFailedAppImageNativeGui,
+  kotlinMixedTestAtCursorAppImageNativeGui,
+  kotlinMixedTestSourceAppImageNativeGui,
+  kotlinJavaCallsKotlinTestSourceAppImageNativeGui,
+  kotlinJavaKotlinTestCycleAppImageNativeGui,
+  kotlinMavenSourceDebuggerAppImageNativeGui,
   javaGradleCompositeExecutionNativeGui,
   javaGradleCompositeExecutionAppImageNativeGui,
   javaGradleCustomSourceSetNativeGui,

@@ -61,8 +61,10 @@ pub(super) fn plan(
     let operation = super::debug_test::test_operation(&job.request.operation);
     let qualify_test_jvm = !job.request.configuration.test_jvm_options.is_empty()
         && matches!(operation, "test" | "coverage" | "integration-test" | "integration-coverage");
+    let qualify_test_sources = matches!(operation, "test" | "coverage" | "integration-test" | "integration-coverage");
     let initial = provider.resolve_for_launch(
         &job.binding, job.request.generation, selection, rerun, launch_as_module, qualify_test_jvm,
+        super::debug_test::is_debug(&job.request.operation), qualify_test_sources,
     )?;
     // Project-mode launch stores the selected module directory in the request configuration,
     // while the provider context retains the enclosing build root. Compare like with like.
@@ -113,8 +115,11 @@ pub(super) fn plan(
     };
     let mut request = job.request.clone();
     request.operation = effective_operation.into();
-    if super::debug_test::is_debug(&job.request.operation) {
-        *job.debugger_source_roots.lock().map_err(|_| "Debugger source-root state is unavailable.")? = Some(initial.debugger_source_roots.clone());
+    if qualify_test_sources {
+        *job.debugger_source_roots.lock().map_err(|_| "Debugger source-root state is unavailable.")? = Some(DebuggerSourceRoots {
+            ordinary: initial.debugger_source_roots.clone(),
+            kotlin: initial.debugger_kotlin_source_roots.clone(),
+        });
     }
     let custom_gradle_test = source_set_support.custom_gradle && request.operation == "test";
     let custom_gradle_discovery =
@@ -299,6 +304,7 @@ pub(super) fn plan(
         selection,
         true,
         launch_as_module,
+        job.request.operation == "debug",
     )?;
     if resolved.root != initial.root
         || resolved.module_root != initial.module_root
@@ -323,7 +329,10 @@ pub(super) fn plan(
         *job.debugger_source_roots
             .lock()
             .map_err(|_| "Debugger source-root state is unavailable.")? =
-            Some(resolved.debugger_source_roots);
+            Some(DebuggerSourceRoots {
+                ordinary: resolved.debugger_source_roots,
+                kotlin: resolved.debugger_kotlin_source_roots,
+            });
         *job.debugger_class_output_roots
             .lock()
             .map_err(|_| "Debugger class-output state is unavailable.")? = Some(
@@ -1916,6 +1925,8 @@ public class Main {
             source_set_kind: "test".into(),
             runtime_classpath: Vec::new(),
             debugger_source_roots: Vec::new(),
+            debugger_kotlin_source_roots: Vec::new(),
+            debugger_gradle_archive_owners: Default::default(),
             output_directories: Vec::new(),
             module_name: None,
             module_descriptor_hash: None,

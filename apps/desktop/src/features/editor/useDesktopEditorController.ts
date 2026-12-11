@@ -21,7 +21,7 @@ export interface DesktopEditorStoreState extends EditorOpenStoreState {
 }
 
 export interface DesktopEditorViewModel {
-  openFile(filePath: string): Promise<void>;
+  openFile(filePath: string, expectedText?: string, canOpen?: () => boolean): Promise<void>;
   cancelPendingOpen(): void;
   invalidateWorkspaceOperations(): void;
   restoreSession(): Promise<void>;
@@ -120,18 +120,29 @@ export class DesktopEditorController {
     return this.openPath(node.path);
   }
 
-  async openPath(filePath: string): Promise<boolean> {
-    this.dependencies.fileTreeViewModel.selectFile(filePath);
-    const pending = this.coordinator.open(filePath);
+  async openPath(filePath: string, signal?: AbortSignal, expectedText?: string, canOpen?: () => boolean): Promise<boolean> {
+    if (signal?.aborted) return false;
+    const guarded = expectedText !== undefined || canOpen !== undefined;
+    if (!guarded) this.dependencies.fileTreeViewModel.selectFile(filePath);
+    const pending = this.coordinator.open(filePath, expectedText, canOpen);
     const startedState = this.coordinator.state;
-    await pending;
-    const settledState = this.coordinator.state;
-
-    return (
-      startedState.status === "opening" &&
-      settledState.status === "ready" &&
-      settledState.intentId === startedState.intentId
-    );
+    const abort = () => {
+      const current = this.coordinator.state;
+      if (startedState.status === "opening" && current.status === "opening" &&
+          current.intentId === startedState.intentId) this.coordinator.cancel();
+    };
+    signal?.addEventListener("abort", abort, { once: true });
+    if (signal?.aborted) abort();
+    try {
+      await pending;
+      const settledState = this.coordinator.state;
+      const opened = !signal?.aborted && startedState.status === "opening" &&
+        settledState.status === "ready" && settledState.intentId === startedState.intentId;
+      if (opened && guarded) this.dependencies.fileTreeViewModel.selectFile(filePath);
+      return opened;
+    } finally {
+      signal?.removeEventListener("abort", abort);
+    }
   }
 
   async createFile(parentPath: string, name: string, relativeDirectory?: string): Promise<string> {
@@ -316,7 +327,9 @@ export interface UseDesktopEditorControllerDependencies extends DesktopEditorCon
 
 export type UseDesktopEditorControllerResult = DesktopEditorPresentation & {
   selectTreeFile(node: FileNode): Promise<boolean>;
-  openFileProgrammatically(node: FileNode, rejectOnError?: boolean): Promise<boolean>;
+  openFileProgrammatically(
+    node: FileNode, rejectOnError?: boolean, signal?: AbortSignal, expectedText?: string, canOpen?: () => boolean,
+  ): Promise<boolean>;
   createFile(parentPath: string, name: string, relativeDirectory?: string): Promise<string>;
   createFolder(parentPath: string, name: string): Promise<void>;
   activateTab(filePath: string): void;
@@ -391,10 +404,12 @@ export function useDesktopEditorController(
   );
 
   const openFileProgrammatically = useCallback(
-    async (node: FileNode, rejectOnError = false): Promise<boolean> => {
+    async (
+      node: FileNode, rejectOnError = false, signal?: AbortSignal, expectedText?: string, canOpen?: () => boolean,
+    ): Promise<boolean> => {
       if (node.type !== "file") return false;
-      const opened = await controller.openPath(node.path);
-      if (!opened && rejectOnError) {
+      const opened = await controller.openPath(node.path, signal, expectedText, canOpen);
+      if (!opened && rejectOnError && !signal?.aborted) {
         const current = controller.state;
         throw new Error(
           current.status === "error" ? current.safeMessage : EDITOR_OPEN_ERROR_MESSAGE,

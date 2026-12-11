@@ -532,7 +532,7 @@ test("comparison, recovery errors and Java build tools have bounded real-GUI pro
     [
       "javaProjectContextNativeGui",
       "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001",
-      "",
+      "@native-java-project-context-inspection",
       "test:story:req-ide-java-project-context-native-001",
       1,
       31,
@@ -799,8 +799,8 @@ test("comparison, recovery errors and Java build tools have bounded real-GUI pro
       "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001",
       "@native-java-gradle-kotlin-definition",
       "test:story:req-ide-java-project-context-native-001:gradle-kotlin-definition",
-      1,
-      10,
+      2,
+      20,
     ],
     [
       "javaMavenMixedJvmNativeGui",
@@ -1159,7 +1159,7 @@ test("comparison, recovery errors and Java build tools have bounded real-GUI pro
     );
     assert.equal(
       cucumberProfiles[profile].tags,
-      `${requirement}${profile === "javaProjectContextNativeGui" ? " and not @native-java-project-scaffold and not @native-java-text-search and not @native-java-entry-points and not @native-java-declared-project and not @native-java-editor-diagnostics and not @native-java-editor-sdk26-diagnostics and not @native-java-project-execution and not @native-java-project-working-directory and not @native-java-gradle-diagnostics and not @native-java-maven-preparation and not @native-java-project-wrapper and not @native-java-project-custom-output and not @native-java-gradle-project-execution and not @native-java-gradle-composite and not @native-java-gradle-mixed-jvm and not @native-java-gradle-kotlin-definition and not @native-java-maven-mixed-jvm and not @native-java-gradle-custom-source-set and not @native-java-maven-failsafe-context and not @native-java-gradle-kotlin-dsl and not @native-java-project-debugger and not @native-java-selected-test-debugger and not @native-java-failed-test-debugger and not @native-java-framework-test-debugger and not @native-java-project-tests and not @native-java-project-jupiter-tests and not @native-java-project-testng-tests and not @native-java-project-mixed-engines and not @native-java-project-coverage and not @native-java-test-templates and not @native-java-test-templates-gradle and not @native-java-maven-module-rename and not @native-java-gradle-project-model and not @native-java-gradle-preview and not @native-java-gradle-jpms-v5 and not @native-java-maven-jpms-v5 and not @native-java-unsupported-release-context and not @native-java26-scaffold-build and not @native-java26-scaffold-wrapper-build and not @native-java27-scaffold-wrapper-build and not @native-java26-supported-context and not @native-java27-supported-context and not @native-java27-preview-source-ownership and not @native-java27-v7-owner-only-source-ownership and not @native-java27-v7-jdtls-definition and not @native-java-git-branch-context and not @native-java-git-rebase-context and not @native-java-reference-backend and not @native-java-modular-source-creation and not @native-java-compact-source" : ""}${scopeExpression ? ` and ${scopeExpression}` : ""}${excludedScopes.map(tag => ` and not ${tag}`).join("")}${profile === "javaProjectCoverageNativeGui" ? " and not @native-java-gradle-multimodule-coverage" : ""}${profile === "javaMavenFailsafeContextNativeGui" ? " and not @native-java-maven-test-jvm-selection" : ""} and @desktop and @native-gui and not @web${profile === "javaCodeActionsNativeGui" ? " and not @native-java-organize-imports and not @native-java-semantic-local-rename and not @native-java-semantic-parameter-rename and not @native-java-semantic-cross-file-rename and not @native-java-semantic-nested-type-rename and not @native-java-semantic-record-component-rename and not @native-java-semantic-multi-document-code-action and not @native-java-surround-try-catch and not @native-java-language-responsiveness and not @native-java-javadoc" : ""}`,
+      `${requirement}${scopeExpression ? ` and ${scopeExpression}` : ""}${excludedScopes.map(tag => ` and not ${tag}`).join("")}${profile === "javaProjectCoverageNativeGui" ? " and not @native-java-gradle-multimodule-coverage" : ""}${profile === "javaMavenFailsafeContextNativeGui" ? " and not @native-java-maven-test-jvm-selection" : ""} and @desktop and @native-gui and not @web${profile === "javaCodeActionsNativeGui" ? " and not @native-java-organize-imports and not @native-java-semantic-local-rename and not @native-java-semantic-parameter-rename and not @native-java-semantic-cross-file-rename and not @native-java-semantic-nested-type-rename and not @native-java-semantic-record-component-rename and not @native-java-semantic-multi-document-code-action and not @native-java-surround-try-catch and not @native-java-language-responsiveness and not @native-java-javadoc" : ""}`,
     );
     const selected = selectedScenarios(profile);
     assert.equal(selected.length, scenarios, `unexpected selection count for ${profile}`);
@@ -1462,7 +1462,7 @@ test("The Kotlin definition AppImage exercises the Gradle workflow with packaged
     kind: "tauri-webdriver", nativeGui: true, e2e: true, packagedApplication: true, artifactKind: "appimage",
   });
   assert.equal(cucumberProfiles[profile].tags, cucumberProfiles.javaGradleKotlinDefinitionNativeGui.tags);
-  assertAuthoredSelection(profile, 1, 10, selectedScenarios(profile));
+  assertAuthoredSelection(profile, 2, 20, selectedScenarios(profile));
 });
 
 test("The class refactoring AppImage keeps the Maven and Gradle scenarios", async () => {
@@ -2040,16 +2040,146 @@ test("promoted XCOM Project Foundry verified cleanup routes only to deterministi
   assert.deepEqual(routing.expectedDesktopTauriWebdriver, []);
 });
 
+test("Kotlin editor AppImage profiles cover each native scenario exactly once", () => {
+  const enumOutline = "kotlinEnumOutlineAppImageNativeGui";
+  const jdkRecovery = "kotlinJdkRecoveryAppImageNativeGui";
+  const nativeProfiles = [
+    "kotlinEditorAppImageNativeGui",
+    "kotlinStructuralEditingAppImageNativeGui",
+    "kotlinAutomaticPairsAppImageNativeGui",
+    "kotlinImportPreambleAppImageNativeGui",
+    "kotlinTestTemplatesAppImageNativeGui",
+    "kotlinModifiedClickAppImageNativeGui",
+    "kotlinUsagesDiscoveryAppImageNativeGui",
+    "kotlinStructuralNavigationDiscoveryAppImageNativeGui",
+    "kotlinScriptDiscoveryAppImageNativeGui",
+    "kotlinSymbolDiscoveryAppImageNativeGui",
+    jdkRecovery,
+    "kotlinGradleOutlineAppImageNativeGui",
+    "kotlinReciprocalOutlineAppImageNativeGui",
+    "kotlinDraftOutlineAppImageNativeGui",
+    enumOutline,
+    "kotlinLegacyClasspathAppImageNativeGui",
+    "kotlinProjectSymbolRecoveryAppImageNativeGui",
+    "kotlinDiagnosticPriorityAppImageNativeGui",
+    "kotlinDraftDefinitionCancellationAppImageNativeGui",
+    "kotlinUsagesCancellationAppImageNativeGui",
+    "kotlinImplementationsCancellationAppImageNativeGui",
+    "kotlinHierarchyCancellationAppImageNativeGui",
+    "kotlinTestProductionUsagesAppImageNativeGui",
+    "kotlinScriptNavigationCancellationAppImageNativeGui",
+  ];
+  const evidence = discoverCucumberSelections({
+    repositoryRoot: process.cwd(), profiles: ["declaredDiscovery", ...nativeProfiles],
+  });
+  const expected = evidence.get("declaredDiscovery")
+    .filter(({ tags }) => tags.includes("@native-kotlin-editor")).map(scenarioKey).sort();
+  const selected = nativeProfiles.flatMap(profile => evidence.get(profile));
+  assert.deepEqual(selected.map(scenarioKey).sort(), expected);
+  assert.ok(selected.every(({ unmatchedSteps }) => unmatchedSteps.length === 0));
+  assertAuthoredSelection(enumOutline, 2, 11, evidence.get(enumOutline));
+  assertAuthoredSelection(jdkRecovery, 2, 14, evidence.get(jdkRecovery));
+  assertAuthoredSelection("kotlinStructuralEditingAppImageNativeGui", 1, 7,
+    evidence.get("kotlinStructuralEditingAppImageNativeGui"));
+  assertAuthoredSelection("kotlinDiagnosticPriorityAppImageNativeGui", 4, 12,
+    evidence.get("kotlinDiagnosticPriorityAppImageNativeGui"));
+  assertAuthoredSelection("kotlinTestTemplatesAppImageNativeGui", 2, 8,
+    evidence.get("kotlinTestTemplatesAppImageNativeGui"));
+  assertAuthoredSelection("kotlinModifiedClickAppImageNativeGui", 2, 8,
+    evidence.get("kotlinModifiedClickAppImageNativeGui"));
+  assertAuthoredSelection("kotlinUsagesDiscoveryAppImageNativeGui", 2, 8,
+    evidence.get("kotlinUsagesDiscoveryAppImageNativeGui"));
+  assertAuthoredSelection("kotlinStructuralNavigationDiscoveryAppImageNativeGui", 2, 12,
+    evidence.get("kotlinStructuralNavigationDiscoveryAppImageNativeGui"));
+  assertAuthoredSelection("kotlinScriptDiscoveryAppImageNativeGui", 1, 3,
+    evidence.get("kotlinScriptDiscoveryAppImageNativeGui"));
+  assertAuthoredSelection("kotlinSymbolDiscoveryAppImageNativeGui", 2, 6,
+    evidence.get("kotlinSymbolDiscoveryAppImageNativeGui"));
+});
+
 test("declared routes and partial versus non-implemented inventory stay exact", () => {
-  const declared = selectedScenarios("declaredDiscovery");
+  const evidenceProfiles = [
+    "declaredDiscovery", "implementedWeb", "implementedDesktopTauriHarness", "implementedDesktopTauriWebdriver",
+    "idePackagingTauriHarness", "kotlinBrowserHighlighting", "kotlinEditorAppImageNativeGui",
+    "kotlinReturnFromJavaJvmNameAppImageNativeGui",
+    "kotlinDownstreamNamedReturnJavaAppImageNativeGui",
+    "javaCompactSourceNativeGui", "javaGradleCompactSourceNativeGui", "javaNamedModuleSourceCreationNativeGui",
+    "kotlinGradleOutlineAppImageNativeGui",
+    "kotlinReciprocalOutlineAppImageNativeGui",
+    "kotlinDraftOutlineAppImageNativeGui",
+    "kotlinAutomaticSavedDiagnosticsAppImageNativeGui",
+    "kotlinWorkspaceDependencyCompletionAppImageNativeGui",
+    "kotlinWorkspaceDependencyImportAppImageNativeGui",
+    "kotlinImportReferenceSitesAppImageNativeGui",
+    "kotlinImportTopLevelFunctionsAppImageNativeGui",
+    "kotlinImportExtensionFunctionsAppImageNativeGui",
+    "kotlinImportCallShapesAppImageNativeGui",
+    "kotlinImportObjectFunctionsAppImageNativeGui",
+    "kotlinImportCompanionFunctionsAppImageNativeGui",
+    "kotlinImportJavaStaticFunctionsAppImageNativeGui",
+    "kotlinImportBinaryStaticFunctionsAppImageNativeGui",
+    "kotlinWorkspaceDependencyJavaImportAppImageNativeGui",
+    "kotlinReciprocalTestMissingImportAppImageNativeGui",
+    "kotlinReciprocalTestSignatureHelpAppImageNativeGui",
+    "kotlinUpstreamCallAssistanceAppImageNativeGui",
+    "kotlinUpstreamJavaCallAssistanceAppImageNativeGui",
+    "kotlinSuspendNavigationAppImageNativeGui",
+    "kotlinPrivateSuspendFunctionRenameAppImageNativeGui",
+    "kotlinPrivateJvmNameFunctionRenameAppImageNativeGui",
+    "kotlinPublicJvmFixedNameFunctionRenameAppImageNativeGui",
+    "kotlinPublicJvmSuspendFunctionRenameAppImageNativeGui",
+    "kotlinTypeAliasUsagesAppImageNativeGui",
+    "kotlinTypeAliasDefinitionAppImageNativeGui",
+    "kotlinPublicJvmSuspendExtensionRenameAppImageNativeGui",
+    "kotlinPublicJvmDependencyFunctionRenameAppImageNativeGui",
+    "javaKotlinJvmNameDefinitionAppImageNativeGui",
+    "javaKotlinJvmNameDraftDefinitionAppImageNativeGui",
+    "javaKotlinJvmNameUsagesAppImageNativeGui",
+    "kotlinMutableDelegatedPropertyNavigationAppImageNativeGui",
+    "kotlinDelegatedMemberNavigationAppImageNativeGui",
+    "kotlinPropertyImportAliasAppImageNativeGui",
+    "kotlinDelegatedPropertyNavigationAppImageNativeGui",
+    "javaKotlinJvmNameDraftUsagesAppImageNativeGui",
+    "kotlinJavaMethodDefinitionAppImageNativeGui",
+    "kotlinJavaMethodUsagesAppImageNativeGui",
+    "javaKotlinMethodUsagesAppImageNativeGui",
+    "kotlinStandaloneScriptsAppImageNativeGui",
+    "kotlinTestDraftOutlineAppImageNativeGui",
+    "kotlinExpressionTypeDefinitionAppImageNativeGui",
+    "kotlinUpstreamExpressionTypeDefinitionAppImageNativeGui",
+    "kotlinDraftUpstreamExpressionTypeDefinitionAppImageNativeGui",
+    "kotlinJavaExpressionTypeDefinitionAppImageNativeGui",
+    "kotlinAttachedExpressionTypeDefinitionAppImageNativeGui",
+    "kotlinPlatformExpressionTypeDefinitionAppImageNativeGui",
+    "refactorKitRuntimeSelectionAppImageNativeGui",
+    "kotlinConstructorReorderAppImageNativeGui",
+    "kotlinConstructorAddRemoveAppImageNativeGui",
+    "kotlinSecondaryConstructorEditsAppImageNativeGui",
+    "kotlinPrivateMemberParameterEditsAppImageNativeGui",
+    "kotlinPrivateExtensionParameterEditsAppImageNativeGui",
+    "kotlinPrivateSuspendParameterEditsAppImageNativeGui",
+    "kotlinPrivateJvmNameParameterEditsAppImageNativeGui",
+    "kotlinPublicParameterRenameAppImageNativeGui",
+    "kotlinPublicConstructorParameterRenameAppImageNativeGui",
+    "kotlinPublicSuspendParameterRenameAppImageNativeGui",
+    "kotlinPrivateMemberParameterRenameAppImageNativeGui",
+    "kotlinPrivateExtensionParameterRenameAppImageNativeGui",
+    "kotlinPrivateConstructorParameterRenameAppImageNativeGui",
+    "kotlinSuspendAndJvmNameParameterRenameAppImageNativeGui",
+    "kotlinTestJavaDraftTypeDefinitionAppImageNativeGui",
+    "kotlinUpstreamJavaExpressionTypeDefinitionAppImageNativeGui",
+  ];
+  const evidence = discoverCucumberSelections({ repositoryRoot: process.cwd(), profiles: evidenceProfiles });
+  const selection = (profile) => evidence.get(profile).map(entry => ({ ...entry, tags: new Set(entry.tags) }));
+  const declared = selection("declaredDiscovery");
   const validated = declared.filter(({ tags }) => tags.has("@implemented-and-validated"));
   const harnessOnly = declared.filter(({ tags }) => tags.has("@implemented-not-e2e-validated"));
   const partial = declared.filter(({ tags }) => tags.has("@partial"));
   const notImplemented = declared.filter(({ tags }) => tags.has("@not-implemented"));
-  const web = selectedScenarios("implementedWeb");
-  const harness = selectedScenarios("implementedDesktopTauriHarness");
-  const nativeGui = selectedScenarios("implementedDesktopTauriWebdriver");
-  const packaging = selectedScenarios("idePackagingTauriHarness");
+  const web = selection("implementedWeb");
+  const harness = selection("implementedDesktopTauriHarness");
+  const nativeGui = selection("implementedDesktopTauriWebdriver");
+  const packaging = selection("idePackagingTauriHarness");
   const routing = evaluateDeclaredStoryRouting(declared);
   const currentNativeRequirements = [
     "@REQ-DESKTOP-FILE-OPEN-001",
@@ -2115,22 +2245,23 @@ test("declared routes and partial versus non-implemented inventory stay exact", 
     "@REQ-IDE-JAVA-LANGUAGE-001": 13,
     "@REQ-IDE-JAVA-LIBRARY-NAVIGATION-NATIVE-001": 9,
     "@REQ-IDE-JAVA-NAVIGATION-001": 5,
-    "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001": 113,
+    "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001": 768,
     "@REQ-IDE-JAVA-PROJECT-MODEL-001": 6,
     "@REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001": 98,
+    "@REQ-IDE-KOTLIN-EDITOR-NATIVE-001": 156,
+    "@REQ-IDE-KOTLIN-LANGUAGE-001": 3,
     "@REQ-IDE-STARTUP-RESPONSIVENESS-NATIVE-001": 1,
     "@REQ-IDE-WORKSPACE-TERMINAL-001": 1,
   });
   assert.deepEqual([...new Set(notImplemented.flatMap(requirementIds))].sort(), [
-    "@REQ-IDE-KOTLIN-LANGUAGE-001",
     "@REQ-IDE-REFACTORKIT-ENGINE-INTEGRATION-001",
     "@REQ-IDE-REFACTORKIT-JAVA-REFACTORING-001",
   ]);
-  assert.equal(declared.length, 409);
+  assert.equal(declared.length, 1217);
   assert.equal(validated.length, 23);
   assert.equal(harnessOnly.length, 13);
-  assert.equal(partial.length, 357);
-  assert.equal(notImplemented.length, 16);
+  assert.equal(partial.length, 1171);
+  assert.equal(notImplemented.length, 10);
   assert.equal(web.length, 6);
   assert.equal(harness.length, 13);
   assert.equal(nativeGui.length, 16);
@@ -2148,6 +2279,149 @@ test("declared routes and partial versus non-implemented inventory stay exact", 
   assertAuthoredSelection("implementedDesktopTauriHarness", 13, 347, harness);
   assertAuthoredSelection("implementedDesktopTauriWebdriver", 16, 297, nativeGui);
   assertAuthoredSelection("idePackagingTauriHarness", 1, 13, packaging);
+  assertAuthoredSelection("javaCompactSourceNativeGui", 1, 21, selection("javaCompactSourceNativeGui"));
+  assertAuthoredSelection("javaGradleCompactSourceNativeGui", 1, 21, selection("javaGradleCompactSourceNativeGui"));
+  assertAuthoredSelection("javaNamedModuleSourceCreationNativeGui", 2, 22,
+    selection("javaNamedModuleSourceCreationNativeGui"));
+  const kotlin = selection("kotlinBrowserHighlighting");
+  assertAuthoredSelection("kotlinBrowserHighlighting", 2, 8, kotlin);
+  const kotlinNative = selection("kotlinEditorAppImageNativeGui")
+    .filter(({ tags }) => tags.has("@REQ-IDE-KOTLIN-LANGUAGE-001"));
+  assertAuthoredSelection("kotlinEditorAppImageNativeGui", 1, 6, kotlinNative);
+  assertAuthoredSelection("kotlinReturnFromJavaJvmNameAppImageNativeGui", 2, 6,
+    selection("kotlinReturnFromJavaJvmNameAppImageNativeGui"));
+  assertAuthoredSelection("kotlinDownstreamNamedReturnJavaAppImageNativeGui", 2, 6,
+    selection("kotlinDownstreamNamedReturnJavaAppImageNativeGui"));
+  assertAuthoredSelection("kotlinGradleOutlineAppImageNativeGui", 1, 15,
+    selection("kotlinGradleOutlineAppImageNativeGui"));
+  assertAuthoredSelection("kotlinReciprocalOutlineAppImageNativeGui", 2, 9,
+    selection("kotlinReciprocalOutlineAppImageNativeGui"));
+  assertAuthoredSelection("kotlinDraftOutlineAppImageNativeGui", 2, 9,
+    selection("kotlinDraftOutlineAppImageNativeGui"));
+  assertAuthoredSelection("kotlinAutomaticSavedDiagnosticsAppImageNativeGui", 2, 14,
+    selection("kotlinAutomaticSavedDiagnosticsAppImageNativeGui"));
+  assertAuthoredSelection("kotlinWorkspaceDependencyCompletionAppImageNativeGui", 2, 14,
+    selection("kotlinWorkspaceDependencyCompletionAppImageNativeGui"));
+  assertAuthoredSelection("kotlinWorkspaceDependencyImportAppImageNativeGui", 2, 14,
+    selection("kotlinWorkspaceDependencyImportAppImageNativeGui"));
+  assertAuthoredSelection("kotlinImportReferenceSitesAppImageNativeGui", 2, 14,
+    selection("kotlinImportReferenceSitesAppImageNativeGui"));
+  assertAuthoredSelection("kotlinImportTopLevelFunctionsAppImageNativeGui", 2, 14,
+    selection("kotlinImportTopLevelFunctionsAppImageNativeGui"));
+  assertAuthoredSelection("kotlinImportExtensionFunctionsAppImageNativeGui", 2, 14,
+    selection("kotlinImportExtensionFunctionsAppImageNativeGui"));
+  assertAuthoredSelection("kotlinImportCallShapesAppImageNativeGui", 2, 14,
+    selection("kotlinImportCallShapesAppImageNativeGui"));
+  assertAuthoredSelection("kotlinImportObjectFunctionsAppImageNativeGui", 2, 14,
+    selection("kotlinImportObjectFunctionsAppImageNativeGui"));
+  assertAuthoredSelection("kotlinImportCompanionFunctionsAppImageNativeGui", 2, 14,
+    selection("kotlinImportCompanionFunctionsAppImageNativeGui"));
+  assertAuthoredSelection("kotlinImportJavaStaticFunctionsAppImageNativeGui", 2, 14,
+    selection("kotlinImportJavaStaticFunctionsAppImageNativeGui"));
+  assertAuthoredSelection("kotlinImportBinaryStaticFunctionsAppImageNativeGui", 2, 14,
+    selection("kotlinImportBinaryStaticFunctionsAppImageNativeGui"));
+  assertAuthoredSelection("kotlinWorkspaceDependencyJavaImportAppImageNativeGui", 2, 14,
+    selection("kotlinWorkspaceDependencyJavaImportAppImageNativeGui"));
+  assertAuthoredSelection("kotlinReciprocalTestMissingImportAppImageNativeGui", 2, 18,
+    selection("kotlinReciprocalTestMissingImportAppImageNativeGui"));
+  assertAuthoredSelection("kotlinReciprocalTestSignatureHelpAppImageNativeGui", 2, 18,
+    selection("kotlinReciprocalTestSignatureHelpAppImageNativeGui"));
+  assertAuthoredSelection("kotlinUpstreamCallAssistanceAppImageNativeGui", 2, 14,
+    selection("kotlinUpstreamCallAssistanceAppImageNativeGui"));
+  assertAuthoredSelection("kotlinUpstreamJavaCallAssistanceAppImageNativeGui", 2, 14,
+    selection("kotlinUpstreamJavaCallAssistanceAppImageNativeGui"));
+  assertAuthoredSelection("kotlinSuspendNavigationAppImageNativeGui", 2, 14,
+    selection("kotlinSuspendNavigationAppImageNativeGui"));
+  assertAuthoredSelection("kotlinPrivateSuspendFunctionRenameAppImageNativeGui", 4, 28,
+    selection("kotlinPrivateSuspendFunctionRenameAppImageNativeGui"));
+  assertAuthoredSelection("kotlinPrivateJvmNameFunctionRenameAppImageNativeGui", 4, 28,
+    selection("kotlinPrivateJvmNameFunctionRenameAppImageNativeGui"));
+  assertAuthoredSelection("kotlinPublicJvmFixedNameFunctionRenameAppImageNativeGui", 2, 14,
+    selection("kotlinPublicJvmFixedNameFunctionRenameAppImageNativeGui"));
+  assertAuthoredSelection("kotlinPublicJvmDependencyFunctionRenameAppImageNativeGui", 2, 14,
+    selection("kotlinPublicJvmDependencyFunctionRenameAppImageNativeGui"));
+  assertAuthoredSelection("javaKotlinJvmNameDefinitionAppImageNativeGui", 2, 14,
+    selection("javaKotlinJvmNameDefinitionAppImageNativeGui"));
+  assertAuthoredSelection("javaKotlinJvmNameDraftDefinitionAppImageNativeGui", 2, 14,
+    selection("javaKotlinJvmNameDraftDefinitionAppImageNativeGui"));
+  assertAuthoredSelection("javaKotlinJvmNameUsagesAppImageNativeGui", 2, 14,
+    selection("javaKotlinJvmNameUsagesAppImageNativeGui"));
+  assertAuthoredSelection("kotlinMutableDelegatedPropertyNavigationAppImageNativeGui", 4, 28,
+    selection("kotlinMutableDelegatedPropertyNavigationAppImageNativeGui"));
+  assertAuthoredSelection("kotlinDelegatedMemberNavigationAppImageNativeGui", 4, 28,
+    selection("kotlinDelegatedMemberNavigationAppImageNativeGui"));
+  assertAuthoredSelection("kotlinPropertyImportAliasAppImageNativeGui", 2, 14,
+    selection("kotlinPropertyImportAliasAppImageNativeGui"));
+  assertAuthoredSelection("kotlinDelegatedPropertyNavigationAppImageNativeGui", 4, 28,
+    selection("kotlinDelegatedPropertyNavigationAppImageNativeGui"));
+  assertAuthoredSelection("javaKotlinJvmNameDraftUsagesAppImageNativeGui", 2, 14,
+    selection("javaKotlinJvmNameDraftUsagesAppImageNativeGui"));
+  assertAuthoredSelection("kotlinJavaMethodDefinitionAppImageNativeGui", 2, 14,
+    selection("kotlinJavaMethodDefinitionAppImageNativeGui"));
+  assertAuthoredSelection("kotlinJavaMethodUsagesAppImageNativeGui", 2, 14,
+    selection("kotlinJavaMethodUsagesAppImageNativeGui"));
+  assertAuthoredSelection("javaKotlinMethodUsagesAppImageNativeGui", 2, 14,
+    selection("javaKotlinMethodUsagesAppImageNativeGui"));
+  assertAuthoredSelection("kotlinStandaloneScriptsAppImageNativeGui", 8, 49,
+    selection("kotlinStandaloneScriptsAppImageNativeGui"));
+  assertAuthoredSelection("kotlinTestDraftOutlineAppImageNativeGui", 2, 14,
+    selection("kotlinTestDraftOutlineAppImageNativeGui"));
+  assertAuthoredSelection("kotlinExpressionTypeDefinitionAppImageNativeGui", 2, 18,
+    selection("kotlinExpressionTypeDefinitionAppImageNativeGui"));
+  assertAuthoredSelection("kotlinUpstreamExpressionTypeDefinitionAppImageNativeGui", 2, 18,
+    selection("kotlinUpstreamExpressionTypeDefinitionAppImageNativeGui"));
+  assertAuthoredSelection("kotlinDraftUpstreamExpressionTypeDefinitionAppImageNativeGui", 2, 18,
+    selection("kotlinDraftUpstreamExpressionTypeDefinitionAppImageNativeGui"));
+  assertAuthoredSelection("kotlinAttachedExpressionTypeDefinitionAppImageNativeGui", 2, 16,
+    selection("kotlinAttachedExpressionTypeDefinitionAppImageNativeGui"));
+  assertAuthoredSelection("kotlinPlatformExpressionTypeDefinitionAppImageNativeGui", 2, 14,
+    selection("kotlinPlatformExpressionTypeDefinitionAppImageNativeGui"));
+  assertAuthoredSelection("refactorKitRuntimeSelectionAppImageNativeGui", 1, 5,
+    selection("refactorKitRuntimeSelectionAppImageNativeGui"));
+  assertAuthoredSelection("kotlinConstructorReorderAppImageNativeGui", 2, 16,
+    selection("kotlinConstructorReorderAppImageNativeGui"));
+  assertAuthoredSelection("kotlinConstructorAddRemoveAppImageNativeGui", 2, 16,
+    selection("kotlinConstructorAddRemoveAppImageNativeGui"));
+  assertAuthoredSelection("kotlinSecondaryConstructorEditsAppImageNativeGui", 2, 16,
+    selection("kotlinSecondaryConstructorEditsAppImageNativeGui"));
+  assertAuthoredSelection("kotlinPrivateMemberParameterEditsAppImageNativeGui", 2, 16,
+    selection("kotlinPrivateMemberParameterEditsAppImageNativeGui"));
+  assertAuthoredSelection("kotlinPrivateExtensionParameterEditsAppImageNativeGui", 2, 16,
+    selection("kotlinPrivateExtensionParameterEditsAppImageNativeGui"));
+  assertAuthoredSelection("kotlinPrivateSuspendParameterEditsAppImageNativeGui", 2, 16,
+    selection("kotlinPrivateSuspendParameterEditsAppImageNativeGui"));
+  assertAuthoredSelection("kotlinPrivateJvmNameParameterEditsAppImageNativeGui", 2, 16,
+    selection("kotlinPrivateJvmNameParameterEditsAppImageNativeGui"));
+  assertAuthoredSelection("kotlinPublicParameterRenameAppImageNativeGui", 8, 64,
+    selection("kotlinPublicParameterRenameAppImageNativeGui"));
+  assertAuthoredSelection("kotlinPublicConstructorParameterRenameAppImageNativeGui", 2, 20,
+    selection("kotlinPublicConstructorParameterRenameAppImageNativeGui"));
+  assertAuthoredSelection("kotlinPublicSuspendParameterRenameAppImageNativeGui", 4, 32,
+    selection("kotlinPublicSuspendParameterRenameAppImageNativeGui"));
+  assertAuthoredSelection("kotlinPublicJvmSuspendFunctionRenameAppImageNativeGui", 4, 32,
+    selection("kotlinPublicJvmSuspendFunctionRenameAppImageNativeGui"));
+  assertAuthoredSelection("kotlinTypeAliasUsagesAppImageNativeGui", 2, 16,
+    selection("kotlinTypeAliasUsagesAppImageNativeGui"));
+  assertAuthoredSelection("kotlinTypeAliasDefinitionAppImageNativeGui", 2, 16,
+    selection("kotlinTypeAliasDefinitionAppImageNativeGui"));
+  assertAuthoredSelection("kotlinPublicJvmSuspendExtensionRenameAppImageNativeGui", 4, 32,
+    selection("kotlinPublicJvmSuspendExtensionRenameAppImageNativeGui"));
+  assertAuthoredSelection("kotlinPrivateMemberParameterRenameAppImageNativeGui", 4, 32,
+    selection("kotlinPrivateMemberParameterRenameAppImageNativeGui"));
+  assertAuthoredSelection("kotlinPrivateExtensionParameterRenameAppImageNativeGui", 4, 32,
+    selection("kotlinPrivateExtensionParameterRenameAppImageNativeGui"));
+  assertAuthoredSelection("kotlinPrivateConstructorParameterRenameAppImageNativeGui", 4, 32,
+    selection("kotlinPrivateConstructorParameterRenameAppImageNativeGui"));
+  assertAuthoredSelection("kotlinSuspendAndJvmNameParameterRenameAppImageNativeGui", 4, 32,
+    selection("kotlinSuspendAndJvmNameParameterRenameAppImageNativeGui"));
+  assertAuthoredSelection("kotlinJavaExpressionTypeDefinitionAppImageNativeGui", 2, 18,
+    selection("kotlinJavaExpressionTypeDefinitionAppImageNativeGui"));
+  assertAuthoredSelection("kotlinTestJavaDraftTypeDefinitionAppImageNativeGui", 2, 18,
+    selection("kotlinTestJavaDraftTypeDefinitionAppImageNativeGui"));
+  assertAuthoredSelection("kotlinUpstreamJavaExpressionTypeDefinitionAppImageNativeGui", 2, 18,
+    selection("kotlinUpstreamJavaExpressionTypeDefinitionAppImageNativeGui"));
+  assert.ok(kotlin.every(({ tags }) => tags.has("@web") && tags.has("@partial")));
+  assert.ok(kotlinNative.every(({ tags }) => tags.has("@native-gui") && tags.has("@partial")));
   assert.deepEqual(routing.failures, []);
   assert.equal(routing.expectedWeb.length, 6);
   assert.equal(routing.expectedDesktopTauriHarness.length, 13);

@@ -12,6 +12,8 @@ import type {
   JavaPlatformSourceRequest,
   JavaPlatformSourceResult,
   JavaLibraryDefinition,
+  KotlinDependencySourceDocument,
+  KotlinPlatformSourceDocument,
   LanguageRange,
   JavaEffectiveProjectContext,
   JavaNavigationRequest,
@@ -33,11 +35,14 @@ interface Dependencies {
   workspaceId: string | null;
   generation: number;
   onNavigate?(location: { filePath: string; point: EditorPoint }): void;
+  onActivate?(): void;
   getContext(): { workspaceId: string | null; generation: number; isSwitching: boolean };
   getEditorState(): { activeFilePath: string | null; contents: Record<string, string> };
   getProjectContext(): {
     settings: JavaProjectContextSettings;
     context: JavaEffectiveProjectContext | null;
+    revision: number;
+    synchronizationNotice?: string;
   };
   editor: Pick<EditorViewModel, "captureEditorBuffers" | "bufferLifetime">;
 }
@@ -65,12 +70,20 @@ export interface JavaLibraryDocument {
   uri: string;
   title: string;
   content: string;
-  association: JavaDependencySourceAssociation | JavaPlatformSourceAssociation;
+  association: JavaDependencySourceAssociation | JavaPlatformSourceAssociation | {
+    associationHash: string;
+    resourceUri: string;
+    sourceEntry: string;
+    provenance: { componentId: string };
+  };
+  language?: "kotlin";
   scope: string;
 }
 
-function authority(dependencies: Dependencies): JavaProjectOperationContext {
-  const { settings, context } = dependencies.getProjectContext();
+function authority(project: ReturnType<Dependencies["getProjectContext"]>): JavaProjectOperationContext {
+  const { settings, context, synchronizationNotice } = project;
+  if (synchronizationNotice)
+    throw new Error(`${synchronizationNotice} Synchronize the project in Java Project before opening dependency sources.`);
   if (!settings.sdkHome.trim() || context?.status !== "available")
     throw new Error(
       "Select a project JDK and synchronize the Java project before opening dependency sources.",
@@ -85,13 +98,14 @@ function authority(dependencies: Dependencies): JavaProjectOperationContext {
 
 function scope(dependencies: Dependencies): string {
   const current = dependencies.getContext();
+  const selected = dependencies.getProjectContext();
   let project: JavaProjectOperationContext | null = null;
   try {
-    project = authority(dependencies);
+    project = authority(selected);
   } catch {
     /* Unavailable contexts retire all library views. */
   }
-  return JSON.stringify([current.workspaceId, current.generation, current.isSwitching, project]);
+  return JSON.stringify([current.workspaceId, current.generation, current.isSwitching, selected.revision, project]);
 }
 
 function available<T extends JavaDependencySourceResult | JavaDependencySourceDeclarationResult>(
@@ -316,6 +330,7 @@ export function useJavaDependencySourceController(dependencies: Dependencies) {
         current.isSwitching || scope(latest.current) !== currentScope ||
         !documents.some(document => document.uri === uri && document.scope === currentScope)) return false;
       sequence.current += 1;
+      latest.current.onActivate?.();
       setActiveUri(uri);
       if (point) setRevealRequest({ filePath: uri, line: Math.max(1, point.lineNumber), column: Math.max(1, point.column), requestId: `library-history-${sequence.current}` });
       setBusy(false);
@@ -356,7 +371,7 @@ export function useJavaDependencySourceController(dependencies: Dependencies) {
         requestId: `${cursor.requestId}-source`,
         document: structuredClone(cursor.document),
         position: structuredClone(cursor.position),
-        projectContext: authority(latest.current),
+        projectContext: authority(latest.current.getProjectContext()),
       };
       const capture = latest.current.editor.captureEditorBuffers();
       const saved = capture.documents.find((document) => document.path === request.document.path);
@@ -383,6 +398,7 @@ export function useJavaDependencySourceController(dependencies: Dependencies) {
   );
 
   const publish = useCallback((document: JavaLibraryDocument, selection?: LanguageRange) => {
+    latest.current.onActivate?.();
     latest.current.onNavigate?.({ filePath: document.uri, point: { lineNumber: (selection?.start.line ?? 0) + 1, column: (selection?.start.character ?? 0) + 1 } });
     setDocuments((items) => [
       ...items.filter((item) => item.uri !== document.uri).slice(-7),
@@ -401,6 +417,31 @@ export function useJavaDependencySourceController(dependencies: Dependencies) {
         : null,
     );
   }, []);
+
+  const openKotlinSource = useCallback((source: KotlinDependencySourceDocument | KotlinPlatformSourceDocument, isCurrent: () => boolean) => {
+    const context = latest.current.getContext();
+    if (context.isSwitching || context.workspaceId !== latest.current.workspaceId ||
+        latest.current.getProjectContext().synchronizationNotice ||
+        context.generation !== latest.current.generation || scope(latest.current) !== currentScope || !isCurrent()) return;
+    sequence.current += 1;
+    invalidateDefinitionRequests();
+    setBusy(false);
+    setMessage(null);
+    const association = "association" in source ? source.association : {
+      associationHash: source.associationHash,
+      resourceUri: source.uri,
+      sourceEntry: source.sourceEntry,
+      provenance: { componentId: source.componentId },
+    };
+    publish({
+      uri: association.resourceUri,
+      title: association.sourceEntry.split("/").at(-1)!,
+      language: association.sourceEntry.endsWith(".kt") ? "kotlin" : undefined,
+      content: source.content,
+      association,
+      scope: currentScope,
+    }, source.range);
+  }, [currentScope, invalidateDefinitionRequests, publish]);
 
   const captureSelectedCursor = useCallback(
     (
@@ -815,6 +856,7 @@ export function useJavaDependencySourceController(dependencies: Dependencies) {
     busy,
     message,
     openAtCursor,
+    openKotlinSource,
     showWorkspace,
     select,
     close,

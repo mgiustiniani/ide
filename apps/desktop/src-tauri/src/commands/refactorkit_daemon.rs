@@ -16,6 +16,8 @@ mod java_navigation;
 mod java_editor_diagnostics;
 mod java_platform_source;
 mod java_project_context;
+pub mod kotlin_structure;
+pub mod kotlin_toolchain;
 pub mod java_source_commands;
 mod path_policy;
 mod real_engine;

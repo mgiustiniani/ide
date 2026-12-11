@@ -245,7 +245,7 @@ export function useJavaDebugEditorController(dependencies: Dependencies) {
             line < 1 ||
             line > document.text.split(/\r\n|\n|\r/).length
           )
-            throw new Error("Choose an existing Java source line for Run to Cursor.");
+            throw new Error("Choose an existing source line for Run to Cursor.");
           if (approval.breakpoints.some((point) => point.line === line))
             throw new Error(
               "A breakpoint already exists on this line; remove it before Run to Cursor.",

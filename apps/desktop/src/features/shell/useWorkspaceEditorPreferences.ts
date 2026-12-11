@@ -52,6 +52,8 @@ function validPreferences(value: unknown): value is WorkspaceEditorPreferences {
     (candidate.tabSize as number) <= 8 &&
     typeof candidate.insertSpaces === "boolean" &&
     (candidate.formatJavaOnType === undefined || typeof candidate.formatJavaOnType === "boolean") &&
+    (candidate.showKotlinArgumentHints === undefined || typeof candidate.showKotlinArgumentHints === "boolean") &&
+    (candidate.showKotlinTypeHints === undefined || typeof candidate.showKotlinTypeHints === "boolean") &&
     validProfile
   );
 }
@@ -102,23 +104,15 @@ function readPreferences(workspaceId: string | null): PreferenceSnapshot {
         error: "Saved editor preferences are invalid. Existing data was preserved.",
       };
     }
+    const { preferences } = parsed as { preferences: WorkspaceEditorPreferences };
     return {
       preferences: {
-        tabSize: (parsed as { preferences: WorkspaceEditorPreferences }).preferences.tabSize,
-        insertSpaces: (parsed as { preferences: WorkspaceEditorPreferences }).preferences
-          .insertSpaces,
-        ...((parsed as { preferences: WorkspaceEditorPreferences }).preferences.formatJavaOnType === undefined ? {} : {
-          formatJavaOnType: (parsed as { preferences: WorkspaceEditorPreferences }).preferences.formatJavaOnType,
-        }),
-        ...((parsed as { preferences: WorkspaceEditorPreferences }).preferences
-          .javaFormatterProfile !== undefined
-          ? {
-              javaFormatterProfile: {
-                ...(parsed as { preferences: WorkspaceEditorPreferences }).preferences
-                  .javaFormatterProfile!,
-              },
-            }
-          : {}),
+        tabSize: preferences.tabSize,
+        insertSpaces: preferences.insertSpaces,
+        ...(preferences.formatJavaOnType !== undefined ? { formatJavaOnType: preferences.formatJavaOnType } : {}),
+        ...(preferences.javaFormatterProfile ? { javaFormatterProfile: preferences.javaFormatterProfile } : {}),
+        ...(preferences.showKotlinArgumentHints !== undefined ? { showKotlinArgumentHints: preferences.showKotlinArgumentHints } : {}),
+        ...(preferences.showKotlinTypeHints !== undefined ? { showKotlinTypeHints: preferences.showKotlinTypeHints } : {}),
       },
       error: null,
     };
@@ -130,7 +124,7 @@ function readPreferences(workspaceId: string | null): PreferenceSnapshot {
   }
 }
 
-/** Stores formatting indentation independently for each registered workspace. */
+/** Stores editor preferences independently for each registered workspace. */
 export function useWorkspaceEditorPreferences(workspaceId: string | null) {
   const [revision, setRevision] = useState(0);
   const [writeError, setWriteError] = useState<{
@@ -145,8 +139,7 @@ export function useWorkspaceEditorPreferences(workspaceId: string | null) {
       if (!validPreferences(preferences)) {
         setWriteError({
           workspaceId,
-          message:
-            "Workspace editor preferences contain invalid indentation or formatter profile settings.",
+          message: "Workspace editor preferences contain invalid settings.",
         });
         return false;
       }

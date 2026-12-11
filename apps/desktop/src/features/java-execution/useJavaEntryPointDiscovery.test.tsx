@@ -1,7 +1,8 @@
 import { flushSync } from "react-dom";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { JavaEntryPointRequest, JavaEntryPointResult } from "@ide/contracts";
+import { KotlinCompilerSettingsRequiredError } from "@ide/contracts";
+import type { JavaEntryPointRequest, JavaEntryPointResult, KotlinEntryPointRequest } from "@ide/contracts";
 import { javaProjectContextResponse } from "../../../../../tests/story/fixtures/java-project-context-response";
 import {
   entryPointRequest,
@@ -598,4 +599,181 @@ it("refuses a provider query when saved-buffer verification retires its configur
   await act(async () => hook.result.current.discover());
   expect(h.port.query).not.toHaveBeenCalled();
   expect(hook.result.current.result).toBeUndefined();
+});
+
+it("uses the verified Kotlin facade only after an explicit selection and a digest check", async () => {
+  const h = setup();
+  const candidate = {
+    binaryName: "example.CustomLauncher",
+    source: { path: "src/main/kotlin/Start.kt", range: {
+      start: { line: 2, character: 4 }, end: { line: 2, character: 8 },
+    } },
+    contentSha256: "a".repeat(64),
+  };
+  const discoverKotlinEntryPoints = vi.fn(async (request: KotlinEntryPointRequest) => ({
+    requestId: request.requestId,
+    complete: false as const,
+    truncated: false,
+    total: 1,
+    candidates: [candidate],
+  }));
+  const verifyKotlinEntryPoint = vi.fn(async () => {});
+  verifyKotlinEntryPoint.mockRejectedValueOnce(new Error("The Kotlin main changed on disk."));
+  const options = { ...h.options, discoverKotlinEntryPoints, verifyKotlinEntryPoint };
+  const hook = renderHook(() => useJavaEntryPointDiscovery(options));
+
+  await act(async () => hook.result.current.discoverKotlin());
+  expect(discoverKotlinEntryPoints).toHaveBeenCalledWith(
+    expect.objectContaining({ scope: entryPointRequest.scope }), expect.any(AbortSignal), expect.any(Function),
+  );
+  expect(h.port.query).not.toHaveBeenCalled();
+  expect(h.updateConfiguration).not.toHaveBeenCalled();
+  await act(async () => hook.result.current.selectKotlin(candidate));
+  expect(h.updateConfiguration).not.toHaveBeenCalled();
+  expect(hook.result.current.message).toMatch(/changed on disk/);
+
+  await act(async () => hook.result.current.discoverKotlin());
+  await act(async () => hook.result.current.selectKotlin(candidate));
+  expect(h.updateConfiguration).toHaveBeenCalledOnce();
+  expect(h.updateConfiguration).toHaveBeenCalledWith(expect.objectContaining({ mainClass: candidate.binaryName }));
+});
+
+it("reports Kotlin main discovery recovery for the current compiler and retires it when the compiler changes", async () => {
+  const h = setup();
+  const refusal = new KotlinCompilerSettingsRequiredError("Choose a Kotlin compiler.");
+  const discoverKotlinEntryPoints = vi.fn(async (_request: KotlinEntryPointRequest) => { throw refusal; });
+  const hook = renderHook(({ revision }) => useJavaEntryPointDiscovery({
+    ...h.options, discoverKotlinEntryPoints, verifyKotlinEntryPoint: async () => {}, kotlinCompilerRevision: revision,
+  }), { initialProps: { revision: 1 } });
+  await act(async () => hook.result.current.discoverKotlin());
+  expect(hook.result.current.message).toBe(refusal.message);
+  expect(hook.result.current.kotlinToolchainError).toBe(refusal);
+  hook.rerender({ revision: 2 });
+  expect(hook.result.current.message).toBeUndefined();
+  expect(hook.result.current.kotlinToolchainError).toBeUndefined();
+
+  await act(async () => hook.result.current.discover());
+  const javaResult = hook.result.current.result;
+  expect(javaResult).toBeDefined();
+  hook.rerender({ revision: 3 });
+  expect(hook.result.current.result).toBe(javaResult);
+});
+
+it.each(["compiler", "runtime"] as const)("cancels Kotlin discovery after a %s change and ignores its late error", async change => {
+  const h = setup();
+  let reject!: (cause: Error) => void;
+  const query = vi.fn((_request: KotlinEntryPointRequest, _signal: AbortSignal) =>
+    new Promise<never>((_resolve, fail) => { reject = fail; }));
+  const runtime = {};
+  const hook = renderHook(({ revision, runtime }) => useJavaEntryPointDiscovery({
+    ...h.options, discoverKotlinEntryPoints: query, verifyKotlinEntryPoint: async () => {},
+    kotlinCompilerRevision: revision, kotlinEntryPointRuntime: runtime,
+  }), { initialProps: { revision: 1, runtime } });
+  let pending!: Promise<void>;
+  act(() => { pending = hook.result.current.discoverKotlin(); });
+  expect(query).toHaveBeenCalledOnce();
+  hook.rerender(change === "compiler" ? { revision: 2, runtime } : { revision: 1, runtime: {} });
+  expect(query.mock.calls[0][1].aborted).toBe(true);
+  await act(async () => {
+    reject(new KotlinCompilerSettingsRequiredError("Choose a Kotlin compiler."));
+    await pending;
+  });
+  expect(hook.result.current.pending).toBe(false);
+  expect(hook.result.current.kotlinToolchainError).toBeUndefined();
+  expect(hook.result.current.message).toBeUndefined();
+});
+
+it("withdraws Kotlin mains when the runtime changes and preserves Java main discovery", async () => {
+  const h = setup();
+  const candidate = {
+    binaryName: "example.Launcher",
+    source: { path: "Start.kt", range: { start: { line: 0, character: 4 }, end: { line: 0, character: 8 } } },
+    contentSha256: "a".repeat(64),
+  };
+  const discoverKotlinEntryPoints = async (request: KotlinEntryPointRequest) => ({
+    requestId: request.requestId, complete: false as const, truncated: false, total: 1, candidates: [candidate],
+  });
+  const runtime = {};
+  const hook = renderHook(({ runtime, enabled }) => useJavaEntryPointDiscovery({
+    ...h.options, discoverKotlinEntryPoints: enabled ? discoverKotlinEntryPoints : undefined,
+    verifyKotlinEntryPoint: async () => {}, kotlinEntryPointRuntime: runtime,
+  }), { initialProps: { runtime, enabled: true } });
+  await act(async () => hook.result.current.discoverKotlin());
+  expect(hook.result.current.kotlinResult?.candidates).toEqual([candidate]);
+  const kotlinResult = hook.result.current.kotlinResult;
+  hook.rerender({ runtime, enabled: true });
+  expect(hook.result.current.kotlinResult).toBe(kotlinResult);
+  const select = hook.result.current.selectKotlin;
+  hook.rerender({ runtime: {}, enabled: true });
+  expect(hook.result.current.kotlinResult).toBeUndefined();
+  await act(async () => select(candidate));
+  expect(h.updateConfiguration).not.toHaveBeenCalled();
+  await act(async () => hook.result.current.discoverKotlin());
+  expect(hook.result.current.kotlinResult?.candidates).toEqual([candidate]);
+  expect(hook.result.current.kotlinResult?.requestId).not.toBe(kotlinResult?.requestId);
+
+  await act(async () => hook.result.current.discover());
+  const javaResult = hook.result.current.result;
+  expect(javaResult).toBeDefined();
+  hook.rerender({ runtime: {}, enabled: true });
+  expect(hook.result.current.result).toBe(javaResult);
+  hook.rerender({ runtime: {}, enabled: false });
+  expect(hook.result.current.result).toBe(javaResult);
+});
+
+it("only offers verified mains at the Kotlin cursor and retains the guarded Debug intent", async () => {
+  const h = setup();
+  const path = "src/main/kotlin/Start.kt";
+  const makeCandidate = (binaryName: string, line: number, candidatePath = path) => ({
+    binaryName, contentSha256: "a".repeat(64),
+    source: { path: candidatePath, range: {
+      start: { line, character: 4 }, end: { line, character: 8 },
+    } },
+  });
+  const selected = makeCandidate("example.CustomFacade", 2);
+  const candidates = [
+    selected,
+    makeCandidate("example.OtherMain", 5),
+    makeCandidate("example.OtherFile", 2, "src/main/kotlin/Other.kt"),
+  ];
+  const discoverKotlinEntryPoints = vi.fn(async (request: KotlinEntryPointRequest) => ({
+    requestId: request.requestId, complete: false as const, truncated: false, total: 3, candidates,
+  }));
+  const verifyKotlinEntryPoint = vi.fn(async () => {});
+  const runSelectedConfiguration = vi.fn<NonNullable<Parameters<typeof useJavaEntryPointDiscovery>[0]["runSelectedConfiguration"]>>(async () => {});
+  const hook = renderHook(({ runtime }) => useJavaEntryPointDiscovery({
+    ...h.options, discoverKotlinEntryPoints, verifyKotlinEntryPoint, runSelectedConfiguration, kotlinEntryPointRuntime: runtime,
+  }), { initialProps: { runtime: {} } });
+  const source = {
+    path, contentSha256: selected.contentSha256, position: { line: 2, character: 7 },
+    operation: "debug" as const, isCurrent: vi.fn(() => true),
+  };
+
+  await act(async () => hook.result.current.discoverKotlin(source));
+  expect(discoverKotlinEntryPoints).toHaveBeenLastCalledWith(expect.objectContaining({
+    sourceSelection: { path, contentSha256: source.contentSha256, position: source.position },
+  }), expect.any(AbortSignal), expect.any(Function));
+  expect(hook.result.current.kotlinResult?.candidates).toEqual([selected]);
+  expect(runSelectedConfiguration).not.toHaveBeenCalled();
+  await act(async () => hook.result.current.selectKotlin(candidates[1]));
+  expect(runSelectedConfiguration).not.toHaveBeenCalled();
+
+  verifyKotlinEntryPoint.mockImplementationOnce(async () => {
+    source.isCurrent.mockReturnValue(false);
+  });
+  await act(async () => hook.result.current.selectKotlin(selected));
+  expect(runSelectedConfiguration).not.toHaveBeenCalled();
+  expect(h.updateConfiguration).not.toHaveBeenCalled();
+
+  source.isCurrent.mockReturnValue(true);
+  await act(async () => hook.result.current.discoverKotlin(source));
+  await act(async () => hook.result.current.selectKotlin(selected));
+  expect(runSelectedConfiguration).toHaveBeenCalledWith(
+    expect.objectContaining({ mainClass: selected.binaryName }), "debug",
+    expect.objectContaining({ isCurrent: expect.any(Function), verifySaved: expect.any(Function) }),
+  );
+  const launch = runSelectedConfiguration.mock.calls[0][2];
+  expect(launch?.isCurrent()).toBe(true);
+  hook.rerender({ runtime: {} });
+  expect(launch?.isCurrent()).toBe(false);
 });

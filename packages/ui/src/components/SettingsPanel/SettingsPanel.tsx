@@ -41,6 +41,9 @@ export type SettingsPanelAction =
   "close" | "refresh" | "refresh-workspace" | "switch-workspace" | "save" | "install";
 
 export interface SettingsPanelProps {
+  /** Additional desktop language-tooling preferences. */
+  languageSettingsExtension?: ReactNode;
+  requestedSection?: SettingsPanelSection;
   /** Controls whether the modal/panel is rendered. Defaults to true. */
   isOpen?: boolean;
   /** Current persisted Pi Agent settings. */
@@ -49,7 +52,7 @@ export interface SettingsPanelProps {
   aiAgentStatus?: PiAgentStatus | null;
   /** Current workspace metadata supplied by the host app. */
   workspaceInfo?: WorkspaceInfo | null;
-  /** Current workspace-scoped indentation used by Monaco and Java formatting requests. */
+  /** Current workspace-scoped editor settings. */
   workspaceEditorPreferences?: WorkspaceEditorPreferences;
   /** Preference read/write failure supplied by the host app. */
   workspaceEditorPreferencesError?: string | null;
@@ -109,7 +112,7 @@ export interface SettingsPanelProps {
   onInstallPiAgent?: () => PiAgentInstallResult | void | Promise<PiAgentInstallResult | void>;
   /** Refreshes workspace metadata through the host app. */
   onRefreshWorkspace?: () => void | Promise<void>;
-  /** Persists indentation preferences for the current workspace. */
+  /** Persists editor preferences for the current workspace. */
   onChangeWorkspaceEditorPreferences?: (preferences: WorkspaceEditorPreferences) => void;
   /** Opens the native XML picker and returns a path relative to the current workspace. */
   onSelectWorkspaceFormatterProfile?: () => Promise<string | null>;
@@ -351,6 +354,8 @@ export function SettingsPanel({
   isJavaRefactorKitChecking = false,
   javaRefactorKitError,
   languageToolingDiagnostics,
+  languageSettingsExtension,
+  requestedSection,
   xcom2SetupSnapshot,
   isXcom2SetupLoading = false,
   isXcom2SetupStale = false,
@@ -390,6 +395,9 @@ export function SettingsPanel({
   onRefreshXcom2SetupHistory,
 }: SettingsPanelProps): JSX.Element | null {
   const [activeSection, setActiveSection] = useState<SettingsPanelSection>("ai-agents");
+  useEffect(() => {
+    if (isOpen && requestedSection) setActiveSection(requestedSection);
+  }, [isOpen, requestedSection]);
   const [draft, setDraft] = useState<PiAgentSettingsDraft>(() => toDraft(aiAgentSettings));
   const [status, setStatus] = useState<PiAgentStatus | null>(aiAgentStatus ?? null);
   const [pendingAction, setPendingAction] = useState<SettingsPanelAction | null>(null);
@@ -846,6 +854,7 @@ export function SettingsPanel({
                   isChecking={isJavaRefactorKitChecking}
                   error={javaRefactorKitError}
                   languageToolingDiagnostics={languageToolingDiagnostics}
+                  settingsExtension={languageSettingsExtension}
                   onStartLanguageService={onStartJavaLanguageService}
                   onStopLanguageService={onStopJavaLanguageService}
                   onRestartLanguageService={onRestartJavaLanguageService}
@@ -1011,6 +1020,43 @@ export function SettingsPanel({
               </div>
             ) : activeSection === "editor" ? (
               <div className="grid gap-5">
+                {workspaceEditorPreferencesError ? (
+                  <p
+                    className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-200"
+                    role="alert"
+                  >
+                    {workspaceEditorPreferencesError}
+                  </p>
+                ) : null}
+                {workspaceInfo ? (
+                  <section className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-panel)] p-5">
+                    <fieldset className="grid gap-3" disabled={!onChangeWorkspaceEditorPreferences}>
+                      <legend className="mb-3 text-base font-semibold text-[var(--text-primary)]">
+                        Kotlin inlay hints
+                      </legend>
+                      <label className="flex items-center gap-2 text-sm">
+                        <input
+                          type="checkbox"
+                          checked={workspaceEditorPreferences.showKotlinArgumentHints !== false}
+                          onChange={(event) => onChangeWorkspaceEditorPreferences?.({
+                            ...workspaceEditorPreferences, showKotlinArgumentHints: event.target.checked,
+                          })}
+                        />
+                        Show Kotlin argument names
+                      </label>
+                      <label className="flex items-center gap-2 text-sm">
+                        <input
+                          type="checkbox"
+                          checked={workspaceEditorPreferences.showKotlinTypeHints !== false}
+                          onChange={(event) => onChangeWorkspaceEditorPreferences?.({
+                            ...workspaceEditorPreferences, showKotlinTypeHints: event.target.checked,
+                          })}
+                        />
+                        Show Kotlin inferred types
+                      </label>
+                    </fieldset>
+                  </section>
+                ) : null}
                 <section className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-panel)] p-5">
                   <div className="mb-5">
                     <h4 className="text-base font-semibold text-[var(--text-primary)]">
@@ -1023,15 +1069,6 @@ export function SettingsPanel({
                       for this workspace.
                     </p>
                   </div>
-
-                  {workspaceEditorPreferencesError ? (
-                    <p
-                      className="mb-4 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-200"
-                      role="alert"
-                    >
-                      {workspaceEditorPreferencesError}
-                    </p>
-                  ) : null}
 
                   {workspaceInfo ? (
                     <fieldset

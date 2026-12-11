@@ -66,8 +66,13 @@ Declared tags are not proof of native GUI, external provider, packaging, or oper
 
 |`REQ-IDE-KOTLIN-LANGUAGE-001`
 |link:../../features/refactorkit/kotlin-language.feature[`features/refactorkit/kotlin-language.feature`]
-|6
-|`@not-implemented`
+|2 (3 cases)
+|`@partial`
+
+|`REQ-IDE-KOTLIN-EDITOR-NATIVE-001`
+|link:../../features/refactorkit/native-kotlin-editor.feature[`features/refactorkit/native-kotlin-editor.feature`]
+|3
+|`@partial`
 
 |`REQ-REFACTORKIT-JAVA-IMPORT-002`
 |link:../../features/refactorkit/native-java-clipboard-import.feature[`features/refactorkit/native-java-clipboard-import.feature`]

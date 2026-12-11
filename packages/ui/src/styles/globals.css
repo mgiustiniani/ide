@@ -32,6 +32,11 @@
   background: rgb(202 138 4 / 12%);
 }
 
+.monaco-editor .kotlin-verified-usage {
+  background-color: var(--selection-bg);
+  border-bottom: 1px solid currentColor;
+}
+
 /* ---------------------------------------------------------------------------
    IDE Dark Theme — applied via `.dark` on <html>
    --------------------------------------------------------------------------- */

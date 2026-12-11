@@ -1,7 +1,7 @@
 import type * as Monaco from "monaco-editor/esm/vs/editor/editor.api";
 import { describe, expect, it, vi } from "vitest";
-import type { JavaEditorFileActions } from "./Editor";
-import { registerJavaFileActions } from "./javaFileActions";
+import type { JavaEditorFileActions, JavaEditorKotlinRenameActions } from "./Editor";
+import { registerJavaFileActions, registerJavaKotlinRenameActions } from "./javaFileActions";
 
 function harness(
   operations: JavaEditorFileActions["operations"] = ["format-file", "organize-imports"],
@@ -76,6 +76,7 @@ function harness(
     onStatus,
     registration,
     editor,
+    model,
     retire(kind: string) {
       if (kind === "model") currentModel = null;
       if (kind === "workspace")
@@ -310,5 +311,75 @@ describe("Monaco Java file review actions", () => {
     expect(h.onStatus).toHaveBeenCalledWith(
       "Select Java statements before reviewing Extract Method.",
     );
+  });
+});
+
+describe("Monaco Kotlin review actions in a Java editor", () => {
+  it("forwards the live Monaco cursor and keeps Java F2 available", () => {
+    const h = harness(["rename-member"]);
+    const actions: JavaEditorKotlinRenameActions = {
+      context: h.actions.context,
+      items: [
+        { kind: "function", label: "Review Kotlin Function Rename at Java Call" },
+        { kind: "property", label: "Review Kotlin Property Rename at Java Accessor" },
+        { kind: "type", label: "Review Kotlin Type Rename at Java Reference" },
+        { kind: "return-type", label: "Review Kotlin Return Type at Java Call" },
+      ],
+      review: vi.fn(),
+    };
+    const registration = registerJavaKotlinRenameActions({
+      editor: h.editor,
+      model: h.model,
+      filePath: "src/main/java/Sample.java",
+      actions,
+      getCurrentActions: () => actions,
+      onStatus: h.onStatus,
+    });
+    expect(h.descriptors[0].keybindings).toEqual([60]);
+    expect(h.descriptors.slice(1).map(action => action.id)).toEqual([
+      "ide.java.review-kotlin-function-rename",
+      "ide.java.review-kotlin-property-rename",
+      "ide.java.review-kotlin-type-rename",
+      "ide.java.review-kotlin-return-type",
+    ]);
+    for (const action of h.descriptors.slice(1)) {
+      expect(action.keybindings).toBeUndefined();
+      expect(action.contextMenuGroupId).toBe("1_modification");
+      action.run(h.editor);
+    }
+    for (const { kind } of actions.items) {
+      expect(actions.review).toHaveBeenCalledWith(kind, "src/main/java/Sample.java", { line: 2, column: 4 });
+    }
+    registration.dispose();
+    h.descriptors[1].run(h.editor);
+    expect(actions.review).toHaveBeenCalledTimes(4);
+  });
+
+  it("refuses a stale workspace, a retired capability, and a replaced model", () => {
+    const h = harness([]);
+    const actions: JavaEditorKotlinRenameActions = {
+      context: h.actions.context,
+      items: [{ kind: "function", label: "Review Kotlin Function Rename at Java Call" }],
+      review: vi.fn(),
+    };
+    let current = actions;
+    const registration = registerJavaKotlinRenameActions({
+      editor: h.editor,
+      model: h.model,
+      filePath: "src/main/java/Sample.java",
+      actions,
+      getCurrentActions: () => current,
+      onStatus: h.onStatus,
+    });
+    current = { ...actions, context: { ...actions.context, generation: 2 } };
+    h.descriptors[0].run(h.editor);
+    current = { ...actions, items: [] };
+    h.descriptors[0].run(h.editor);
+    current = actions;
+    h.retire("model");
+    h.descriptors[0].run(h.editor);
+    expect(actions.review).not.toHaveBeenCalled();
+    expect(h.onStatus).toHaveBeenCalledTimes(2);
+    registration.dispose();
   });
 });

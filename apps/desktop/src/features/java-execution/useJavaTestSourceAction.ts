@@ -1,10 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { JavaTestCaseResult, JavaTestResults } from "@ide/contracts";
+import type { JavaTestCaseResult, JavaTestResults, KotlinTestSourceRequest } from "@ide/contracts";
+import { kotlinToolchainRecovery } from "../kotlin-structure/KotlinToolchainRecovery";
+
+export type KotlinTestSourceRecovery = {
+  scope: string;
+  open(target: "compiler" | "jdk"): void;
+};
 
 export type JavaTestSourceTarget = Pick<JavaTestCaseResult, "className"> &
-  Partial<Pick<JavaTestCaseResult, "state" | "detail" | "detailTruncated" | "methodSource">>;
+  Partial<Pick<JavaTestCaseResult, "name" | "state" | "detail" | "detailTruncated" | "methodSource">> &
+  Pick<KotlinTestSourceRequest, "classMethodCandidates">;
 export type JavaTestSourceContext = Pick<JavaTestResults, "projectPath"> &
-  Partial<Pick<JavaTestResults, "buildTool" | "suites">>;
+  Partial<Pick<JavaTestResults, "buildTool" | "suites" | "kotlinSourceDigests">>;
 export type OpenJavaTestSource = (
   test: JavaTestSourceTarget,
   context: JavaTestSourceContext,
@@ -30,13 +37,14 @@ export function useJavaTestSourceAction(action: OpenJavaTestSource, context: {
 export function useJavaTestSourceRequest<Test extends { id: string }, Context>(
   context: Context,
   action?: (test: Test, context: Context, isCurrent: () => boolean) => Promise<void>,
+  kotlinToolchainScope?: string,
 ) {
   const lifecycle = useRef({ context, action, request: null as object | null });
   if (lifecycle.current.context !== context || lifecycle.current.action !== action)
     lifecycle.current = { context, action, request: null };
   const owner = lifecycle.current;
   const [navigation, setNavigation] = useState<{
-    owner: object; testId: string | null; error: string | null;
+    owner: object; testId: string | null; error: Error | null; kotlinToolchainScope?: string;
   } | null>(null);
   useEffect(() => {
     lifecycle.current = owner;
@@ -52,21 +60,23 @@ export function useJavaTestSourceRequest<Test extends { id: string }, Context>(
     owner.request = request;
     const isCurrent = () => lifecycle.current === owner && owner.request === request;
     setNavigation({ owner, testId: test.id, error: null });
-    let error: string | null = null;
+    let error: Error | null = null;
     try {
       await action(test, context, isCurrent);
     } catch (cause) {
-      error = cause instanceof Error ? cause.message : "Could not open the Java test source.";
+      error = cause instanceof Error ? cause : new Error("Could not open the Java test source.");
     } finally {
       if (isCurrent()) {
         owner.request = null;
-        setNavigation({ owner, testId: null, error });
+        setNavigation({ owner, testId: null, error, kotlinToolchainScope });
       }
     }
   }
   return {
     openingTestId: navigation?.owner === owner ? navigation.testId : null,
-    sourceError: navigation?.owner === owner ? navigation.error : null,
+    sourceError: navigation?.owner === owner &&
+      (!kotlinToolchainRecovery(navigation.error) || navigation.kotlinToolchainScope === kotlinToolchainScope)
+      ? navigation.error : null,
     openSource,
   };
 }

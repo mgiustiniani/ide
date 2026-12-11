@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import type { NativeDesktopApplication } from "./native-desktop-application.js";
 import { assertNativeCopiedText, pasteNativeText } from "./native-text-input.js";
+export type NativeEditorReadBack = "rendered" | "clipboard" | "viewports";
 const css = (text: string) => text.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
 export function textKeySequence(text: string): Array<{ type: "keyDown" | "keyUp"; value: string }> {
   return Array.from(text).flatMap((value) => [
@@ -21,24 +22,46 @@ export class NativeEditorSurface {
   input(file: string) {
     return this.browser().$(`[role="textbox"][aria-label^="${css(`Code editor for ${file}`)}"]`);
   }
-  async open(file: string, expected: string, readBack: "rendered" | "clipboard" = "rendered"): Promise<void> {
-    const item = this.browser().$(`[role="treeitem"][data-path="${css(file)}"]`);
+  async activateTreeItem(file: string, attribute: "aria-selected" | "aria-expanded"): Promise<void> {
+    const browser = this.browser();
+    const selector = `[role="treeitem"][data-path="${css(file)}"]`;
+    const item = browser.$(selector);
     await item.waitForDisplayed({ timeout: 15_000, interval: 100 });
     await item.scrollIntoView({ block: "center", inline: "nearest" });
     await item.waitForClickable({ timeout: 15_000 });
     await item.waitForStable({ timeout: 5_000 });
-    await item.click();
-    await this.browser().waitUntil(
-      async () => (await item.getAttribute("aria-selected")) === "true",
+    if (await item.getAttribute(attribute) !== "true") {
+      await browser.execute((target) => document.querySelector<HTMLElement>(target)?.focus(), selector);
+      await browser.keys("Enter");
+    }
+    await browser.waitUntil(
+      async () => (await item.getAttribute(attribute)) === "true",
       {
         timeout: 5_000,
         interval: 100,
-        timeoutMsg: `The file tree did not select ${file}`,
+        timeoutMsg: `The file tree did not activate ${file}`,
       },
     );
+  }
+  async open(file: string, expected: string | undefined, readBack: NativeEditorReadBack = "rendered"): Promise<void> {
+    await this.activateTreeItem(file, "aria-selected");
     await this.tab(file).waitForDisplayed({ timeout: 15_000 });
-    await this.assertBuffer(file, expected, readBack);
+    if (expected !== undefined) await this.assertBuffer(file, expected, readBack);
     assert.equal(await this.tab(file).getAttribute("aria-selected"), "true");
+  }
+  async visibleWidgetText(selector: string): Promise<string> {
+    return this.browser().execute((selector) => {
+      const roots: Array<Document | ShadowRoot> = [document];
+      const text: string[] = [];
+      while (roots.length) {
+        const root = roots.pop()!;
+        for (const widget of root.querySelectorAll<HTMLElement>(selector))
+          if (widget.getClientRects().length) text.push(widget.innerText);
+        for (const element of root.querySelectorAll<HTMLElement>("*"))
+          if (element.shadowRoot) roots.push(element.shadowRoot);
+      }
+      return text.join("\n");
+    }, selector);
   }
   async renderedText({
     includeInjectedText = false,
@@ -97,7 +120,7 @@ export class NativeEditorSurface {
     // the viewport. Observe a visible point inside the rendered editor, then use
     // real pointer actions; never call focus(), dispatchEvent() or the private API.
     if (await this.hasFocus(file)) return;
-    const point = await this.browser().waitUntil(
+    const visiblePoint = () => this.browser().waitUntil(
       async () =>
         (await this.browser().execute((filePath) => {
           const input = Array.from(
@@ -149,17 +172,27 @@ export class NativeEditorSurface {
         timeoutMsg: "visible Monaco surface unavailable",
       },
     );
-    await this.browser()
-      .action("pointer")
-      .move({ ...point, origin: "viewport" })
-      .down({ button: 0 })
-      .up({ button: 0 })
-      .perform();
-    await this.browser().waitUntil(() => this.hasFocus(file), {
-      timeout: 2_000,
-      interval: 50,
-      timeoutMsg: "visible Monaco click did not focus its input",
-    });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const point = await visiblePoint();
+      await this.browser()
+        .action("pointer")
+        .move({ ...point, origin: "viewport" })
+        .down({ button: 0 })
+        .up({ button: 0 })
+        .perform();
+      try {
+        await this.browser().waitUntil(() => this.hasFocus(file), {
+          timeout: 2_000,
+          interval: 50,
+          timeoutMsg: "visible Monaco click did not focus its input",
+        });
+        return;
+      } catch (error) {
+        // A status row can move the editor between the hit test and the click.
+        // Sample the current layout again before repeating the pointer action.
+        if (attempt === 1) throw error;
+      }
+    }
   }
   async openContextMenu(file: string): Promise<void> {
     const point = await this.browser().execute((filePath) => {
@@ -217,10 +250,13 @@ export class NativeEditorSurface {
       return null;
     }, label);
   }
-  async replace(file: string, content: string, expectedDirty = true): Promise<void> {
+  async replace(file: string, content: string, expectedDirty = true, options: { revealStart?: boolean } = {}): Promise<void> {
     await pasteNativeText(this.application, this.input(file), content, {
       focus: () => this.focus(file),
-      verify: async () => (await this.renderedText({ file })) === content,
+      verify: async () => {
+        if (options.revealStart) await this.browser().keys(["Control", "Home"]);
+        return (await this.renderedText({ file })) === content;
+      },
     });
     await this.assertBuffer(file, content);
     await this.assertDirty(file, expectedDirty);
@@ -280,23 +316,27 @@ export class NativeEditorSurface {
     await this.focus(file);
     const visibleText = await this.renderedText({ file });
     const start = visibleText.indexOf(selectedText);
-    assert.ok(start >= 0, `Selected Java text is not visible in ${file}`);
+    assert.ok(start >= 0, `Selected text is not visible in ${file}`);
+    // Native arrow keys move across graphemes, while string offsets count UTF-16 units.
+    const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+    const offset = Array.from(segmenter.segment(visibleText.slice(0, start))).length;
+    const length = Array.from(segmenter.segment(selectedText)).length;
     await this.browser().keys(["Control", "Home"]);
     try {
       await this.browser().performActions([
         {
           type: "key",
-          id: "native-editor-select-java-text",
-          actions: textKeySequence("\uE014".repeat(start)),
+          id: "native-editor-select-text",
+          actions: textKeySequence("\uE014".repeat(offset)),
         },
       ]);
     } finally {
       await this.browser().releaseActions();
     }
-    for (let index = 0; index < selectedText.length; index++)
+    for (let index = 0; index < length; index++)
       await this.browser().keys(["Shift", "ArrowRight"]);
   }
-  async assertBuffer(file: string, expected: string, readBack: "rendered" | "clipboard" = "rendered"): Promise<void> {
+  async assertBuffer(file: string, expected: string, readBack: NativeEditorReadBack = "rendered"): Promise<void> {
     await this.browser().waitUntil(
       () =>
         this.browser().execute(
@@ -317,6 +357,30 @@ export class NativeEditorSurface {
     if (readBack === "clipboard") {
       await this.focus(file);
       await assertNativeCopiedText(this.application, expected);
+      return;
+    }
+    if (readBack === "viewports") {
+      await this.focus(file);
+      const browser = this.browser();
+      const cursor = browser.$('[data-testid="editor-cursor-position"]');
+      try {
+        await browser.keys(["Control", "Home"]);
+        const prefix = await browser.waitUntil(async () => {
+          if ((await cursor.getText()).trim() !== "Ln 1, Col 1") return false;
+          const text = await this.renderedText({ file });
+          return text.length && expected.startsWith(text) ? text : false;
+        }, { timeout: 5000, timeoutMsg: `The first rendered lines of ${file} did not match.` });
+        const lines = expected.split("\n");
+        const end = `Ln ${lines.length}, Col ${lines.at(-1)!.length + 1}`;
+        await browser.keys(["Control", "End"]);
+        await browser.waitUntil(async () => {
+          if ((await cursor.getText()).trim() !== end) return false;
+          const suffix = await this.renderedText({ file });
+          return expected.endsWith(suffix) && prefix.length + suffix.length >= expected.length;
+        }, { timeout: 5000, timeoutMsg: `The two rendered views of ${file} did not cover the expected buffer.` });
+      } finally {
+        await browser.keys(["Control", "Home"]);
+      }
       return;
     }
     let observed = "";

@@ -291,6 +291,143 @@ fn real_gradle_discovery_respects_configured_test_task_filters() {
 }
 
 #[test]
+#[cfg(unix)]
+#[ignore = "requires IDE_GRADLE_DISCOVERY_EXECUTABLE, IDE_GRADLE_DISCOVERY_REPOSITORY and a compatible JDK"]
+fn real_gradle_jupiter_discovery_lists_filtered_parameterized_method_without_running_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let gradle = PathBuf::from(std::env::var_os("IDE_GRADLE_DISCOVERY_EXECUTABLE").unwrap())
+        .canonicalize().unwrap();
+    let repository = PathBuf::from(std::env::var_os("IDE_GRADLE_DISCOVERY_REPOSITORY").unwrap())
+        .canonicalize().unwrap();
+    let (root, binding, descriptor, _) = project("gradle", "jupiter");
+    let wrapper = root.join("gradlew");
+    let executable = gradle.to_str().unwrap().replace('\'', "'\\''");
+    fs::write(&wrapper, format!("#!/bin/sh\nexec '{executable}' --offline \"$@\"\n")).unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
+    let repository = serde_json::to_string(repository.to_str().unwrap()).unwrap();
+    let descriptor = descriptor.replace("mavenCentral()", &format!("maven {{ url = uri({repository}) }}"))
+        + "\ntest { filter { includeTestsMatching 'DiscoveryTest.selected' } }\n";
+    fs::write(root.join("build.gradle"), &descriptor).unwrap();
+    fs::write(root.join("src/test/java/DiscoveryTest.java"), r#"
+        import org.junit.jupiter.api.Test;
+        import org.junit.jupiter.params.ParameterizedTest;
+        import org.junit.jupiter.params.provider.ValueSource;
+        public class DiscoveryTest {
+          @ParameterizedTest @ValueSource(ints = { 41, 42 })
+          public void selected(int value) { throw new AssertionError("parameterized body ran"); }
+          @Test
+          public void excluded() { throw new AssertionError("excluded body ran"); }
+        }
+    "#).unwrap();
+    let state = JavaExecutionState::default();
+    let mut launch = request(&binding, "discover");
+    launch.configuration.build_tool = "gradle".into();
+    launch.configuration.jdk_home = std::env::var("IDE_TEST_ALTERNATE_JDK_HOME")
+        .unwrap_or_else(|_| jdk_home().unwrap().to_string_lossy().into_owned());
+    state.start(binding, launch).unwrap();
+    let result = finished(&state);
+    assert_eq!(result.state, "succeeded", "{}", result.output);
+    let discovery = result.test_discovery.unwrap();
+    assert_eq!(discovery.status, "ready", "{discovery:?}");
+    let methods: Vec<_> = discovery.tests.iter().filter_map(|test| {
+        test.method_name.as_deref().map(|name| (name, test.method_descriptor))
+    }).collect();
+    assert_eq!(methods, [("selected", Some("(I)V"))]);
+    assert!(result.test_results.is_none());
+    assert_eq!(fs::read_to_string(root.join("build.gradle")).unwrap(), descriptor);
+    state.shutdown_all();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[cfg(unix)]
+#[ignore = "requires IDE_MAVEN_DISCOVERY_EXECUTABLE, IDE_MAVEN_DISCOVERY_REPOSITORY and JDK 21"]
+fn real_maven_kotlin_jupiter_discovery_preserves_source_signatures() {
+    use std::os::unix::fs::PermissionsExt;
+    let maven = PathBuf::from(std::env::var_os("IDE_MAVEN_DISCOVERY_EXECUTABLE").unwrap())
+        .canonicalize()
+        .unwrap();
+    let repository = PathBuf::from(std::env::var_os("IDE_MAVEN_DISCOVERY_REPOSITORY").unwrap())
+        .canonicalize()
+        .unwrap();
+    let (root, binding) = fixture();
+    let wrapper = root.join("mvnw");
+    let executable = maven.to_str().unwrap().replace('\'', "'\\''");
+    let repository = repository.to_str().unwrap().replace('\'', "'\\''");
+    fs::write(&wrapper, format!("#!/bin/sh\nexec '{executable}' --offline '-Dmaven.repo.local={repository}' \"$@\"\n")).unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
+    let descriptor = r#"<project xmlns="http://maven.apache.org/POM/4.0.0">
+      <modelVersion>4.0.0</modelVersion><groupId>fixture</groupId><artifactId>discovery</artifactId><version>1</version>
+      <properties><maven.compiler.release>21</maven.compiler.release></properties>
+      <dependencies>
+        <dependency><groupId>org.jetbrains.kotlin</groupId><artifactId>kotlin-stdlib</artifactId><version>2.0.21</version></dependency>
+        <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><version>5.11.2</version><scope>test</scope></dependency>
+      </dependencies>
+      <build><plugins>
+        <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-compiler-plugin</artifactId><version>3.14.1</version></plugin>
+        <plugin><groupId>org.jetbrains.kotlin</groupId><artifactId>kotlin-maven-plugin</artifactId><version>2.0.21</version>
+          <configuration><jvmTarget>21</jvmTarget></configuration>
+          <executions><execution>
+            <id>kotlin-test</id><phase>test-compile</phase><goals><goal>test-compile</goal></goals>
+            <configuration><sourceDirs><sourceDir>${project.basedir}/src/test/kotlin</sourceDir></sourceDirs></configuration>
+          </execution></executions>
+        </plugin>
+      </plugins></build>
+    </project>"#;
+    fs::write(root.join("pom.xml"), descriptor).unwrap();
+    let source = root.join("src/test/kotlin/fixture/Probe.kt");
+    fs::create_dir_all(source.parent().unwrap()).unwrap();
+    let text = r#"package fixture
+import java.io.File
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+class Probe {
+    @ParameterizedTest @ValueSource(ints = [41, 42])
+    fun exact(value: Int) { File("body-ran").writeText(value.toString()) }
+    @DisplayName("Shared group")
+    @ParameterizedTest @ValueSource(ints = [41])
+    fun overloaded(value: Int) { File("body-ran").writeText(value.toString()) }
+    @DisplayName("Shared group")
+    @ParameterizedTest @ValueSource(strings = ["sample"])
+    fun overloaded(value: String) { File("body-ran").writeText(value) }
+    @Test
+    fun ordinary() { File("body-ran").writeText("ordinary") }
+}
+"#;
+    fs::write(&source, text).unwrap();
+    let state = JavaExecutionState::default();
+    let mut launch = request(&binding, "discover");
+    launch.configuration.build_tool = "maven".into();
+    launch.configuration.jdk_home = std::env::var("IDE_TEST_ALTERNATE_JDK_HOME")
+        .unwrap_or_else(|_| jdk_home().unwrap().to_string_lossy().into_owned());
+    state.start(binding, launch).unwrap();
+    let result = finished(&state);
+    assert_eq!(result.state, "succeeded", "{}", result.output);
+    let discovery = result.test_discovery.unwrap();
+    assert_eq!(discovery.status, "ready", "{discovery:?}");
+    let method = |name| {
+        discovery
+            .tests
+            .iter()
+            .find(|test| test.method_name.as_deref() == Some(name))
+            .unwrap()
+    };
+    assert_eq!(method("exact").method_descriptor, Some("(I)V"));
+    assert_eq!(method("exact").selection(), "fixture.Probe#exact");
+    assert!(method("overloaded").method_source_unavailable);
+    assert!(method("overloaded").method_descriptor.is_none());
+    assert!(method("ordinary").method_descriptor.is_none());
+    assert!(!method("ordinary").method_source_unavailable);
+    assert!(result.test_results.is_none());
+    assert!(!root.join("body-ran").exists());
+    assert_eq!(fs::read_to_string(source).unwrap(), text);
+    state.shutdown_all();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 #[ignore = "requires Maven, Gradle, a compatible JDK and real JUnit dependencies"]
 fn real_discovery_refuses_missing_provider_skipped_helper_and_disabled_dry_run() {
     for mode in ["no-provider", "skipped-helper", "disabled-dry-run"] {

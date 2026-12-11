@@ -136,6 +136,24 @@ describe("ProblemsPanel", () => {
     expect(onNavigate).not.toHaveBeenCalled();
   });
 
+  it("labels the compiler column as informational for a reported build location", () => {
+    const report: ProblemItem = {
+      id: "build",
+      provider: "Java Run",
+      filePath: "settings.gradle.kts",
+      severity: "error",
+      range: { start: { line: 4, character: 0 }, end: { line: 4, character: 0 } },
+      message: "Unresolved reference",
+      reportedLocation: { column: 25 },
+    };
+    const onNavigateProblem = vi.fn();
+    render(<ProblemsPanel items={[report]} onNavigateProblem={onNavigateProblem} />);
+    const problem = screen.getByRole("treeitem", { name: /line 5, tool column 25, provider Java Run/ });
+    expect(within(problem).getByText("Line 5 · Tool column 25")).toBeDefined();
+    fireEvent.click(problem);
+    expect(onNavigateProblem).toHaveBeenCalledWith(report);
+  });
+
   it("shows an accessible empty state", () => {
     render(<ProblemsPanel items={[]} />);
     expect(screen.getByRole("status").textContent).toBe("No problems detected.");

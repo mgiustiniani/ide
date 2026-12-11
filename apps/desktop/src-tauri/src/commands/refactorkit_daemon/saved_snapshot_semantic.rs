@@ -1267,7 +1267,7 @@ fn normalize_semantic_start(
 /// `TypeScriptDiagnosticsProtocol.LEASE`: `semantic-` followed by exactly 36 lowercase
 /// hexadecimal-or-hyphen ASCII bytes. The provider currently mints UUID text in that suffix, but
 /// its declared validator intentionally does not impose UUID hyphen positions or version bits.
-fn valid_semantic_lease(value: &str) -> bool {
+pub(super) fn valid_semantic_lease(value: &str) -> bool {
     value.strip_prefix("semantic-").is_some_and(|suffix| {
         suffix.len() == 36
             && suffix

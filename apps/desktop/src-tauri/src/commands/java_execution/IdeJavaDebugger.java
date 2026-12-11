@@ -232,7 +232,7 @@ class IdeJavaDebugger {
         Set<String> seen = new HashSet<>();
         for (int i = 1; i < lines.length - 1; i++) {
             String[] fields = new String(Base64.getDecoder().decode(lines[i]), StandardCharsets.UTF_8).split("\0", -1);
-            if (fields.length != (lines[0].equals("1") ? 3 : lines[0].equals("2") ? 5 : 6) || fields[0].isEmpty() || fields[0].length() > 1024 || !fields[0].endsWith(".java")
+            if (fields.length != (lines[0].equals("1") ? 3 : lines[0].equals("2") ? 5 : 6) || fields[0].isEmpty() || fields[0].length() > 1024 || !(fields[0].endsWith(".java") || fields[0].endsWith(".kt"))
                 || fields[0].startsWith("/") || fields[0].contains("\\") || fields[0].contains(":")
                 || Arrays.stream(fields[0].split("/", -1)).anyMatch(part -> part.isEmpty() || part.equals(".") || part.equals(".."))
                 || Integer.parseInt(fields[1]) <= 0 || Integer.parseInt(fields[2]) <= 0 || !seen.add(fields[0] + ":" + fields[1]))
@@ -692,14 +692,40 @@ class IdeJavaDebugger {
     private boolean matches(Breakpoint breakpoint, ReferenceType type) {
         if (breakpoint.className != null) return breakpoint.className.equals(type.name());
         try {
-            for (String path : type.sourcePaths("Java")) {
-                path = path.replace('\\', '/');
-                if (breakpoint.sourcePath.equals(path) || breakpoint.sourcePath.endsWith("/" + path)) {
-                    if (path.split("/").length >= breakpoint.minimumComponents) return true;
-                    breakpoint.message = "Runtime source path is ambiguous between captured workspace files.";
-                }
-            }
+            if (breakpoint.sourcePath.endsWith(".kt"))
+                return type.sourceNames(sourceStratum(breakpoint, type)).contains(filename(breakpoint.sourcePath));
+            for (String path : type.sourcePaths(sourceStratum(breakpoint, type)))
+                if (matchesSourcePath(breakpoint, path)) return true;
         } catch (AbsentInformationException | ClassNotPreparedException ignored) { }
+        return false;
+    }
+
+    private static String sourceStratum(Breakpoint breakpoint, ReferenceType type) {
+        return breakpoint.sourcePath.endsWith(".kt") && type.availableStrata().contains("Kotlin") ? "Kotlin" : "Java";
+    }
+
+    private static String filename(String path) {
+        return path.substring(path.lastIndexOf('/') + 1);
+    }
+
+    private static String kotlinSourcePath(Location location, String stratum) throws AbsentInformationException {
+        String path = location.sourcePath(stratum).replace('\\', '/');
+        if (!stratum.equals("Kotlin")) return path;
+        String name = location.sourceName(stratum);
+        String last = filename(path);
+        if (name.endsWith(".kt") && !name.contains("/") && !name.contains("\\")
+            && !last.endsWith(".kt") && !last.endsWith(".java")) {
+            // Kotlin SMAP paths can end with a JVM class name. JDI provides the source filename separately.
+            return path.substring(0, path.lastIndexOf('/') + 1) + name;
+        }
+        return path;
+    }
+
+    private static boolean matchesSourcePath(Breakpoint breakpoint, String runtimePath) {
+        String path = runtimePath.replace('\\', '/');
+        if (!(breakpoint.sourcePath.equals(path) || breakpoint.sourcePath.endsWith("/" + path))) return false;
+        if (path.split("/").length >= breakpoint.minimumComponents) return true;
+        breakpoint.message = "Runtime source path is ambiguous between captured workspace files.";
         return false;
     }
 
@@ -709,7 +735,16 @@ class IdeJavaDebugger {
 
     private void install(Breakpoint breakpoint, ReferenceType type) {
         try {
-            List<Location> locations = type.locationsOfLine(breakpoint.line);
+            List<Location> locations;
+            if (breakpoint.sourcePath != null && breakpoint.sourcePath.endsWith(".kt")) {
+                String stratum = sourceStratum(breakpoint, type);
+                String sourceName = filename(breakpoint.sourcePath);
+                locations = new ArrayList<>();
+                for (Location location : type.locationsOfLine(stratum, sourceName, breakpoint.line))
+                    if (matchesSourcePath(breakpoint, kotlinSourcePath(location, stratum))) locations.add(location);
+            } else {
+                locations = type.locationsOfLine(breakpoint.line);
+            }
             if (locations.isEmpty()) { if (!breakpoint.verified) breakpoint.message = "No executable location exists at this line."; return; }
             for (Location location : locations) {
                 if (breakpoint.requests.stream().anyMatch(request -> request.location().equals(location))) continue;
@@ -1129,8 +1164,10 @@ class IdeJavaDebugger {
         }
         for (Map.Entry<String, StackFrame> item : frames.entrySet()) {
             Location location = item.getValue().location(); String source = null;
-            try { source = displayText(bounded(location.sourcePath(), 2048)); } catch (AbsentInformationException ignored) { }
-            frameValues.add(map("id", item.getKey(), "className", displayText(bounded(location.declaringType().name(), 256)), "methodName", displayText(bounded(location.method().name(), 256)), "sourcePath", source, "line", location.lineNumber() > 0 ? location.lineNumber() : null, "obsolete", location.method().isObsolete()));
+            boolean kotlin = location.declaringType().availableStrata().contains("Kotlin");
+            try { source = displayText(bounded(kotlin ? kotlinSourcePath(location, "Kotlin") : location.sourcePath(), 2048)); } catch (AbsentInformationException ignored) { }
+            int line = kotlin ? location.lineNumber("Kotlin") : location.lineNumber();
+            frameValues.add(map("id", item.getKey(), "className", displayText(bounded(location.declaringType().name(), 256)), "methodName", displayText(bounded(location.method().name(), 256)), "sourcePath", source, "line", line > 0 ? line : null, "obsolete", location.method().isObsolete()));
         }
         if (status.equals("suspended")) {
             ThreadReference selected = vm.allThreads().stream().filter(thread -> Long.toString(thread.uniqueID()).equals(selectedThread)).findFirst().orElse(null);

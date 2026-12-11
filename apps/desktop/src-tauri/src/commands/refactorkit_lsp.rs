@@ -1099,6 +1099,9 @@ fn file_uri(path: &Path) -> Result<String, String> {
 }
 
 fn discover_lsp() -> Option<PathBuf> {
+    if let Some(selected) = crate::commands::refactorkit::runtime::active().ok()? {
+        return selected.launcher(lsp_filename());
+    }
     if let Some(path) = env::var_os("IDE_REFACTORKIT_LSP") {
         let candidate = PathBuf::from(path);
         let allow =

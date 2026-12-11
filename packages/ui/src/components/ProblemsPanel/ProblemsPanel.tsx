@@ -16,6 +16,8 @@ export interface ProblemItem {
   severity: DiagnosticSeverity;
   /** Zero-based, end-exclusive source range. */
   range: DiagnosticRange;
+  /** Tool output identifies a line. Its column may use units other than UTF-16. */
+  reportedLocation?: { column: number | null };
   message: string;
   code?: string | number;
   source?: string;
@@ -135,7 +137,7 @@ export function ProblemsPanel({
           className="flex flex-1 items-center justify-center p-6 text-sm text-[var(--text-muted)]"
           role="status"
         >
-          {notice ? "This provider cannot report diagnostics for this file." : emptyMessage}
+          {notice ? "No source locations are available." : emptyMessage}
         </div>
       ) : (
         <div className="min-h-0 flex-1 overflow-auto" data-testid="problems-scroll-region">
@@ -160,13 +162,16 @@ export function ProblemsPanel({
                     };
                     const line = finiteCoordinate(item.range.start.line) + 1;
                     const column = finiteCoordinate(item.range.start.character) + 1;
+                    const location = item.reportedLocation
+                      ? `line ${line}${item.reportedLocation.column === null ? "" : `, tool column ${item.reportedLocation.column}`}`
+                      : `line ${line}, column ${column}`;
                     return (
                       <li key={item.id ?? `${item.message}-${itemIndex}`} role="none">
                         <button
                           type="button"
                           role="treeitem"
                           className="flex w-full min-w-0 items-start gap-2 px-3 py-1.5 text-left text-xs hover:bg-[var(--highlight-bg)] focus-visible:bg-[var(--highlight-bg)]"
-                          aria-label={`${item.severity}: ${item.message}, ${item.filePath}, line ${line}, column ${column}, provider ${item.provider}`}
+                          aria-label={`${item.severity}: ${item.message}, ${item.filePath}, ${location}, provider ${item.provider}`}
                           data-severity={item.severity}
                           onClick={navigate}
                           onKeyDown={(event) => activateWithKeyboard(event, navigate)}
@@ -182,7 +187,9 @@ export function ProblemsPanel({
                                 : item.code !== undefined
                                   ? `${String(item.code)} · `
                                   : ""}
-                              {line}:{column}
+                              {item.reportedLocation
+                                ? `Line ${line}${item.reportedLocation.column === null ? "" : ` · Tool column ${item.reportedLocation.column}`}`
+                                : `${line}:${column}`}
                             </span>
                           </span>
                         </button>

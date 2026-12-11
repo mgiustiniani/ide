@@ -228,6 +228,27 @@ describe("Java test source resolution", () => {
     ).toBeNull();
   });
 
+  it("uses only the verified Kotlin test method and filename", () => {
+    const source = "package pkg\n\nclass Test { fun selectedTest() {} }\n";
+    const options = { sourceFileName: "Tests Café.kt", methodName: "selectedTest" };
+    const detail = [
+      "at pkg.Test.helper(Tests Café.kt:2)",
+      "at pkg.OtherTest.selectedTest(Tests Café.kt:1)",
+      "at test-loader//pkg.Test.selectedTest(Tests Café.kt:3)",
+    ].join("\n");
+    expect(resolveJavaTestFailureLine(detail, "pkg.Test", source, options)).toBe(3);
+    for (const invalid of [
+      { methodName: undefined },
+      { methodName: "missing" },
+      { sourceFileName: "../Tests Café.kt" },
+      { detailTruncated: true },
+      { sourceIsDirty: true },
+    ]) {
+      expect(resolveJavaTestFailureLine(detail, "pkg.Test", source, { ...options, ...invalid })).toBeNull();
+    }
+    expect(resolveJavaTestFailureLine(detail.replace(":3)", ":9)"), "pkg.Test", source, options)).toBeNull();
+  });
+
   it("maps nested-class frames to their exact source file and rejects malformed frame paths", () => {
     const source = "package pkg;\nclass RunnerTest {\n  void fails() {}\n}\n";
     for (const detail of [

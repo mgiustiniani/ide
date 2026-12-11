@@ -132,6 +132,19 @@ function integer(value: unknown, min = 0, max = Number.MAX_SAFE_INTEGER): number
     throw new Error(INVALID);
   return value;
 }
+function gradleScriptReferenceRange(value: unknown) {
+  const range = object(value);
+  exactKeys(range, ["start", "end"]);
+  const position = (value: unknown) => {
+    const point = object(value);
+    exactKeys(point, ["line", "character"]);
+    return { line: integer(point.line, 0, 262143), character: integer(point.character, 0, 262143) };
+  };
+  const start = position(range.start);
+  const end = position(range.end);
+  if (start.line !== end.line || start.character >= end.character) throw new Error(INVALID);
+  return { start, end };
+}
 function list<T>(value: unknown, limit: number, normalize: (entry: unknown) => T): T[] {
   if (!Array.isArray(value) || value.length > limit) throw new Error(INVALID);
   return value.map(normalize);
@@ -621,8 +634,10 @@ function annotationProcessors(value: unknown, schemaVersion?: JavaProjectContext
 function sourceSet(
   value: unknown,
   schemaVersion: JavaProjectContextSchemaVersion,
+  providerId: string,
 ): JavaProjectSourceSet {
   const data = object(value);
+  const hasKotlinOwnership = Object.hasOwn(data, "kotlinSourceOwnership");
   if (isContextV5Plus(schemaVersion))
     exactKeys(data, [
       "id",
@@ -646,6 +661,7 @@ function sourceSet(
       "annotationProcessors",
       "jpms",
       "mavenFailsafe",
+      ...(hasKotlinOwnership ? ["kotlinSourceOwnership"] : []),
       ...(schemaVersion === "java-project-context-v7" ? ["mavenTestJvm"] : []),
     ]);
   const kind = text(data.kind, 128);
@@ -687,6 +703,25 @@ function sourceSet(
       },
     ),
   };
+  if (hasKotlinOwnership) {
+    if (providerId !== "gradle-effective-v1" ||
+        (schemaVersion !== "java-project-context-v3" && schemaVersion !== "java-project-context-v7"))
+      throw new Error(INVALID);
+    const kotlin = object(data.kotlinSourceOwnership);
+    exactKeys(kotlin, ["availability", "origin", "pluginId", "sourceRoots", "outputDirectory", "compileTaskPath"]);
+    const outputDirectory = relative(kotlin.outputDirectory);
+    if (kotlin.availability !== "complete" || kotlin.origin !== "gradle-evaluated-kotlin-source-directory-set" ||
+        kotlin.pluginId !== "org.jetbrains.kotlin.jvm" || !result.outputDirectories.includes(outputDirectory))
+      throw new Error(INVALID);
+    result.kotlinSourceOwnership = {
+      availability: kotlin.availability,
+      origin: kotlin.origin,
+      pluginId: kotlin.pluginId,
+      sourceRoots: list(kotlin.sourceRoots, 128, (root) => relative(root)),
+      outputDirectory,
+      compileTaskPath: gradleProjectPath(kotlin.compileTaskPath),
+    };
+  }
   if (schemaVersion !== "java-project-context-v1") {
     result.sourceRootEvidence = sourceRootEvidence(data.sourceRootEvidence, schemaVersion);
     result.compilerOptionsAvailability = availability(data.compilerOptionsAvailability);
@@ -733,6 +768,7 @@ function context(value: unknown, gradleAuthorized: boolean): JavaEffectiveProjec
   )
     throw new Error(INVALID);
   const schemaVersion = data.schemaVersion;
+  const hasIncludedBuilds = Object.prototype.hasOwnProperty.call(data, "gradleKotlinIncludedBuildReferences");
   if (isContextV5Plus(schemaVersion))
     exactKeys(data, [
       "schemaVersion",
@@ -742,6 +778,7 @@ function context(value: unknown, gradleAuthorized: boolean): JavaEffectiveProjec
       "sdk",
       "providers",
       "modules",
+      ...(hasIncludedBuilds ? ["gradleKotlinIncludedBuildReferences"] : []),
       "buildEvidence",
       "selectedSource",
       "analysis",
@@ -829,6 +866,8 @@ function context(value: unknown, gradleAuthorized: boolean): JavaEffectiveProjec
     const providerId = text(module.providerId, 1024);
     const hasBuildRoot = Object.prototype.hasOwnProperty.call(module, "buildRoot");
     const hasProjectPath = Object.prototype.hasOwnProperty.call(module, "projectPath");
+    const hasBuildScript = Object.prototype.hasOwnProperty.call(module, "gradleKotlinBuildScript");
+    const hasSettingsReference = Object.prototype.hasOwnProperty.call(module, "gradleKotlinSettingsReference");
     if (isContextV5Plus(schemaVersion))
       exactKeys(module, [
         "providerId",
@@ -839,6 +878,8 @@ function context(value: unknown, gradleAuthorized: boolean): JavaEffectiveProjec
         "coordinates",
         ...(hasBuildRoot ? ["buildRoot"] : []),
         ...(hasProjectPath ? ["projectPath"] : []),
+        ...(hasBuildScript ? ["gradleKotlinBuildScript"] : []),
+        ...(hasSettingsReference ? ["gradleKotlinSettingsReference"] : []),
       ]);
     const result: JavaProjectModule = {
       providerId,
@@ -854,7 +895,7 @@ function context(value: unknown, gradleAuthorized: boolean): JavaEffectiveProjec
           }
         : {}),
       sourceSets: list(module.sourceSets, 64, (sourceSetValue) =>
-        sourceSet(sourceSetValue, schemaVersion),
+        sourceSet(sourceSetValue, schemaVersion, providerId),
       ),
     };
     if (hasProviderQualifiedAssociation(schemaVersion) && providerId === "gradle-effective-v1") {
@@ -862,6 +903,37 @@ function context(value: unknown, gradleAuthorized: boolean): JavaEffectiveProjec
       result.buildRoot = gradleBuildRoot(module.buildRoot);
       result.projectPath = gradleProjectPath(module.projectPath);
     } else if (hasBuildRoot || hasProjectPath) throw new Error(INVALID);
+    if (hasBuildScript) {
+      if (data.status !== "available" || providerId !== "gradle-effective-v1" ||
+          (schemaVersion !== "java-project-context-v3" && schemaVersion !== "java-project-context-v7"))
+        throw new Error(INVALID);
+      const script = object(module.gradleKotlinBuildScript);
+      const hasDependencies = Object.prototype.hasOwnProperty.call(script, "projectDependencies");
+      exactKeys(script, ["path", "contentSha256", ...(hasDependencies ? ["projectDependencies"] : [])]);
+      const path = relative(script.path);
+      if (!path.endsWith(".gradle.kts")) throw new Error(INVALID);
+      const dependencies = hasDependencies ? list(script.projectDependencies, 256, (item) => {
+        const dependency = object(item);
+        exactKeys(dependency, ["configuration", "targetModuleId", "range"]);
+        return {
+          configuration: text(dependency.configuration, 64),
+          targetModuleId: text(dependency.targetModuleId, 1024),
+          range: gradleScriptReferenceRange(dependency.range),
+        };
+      }) : undefined;
+      result.gradleKotlinBuildScript = { path, contentSha256: hash(script.contentSha256),
+        ...(dependencies ? { projectDependencies: dependencies } : {}) };
+    }
+    if (hasSettingsReference) {
+      if (!result.gradleKotlinBuildScript || result.projectPath === ":") throw new Error(INVALID);
+      const reference = object(module.gradleKotlinSettingsReference);
+      exactKeys(reference, ["path", "contentSha256", "range"]);
+      const path = relative(reference.path);
+      if (!path.endsWith(".gradle.kts")) throw new Error(INVALID);
+      result.gradleKotlinSettingsReference = {
+        path, contentSha256: hash(reference.contentSha256), range: gradleScriptReferenceRange(reference.range),
+      };
+    }
     const failsafeFacts = result.sourceSets.flatMap((sourceSet) =>
       sourceSet.mavenFailsafe ? [sourceSet.mavenFailsafe] : [],
     );
@@ -894,6 +966,24 @@ function context(value: unknown, gradleAuthorized: boolean): JavaEffectiveProjec
     for (const set of module.sourceSets) {
       if (sets.has(set.id)) throw new Error(INVALID);
       sets.add(set.id);
+    }
+  }
+  const scripts = new Map(modules.flatMap((module) => module.gradleKotlinBuildScript
+    ? [[module.id, module] as const] : []));
+  const scriptPaths = new Set(Array.from(scripts.values(), (module) => module.gradleKotlinBuildScript!.path));
+  if (scriptPaths.size !== scripts.size) throw new Error(INVALID);
+  const settingsOwners = new Map<string, string>();
+  for (const module of scripts.values()) {
+    const settings = module.gradleKotlinSettingsReference;
+    if (settings) {
+      const owner = `${module.buildRoot}\0${settings.contentSha256}`;
+      const previous = settingsOwners.get(settings.path);
+      if (scriptPaths.has(settings.path) || (previous !== undefined && previous !== owner)) throw new Error(INVALID);
+      settingsOwners.set(settings.path, owner);
+    }
+    for (const dependency of module.gradleKotlinBuildScript?.projectDependencies ?? []) {
+      const target = scripts.get(dependency.targetModuleId);
+      if (!target || target === module || target.buildRoot !== module.buildRoot) throw new Error(INVALID);
     }
   }
   for (const module of modules)
@@ -1046,6 +1136,35 @@ function context(value: unknown, gradleAuthorized: boolean): JavaEffectiveProjec
           if (owners.length !== 1) throw new Error(INVALID);
           return source;
         })();
+  const includedBuilds = hasIncludedBuilds ? (() => {
+    if (!gradleAuthorized || data.status !== "available" ||
+        (schemaVersion !== "java-project-context-v3" && schemaVersion !== "java-project-context-v7") ||
+        !providers.some(provider => provider.providerId === "gradle-effective-v1")) throw new Error(INVALID);
+    const digests = new Map<string, string>();
+    for (const module of modules) {
+      const settings = module.gradleKotlinSettingsReference;
+      if (settings) digests.set(settings.path, settings.contentSha256);
+    }
+    const identity = (raw: unknown, keys: string[]) => {
+      const value = object(raw);
+      exactKeys(value, ["path", "contentSha256", ...keys]);
+      const path = relative(value.path);
+      const contentSha256 = hash(value.contentSha256);
+      const previous = digests.get(path);
+      if (!path.endsWith(".gradle.kts") || scriptPaths.has(path) ||
+          (previous !== undefined && previous !== contentSha256)) throw new Error(INVALID);
+      digests.set(path, contentSha256);
+      return { path, contentSha256 };
+    };
+    return list(data.gradleKotlinIncludedBuildReferences, 256, (raw) => {
+      const reference = object(raw);
+      exactKeys(reference, ["source", "target"]);
+      const source = identity(reference.source, ["range"]);
+      const target = identity(reference.target, []);
+      if (source.path === target.path) throw new Error(INVALID);
+      return { source: { ...source, range: gradleScriptReferenceRange(object(reference.source).range) }, target };
+    });
+  })() : undefined;
   return {
     schemaVersion,
     status: data.status as "available" | "partial",
@@ -1054,6 +1173,7 @@ function context(value: unknown, gradleAuthorized: boolean): JavaEffectiveProjec
     sdk,
     providers,
     modules,
+    ...(includedBuilds ? { gradleKotlinIncludedBuildReferences: includedBuilds } : {}),
     buildEvidence: list(data.buildEvidence, 16384, (item) => {
       const entry = object(item);
       if (isContextV5Plus(schemaVersion)) exactKeys(entry, ["path", "kind", "fingerprint"]);

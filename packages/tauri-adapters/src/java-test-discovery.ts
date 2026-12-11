@@ -1,4 +1,4 @@
-import { isJavaBinaryName, isJavaRuntimeIdentifier } from "@ide/contracts";
+import { isJavaBinaryName, isJavaRuntimeIdentifier, isJavaValueSourceMethodDescriptor } from "@ide/contracts";
 import type { JavaTestDiscovery } from "@ide/contracts";
 
 function text(value: unknown, limit: number): value is string {
@@ -49,6 +49,14 @@ export function normalizeJavaTestDiscovery(value: unknown, state: string): JavaT
       )
     )
       return invalid();
+    if (test.methodDescriptor !== undefined || test.methodSourceUnavailable !== undefined) {
+      if (test.kind !== "method" || data.buildTool === "jdk" ||
+          !(test.methodDescriptor === undefined
+            ? test.methodSourceUnavailable === true
+            : test.methodSourceUnavailable === undefined && isJavaValueSourceMethodDescriptor(test.methodDescriptor))) {
+        return invalid();
+      }
+    }
     if (test.displayNames !== undefined || test.displayNameCount !== undefined) {
       if (
         test.kind !== "method" ||

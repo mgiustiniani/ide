@@ -94,6 +94,26 @@ export function normalizeJavaDebuggerState(
       invalid();
     return frame;
   });
+  if (state.frameSource !== undefined) {
+    const source = object(state.frameSource);
+    const frame = frames.find(candidate => candidate.id === state.selectedFrameId);
+    if (
+      state.status !== "suspended" ||
+      !frame?.sourcePath ||
+      frame.obsolete === true ||
+      !natural(source.line) ||
+      source.line < 1 ||
+      source.line !== frame.line ||
+      typeof source.path !== "string" ||
+      !text(source.path, 1024) ||
+      !/\.(?:java|kt)$/.test(source.path) ||
+      /[\\:\u0000-\u001f]/.test(source.path) ||
+      source.path.split("/").some(part => !part || part === "." || part === "..") ||
+      typeof source.contentSha256 !== "string" ||
+      !/^[0-9a-f]{64}$/.test(source.contentSha256)
+    )
+      invalid();
+  }
   const variables = array(state.variables, 128).map(variable);
   if (state.loadedClasses !== undefined) {
     let previousClassName: string | undefined;

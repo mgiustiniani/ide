@@ -92,14 +92,18 @@ class IdeTestDiscovery {
         add(className, method, label, false);
     }
     private static synchronized void add(String className, String method, String label, boolean testng) {
+        add(className, method, label, testng, null);
+    }
+    private static synchronized void add(String className, String method, String label, boolean testng, String parameterTypes) {
         if (className == null || className.isEmpty()) return;
         if (rows.size() >= LIMIT) throw new IllegalArgumentException("Too many discovered tests");
-        rows.add("{\"className\":" + quote(className) + ",\"methodName\":" + quote(method) + ",\"label\":" + quote(label) + ",\"testng\":" + testng + "}");
+        rows.add("{\"className\":" + quote(className) + ",\"methodName\":" + quote(method) + ",\"label\":" + quote(label)
+                + ",\"testng\":" + testng + (parameterTypes == null ? "" : ",\"parameterTypes\":" + quote(parameterTypes)) + "}");
     }
     private static void bounded(int depth) {
         if (++nodes > 100000 || depth > 64) throw new IllegalArgumentException("Discovery traversal limit exceeded");
     }
-    private static void platformNode(Object descriptor, Class<?> api, int depth) throws Exception {
+    private static void platformNode(Object descriptor, Class<?> api, boolean jupiter, int depth) throws Exception {
         bounded(depth);
         Optional<?> source = (Optional<?>) call(api, descriptor, "getSource");
         boolean supportedSource = false;
@@ -109,14 +113,22 @@ class IdeTestDiscovery {
             Class<?> classSource = type("org.junit.platform.engine.support.descriptor.ClassSource");
             if (methodSource.isInstance(origin)) {
                 supportedSource = true;
-                add((String) call(methodSource, origin, "getClassName"), (String) call(methodSource, origin, "getMethodName"), String.valueOf(call(api, descriptor, "getDisplayName")));
+                String parameterTypes = null;
+                if (jupiter) {
+                    try {
+                        parameterTypes = (String) call(methodSource, origin, "getMethodParameterTypes");
+                    } catch (NoSuchMethodException olderPlatform) { }
+                }
+                add((String) call(methodSource, origin, "getClassName"),
+                        (String) call(methodSource, origin, "getMethodName"),
+                        String.valueOf(call(api, descriptor, "getDisplayName")), false, parameterTypes);
             } else if (classSource.isInstance(origin)) {
                 supportedSource = true;
                 add((String) call(classSource, origin, "getClassName"), null, String.valueOf(call(api, descriptor, "getDisplayName")));
             }
         }
         if (!supportedSource && Boolean.TRUE.equals(call(api, descriptor, "isTest"))) unsupportedEntries++;
-        for (Object child : (Set<?>) call(api, descriptor, "getChildren")) platformNode(child, api, depth + 1);
+        for (Object child : (Set<?>) call(api, descriptor, "getChildren")) platformNode(child, api, jupiter, depth + 1);
     }
     private static int platform(Set<Path> roots) throws Exception {
         Class<?> engine;
@@ -158,7 +170,7 @@ class IdeTestDiscovery {
             String id = (String) call(engine, provider, "getId");
             Object identity = uniqueId.getMethod("forEngine", String.class).invoke(null, id);
             Object tree = engine.getMethod("discover", request, uniqueId).invoke(provider, discoveryRequest, identity);
-            platformNode(tree, descriptor, 0);
+            platformNode(tree, descriptor, id.equals("junit-jupiter"), 0);
             count++;
         }
         return count;

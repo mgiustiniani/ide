@@ -7,9 +7,15 @@ const monacoHarness = vi.hoisted(() => ({
   resizeCallbacks: new Set<() => void>(),
   intersectionCallbacks: new Set<(visible: boolean) => void>(),
   layout: vi.fn(),
+  scrollTop: 0,
+  setScrollTop: vi.fn((top: number) => {
+    monacoHarness.scrollTop = top;
+  }),
   focus: vi.fn(() => {
     monacoHarness.currentPosition = { lineNumber: 1, column: 1 };
   }),
+  trigger: vi.fn(),
+  hideHover: vi.fn(),
   currentPosition: { lineNumber: 1, column: 1 },
   setPosition: vi.fn((position: { lineNumber: number; column: number }) => {
     monacoHarness.currentPosition = position;
@@ -32,6 +38,7 @@ const monacoHarness = vi.hoisted(() => ({
   }),
   validatePosition: vi.fn((position: { lineNumber: number; column: number }) => position),
   setModelMarkers: vi.fn(),
+  createDecorationsCollection: vi.fn(() => ({ set: vi.fn(), clear: vi.fn() })),
   deferModelChange: false,
   normalizeModelUri: false,
   modelChangeListeners: new Set<() => void>(),
@@ -44,6 +51,7 @@ const monacoHarness = vi.hoisted(() => ({
     dispose: vi.fn(),
   })),
   typingRegistration: vi.fn(() => ({ dispose: vi.fn() })),
+  kotlinDraftRegistration: vi.fn(() => ({ dispose: vi.fn(), setInlayHintVisibility: vi.fn() })),
   models: new Map<
     string,
     {
@@ -86,6 +94,9 @@ vi.mock("../Editor/javaSemantics", () => ({
   registerJavaSemanticProviders: vi.fn(() => ({ dispose: vi.fn() })),
   registerJavaOnTypeFormattingProvider: monacoHarness.typingRegistration,
 }));
+vi.mock("../Editor/kotlinDraftAssist", () => ({
+  registerKotlinDraftProviders: monacoHarness.kotlinDraftRegistration,
+}));
 vi.mock("@monaco-editor/react", async () => {
   const ReactModule = await import("react");
   function MockMonacoEditor(props: Record<string, unknown>) {
@@ -124,13 +135,26 @@ vi.mock("@monaco-editor/react", async () => {
           {
             layout: monacoHarness.layout,
             focus: monacoHarness.focus,
+            trigger: monacoHarness.trigger,
+            getContribution: (id: string) => id === "editor.contrib.contentHover"
+              ? { _hideWidgets: monacoHarness.hideHover }
+              : null,
             setPosition: monacoHarness.setPosition,
             setSelection: monacoHarness.setSelection,
             getPosition: () => monacoHarness.currentPosition,
             saveViewState: monacoHarness.saveViewState,
             restoreViewState: monacoHarness.restoreViewState,
             revealPositionInCenter: monacoHarness.revealPositionInCenter,
+            getScrollTop: () => monacoHarness.scrollTop,
+            setScrollTop: monacoHarness.setScrollTop,
+            getBottomForLineNumber: (line: number) => 12 + line * 21,
+            getLayoutInfo: () => ({ height: 300 }),
             getModel: () => monacoHarness.activeModel,
+            createDecorationsCollection: monacoHarness.createDecorationsCollection,
+            onDidChangeModelContent: (listener: () => void) => {
+              monacoHarness.modelContentChangeListeners.add(listener);
+              return { dispose: () => monacoHarness.modelContentChangeListeners.delete(listener) };
+            },
             getSelections: () => [],
             executeEdits: (_source: string, edits: { text: string }[]) => {
               if (monacoHarness.rejectEditorEdits) return false;
@@ -152,7 +176,14 @@ vi.mock("@monaco-editor/react", async () => {
             onDidScrollChange: () => ({ dispose: vi.fn() }),
           },
           {
-            editor: { setModelMarkers: monacoHarness.setModelMarkers },
+            editor: {
+              setModelMarkers: monacoHarness.setModelMarkers,
+              TrackedRangeStickiness: { NeverGrowsWhenTypingAtEdges: 1 },
+            },
+            Range: class {
+              constructor(readonly startLineNumber: number, readonly startColumn: number,
+                readonly endLineNumber: number, readonly endColumn: number) {}
+            },
             languages: {
               registerCompletionItemProvider: vi.fn(() => ({ dispose: vi.fn() })),
             },
@@ -175,6 +206,7 @@ vi.mock("@monaco-editor/react", async () => {
       "data-tab-size": String((props.options as { tabSize?: number }).tabSize),
       "data-insert-spaces": String((props.options as { insertSpaces?: boolean }).insertSpaces),
       "data-format-on-type": String((props.options as { formatOnType?: boolean }).formatOnType),
+      "data-inlay-hints": (props.options as { inlayHints?: { enabled: string } }).inlayHints?.enabled,
       "data-path": props.path,
       value: props.value as string,
       onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) =>
@@ -274,13 +306,18 @@ describe("Editor", () => {
     monacoHarness.resizeCallbacks.clear();
     monacoHarness.intersectionCallbacks.clear();
     monacoHarness.layout.mockClear();
+    monacoHarness.scrollTop = 0;
+    monacoHarness.setScrollTop.mockClear();
     monacoHarness.focus.mockClear();
+    monacoHarness.trigger.mockClear();
+    monacoHarness.hideHover.mockClear();
     monacoHarness.setPosition.mockClear();
     monacoHarness.setSelection.mockClear();
     monacoHarness.revealPositionInCenter.mockClear();
     monacoHarness.saveViewState.mockClear();
     monacoHarness.restoreViewState.mockClear();
     monacoHarness.setModelMarkers.mockClear();
+    monacoHarness.createDecorationsCollection.mockClear();
     monacoHarness.currentPosition = { lineNumber: 1, column: 1 };
     monacoHarness.deferModelChange = false;
     monacoHarness.normalizeModelUri = false;
@@ -292,9 +329,35 @@ describe("Editor", () => {
     monacoHarness.modelContentChangeListeners.clear();
     monacoHarness.navigationRegistration.mockClear();
     monacoHarness.typingRegistration.mockClear();
+    monacoHarness.kotlinDraftRegistration.mockClear();
     monacoHarness.models.clear();
     monacoHarness.activeModel = null;
     vi.unstubAllGlobals();
+  });
+
+  it("brings a shorter restored Kotlin buffer back into view without changing its caret", async () => {
+    const props = { ...baseProps, filePath: "src/Restore.kt", language: "kotlin" as const };
+    const source = Array.from({ length: 170 }, (_, line) => `// line ${line}`).join("\n");
+    const { rerender } = render(<Editor {...props} content={source} />);
+    await giveMonacoHostPositiveSize();
+    await waitFor(() => expect(monacoHarness.activeModel?.getValue()).toBe(source));
+    monacoHarness.currentPosition = { lineNumber: 4, column: 1 };
+    monacoHarness.scrollTop = 1700;
+
+    const shorter = source.split("\n").slice(0, 40).join("\n");
+    rerender(<Editor {...props} content={shorter} />);
+    await waitFor(() => expect(monacoHarness.setScrollTop).toHaveBeenLastCalledWith(552));
+
+    monacoHarness.setScrollTop.mockClear();
+    monacoHarness.scrollTop = 12;
+    const slightlyShorter = shorter.slice(0, shorter.lastIndexOf("\n"));
+    rerender(<Editor {...props} content={slightlyShorter} />);
+    expect(monacoHarness.setScrollTop).not.toHaveBeenCalled();
+
+    rerender(<Editor {...props} content={"package demo\n\nval answer = 42\n"} />);
+    await waitFor(() => expect(monacoHarness.setScrollTop).toHaveBeenLastCalledWith(0));
+    expect(monacoHarness.setPosition).not.toHaveBeenCalled();
+    expect(monacoHarness.currentPosition).toEqual({ lineNumber: 4, column: 1 });
   });
 
   it("shows the fileless welcome without initializing any editor", () => {
@@ -1011,6 +1074,88 @@ describe("Editor", () => {
     expect(getMonacoModelPath(platformUri)).toBe(platformUri);
     expect(getMonacoLanguage("java", "Main.java")).toBe("java");
     expect(getMonacoLanguage("unknown" as never, "LICENSE")).toBe("plaintext");
+  });
+
+  it("honors an explicit Kotlin language for a document without a Kotlin extension", () => {
+    expect(getMonacoLanguage("kotlin", "scratch")).toBe("kotlin");
+  });
+
+  it("applies Kotlin hint preferences to the open model and leaves Java hints enabled", async () => {
+    const disabled = { tabSize: 2, insertSpaces: true, showKotlinArgumentHints: false, showKotlinTypeHints: false };
+    const props = {
+      ...baseProps, language: "kotlin" as const, filePath: "Draft.kt",
+      content: "val draft = 42", kotlinDraftAssist: vi.fn(async () => null), onChange: vi.fn(),
+      workspaceEditorPreferences: disabled,
+    };
+    const { rerender } = render(<Editor {...props} />);
+    await giveMonacoHostPositiveSize();
+    await waitFor(() => expect(monacoHarness.kotlinDraftRegistration).toHaveBeenCalledOnce());
+    const editor = screen.getByTestId("monaco-mock");
+    const model = monacoHarness.activeModel;
+    const provider = monacoHarness.kotlinDraftRegistration.mock.results[0].value;
+    expect(provider.setInlayHintVisibility).toHaveBeenLastCalledWith(false, false);
+    expect(editor.getAttribute("data-inlay-hints")).toBe("off");
+
+    rerender(<Editor {...props} workspaceEditorPreferences={{ ...disabled, showKotlinTypeHints: true }} />);
+    expect(provider.setInlayHintVisibility).toHaveBeenLastCalledWith(false, true);
+    expect(editor.getAttribute("data-inlay-hints")).toBe("on");
+    expect(monacoHarness.activeModel).toBe(model);
+    expect(provider.dispose).not.toHaveBeenCalled();
+    expect(props.onChange).not.toHaveBeenCalled();
+
+    rerender(<Editor {...props} filePath="Main.java" language="java" content="class Main {}" />);
+    expect(screen.getByTestId("monaco-mock").getAttribute("data-inlay-hints")).toBe("on");
+  });
+
+  it("decorates verified Kotlin usages in the current model and clears them on a local edit", async () => {
+    const text = "val answer = /* 😀 */ choose()";
+    const character = text.indexOf("choose");
+    const range = { start: { line: 0, character }, end: { line: 0, character: character + 6 } };
+    const props = { ...baseProps, language: "kotlin" as const, filePath: "Calls.kt", content: text };
+    const { rerender } = render(<Editor {...props} kotlinUsageHighlights={{ text, ranges: [range] }} />);
+    await giveMonacoHostPositiveSize();
+    await waitFor(() => expect(monacoHarness.createDecorationsCollection).toHaveBeenCalledOnce());
+    const decorations = monacoHarness.createDecorationsCollection.mock.results[0].value;
+    expect(decorations.set).toHaveBeenLastCalledWith([{
+      range: { startLineNumber: 1, startColumn: character + 1, endLineNumber: 1, endColumn: character + 7 },
+      options: { inlineClassName: "kotlin-verified-usage", stickiness: 1 },
+    }]);
+    act(() => {
+      monacoHarness.activeModel!.content = "val answer = 7";
+      monacoHarness.modelContentChangeListeners.forEach(listener => listener());
+    });
+    expect(decorations.clear).toHaveBeenCalled();
+
+    rerender(<Editor {...props} content="val answer = 7" kotlinUsageHighlights={{ text, ranges: [range] }} />);
+    const replacement = monacoHarness.createDecorationsCollection.mock.results[1].value;
+    expect(replacement.set).not.toHaveBeenCalled();
+  });
+
+  it.each([[1, true], ["0:1", true], ["withdrawn", false]] as const)(
+    "retires Kotlin providers at revision %s while keeping the editor and draft", async (revision, available) => {
+    const props = {
+      ...baseProps, language: "kotlin" as const, filePath: "Draft.kt",
+      content: "val draft = 42", kotlinDraftAssist: vi.fn(async () => null), onChange: vi.fn(),
+    };
+    const { rerender } = render(<Editor {...props} kotlinDraftAssistRevision={0} />);
+    await giveMonacoHostPositiveSize();
+    await waitFor(() => expect(monacoHarness.kotlinDraftRegistration).toHaveBeenCalledTimes(1));
+    const editor = screen.getByTestId("monaco-mock");
+    const model = monacoHarness.activeModel;
+    const initialProviders = monacoHarness.kotlinDraftRegistration.mock.results[0].value;
+    expect(monacoHarness.hideHover).not.toHaveBeenCalled();
+
+    rerender(<Editor {...props} kotlinDraftAssist={available ? props.kotlinDraftAssist : undefined}
+      kotlinDraftAssistRevision={revision} />);
+    await waitFor(() => expect(monacoHarness.kotlinDraftRegistration).toHaveBeenCalledTimes(available ? 2 : 1));
+    expect(initialProviders.dispose).toHaveBeenCalledOnce();
+    expect(monacoHarness.trigger).toHaveBeenCalledWith("kotlin-draft-assist", "hideSuggestWidget", undefined);
+    expect(monacoHarness.trigger).toHaveBeenCalledWith("kotlin-draft-assist", "closeParameterHints", undefined);
+    expect(monacoHarness.hideHover).toHaveBeenCalledOnce();
+    expect(screen.getByTestId("monaco-mock")).toBe(editor);
+    expect(monacoHarness.activeModel).toBe(model);
+    expect(model?.getValue()).toBe(props.content);
+    expect(props.onChange).not.toHaveBeenCalled();
   });
 
   it("holds typing while a workspace transformation runs and enables it when the write finishes", async () => {

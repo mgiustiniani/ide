@@ -18,7 +18,7 @@ function invalidate(bindings: Set<string>, key: string) {
     bindings.delete(bindings.values().next().value!);
 }
 
-/** Show only measured JaCoCo lines for the matching Java source, then revoke them on edits. */
+/** Show measured JaCoCo lines for the matching source and revoke them on edits. */
 export function registerJavaCoverage({
   api,
   editor,

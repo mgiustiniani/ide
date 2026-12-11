@@ -2,6 +2,7 @@
 
 use std::env;
 use std::fmt;
+use std::fs;
 use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -24,6 +25,8 @@ const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_RPC_ERROR_MESSAGE_CHARS: usize = 512;
 const CANCELLATION_ACK_TIMEOUT: Duration = Duration::from_secs(1);
 pub(super) const SESSION_FAILED: &str = "RefactorKit daemon session failed safely.";
+const SCRATCH_UNAVAILABLE: &str =
+    "Cannot create temporary storage for RefactorKit in the IDE data directory.";
 const REQUEST_REJECTED: &str = "RefactorKit daemon rejected the request.";
 pub(super) const PARAMETER_REMOVAL_EFFECTS_MESSAGE: &str =
     "Removing this argument could remove a side effect. RefactorKit supports removing literals and reads of local variables or parameters when their bindings are known";
@@ -41,12 +44,15 @@ fn should_trace_rpc(method: &str, context_enabled: bool, editor_enabled: bool) -
                 | "project.context.v6"
                 | "project.context.v7"
                 | "intelligence.query"
+                | "kotlin.symbols" | "kotlin.entryPoints"
+                | "kotlin.testSource"
+                | "kotlin.script.query"
                 | "refactor.preview"
                 | "refactor.apply"
                 | "refactor.rollback"
                 | "patch.rollback"
                 | "patch.recover"
-        ) || (editor_enabled && method == "refactor.editor.preview"))
+        ) || (editor_enabled && matches!(method, "refactor.editor.preview" | "kotlin.dependencySource")))
 }
 
 #[cfg(test)]
@@ -62,6 +68,8 @@ mod rpc_trace_tests {
             ));
         }
         assert!(should_trace_rpc("refactor.editor.preview", true, true));
+        assert!(should_trace_rpc("kotlin.dependencySource", true, true));
+        assert!(!should_trace_rpc("kotlin.dependencySource", true, false));
         assert!(should_trace_rpc("project.context.v7", true, false));
         assert!(!should_trace_rpc("project.context.v7", false, true));
         assert!(should_trace_rpc("patch.recover", true, false));
@@ -115,6 +123,45 @@ pub(super) struct Session {
     pub(super) responses: Receiver<Result<Vec<u8>, ()>>,
     pub(super) next_id: u64,
     pub(super) capabilities: Option<ManagedCapabilityMetadata>,
+    pub(super) scratch: Option<SessionScratch>,
+}
+
+pub(super) struct SessionScratch(PathBuf);
+
+impl SessionScratch {
+    fn create() -> Result<Self, String> {
+        let home = crate::app_config::ide_home_dir()?;
+        fs::create_dir_all(&home).map_err(|_| SCRATCH_UNAVAILABLE)?;
+        let home = fs::canonicalize(home).map_err(|_| SCRATCH_UNAVAILABLE)?;
+        let mut random = [0; 16];
+        getrandom::fill(&mut random).map_err(|_| SCRATCH_UNAVAILABLE)?;
+        let directory = home.join(format!(
+            ".refactorkit-daemon-{:032x}",
+            u128::from_be_bytes(random)
+        ));
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.create(&directory).map_err(|_| SCRATCH_UNAVAILABLE)?;
+        Ok(Self(directory))
+    }
+}
+
+impl Drop for SessionScratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        if self.scratch.is_some() && !matches!(self.child.try_wait(), Ok(Some(_))) {
+            terminate(&mut self.child);
+        }
+    }
 }
 
 pub(super) fn spawn_session(
@@ -123,6 +170,7 @@ pub(super) fn spawn_session(
     root: &Path,
 ) -> Result<Session, String> {
     let executable = discover_daemon().ok_or_else(|| UNAVAILABLE.to_string())?;
+    let scratch = SessionScratch::create()?;
     let executable_sha256 = (std::env::var("IDE_JAVA_CONTEXT_TRACE").as_deref() == Ok("1"))
         .then(|| {
             std::fs::read(&executable)
@@ -138,6 +186,10 @@ pub(super) fn spawn_session(
         .env("LANG", "C.UTF-8")
         .env("LC_ALL", "C.UTF-8")
         .env("PATH", "/usr/bin:/bin")
+        .env("TMPDIR", &scratch.0)
+        .env("TEMP", &scratch.0)
+        .env("TMP", &scratch.0)
+        .env("REFRACTORKIT_DAEMON_TMPDIR", &scratch.0)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -153,18 +205,12 @@ pub(super) fn spawn_session(
         });
     }
     let mut child = command.spawn().map_err(|_| UNAVAILABLE.to_string())?;
-    let stdin = child
-        .stdin
-        .take()
-        .ok_or_else(|| SESSION_FAILED.to_string())?;
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| SESSION_FAILED.to_string())?;
-    let mut stderr = child
-        .stderr
-        .take()
-        .ok_or_else(|| SESSION_FAILED.to_string())?;
+    let (Some(stdin), Some(stdout), Some(mut stderr)) =
+        (child.stdin.take(), child.stdout.take(), child.stderr.take())
+    else {
+        terminate(&mut child);
+        return Err(SESSION_FAILED.to_string());
+    };
     let (tx, responses) = mpsc::sync_channel(1);
     thread::spawn(move || {
         let mut reader = BufReader::new(stdout);
@@ -215,6 +261,7 @@ pub(super) fn spawn_session(
         responses,
         next_id: 0,
         capabilities: None,
+        scratch: Some(scratch),
     })
 }
 
@@ -343,7 +390,21 @@ pub(super) fn session_call_detailed_cancellable(
     timeout: Duration,
     cancelled: &AtomicBool,
 ) -> Result<Value, SessionCallError> {
-    if method != "intelligence.query" {
+    session_call_detailed_cancellable_with_grace(session, method, params, timeout, cancelled, CANCELLATION_ACK_TIMEOUT)
+}
+
+pub(super) fn session_call_detailed_cancellable_with_grace(
+    session: &mut Session,
+    method: &str,
+    params: Value,
+    timeout: Duration,
+    cancelled: &AtomicBool,
+    cancellation_grace: Duration,
+) -> Result<Value, SessionCallError> {
+    if !matches!(
+        method,
+        "intelligence.query" | "kotlin.script.query" | "kotlin.dependencySource" | "kotlin.symbols" | "kotlin.entryPoints"
+    ) {
         return session_call_detailed(session, method, params, timeout);
     }
     let Some(request_id) = params
@@ -363,8 +424,29 @@ pub(super) fn session_call_detailed_cancellable(
         method,
         params,
         timeout,
-        Some((cancelled, &request_id)),
+        Some((cancelled, Some((&request_id, cancellation_grace)))),
     )
+}
+
+pub(super) fn session_call_until_shutdown(
+    session: &mut Session,
+    method: &str,
+    params: Value,
+    timeout: Duration,
+    shutdown: &AtomicBool,
+) -> Result<Value, String> {
+    session_call_until_shutdown_detailed(session, method, params, timeout, shutdown)
+        .map_err(|error| error.message().to_string())
+}
+
+pub(super) fn session_call_until_shutdown_detailed(
+    session: &mut Session,
+    method: &str,
+    params: Value,
+    timeout: Duration,
+    shutdown: &AtomicBool,
+) -> Result<Value, SessionCallError> {
+    session_call_detailed_inner(session, method, params, timeout, Some((shutdown, None)))
 }
 
 fn session_call_detailed_inner(
@@ -372,7 +454,7 @@ fn session_call_detailed_inner(
     method: &str,
     params: Value,
     timeout: Duration,
-    cancellation: Option<(&AtomicBool, &str)>,
+    cancellation: Option<(&AtomicBool, Option<(&str, Duration)>)>,
 ) -> Result<Value, SessionCallError> {
     if cancellation.is_some_and(|(flag, _)| flag.load(Ordering::SeqCst)) {
         return Err(SessionCallError {
@@ -389,11 +471,15 @@ fn session_call_detailed_inner(
         rpc_refusal_code: None,
     })?;
     let id = session.next_id;
+    let trace_editor = std::env::var("IDE_JAVA_EDITOR_TRACE").as_deref() == Ok("1");
     let trace_rpc = should_trace_rpc(
         method,
         std::env::var("IDE_JAVA_CONTEXT_TRACE").as_deref() == Ok("1"),
-        std::env::var("IDE_JAVA_EDITOR_TRACE").as_deref() == Ok("1"),
-    );
+        trace_editor,
+    ) && (method != "kotlin.script.query"
+        || params["sourceAuthority"]["kind"] != "immutable-editor-overlay"
+        || trace_editor)
+        && (method != "kotlin.symbols" || params["workspaceSymbols"] == true);
 
     if trace_rpc {
         super::java_project_context::trace_snapshot(
@@ -450,6 +536,14 @@ fn session_call_detailed_inner(
         let mut cancellation_sent_at = None;
         loop {
             if cancelled.load(Ordering::SeqCst) && cancellation_sent_at.is_none() {
+                let Some((semantic_request_id, _)) = semantic_request_id else {
+                    return Err(SessionCallError {
+                        kind: SessionCallErrorKind::Session,
+                        rpc_code: None,
+                        rpc_message: None,
+                        rpc_refusal_code: None,
+                    });
+                };
                 let mut notification = serde_json::to_vec(&json!({
                     "jsonrpc": "2.0",
                     "method": "intelligence.cancel",
@@ -498,9 +592,8 @@ fn session_call_detailed_inner(
                 }
             }
             let mut remaining = timeout.saturating_sub(started.elapsed());
-            if let Some(sent_at) = cancellation_sent_at {
-                let cancellation_remaining =
-                    CANCELLATION_ACK_TIMEOUT.saturating_sub(sent_at.elapsed());
+            if let (Some(sent_at), Some((_, grace))) = (cancellation_sent_at, semantic_request_id) {
+                let cancellation_remaining = grace.saturating_sub(sent_at.elapsed());
                 remaining = remaining.min(cancellation_remaining);
             }
             if remaining.is_zero() {
@@ -684,7 +777,15 @@ fn session_call_detailed_inner(
             rpc_code: Some(rpc_code),
             rpc_message: safe_rpc_error_message(error.get("message")),
             rpc_refusal_code: (!object.contains_key("result"))
-                .then(|| error.get("data")?.get("refusalCode")?.as_str())
+                .then(|| {
+                    let data = error.get("data")?;
+                    data.get("refusalCode").and_then(Value::as_str).or_else(|| {
+                        let codes = data.get("diagnosticCodes")?.as_array()?;
+                        (method == "kotlin.semantic.start" && codes.len() == 1)
+                            .then(|| codes[0].as_str())
+                            .flatten()
+                    })
+                })
                 .flatten()
                 .filter(|code| {
                     !code.is_empty()
@@ -731,6 +832,9 @@ fn session_call_detailed_inner(
 }
 
 pub(super) fn discover_daemon() -> Option<PathBuf> {
+    if let Some(selected) = crate::commands::refactorkit::runtime::active().ok()? {
+        return selected.launcher(daemon_filename());
+    }
     if let Some(override_path) = env::var_os("IDE_REFACTORKIT_DAEMON") {
         let path = PathBuf::from(override_path);
         let allowed =

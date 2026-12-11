@@ -11,6 +11,7 @@ fn native_lifecycle_trace(event: &str) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    commands::refactorkit::runtime::initialize();
     let java_project_context = commands::refactorkit_daemon::JavaProjectContextState::default();
     let java_navigation =
         commands::refactorkit_daemon::JavaNavigationState::new(&java_project_context);
@@ -100,6 +101,7 @@ pub fn run() {
             commands::editor::read_file,
             commands::editor::write_file,
             commands::editor_disk::inspect_editor_disk_status,
+            commands::editor_disk::read_kotlin_style_revisions,
             commands::editor_recovery::start_editor_recovery,
             commands::editor_recovery::checkpoint_editor_recovery,
             commands::editor_recovery::list_editor_recovery,
@@ -124,6 +126,8 @@ pub fn run() {
             commands::pi_workspace_agent::open_pi_workspace_agent_window,
             commands::pi_workspace_agent::get_pi_workspace_agent_detached_binding,
             commands::refactorkit::get_refactorkit_status,
+            commands::refactorkit::runtime::read_refactorkit_runtime_preference,
+            commands::refactorkit::runtime::save_refactorkit_runtime_preference,
             commands::refactorkit_daemon::get_refactorkit_capabilities,
             commands::refactorkit_lsp::get_refactorkit_lsp_capabilities,
             commands::refactorkit_lsp::preview_refactorkit_lsp_java_refactoring,
@@ -152,6 +156,38 @@ pub fn run() {
             commands::refactorkit_daemon::java_source_commands::resolve_java_platform_source_declaration,
             commands::refactorkit_daemon::java_context_commands::stop_refactorkit_java_navigation,
             commands::refactorkit_daemon::java_context_commands::query_refactorkit_java_project_context,
+            commands::refactorkit_daemon::kotlin_structure::read_refactorkit_kotlin_structure,
+            commands::refactorkit_daemon::kotlin_structure::discover_refactorkit_kotlin_entry_points,
+            commands::refactorkit_daemon::kotlin_structure::search_refactorkit_kotlin_workspace_symbols,
+            commands::refactorkit_daemon::kotlin_structure::read_refactorkit_kotlin_definition,
+            commands::refactorkit_daemon::kotlin_structure::read_refactorkit_kotlin_test_source,
+            commands::refactorkit_daemon::kotlin_structure::preview_refactorkit_kotlin_rename,
+            commands::refactorkit_daemon::kotlin_structure::preview_refactorkit_kotlin_organize_imports,
+            commands::refactorkit_daemon::kotlin_structure::preview_refactorkit_kotlin_format,
+            commands::refactorkit_daemon::kotlin_structure::preview_refactorkit_kotlin_move,
+            commands::refactorkit_daemon::kotlin_structure::preview_refactorkit_kotlin_safe_delete,
+            commands::refactorkit_daemon::kotlin_structure::preview_refactorkit_kotlin_extract_variable,
+            commands::refactorkit_daemon::kotlin_structure::preview_refactorkit_kotlin_inline_variable,
+            commands::refactorkit_daemon::kotlin_structure::preview_refactorkit_kotlin_inline_method,
+            commands::refactorkit_daemon::kotlin_structure::preview_refactorkit_kotlin_extract_method,
+            commands::refactorkit_daemon::kotlin_structure::read_refactorkit_kotlin_parameters,
+            commands::refactorkit_daemon::kotlin_structure::preview_refactorkit_kotlin_reorder_parameters,
+            commands::refactorkit_daemon::kotlin_structure::preview_refactorkit_kotlin_add_parameter,
+            commands::refactorkit_daemon::kotlin_structure::preview_refactorkit_kotlin_remove_parameter,
+            commands::refactorkit_daemon::kotlin_structure::preview_refactorkit_kotlin_change_parameter_type,
+            commands::refactorkit_daemon::kotlin_structure::preview_refactorkit_kotlin_change_return_type,
+            commands::refactorkit_daemon::kotlin_structure::apply_refactorkit_kotlin_edit,
+            commands::refactorkit_daemon::kotlin_structure::rollback_refactorkit_kotlin_edit,
+            commands::refactorkit_daemon::kotlin_structure::read_refactorkit_kotlin_references,
+            commands::refactorkit_daemon::kotlin_structure::read_refactorkit_kotlin_implementations,
+            commands::refactorkit_daemon::kotlin_structure::read_refactorkit_kotlin_type_hierarchy,
+            commands::refactorkit_daemon::kotlin_structure::read_refactorkit_kotlin_call_hierarchy,
+            commands::refactorkit_daemon::kotlin_structure::read_refactorkit_kotlin_draft,
+            commands::refactorkit_daemon::kotlin_structure::cancel_refactorkit_kotlin_draft,
+            commands::refactorkit_daemon::kotlin_structure::read_refactorkit_kotlin_diagnostics,
+            commands::refactorkit_daemon::kotlin_toolchain::read_kotlin_compiler_settings,
+            commands::refactorkit_daemon::kotlin_toolchain::discover_kotlin_compiler,
+            commands::refactorkit_daemon::kotlin_toolchain::save_kotlin_compiler_settings,
             commands::refactorkit_daemon::java_context_commands::recover_refactorkit_java_saved_sources,
             commands::refactorkit_daemon::java_context_commands::query_refactorkit_java_entry_points,
             commands::refactorkit_daemon::java_context_commands::cancel_refactorkit_java_entry_points,
@@ -278,6 +314,7 @@ pub fn run() {
         }
         if matches!(event, tauri::RunEvent::Exit) {
             native_lifecycle_trace("exit-begin");
+            commands::refactorkit_daemon::kotlin_structure::shutdown();
             app_handle
                 .state::<commands::java_language::JavaLanguageServiceState>()
                 .begin_application_exit();

@@ -1561,6 +1561,79 @@ describe("Java project-context provider boundary", () => {
       { buildRoot: "included-build", projectPath: ":lib", root: "shared/custom-project-two" },
     ]);
 
+    const kotlinOwnership = {
+      availability: "complete", origin: "gradle-evaluated-kotlin-source-directory-set",
+      pluginId: "org.jetbrains.kotlin.jvm", sourceRoots: ["custom/project-one/custom-kotlin"],
+      outputDirectory: sourceSet.outputDirectories[0]!, compileTaskPath: ":lib:compileKotlin",
+    } as const;
+    sourceSet.kotlinSourceOwnership = { ...kotlinOwnership, sourceRoots: [...kotlinOwnership.sourceRoots] };
+    const ownershipContext = normalizeJavaProjectContext(composite, selected);
+    expect("context" in ownershipContext &&
+      ownershipContext.context.modules[0]?.sourceSets[0]?.kotlinSourceOwnership).toEqual(kotlinOwnership);
+    sourceSet.kotlinSourceOwnership.outputDirectory = "outputs/unrelated/classes";
+    expect(() => normalizeJavaProjectContext(composite, selected)).toThrow();
+    delete sourceSet.kotlinSourceOwnership;
+
+    const buildScript = { path: "custom/project-one/conventions.gradle.kts", contentSha256: "a".repeat(64) };
+    first.gradleKotlinBuildScript = buildScript;
+    const scriptContext = normalizeJavaProjectContext(composite, selected);
+    expect("context" in scriptContext && scriptContext.context.modules[0]?.gradleKotlinBuildScript).toEqual(buildScript);
+    for (const path of ["../conventions.gradle.kts", "/conventions.gradle.kts", "build.gradle", "custom/../build.gradle.kts"]) {
+      first.gradleKotlinBuildScript = { ...buildScript, path };
+      expect(() => normalizeJavaProjectContext(composite, selected)).toThrow();
+    }
+    first.gradleKotlinBuildScript = { ...buildScript, contentSha256: "unverified" };
+    expect(() => normalizeJavaProjectContext(composite, selected)).toThrow();
+    const dependency = { configuration: "implementation", targetModuleId: included.id,
+      range: { start: { line: 4, character: 28 }, end: { line: 4, character: 32 } } };
+    first.gradleKotlinBuildScript = { ...buildScript, projectDependencies: [dependency] };
+    const libraryScript = { ...buildScript, path: "shared/custom-project-two/library.gradle.kts" };
+    included.gradleKotlinBuildScript = libraryScript;
+    expect(() => normalizeJavaProjectContext(composite, selected)).toThrow(); // Different Gradle builds.
+    included.buildRoot = ".";
+    included.projectPath = ":other";
+    const dependencyContext = normalizeJavaProjectContext(composite, selected);
+    expect("context" in dependencyContext &&
+      dependencyContext.context.modules[0]?.gradleKotlinBuildScript?.projectDependencies).toEqual([dependency]);
+    first.gradleKotlinBuildScript = { ...buildScript, projectDependencies: [{
+      ...dependency, range: { start: dependency.range.end, end: dependency.range.start },
+    }] };
+    expect(() => normalizeJavaProjectContext(composite, selected)).toThrow();
+    const settings = { path: "settings.gradle.kts", contentSha256: "b".repeat(64), range: dependency.range };
+    first.gradleKotlinBuildScript = buildScript;
+    first.gradleKotlinSettingsReference = settings;
+    const settingsContext = normalizeJavaProjectContext(composite, selected);
+    expect("context" in settingsContext &&
+      settingsContext.context.modules[0]?.gradleKotlinSettingsReference).toEqual(settings);
+    included.gradleKotlinSettingsReference = { ...settings, contentSha256: "c".repeat(64) };
+    expect(() => normalizeJavaProjectContext(composite, selected)).toThrow();
+    delete included.gradleKotlinSettingsReference;
+    first.gradleKotlinSettingsReference = { ...settings, path: buildScript.path };
+    expect(() => normalizeJavaProjectContext(composite, selected)).toThrow();
+    first.gradleKotlinSettingsReference = { ...settings, path: "../settings.gradle.kts" };
+    expect(() => normalizeJavaProjectContext(composite, selected)).toThrow();
+    first.gradleKotlinSettingsReference = settings;
+    const includedBuild = {
+      source: settings,
+      target: { path: "included-build/settings.gradle.kts", contentSha256: "d".repeat(64) },
+    };
+    composite.context.gradleKotlinIncludedBuildReferences = [includedBuild];
+    const includedBuildContext = normalizeJavaProjectContext(composite, selected);
+    expect("context" in includedBuildContext &&
+      includedBuildContext.context.gradleKotlinIncludedBuildReferences).toEqual([includedBuild]);
+    for (const path of ["../settings.gradle.kts", settings.path, buildScript.path]) {
+      composite.context.gradleKotlinIncludedBuildReferences = [{
+        ...includedBuild, target: { ...includedBuild.target, path },
+      }];
+      expect(() => normalizeJavaProjectContext(composite, selected)).toThrow();
+    }
+    delete composite.context.gradleKotlinIncludedBuildReferences;
+    delete first.gradleKotlinSettingsReference;
+    included.buildRoot = "included-build";
+    included.projectPath = ":lib";
+    delete included.gradleKotlinBuildScript;
+    delete first.gradleKotlinBuildScript;
+
     const duplicateBuildPath = structuredClone(composite);
     duplicateBuildPath.context.modules[1]!.buildRoot = ".";
     expect(() => normalizeJavaProjectContext(duplicateBuildPath, selected)).toThrow();

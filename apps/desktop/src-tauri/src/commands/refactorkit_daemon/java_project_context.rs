@@ -148,6 +148,8 @@ pub(super) struct Active {
     pub(super) editor_reviews: std::collections::HashMap<String, Value>,
     pub(super) editor_transactions:
         std::collections::HashMap<String, super::java_editor_transaction::Pending>,
+    pub(super) kotlin_edit_plan: Option<super::kotlin_structure::EditPlan>,
+    pub(super) kotlin_edit_transaction: Option<super::kotlin_structure::EditTransaction>,
 }
 impl Active {
     pub(super) fn maven_launcher(&self) -> Option<&Path> {
@@ -1703,7 +1705,7 @@ fn gradle_preview_targets(
     Ok((targets, selected_release))
 }
 
-fn context_params(request: &Request, snapshot: &str, sdk: &Path, _method: &str) -> Value {
+fn context_params(request: &Request, snapshot: &str, sdk: &Path, method: &str, capabilities: &Value) -> Value {
     let mut params = json!({"expectedSnapshotHash": snapshot, "sdkHome": sdk});
     for (name, value) in [
         ("providerId", &request.provider_id),
@@ -1720,6 +1722,29 @@ fn context_params(request: &Request, snapshot: &str, sdk: &Path, _method: &str) 
     }
     if let Some(required_facts) = &request.required_facts {
         params["requiredFacts"] = json!(required_facts);
+    }
+    if request.gradle.is_some() && matches!(method, "project.context.aggregate" | "project.context.v7") {
+        let catalog = capabilities["methods"].as_array();
+        let offered = |feature| catalog.is_some_and(|methods| {
+            methods.iter().any(|entry| entry["name"] == method
+                && entry["requiresProject"] == true && entry["writesWorkspace"] == false
+                && entry["features"][feature] == true)
+        });
+        if offered("gradleKotlinSourceOwnership") {
+            params["includeGradleKotlinSourceOwnership"] = json!(true);
+        }
+        if offered("gradleKotlinBuildScripts") {
+            params["includeGradleKotlinBuildScripts"] = json!(true);
+            if offered("gradleKotlinBuildScriptDependencies") {
+                params["includeGradleKotlinBuildScriptDependencies"] = json!(true);
+            }
+            if offered("gradleKotlinSettingsNavigation") {
+                params["includeGradleKotlinSettingsNavigation"] = json!(true);
+            }
+            if offered("gradleKotlinIncludedBuildNavigation") {
+                params["includeGradleKotlinIncludedBuildNavigation"] = json!(true);
+            }
+        }
     }
     params
 }
@@ -1961,7 +1986,7 @@ fn qualify_context_paths(context: &mut Value, project_path: &str) {
             Value::Object(fields) => {
                 for (name, field) in fields {
                     match name.as_str() {
-                        "path" | "root" | "buildRoot" | "sourceRoot" | "descriptorPath" => {
+                        "path" | "root" | "buildRoot" | "sourceRoot" | "outputDirectory" | "descriptorPath" => {
                             qualify(field, project_path);
                             if !field.is_string() {
                                 visit(field, project_path);
@@ -2354,6 +2379,8 @@ fn query_owned(
             maven_module_rename_transactions: Default::default(),
             editor_reviews: Default::default(),
             editor_transactions: Default::default(),
+            kotlin_edit_plan: None,
+            kotlin_edit_transaction: None,
         });
     }
     let owned = active.as_mut().unwrap();
@@ -2654,7 +2681,7 @@ fn query_owned(
         );
         let mut context_request = request.clone();
         let mut method = context_method(&request, &owned.capabilities);
-        let params = context_params(&context_request, &snapshot, &sdk, method);
+        let params = context_params(&context_request, &snapshot, &sdk, method, &owned.capabilities);
         let mut raw = session_call_detailed(&mut owned.session, method, params, REQUEST_TIMEOUT)
             .map_err(|_| "RefactorKit could not acquire Java project context.")?;
         trace_snapshot(
@@ -2707,7 +2734,7 @@ fn query_owned(
                 raw = session_call_detailed(
                     &mut owned.session,
                     method,
-                    context_params(&context_request, &snapshot, &sdk, method),
+                    context_params(&context_request, &snapshot, &sdk, method, &owned.capabilities),
                     REQUEST_TIMEOUT,
                 )
                 .map_err(|_| "RefactorKit could not acquire Java project context.")?;
@@ -2749,7 +2776,7 @@ fn query_owned(
             raw = session_call_detailed(
                 &mut owned.session,
                 method,
-                context_params(&context_request, &snapshot, &sdk, method),
+                context_params(&context_request, &snapshot, &sdk, method, &owned.capabilities),
                 REQUEST_TIMEOUT,
             )
             .map_err(|_| "RefactorKit could not acquire Java metadata context.")?;
@@ -2812,7 +2839,7 @@ fn query_owned(
         owned.require_current_maven_runtime()?;
         owned.context = normalized.get("context").cloned();
         owned.context_verification = owned.context.as_ref().map(|_| {
-            (method.to_owned(), context_params(&context_request, &snapshot, &sdk, method))
+            (method.to_owned(), context_params(&context_request, &snapshot, &sdk, method, &owned.capabilities))
         });
         if !current() {
             return Err("The Java project-context request is obsolete.".into());

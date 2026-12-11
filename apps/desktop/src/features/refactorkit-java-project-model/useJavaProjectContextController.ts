@@ -11,6 +11,11 @@ import type {
 } from "@ide/contracts";
 import type { JavaProjectContextPort } from "@ide/web-core";
 import { isJavaGradleSettings } from "@ide/contracts";
+import {
+  changedSavedJvmBuildInput,
+  jvmProjectBuildInputMatcher,
+  type SavedBuildInputEditors,
+} from "../jvmProjectBuildInputs";
 
 const defaults: JavaProjectContextSettings = {
   projectPath: "",
@@ -42,14 +47,26 @@ function gradleIdentitiesAreQualified(context: JavaEffectiveProjectContext): boo
     )
   );
 }
+type ProjectSyncRequirement = { kind: "build-input" | "git"; path?: string };
+
+export function projectSyncNotice(requirement: ProjectSyncRequirement | undefined): string | undefined {
+  if (!requirement) return;
+  if (requirement.kind === "git") return "The Git operation may have changed project inputs.";
+  return requirement.path ? `Build input ${requirement.path} changed on disk.` : "Project build inputs changed on disk.";
+}
+
 export interface JavaProjectContextController {
   settings: JavaProjectContextSettings;
   context: JavaEffectiveProjectContext | null;
+  getContextRevision(): number;
   engineVersion: string | null;
   isBusy: boolean;
+  isSynchronizing(): boolean;
   error: string | null;
   message: string | null;
-  recoveryAction?: "prepare-gradle" | "edit-gradle-user-home";
+  projectSyncRequirement?: ProjectSyncRequirement;
+  getProjectSyncRequirement(): ProjectSyncRequirement | undefined;
+  recoveryAction?: "prepare-gradle" | "open-gradle-build" | "edit-gradle-user-home" | "edit-project-jdk";
   savedSourceRecovery?: JavaSavedSourceRecoveryRequest;
   recoverSavedSources?(
     request: JavaSavedSourceRecoveryRequest,
@@ -59,6 +76,7 @@ export interface JavaProjectContextController {
   setSettings(settings: JavaProjectContextSettings): void;
   /** Retire observed source authority while preserving the transaction-owning SDK session. */
   retireContext(message?: string): void;
+  requireSynchronizationAfterGit(): void;
   /** Stop filesystem monitoring before an operation saves reviewed editor buffers. */
   pauseMonitoring(): Promise<void>;
   synchronize(expected?: JavaProjectContextAuthority & { settings: JavaProjectContextSettings }): Promise<void>;
@@ -101,8 +119,11 @@ interface Dependencies {
   supportsJavaProjectContextV7?: boolean;
   supportsAggregateGradleCompositeIdentity?: boolean;
   getWorkspaceContext(): WorkspaceContext;
+  isGitSourceWriteInProgress?(): boolean;
   /** Opt into read-only source refresh only while editor/workspace writes are idle. */
   canRefreshSourceContext?(): boolean;
+  pendingEditorSaveCompletion?(): Promise<void> | undefined;
+  subscribeEditor?(listener: (state: SavedBuildInputEditors, previous: SavedBuildInputEditors) => void): () => void;
   storage?: Pick<Storage, "getItem" | "setItem">;
 }
 function restored(
@@ -173,12 +194,21 @@ export function useJavaProjectContextController(deps: Dependencies): JavaProject
       action?: JavaProjectContextController["recoveryAction"];
       savedSourceRecovery?: JavaSavedSourceRecoveryRequest;
     } | null>(null);
+  const [projectSyncRequirement, renderProjectSyncRequirement] = useState<ProjectSyncRequirement>();
+  const pendingProjectSync = useRef<ProjectSyncRequirement>();
+  const setProjectSyncRequirement = useCallback((input: ProjectSyncRequirement | undefined) => {
+    pendingProjectSync.current = input;
+    renderProjectSyncRequirement(input);
+  }, []);
+  const getProjectSyncRequirement = useCallback(() => pendingProjectSync.current, []);
   const setMessage = useCallback((message: string | null, action?: JavaProjectContextController["recoveryAction"]) => {
     setNotice(message === null ? null : { message, action });
   }, []);
   const revision = useRef(0),
     sequence = useRef(0),
     busy = useRef(false);
+  const getContextRevision = useCallback(() => revision.current, []);
+  const isSynchronizing = useCallback(() => busy.current, []);
   const sourceRefreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sourceRefreshEpoch = useRef(0);
   const cancelSourceRefresh = useCallback(() => {
@@ -193,6 +223,7 @@ export function useJavaProjectContextController(deps: Dependencies): JavaProject
     workspaceId: string;
     generation: number;
     port: JavaProjectContextPort;
+    signature: string;
   } | null>(null);
   const lastInvalidation = useRef({ revision: 0, reason: "the project context changed" });
   const latestQueryRequest = useRef<{ requestId: string; token: number } | null>(null);
@@ -255,6 +286,22 @@ export function useJavaProjectContextController(deps: Dependencies): JavaProject
     observed.signature === signature
       ? observed.context
       : null;
+  const retireContext = useCallback((notice?: string) => {
+    invalidate("the editor or another operation retired the project context");
+    busy.current = false;
+    setBusy(false);
+    const current = latest.current;
+    void clearLanguageSettings(current.port, current.workspaceId, current.generation);
+    setObserved(null);
+    setError(null);
+    setMessage(notice ?? null);
+    void stopWatching();
+  }, [clearLanguageSettings, invalidate, setMessage, stopWatching]);
+  const requireSynchronizationAfterGit = useCallback(() => {
+    const requirement = { kind: "git" } as const;
+    setProjectSyncRequirement(requirement);
+    retireContext(`${projectSyncNotice(requirement)} Synchronize the project before using its context again.`);
+  }, [retireContext, setProjectSyncRequirement]);
   const cancel = useCallback(() => {
     invalidate("the synchronization was cancelled");
     busy.current = false;
@@ -270,6 +317,7 @@ export function useJavaProjectContextController(deps: Dependencies): JavaProject
     busy.current = false;
     setBusy(false);
     setObserved(null);
+    setProjectSyncRequirement(undefined);
     setError(null);
     setMessage(null);
     const restoredSettings = restored(deps.storage, deps.workspaceId);
@@ -290,8 +338,29 @@ export function useJavaProjectContextController(deps: Dependencies): JavaProject
     clearLanguageSettings,
     enqueueStop,
     invalidate,
+    setProjectSyncRequirement,
     stopWatching,
   ]);
+  useLayoutEffect(() => {
+    if (!deps.workspaceId || !deps.subscribeEditor || !settings.sdkHome.trim()) return;
+    const previous = publishedContext.current;
+    const buildEvidence = context ?? (
+      previous?.workspaceId === deps.workspaceId && previous.generation === deps.generation &&
+      previous.port === deps.port && previous.signature === signature ? previous.context : null
+    );
+    const isBuildInput = jvmProjectBuildInputMatcher(settings.projectPath, buildEvidence);
+    return deps.subscribeEditor((state, previous) => {
+      const workspace = latest.current.getWorkspaceContext();
+      if (workspace.workspaceId !== deps.workspaceId || workspace.generation !== deps.generation ||
+          workspace.isSwitching || workspace.isMetadataLoading || settingsRef.current !== settings) return;
+      const path = changedSavedJvmBuildInput(previous, state, isBuildInput);
+      if (!path) return;
+      if (pendingProjectSync.current?.kind !== "git")
+        setProjectSyncRequirement({ kind: "build-input", path });
+      retireContext(`Build input ${path} changed on disk. Synchronize the project before using its context again.`);
+    });
+  }, [context, deps.generation, deps.port, deps.subscribeEditor, deps.workspaceId, retireContext,
+    setProjectSyncRequirement, settings, signature]);
   const setSettings = useCallback(
     (value: JavaProjectContextSettings) => {
       const changedKeys = (
@@ -312,6 +381,9 @@ export function useJavaProjectContextController(deps: Dependencies): JavaProject
       busy.current = false;
       setBusy(false);
       setObserved(null);
+      if ((value.projectPath || ".") !== (settingsRef.current.projectPath || ".") &&
+          pendingProjectSync.current?.kind !== "git")
+        setProjectSyncRequirement(undefined);
       setError(null);
       setMessage(null);
       void stopWatching();
@@ -321,7 +393,7 @@ export function useJavaProjectContextController(deps: Dependencies): JavaProject
       setDraft({ workspaceId: current.workspaceId, settings: value });
       if (current.workspaceId) enqueueStop(current.port, current.workspaceId, current.generation);
     },
-    [clearLanguageSettings, enqueueStop, invalidate, stopWatching],
+    [clearLanguageSettings, enqueueStop, invalidate, setProjectSyncRequirement, stopWatching],
   );
   const query = useCallback(
     async (
@@ -364,6 +436,10 @@ export function useJavaProjectContextController(deps: Dependencies): JavaProject
         );
         return;
       }
+      if (current.isGitSourceWriteInProgress?.()) {
+        noteExecutionQuery("not-started", "Git is still updating the workspace files");
+        return;
+      }
       if (
         (observed?.context.schemaVersion === "java-project-context-v6" ||
           observed?.context.schemaVersion === "java-project-context-v7") &&
@@ -398,8 +474,7 @@ export function useJavaProjectContextController(deps: Dependencies): JavaProject
         noteExecutionQuery("not-started", "valid Gradle settings are not selected");
         return;
       }
-      const token = ++revision.current,
-        capturedSignature = JSON.stringify(configured);
+      const capturedSignature = JSON.stringify(configured);
       const prior = selection
         ? priorContextOverride
           ? {
@@ -447,6 +522,7 @@ export function useJavaProjectContextController(deps: Dependencies): JavaProject
         );
         return;
       }
+      const token = ++revision.current;
       const request: JavaProjectContextRequest = {
         projectPath: configured.projectPath,
         sdkHome: configured.sdkHome,
@@ -554,17 +630,29 @@ export function useJavaProjectContextController(deps: Dependencies): JavaProject
           let trackingUnavailable = false;
           if (current.port.watch) {
             const watchId = `java-project-watch-${++sequence.current}`;
+            let pendingSourceRefreshEpoch: number | undefined;
             try {
               const stop = await current.port.watch(
                 { workspaceId: request.workspaceId, generation: request.generation },
                 request.projectPath,
                 watchId,
                 (event) => {
-                  if (!isCurrent()) {
+                  const workspace = latest.current.getWorkspaceContext();
+                  // A build change on the same watch takes precedence while a source refresh waits.
+                  const supersedesSourceRefresh =
+                    event.status === "changed" && event.changeKind === "buildConfiguration" &&
+                    pendingSourceRefreshEpoch === sourceRefreshEpoch.current &&
+                    projectWatch.current?.watchId === watchId &&
+                    workspace.workspaceId === request.workspaceId && workspace.generation === request.generation &&
+                    !workspace.isSwitching && !workspace.isMetadataLoading &&
+                    JSON.stringify(settingsRef.current) === capturedSignature;
+                  if (!isCurrent() && !supersedesSourceRefresh) {
                     noteExecutionQuery("discarded", staleReason(), request.requestId);
                     return;
                   }
                   if (event.status === "changed") {
+                    if (event.changeKind === "buildConfiguration" && pendingProjectSync.current?.kind !== "git")
+                      setProjectSyncRequirement({ kind: "build-input" });
                     invalidate("Java project files changed on disk");
                     busy.current = false;
                     setBusy(false);
@@ -578,51 +666,48 @@ export function useJavaProjectContextController(deps: Dependencies): JavaProject
                     setMessage(
                       "Java project files changed on disk. Synchronize the project before using its context again.",
                     );
-                    void stopWatching();
-                    let mayRefresh = false;
-                    try {
-                      mayRefresh =
-                        event.changeKind === "source" &&
-                        latest.current.canRefreshSourceContext !== undefined;
-                    } catch {
-                      /* Keep the context retired. */
-                    }
-                    if (mayRefresh) {
+                    if (event.changeKind === "source" && !pendingProjectSync.current && latest.current.canRefreshSourceContext) {
                       const refreshRevision = revision.current;
                       const refreshEpoch = sourceRefreshEpoch.current;
-                      setMessage("Java source files changed. Refreshing project context…");
+                      pendingSourceRefreshEpoch = refreshEpoch;
+                      setMessage("Source files changed. Refreshing project context…");
                       sourceRefreshTimer.current = setTimeout(() => {
                         sourceRefreshTimer.current = null;
                         void (async () => {
                           await clearingLanguageSettings;
-                          const latestWorkspace = latest.current.getWorkspaceContext();
-                          if (
-                            sourceRefreshEpoch.current !== refreshEpoch ||
-                            revision.current !== refreshRevision ||
-                            latest.current.port !== current.port ||
-                            latestWorkspace.workspaceId !== request.workspaceId ||
-                            latestWorkspace.generation !== request.generation ||
-                            latestWorkspace.isSwitching ||
-                            latestWorkspace.isMetadataLoading ||
-                            JSON.stringify(settingsRef.current) !== capturedSignature
-                          )
-                            return;
+                          const refreshIsCurrent = () => {
+                            const workspace = latest.current.getWorkspaceContext();
+                            return sourceRefreshEpoch.current === refreshEpoch &&
+                              revision.current === refreshRevision && latest.current.port === current.port &&
+                              workspace.workspaceId === request.workspaceId && workspace.generation === request.generation &&
+                              !workspace.isSwitching && !workspace.isMetadataLoading &&
+                              JSON.stringify(settingsRef.current) === capturedSignature;
+                          };
                           try {
-                            if (latest.current.canRefreshSourceContext?.() !== true) {
-                              setMessage(
-                                "Java project files changed on disk. Synchronize the project before using its context again.",
-                              );
-                              return;
+                            while (refreshIsCurrent()) {
+                              const saving = latest.current.pendingEditorSaveCompletion?.();
+                              if (saving) {
+                                setMessage("Waiting for editor saves before refreshing project context…");
+                                await saving;
+                                continue;
+                              }
+                              if (latest.current.canRefreshSourceContext?.() === true) {
+                                await refreshSourceContext.current?.();
+                                return;
+                              }
+                              break;
                             }
                           } catch {
-                            setMessage(
-                              "Java project files changed on disk. Synchronize the project before using its context again.",
-                            );
-                            return;
+                            // Keep the context retired if the editor cannot confirm it's safe to refresh.
                           }
-                          await refreshSourceContext.current?.();
+                          if (refreshIsCurrent()) {
+                            void stopWatching();
+                            setMessage("Java project files changed on disk. Synchronize the project before using its context again.");
+                          }
                         })();
                       }, 300);
+                    } else {
+                      void stopWatching();
                     }
                   } else {
                     trackingUnavailable = true;
@@ -649,7 +734,14 @@ export function useJavaProjectContextController(deps: Dependencies): JavaProject
             noteExecutionQuery("discarded", staleReason(), request.requestId);
             return;
           }
-          publishedContext.current = { context: response.context, revision: token, workspaceId: request.workspaceId, generation: request.generation, port: current.port };
+          publishedContext.current = {
+            context: response.context,
+            revision: token,
+            workspaceId: request.workspaceId,
+            generation: request.generation,
+            port: current.port,
+            signature: capturedSignature,
+          };
           setObserved({
             workspaceId: request.workspaceId,
             generation: request.generation,
@@ -702,6 +794,9 @@ export function useJavaProjectContextController(deps: Dependencies): JavaProject
           } else if (response.status === "refused" && response.code === "java.context.compilerOptionsIncomplete") {
             recovery = "Declare the intended Java release or make the source, target and compiler configuration explicit in the build. " +
               (evaluateGradle ? "Then select Evaluate Gradle project again." : "Then select Synchronize project again.");
+          } else if (evaluateGradle && response.status === "refused" && response.code === "gradle.sync.compilerSdkMismatch") {
+            recovery = "Select the compiler JDK declared by the Gradle source sets as the Project JDK, then evaluate again. The Gradle runtime JDK only controls the Gradle process.";
+            recoveryAction = "edit-project-jdk";
           } else if (evaluateGradle && response.status === "refused" && response.code === "gradle.sync.exportFailed") {
             const cause = response.gradleFailureCause;
             if (cause === "gradle.sync.cause.offlineDependencyUnavailable") {
@@ -713,8 +808,11 @@ export function useJavaProjectContextController(deps: Dependencies): JavaProject
             } else if (cause === "gradle.sync.cause.cachePermissionDenied" || cause === "gradle.sync.cause.cacheReadOnly") {
               recovery = "Choose a writable Gradle user home in Java Project, then select Evaluate Gradle project again.";
               recoveryAction = "edit-gradle-user-home";
+            } else if (cause === "gradle.sync.cause.daemonSocketPermissionDenied") {
+              recovery = "Gradle needs a local socket to start its daemon. Evaluate the project in an environment that allows local socket connections.";
             } else if (!cause || cause === "gradle.sync.cause.unknown") {
-              recovery = "Run Gradle in a trusted shell with the selected settings to see the full error. If dependencies are missing, resolve them with network access in the same Gradle user home, then evaluate again.";
+              recovery = "Build the same project in Java Run to inspect compiler locations, or run Gradle in a trusted shell with the selected settings to see the full error. If dependencies are missing, resolve them with network access in the same Gradle user home, then evaluate again.";
+              recoveryAction = "open-gradle-build";
             }
           }
           setMessage(recovery, recoveryAction);
@@ -738,7 +836,7 @@ export function useJavaProjectContextController(deps: Dependencies): JavaProject
         }
       }
     },
-    [clearLanguageSettings, invalidate, observed, stopWatching],
+    [clearLanguageSettings, invalidate, observed, setProjectSyncRequirement, stopWatching],
   );
   const refuseUnqualifiedGradleContext = useCallback(
     (notice: string) => {
@@ -756,6 +854,13 @@ export function useJavaProjectContextController(deps: Dependencies): JavaProject
   );
   const synchronizeAggregate = useCallback(
     async (evaluateGradle = false) => {
+      const requirement = pendingProjectSync.current;
+      const clearSyncRequirement = (context: JavaEffectiveProjectContext) => {
+        const published = publishedContext.current;
+        if (requirement && pendingProjectSync.current === requirement &&
+          context.status === "available" && published?.context === context && published.revision === revision.current)
+          setProjectSyncRequirement(undefined);
+      };
       const useAggregateGradleContext =
         evaluateGradle && deps.supportsAggregateGradleCompositeIdentity === true;
       const aggregate = await query(
@@ -771,8 +876,10 @@ export function useJavaProjectContextController(deps: Dependencies): JavaProject
         aggregate.status !== "available" ||
         !deps.supportsProviderQualifiedSourceAssociation ||
         gradleIdentitiesAreQualified(aggregate)
-      )
+      ) {
+        if (aggregate) clearSyncRequirement(aggregate);
         return;
+      }
       const module = aggregate.modules.find(
         (candidate) =>
           candidate.providerId === "gradle-effective-v1" && candidate.sourceSets.length > 0,
@@ -800,15 +907,17 @@ export function useJavaProjectContextController(deps: Dependencies): JavaProject
         refuseUnqualifiedGradleContext(
           "The Gradle provider omitted buildRoot or projectPath for at least one project; composite project selection is unavailable.",
         );
+      else if (qualified) clearSyncRequirement(qualified);
     },
     [
       deps.supportsAggregateGradleCompositeIdentity,
       deps.supportsProviderQualifiedSourceAssociation,
       query,
       refuseUnqualifiedGradleContext,
+      setProjectSyncRequirement,
     ],
   );
-  refreshSourceContext.current = () => synchronizeAggregate(false);
+  refreshSourceContext.current = () => synchronizeAggregate();
   const applyLanguageSettings = useCallback(async () => {
     const published = publishedContext.current;
     const isCurrent = () => {
@@ -909,10 +1018,15 @@ export function useJavaProjectContextController(deps: Dependencies): JavaProject
   return {
     settings,
     context,
+    getContextRevision,
     engineVersion: context ? observed!.engineVersion : null,
     isBusy,
+    isSynchronizing,
     error,
     message: notice?.message ?? null,
+    projectSyncRequirement,
+    getProjectSyncRequirement,
+    requireSynchronizationAfterGit,
     recoveryAction: notice?.action,
     savedSourceRecovery: notice?.savedSourceRecovery,
     recoverSavedSources,
@@ -922,17 +1036,7 @@ export function useJavaProjectContextController(deps: Dependencies): JavaProject
       return stopWatching();
     },
     applyLanguageSettings,
-    retireContext: (notice) => {
-      invalidate("the editor or another operation retired the project context");
-      busy.current = false;
-      setBusy(false);
-      const current = latest.current;
-      void clearLanguageSettings(current.port, current.workspaceId, current.generation);
-      setObserved(null);
-      setError(null);
-      setMessage(notice ?? null);
-      void stopWatching();
-    },
+    retireContext,
     synchronize: async (expected) => {
       if (expected) {
         const active = latest.current.getWorkspaceContext();

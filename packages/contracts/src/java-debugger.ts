@@ -21,6 +21,8 @@ export interface JavaBreakpointOptions {
   logMessage?: string;
 }
 export interface JavaDebuggerState {
+  /** Workspace source captured by the native debugger for the selected suspended frame. */
+  frameSource?: { path: string; line: number; contentSha256: string };
   /** Present only when the helper supports session-local muting of line breakpoints and logpoints. */
   breakpointsMuted?: boolean;
   /** Actual capability of the connected JVM; absence does not advertise HotSwap. */

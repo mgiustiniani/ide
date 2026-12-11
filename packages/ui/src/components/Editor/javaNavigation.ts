@@ -738,6 +738,15 @@ export function registerJavaNavigationProviders({
         return null;
       }
       if (result.status !== "ready") return null;
+      if (kind === "references") {
+        onNavigationStatus?.(
+          !result.complete
+            ? "RefactorKit returned a partial set of references."
+            : result.truncated
+              ? "RefactorKit omitted references beyond the result limit."
+              : null,
+        );
+      }
       const uris = new Map<string, Monaco.Uri>();
       for (const file of result.sourceFiles) {
         const uri = api.Uri.from({

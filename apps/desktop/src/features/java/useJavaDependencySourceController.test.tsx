@@ -248,6 +248,8 @@ async function harness(
   };
   const selected = {
     settings,
+    revision: 1,
+    synchronizationNotice: undefined as string | undefined,
     context: {
       ...javaProjectContextResponse({
         ...settings,
@@ -371,6 +373,32 @@ function unavailableSelection(request: JavaNavigationRequest = cursor): JavaNavi
 }
 
 describe("read-only dependency source documents", () => {
+  it("publishes an attested Kotlin source outside writable buffers only while its request is current", async () => {
+    const h = await harness(true);
+    const associationHash = "a".repeat(64);
+    const attached = {
+      uri: `refactorkit-kotlin-source://${associationHash}/example%2FLibrary.kt`,
+      associationHash,
+      sourceEntry: "example/Library.kt",
+      componentId: "example:library:1",
+      content: "package example\nfun answer() = 42\n",
+      range: { start: { line: 1, character: 4 }, end: { line: 1, character: 10 } },
+    };
+    act(() => h.hook.result.current.openKotlinSource(attached, () => false));
+    expect(h.hook.result.current.activeDocument).toBeNull();
+    act(() => h.hook.result.current.openKotlinSource(attached, () => true));
+    expect(h.hook.result.current.activeDocument).toMatchObject({
+      uri: attached.uri, title: "Library.kt", content: attached.content, language: "kotlin",
+    });
+    expect(h.hook.result.current.revealRequest).toMatchObject({ filePath: attached.uri, selection: attached.range });
+    expect(h.store.getState().contents[attached.uri]).toBeUndefined();
+    expect(h.store.getState().contents["Other.java"]).toBe("class Other { int unsaved; }");
+    h.workspace.generation += 1;
+    act(() => h.hook.result.current.openKotlinSource({ ...attached, uri: attached.uri + "-late" }, () => true));
+    expect(h.hook.result.current.documents.some(document => document.uri.endsWith("-late"))).toBe(false);
+    expect(h.files.saveContent).not.toHaveBeenCalled();
+  });
+
   it("carries the v2 project-context schema into dependency source requests", async () => {
     const h = await harness(false, "java-project-context-v2");
     await act(async () => {
@@ -768,6 +796,61 @@ describe("read-only dependency source documents", () => {
     act(() => h.hook.rerender());
     expect(h.hook.result.current.documents).toEqual([]);
     expect(h.store.getState().contents["Other.java"]).toBe("class Other {}");
+  });
+
+  it("retires prepared and open dependencies across synchronization with identical project hashes", async () => {
+    const h = await harness(false);
+    await act(() => h.hook.result.current.openAtCursor(cursor));
+    const opened = h.hook.result.current.activeDocument!;
+    expect(opened).toBeTruthy();
+    const prepared = await act(() => h.hook.result.current.queryDefinition(cursor));
+    expect(prepared).toBeTruthy();
+    let finish!: () => void;
+    const waiting = new Promise<void>(resolve => { finish = resolve; });
+    vi.mocked(h.port.declaration).mockImplementationOnce(async request => {
+      await waiting;
+      return declarationResult(request);
+    });
+    let pending!: ReturnType<typeof h.hook.result.current.queryDefinition>;
+    act(() => {
+      pending = h.hook.result.current.queryDefinition({ ...cursor, requestId: "pending-dependency" });
+    });
+    expect(h.port.declaration).toHaveBeenCalledTimes(2);
+    const before = vi.mocked(h.port.read).mock.calls.length;
+    h.selected.revision += 2;
+    await act(async () => {
+      finish();
+      expect(await pending).toBeNull();
+      expect(await h.hook.result.current.openDefinition(cursor.requestId, prepared!.range)).toBe(false);
+    });
+    expect(h.port.read).toHaveBeenCalledTimes(before);
+    expect(h.hook.result.current.select(opened.uri)).toBe(false);
+    act(() => h.hook.rerender());
+    expect(h.hook.result.current.documents).toEqual([]);
+    await act(() => h.hook.result.current.openAtCursor(cursor));
+    expect(h.hook.result.current.activeDocument?.uri).toBe(opened.uri);
+    expect(h.files.saveContent).not.toHaveBeenCalled();
+  });
+
+  it("blocks Java and Kotlin dependency sources until the build change is synchronized", async () => {
+    const h = await harness(false);
+    h.selected.revision++;
+    h.selected.synchronizationNotice = "Project build inputs changed on disk.";
+    act(() => h.hook.rerender());
+    await act(() => h.hook.result.current.openAtCursor(cursor));
+    expect(h.port.lookup).not.toHaveBeenCalled();
+    expect(h.hook.result.current.message).toMatch(/build inputs changed on disk.*Synchronize/);
+    const associationHash = "a".repeat(64);
+    act(() => h.hook.result.current.openKotlinSource({
+      uri: `refactorkit-kotlin-source://${associationHash}/Library.kt`,
+      associationHash,
+      sourceEntry: "Library.kt",
+      componentId: "example:library:1",
+      content: "fun answer() = 42\n",
+      range: { start: { line: 0, character: 4 }, end: { line: 0, character: 10 } },
+    }, () => true));
+    expect(h.hook.result.current.activeDocument).toBeNull();
+    expect(h.hook.result.current.documents).toEqual([]);
   });
 
   it("resolves and opens exact SDK declarations after dependency lookup is unavailable", async () => {

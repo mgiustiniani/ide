@@ -31,6 +31,40 @@ Given<StoryWorld>(
 );
 
 When<StoryWorld>(
+  "the person creates single-module and multi-module Kotlin JVM starters for Maven and both Gradle DSLs",
+  { timeout: 120_000 },
+  async function () { await session(this).createKotlinJvmStarters(); },
+);
+
+When<StoryWorld>(
+  "the person creates Kotlin JVM Maven and Gradle starters for Java Run",
+  { timeout: 90_000 },
+  async function () { await session(this).createKotlinJvmStarters(true); },
+);
+
+Then<StoryWorld>(
+  "Java Run discovers the Kotlin main before compilation and runs the generated applications and tests",
+  { timeout: 540_000 },
+  async function () {
+    const value = session(this);
+    await value.runKotlinJvmStartersFromIde();
+    assert.deepEqual(value.evidence().kotlinStartersRunInIde.map(starter => starter.tool), ["maven", "gradle"]);
+  },
+);
+
+Then<StoryWorld>(
+  "all six generated Kotlin starters pass their tests and run their application on JDK 21",
+  { timeout: 720_000 },
+  async function () {
+    const value = session(this);
+    await value.buildTestAndRunKotlinJvmStarters();
+    const builds = value.evidence().kotlinStarters;
+    assert.equal(builds.length, 6);
+    assert.ok(builds.every(build => build.testCases === (build.layout === "multi-module" ? 2 : 1)));
+  },
+);
+
+When<StoryWorld>(
   "the person creates Java 27 Maven and both Gradle DSL starters without building them",
   { timeout: 40_000 },
   async function () {
@@ -331,7 +365,7 @@ Then<StoryWorld>(
 
 After<StoryWorld>(
   {
-    tags: `@${JAVA_PROJECT_CONTEXT_NATIVE_REQUIREMENT} and (@native-java-project-scaffold or @native-java26-scaffold or @native-java26-scaffold-build or @native-java26-scaffold-wrapper-build or @native-java27-scaffold-wrapper-build)`,
+    tags: `@${JAVA_PROJECT_CONTEXT_NATIVE_REQUIREMENT} and (@native-kotlin-jvm-scaffold or @native-kotlin-jvm-scaffold-run or @native-java-project-scaffold or @native-java26-scaffold or @native-java26-scaffold-build or @native-java26-scaffold-wrapper-build or @native-java27-scaffold-wrapper-build)`,
     timeout: 20_000,
   },
   async function () {

@@ -25,7 +25,7 @@ export type EditorOpenState =
 
 /** The minimal editor behavior needed by {@link EditorOpenCoordinator}. */
 export interface EditorOpenTarget {
-  openFile(filePath: string): Promise<void>;
+  openFile(filePath: string, expectedText?: string, canOpen?: () => boolean): Promise<void>;
   /** Invalidates in-flight opens so their eventual result cannot change editor selection. */
   cancelPendingOpen(): void;
 }
@@ -76,7 +76,7 @@ export class EditorOpenCoordinator {
    * Open a normalized path relative to the current workspace.
    * The opening state is emitted before `EditorOpenTarget.openFile` is invoked.
    */
-  open(requestedPath: string): Promise<void> {
+  open(requestedPath: string, expectedText?: string, canOpen?: () => boolean): Promise<void> {
     const intentId = ++this.nextIntentId;
     this.activeIntentId = intentId;
 
@@ -105,7 +105,7 @@ export class EditorOpenCoordinator {
     // Supersede target-level work as well as coordinator state so an older
     // provider completion cannot change selection behind this state machine.
     this.editor.cancelPendingOpen();
-    return this.completeOpen(intentId, requestedPath);
+    return this.completeOpen(intentId, requestedPath, expectedText, canOpen);
   }
 
   /** Invalidate pending work and return to idle without waiting for an adapter. */
@@ -133,9 +133,13 @@ export class EditorOpenCoordinator {
     };
   }
 
-  private async completeOpen(intentId: number, requestedPath: string): Promise<void> {
+  private async completeOpen(
+    intentId: number, requestedPath: string, expectedText?: string, canOpen?: () => boolean,
+  ): Promise<void> {
     try {
-      await this.editor.openFile(requestedPath);
+      if (canOpen) await this.editor.openFile(requestedPath, expectedText, canOpen);
+      else if (expectedText === undefined) await this.editor.openFile(requestedPath);
+      else await this.editor.openFile(requestedPath, expectedText);
       if (!this.isCurrent(intentId)) return;
 
       const editorState = this.getEditorState();
@@ -153,7 +157,9 @@ export class EditorOpenCoordinator {
 
       this.publish({ status: "ready", intentId, requestedPath, activePath });
     } catch {
-      if (this.isCurrent(intentId)) this.publishError(intentId, requestedPath);
+      if (!this.isCurrent(intentId)) return;
+      if (expectedText !== undefined || canOpen) this.cancel();
+      else this.publishError(intentId, requestedPath);
     }
   }
 

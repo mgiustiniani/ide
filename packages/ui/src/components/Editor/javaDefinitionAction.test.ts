@@ -4,6 +4,63 @@ import { describe, expect, it, vi } from "vitest";
 import { registerJavaDefinitionAction } from "./javaDefinitionAction";
 
 describe("registerJavaDefinitionAction", () => {
+  it.each(["ctrlKey", "metaKey"] as const)("navigates Kotlin on %s click at the clicked token", (modifier) => {
+    let version = 1;
+    const model = { isDisposed: () => false, getVersionId: () => version } as unknown as Monaco.editor.ITextModel;
+    const getOption = vi.fn(() => false);
+    const setPosition = vi.fn();
+    const position = { lineNumber: 7, column: 16 };
+    const dom = document.createElement("div");
+    const editor = {
+      addAction: vi.fn(() => ({ dispose: vi.fn() })),
+      getModel: () => model,
+      getOption,
+      setPosition,
+      getDomNode: () => dom,
+      getTargetAtClientPoint: () => ({ type: 6, position }),
+      focus: vi.fn(),
+    } as unknown as Monaco.editor.IStandaloneCodeEditor;
+    const api = {
+      KeyCode: { F12: 70 },
+      editor: { EditorOption: { readOnly: 1 }, MouseTargetType: { CONTENT_TEXT: 6 } },
+    } as unknown as typeof Monaco;
+    const onGoToDefinition = vi.fn();
+    const registration = registerJavaDefinitionAction({
+      api, editor, model, filePath: "src/Main.kt", language: "kotlin", onGoToDefinition,
+    });
+    const send = (kind: string, modified: boolean, x = 100) => {
+      const event = new MouseEvent(kind, { button: 0, [modifier]: modified, clientX: x, clientY: 100, cancelable: true });
+      dom.dispatchEvent(event);
+      return event;
+    };
+    const click = (modified: boolean) => { send("mousedown", modified); send("mouseup", modified); };
+    expect(send("mousedown", false).defaultPrevented).toBe(false);
+    expect(send("mousedown", true).defaultPrevented).toBe(true);
+    send("mousemove", true, 120);
+    send("mousemove", true);
+    send("mouseup", true);
+    send("mousedown", true);
+    send("mouseleave", true);
+    send("mouseup", true);
+    send("mousedown", true);
+    version++;
+    send("mouseup", true);
+    send("mousedown", true);
+    send("mouseup", false);
+    send("mouseup", true);
+    send("mousedown", true);
+    expect(onGoToDefinition).not.toHaveBeenCalled();
+    expect(send("mouseup", true).defaultPrevented).toBe(true);
+    expect(onGoToDefinition).toHaveBeenCalledExactlyOnceWith("src/Main.kt", { line: 7, column: 16 });
+    expect(setPosition).toHaveBeenCalledExactlyOnceWith(position);
+    getOption.mockReturnValue(true);
+    click(true);
+    getOption.mockReturnValue(false);
+    registration.dispose();
+    click(true);
+    expect(onGoToDefinition).toHaveBeenCalledTimes(1);
+  });
+
   it("registers a separate JDT LS definition action and forwards the current cursor", () => {
     let action!: Monaco.editor.IActionDescriptor;
     const disposeAction = vi.fn();
@@ -39,6 +96,34 @@ describe("registerJavaDefinitionAction", () => {
 
     registration.dispose();
     expect(disposeAction).toHaveBeenCalledOnce();
+  });
+
+  it("offers type definition without taking the Kotlin F12 shortcut or modified click", () => {
+    let action!: Monaco.editor.IActionDescriptor;
+    const model = { isDisposed: () => false } as unknown as Monaco.editor.ITextModel;
+    const onMouseDown = vi.fn();
+    const editor = {
+      addAction(candidate: Monaco.editor.IActionDescriptor) {
+        action = candidate;
+        return { dispose() {} };
+      },
+      getModel: () => model,
+      getPosition: () => ({ lineNumber: 4, column: 18 }),
+      onMouseDown,
+    } as unknown as Monaco.editor.IStandaloneCodeEditor;
+    const navigate = vi.fn();
+    const registration = registerJavaDefinitionAction({
+      api: {} as typeof Monaco, editor, model, filePath: "src/Caller.kt", language: "kotlin",
+      onGoToDefinition: navigate, typeDefinition: true,
+    });
+    expect(action.label).toBe("Go to Type Definition");
+    expect(action.keybindings).toEqual([]);
+    expect(onMouseDown).not.toHaveBeenCalled();
+    action.run(editor);
+    expect(navigate).toHaveBeenCalledExactlyOnceWith("src/Caller.kt", { line: 4, column: 18 });
+    registration.dispose();
+    action.run(editor);
+    expect(navigate).toHaveBeenCalledTimes(1);
   });
 
   it("ignores disposed, replaced and positionless editor models", () => {

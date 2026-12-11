@@ -20,7 +20,7 @@ public final class IdeTestMethodInspector {
         return true;
     }
 
-    private static Class<?> declaration(Class<?> type, String name) {
+    private static Method declaration(Class<?> type, String name) {
         List<Class<?>> pending = new ArrayList<Class<?>>();
         Set<Class<?>> seen = new HashSet<Class<?>>();
         pending.add(type);
@@ -41,7 +41,7 @@ public final class IdeTestMethodInspector {
             if (current.getSuperclass() != null) pending.add(current.getSuperclass());
             Collections.addAll(pending, current.getInterfaces());
         }
-        if (count == 1) return sole.getDeclaringClass();
+        if (count == 1) return sole;
         if (!publicOnly) return null;
         sole = null;
         for (Method method : type.getMethods()) {
@@ -49,7 +49,7 @@ public final class IdeTestMethodInspector {
             if (method.isBridge() || method.isSynthetic() || sole != null) return null;
             sole = method;
         }
-        return sole == null ? null : sole.getDeclaringClass();
+        return sole;
     }
 
     private static String origin(Class<?> type) throws Exception {
@@ -81,22 +81,27 @@ public final class IdeTestMethodInspector {
                 for (int i = 0; i < queries; i++) {
                     String runtimeClass = input.readUTF();
                     String name = input.readUTF();
-                    String testOrigin = "", owner = "", declaringOrigin = "";
+                    String testOrigin = "", owner = "", declaringOrigin = "", parameter = "";
                     if (runtimeClass.length() > 512 || name.length() > 512) throw new IOException("Invalid query");
                     try {
                         Class<?> type = Class.forName(runtimeClass, false, loader);
                         testOrigin = origin(type);
-                        Class<?> declaring = declaration(type, name);
+                        Method declared = declaration(type, name);
+                        Class<?> declaring = declared == null ? null : declared.getDeclaringClass();
                         if (declaring != null && declaring.getName().length() <= 512
                                 && supportedOwner(declaring.getName())) {
                             owner = declaring.getName();
                             declaringOrigin = origin(declaring);
+                            if (declared.getReturnType() == Void.TYPE && declared.getParameterCount() == 1) {
+                                parameter = declared.getParameterTypes()[0].getName();
+                            }
                         }
                     } catch (Exception ignored) {
                     } catch (LinkageError ignored) { }
                     output.writeUTF(testOrigin);
                     output.writeUTF(owner);
                     output.writeUTF(declaringOrigin);
+                    output.writeUTF(parameter);
                     if (bytes.size() > LIMIT) throw new IOException("Inspection response too large");
                 }
             }

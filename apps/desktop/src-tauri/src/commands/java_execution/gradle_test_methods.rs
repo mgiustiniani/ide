@@ -16,6 +16,7 @@ pub(super) struct Artifact {
     pub source: LaunchFile,
     output: PathBuf,
     inspector: LaunchFile,
+    legacy_junit: Option<super::maven_test_methods::Artifact>,
     identity: String,
 }
 impl Artifact {
@@ -33,6 +34,7 @@ impl Artifact {
             source,
             output,
             inspector,
+            legacy_junit: super::maven_test_methods::Artifact::create().ok(),
             identity,
         };
         let mut options = fs::OpenOptions::new();
@@ -46,7 +48,8 @@ impl Artifact {
             .open(&artifact.output)
             .map_err(|_| "Cannot allocate private test method metadata.")?;
         let data = serde_json::to_vec(&serde_json::json!({
-            "requestId":artifact.identity,"output":artifact.output,"inspectorSource":artifact.inspector.path
+            "requestId":artifact.identity,"output":artifact.output,"inspectorSource":artifact.inspector.path,
+            "legacyJunit":artifact.legacy_junit.as_ref().map(super::maven_test_methods::Artifact::gradle_settings),
         })).map_err(|_| "Cannot encode test method settings.")?;
         let script = include_str!("GradleTestMethods.gradle").replace(
             "IDE_TEST_METHOD_SETTINGS",
@@ -56,6 +59,11 @@ impl Artifact {
             .map_err(|_| "Cannot write test method settings.")?;
         Ok(artifact)
     }
+    pub fn read_legacy_junit(&self, workspace: &Path) -> Result<super::maven_test_methods::MethodIndex, String> {
+        self.legacy_junit.as_ref().ok_or("Legacy Gradle test method metadata is unavailable.")?
+            .read_gradle(workspace)
+    }
+
     pub fn read(&self, workspace: &Path) -> Result<MethodIndex, String> {
         let before = fs::symlink_metadata(&self.output)
             .map_err(|_| "Test method metadata is unavailable.")?;
@@ -138,6 +146,7 @@ enum Record {
         outcome: String,
         source_class_name: Option<String>,
         method_name: Option<String>,
+        parameter_types: Option<String>,
         declaring_class_name: Option<String>,
         test_origin: Option<String>,
         declaring_origin: Option<String>,
@@ -155,6 +164,7 @@ pub(super) enum Method {
     Known {
         source_class: String,
         name: String,
+        method_descriptor: Option<String>,
         declaring_class: Option<String>,
         test_origin: Option<super::test_results::ClassOrigin>,
         declaring_origin: Option<super::test_results::ClassOrigin>,
@@ -219,6 +229,7 @@ fn parse(bytes: &[u8], identity: &str, workspace: &Path) -> Result<MethodIndex, 
                 outcome,
                 source_class_name,
                 method_name,
+                parameter_types,
                 declaring_class_name,
                 test_origin,
                 declaring_origin,
@@ -232,6 +243,7 @@ fn parse(bytes: &[u8], identity: &str, workspace: &Path) -> Result<MethodIndex, 
                     || report_directory.contains('\0')
                     || !Path::new(&report_directory).is_absolute()
                     || class_name.len() > 512
+                    || parameter_types.as_ref().is_some_and(|types| types.len() > 4096 || types.chars().any(char::is_control))
                     || !main_class(&class_name)
                     || report_name.is_empty()
                     || report_name.len() > 4096
@@ -258,7 +270,7 @@ fn parse(bytes: &[u8], identity: &str, workspace: &Path) -> Result<MethodIndex, 
                 let test_origin = class_origin(test_origin, &root)?;
                 let declaring_origin = class_origin(declaring_origin, &root)?;
                 let method = match (source_class_name, method_name) {
-                    (None, None) if declaring_class_name.is_none() && !has_origin => {
+                    (None, None) if declaring_class_name.is_none() && parameter_types.is_none() && !has_origin => {
                         Method::Unknown
                     }
                     (Some(source_class), Some(name))
@@ -271,6 +283,7 @@ fn parse(bytes: &[u8], identity: &str, workspace: &Path) -> Result<MethodIndex, 
                         Method::Known {
                             source_class,
                             name,
+                            method_descriptor: parameter_types.as_deref().and_then(value_source_descriptor).map(str::to_owned),
                             declaring_class: declaring_class_name,
                             test_origin,
                             declaring_origin,
@@ -294,6 +307,21 @@ fn parse(bytes: &[u8], identity: &str, workspace: &Path) -> Result<MethodIndex, 
         return Err("Test method metadata is incomplete.".into());
     }
     Ok(MethodIndex(methods))
+}
+
+pub(super) fn value_source_descriptor(types: &str) -> Option<&'static str> {
+    Some(match types {
+        "byte" => "(B)V",
+        "char" => "(C)V",
+        "double" => "(D)V",
+        "float" => "(F)V",
+        "int" => "(I)V",
+        "long" => "(J)V",
+        "short" => "(S)V",
+        "boolean" => "(Z)V",
+        "java.lang.String" => "(Ljava/lang/String;)V",
+        _ => return None,
+    })
 }
 
 // Code-source locations describe compiled inputs, not source ownership. Only

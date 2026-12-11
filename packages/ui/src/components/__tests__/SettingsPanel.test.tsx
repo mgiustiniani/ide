@@ -160,6 +160,15 @@ const diagnosticPresentation = {
 } as const satisfies Xcom2ModuleConfigurationDiagnosticPresentation;
 
 describe("SettingsPanel", () => {
+  it("opens the requested section and then lets the user choose another", async () => {
+    render(<SettingsPanel requestedSection="java" languageSettingsExtension={<p>Kotlin compiler settings</p>} />);
+    await screen.findByText("Kotlin compiler settings");
+    const languages = screen.getByRole("tab", { name: "LanguagesLanguage tooling" });
+    expect(languages.getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(screen.getByRole("tab", { name: /AI Agents/u }));
+    expect(screen.queryByText("Kotlin compiler settings")).toBeNull();
+  });
+
   it("presents native Pi TUI authority separately from legacy RPC compatibility", () => {
     render(
       React.createElement(SettingsPanel, { aiAgentSettings: settings, aiAgentStatus: status }),
@@ -229,6 +238,35 @@ describe("SettingsPanel", () => {
       insertSpaces: false,
     });
     expect(screen.getByText(/Preferences for Project Alpha/u)).toBeDefined();
+  });
+
+  it("shows enabled Kotlin hints by default and changes each preference independently", () => {
+    const onChangeWorkspaceEditorPreferences = vi.fn();
+    const preferences = { tabSize: 4, insertSpaces: false };
+    const { rerender } = render(React.createElement(SettingsPanel, {
+      workspaceInfo,
+      workspaceEditorPreferences: preferences,
+      onChangeWorkspaceEditorPreferences,
+    }));
+
+    fireEvent.click(screen.getByRole("tab", { name: /Editor/i }));
+    const argumentsHint = screen.getByRole<HTMLInputElement>("checkbox", { name: "Show Kotlin argument names" });
+    const typesHint = screen.getByRole<HTMLInputElement>("checkbox", { name: "Show Kotlin inferred types" });
+    expect(argumentsHint.checked).toBe(true);
+    expect(typesHint.checked).toBe(true);
+    fireEvent.click(argumentsHint);
+    const withoutArguments = { ...preferences, showKotlinArgumentHints: false };
+    expect(onChangeWorkspaceEditorPreferences).toHaveBeenLastCalledWith(withoutArguments);
+
+    rerender(React.createElement(SettingsPanel, {
+      workspaceInfo, workspaceEditorPreferences: withoutArguments, onChangeWorkspaceEditorPreferences,
+    }));
+    expect(argumentsHint.checked).toBe(false);
+    expect(typesHint.checked).toBe(true);
+    fireEvent.click(typesHint);
+    expect(onChangeWorkspaceEditorPreferences).toHaveBeenLastCalledWith({
+      ...withoutArguments, showKotlinTypeHints: false,
+    });
   });
 
   it("applies a workspace-relative Eclipse formatter profile with its exact exported name", () => {

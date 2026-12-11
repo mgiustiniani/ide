@@ -82,6 +82,116 @@ describe("Java coverage source mapping", () => {
     ).toEqual(new Map());
   });
 
+  it("uses the Kotlin Maven compiler root only when it shares the reported main output", () => {
+    const { context } = javaProjectContextResponse(request);
+    const app = context.modules[0]!;
+    const main = app.sourceSets.find((sourceSet) => sourceSet.kind === "main")!;
+    const kotlinRoot = "app/src/main/kotlin";
+    const path = "maven/app/src/main/kotlin/pkg/Choices.kt";
+    main.outputDirectories = ["app/target/classes"];
+    main.analysisSourceRoots.push(kotlinRoot);
+    const kotlin = {
+      ...main,
+      id: "maven-custom-main",
+      kind: "custom" as const,
+      sourceRoots: [kotlinRoot],
+      sourceRootEvidence: [{
+        path: kotlinRoot, providerId: "maven-effective-v1", origin: "build-plugin" as const,
+        pluginId: "org.jetbrains.kotlin:kotlin-maven-plugin", availability: "partial" as const,
+        descriptorPath: null, profileId: null, executionId: null, phase: null, goal: null,
+      }],
+    };
+    app.sourceSets.push(kotlin);
+    const results = coverage();
+    results.projectPath = "maven/app";
+    results.files[0] = {
+      ...results.files[0]!,
+      id: "kotlin",
+      reportPath: "maven/app/target/site/jacoco-it/jacoco.xml",
+      packageName: "pkg",
+      name: "Choices.kt",
+    };
+    const resolve = (paths: readonly string[]) => javaCoverageSourcePaths(results, request, context, paths);
+    expect(resolve([path])).toEqual(new Map([["kotlin", path]]));
+    expect(resolve([])).toEqual(new Map());
+    kotlin.outputDirectories = ["app/target/test-classes"];
+    expect(resolve([path])).toEqual(new Map());
+    kotlin.outputDirectories = main.outputDirectories;
+    kotlin.sourceRootEvidence[0]!.pluginId = "org.codehaus.mojo:build-helper-maven-plugin";
+    expect(resolve([path])).toEqual(new Map());
+  });
+
+  it("keeps a Kotlin link unavailable while another declared source path could match", () => {
+    const { context } = javaProjectContextResponse(request);
+    const app = context.modules[0]!;
+    const main = app.sourceSets.find((sourceSet) => sourceSet.kind === "main")!;
+    const javaRoot = "app/src/main/java";
+    const kotlinRoot = "app/src/main/kotlin";
+    const javaCandidate = `maven/${javaRoot}/pkg/Choices.kt`;
+    const kotlinCandidate = `maven/${kotlinRoot}/pkg/Choices.kt`;
+    main.outputDirectories = ["app/target/classes"];
+    main.analysisSourceRoots = [javaRoot, kotlinRoot];
+    const fact = (path: string) => ({
+      path, providerId: "maven-effective-v1", origin: "build-plugin" as const,
+      pluginId: "org.jetbrains.kotlin:kotlin-maven-plugin", availability: "partial" as const,
+      descriptorPath: null, profileId: null, executionId: null, phase: null, goal: null,
+    });
+    main.sourceRootEvidence = [fact(javaRoot)];
+    app.sourceSets.push({
+      ...main, id: "maven-custom-main", kind: "custom", sourceRoots: [kotlinRoot],
+      sourceRootEvidence: [fact(kotlinRoot)],
+    });
+    const results = coverage();
+    results.projectPath = "maven/app";
+    results.files[0] = {
+      ...results.files[0]!, id: "kotlin", reportPath: "maven/app/target/site/jacoco-it/jacoco.xml",
+      packageName: "pkg", name: "Choices.kt",
+    };
+    const candidates = new Map<string, readonly string[]>();
+    expect(javaCoverageSourcePaths(results, request, context, [kotlinCandidate], {
+      onAmbiguousKotlinPath: (path, alternatives) => candidates.set(path, alternatives),
+    })).toEqual(new Map());
+    expect(candidates).toEqual(new Map([[kotlinCandidate, [javaCandidate]]]));
+    expect(javaCoverageSourcePaths(results, request, context, [kotlinCandidate], {
+      missingKotlinPaths: new Set([javaCandidate]),
+    })).toEqual(new Map([["kotlin", kotlinCandidate]]));
+  });
+
+  it("uses evaluated Gradle Kotlin roots only for a report with a matching module", () => {
+    const gradleRequest = { ...request, projectPath: "gradle" };
+    const { context } = javaProjectContextResponse(gradleRequest);
+    context.schemaVersion = "java-project-context-v3";
+    const app = context.modules[0]!;
+    app.providerId = "gradle-effective-v1";
+    app.root = "gradle/app";
+    const main = app.sourceSets.find((sourceSet) => sourceSet.kind === "main")!;
+    const kotlinRoot = "gradle/app/src/coverage-kotlin";
+    const output = "gradle/app/build/classes/kotlin/main";
+    const path = `${kotlinRoot}/pkg/MeasuredChoice.kt`;
+    main.outputDirectories = [output];
+    main.kotlinSourceOwnership = {
+      availability: "complete", origin: "gradle-evaluated-kotlin-source-directory-set",
+      pluginId: "org.jetbrains.kotlin.jvm", sourceRoots: [kotlinRoot],
+      outputDirectory: output, compileTaskPath: ":app:compileKotlin",
+    };
+    const results = coverage();
+    results.buildTool = "gradle";
+    results.projectPath = "gradle/app";
+    results.files[0] = {
+      ...results.files[0]!, id: "kotlin", reportPath: "coverage-report/app/jacoco.xml",
+      moduleRoot: app.root, packageName: "pkg", name: "MeasuredChoice.kt",
+    };
+    const resolve = () => javaCoverageSourcePaths(results, gradleRequest, context, [path]);
+    expect(resolve()).toEqual(new Map([["kotlin", path]]));
+    results.files[0]!.moduleRoot = null;
+    expect(resolve()).toEqual(new Map());
+    results.files[0]!.moduleRoot = "gradle/peer";
+    expect(resolve()).toEqual(new Map());
+    results.files[0]!.moduleRoot = app.root;
+    main.outputDirectories = [];
+    expect(resolve()).toEqual(new Map());
+  });
+
   it.each([
     ["java-project-context-v2", "maven", "maven"],
     ["java-project-context-v7", "maven", "maven"],

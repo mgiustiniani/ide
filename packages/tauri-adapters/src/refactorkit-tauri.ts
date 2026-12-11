@@ -25,6 +25,7 @@ import {
   javaProjectContextAttestationMatches,
 } from "@ide/contracts";
 import type {
+  RefactorKitRuntimePreference,
   JavaEditorTransactionRequest,
   JavaEditorTransactionResult,
   ApplyRefactorKitPlanRequest,
@@ -3867,6 +3868,14 @@ export interface TauriRefactorKitEngineCapabilities extends RefactorKitCapabilit
   javaNavigation?: TauriRefactorKitJavaNavigationCapability;
   /** The workspace the real-engine capability report is correlated to. */
   workspaceId: string;
+}
+
+export function readRefactorKitRuntimePreference(): Promise<RefactorKitRuntimePreference> {
+  return invoke("read_refactorkit_runtime_preference");
+}
+
+export function saveRefactorKitRuntimePreference(root: string | null): Promise<RefactorKitRuntimePreference> {
+  return invoke("save_refactorkit_runtime_preference", { root });
 }
 
 export class TauriRefactorKitAdapter implements RefactorKitPort {

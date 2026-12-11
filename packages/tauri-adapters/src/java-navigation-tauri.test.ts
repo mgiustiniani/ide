@@ -51,6 +51,46 @@ function ready(query = request) {
 beforeEach(() => vi.mocked(invoke).mockReset());
 
 describe("saved-source Java navigation adapter", () => {
+  it("admits a verified saved Kotlin property only for an SDK-bound Java definition", () => {
+    const query: JavaNavigationRequest = {
+      ...request,
+      projectContext: {
+        projectPath: "",
+        sdkHome: "/jdk",
+        mavenRepository: "/maven",
+        activeMavenProfiles: [],
+        inactiveMavenProfiles: [],
+        snapshotHash: "a".repeat(64),
+        contextHash: "c".repeat(64),
+        platformIdentities: ["d".repeat(64)],
+      },
+    };
+    const plain = ready(query);
+    const projectContext = {
+      projectPath: "",
+      contextHash: "c".repeat(64),
+      contextSchemaVersion: "java-project-context-v1",
+      platformIdentities: ["d".repeat(64)],
+    };
+    const result = {
+      ...plain, projectContext, savedKotlinPropertyDefinition: true,
+      locations: [{ path: "Library.kt", range: {
+        start: { line: 0, character: 4 }, end: { line: 0, character: 10 },
+      } }],
+      sourceFiles: [{ path: "Library.kt", text: "val answer = 42" }],
+    };
+    expect(normalizeJavaNavigation(result, query)).toMatchObject({ savedKotlinPropertyDefinition: true });
+    expect(normalizeJavaNavigation({ ...result, savedKotlinPropertyDefinition: undefined, savedKotlinFunctionDefinition: true }, query))
+      .toMatchObject({ savedKotlinFunctionDefinition: true });
+    expect(normalizeJavaNavigation({ ...result, savedKotlinPropertyDefinition: undefined, savedKotlinTypeDefinition: true }, query))
+      .toMatchObject({ savedKotlinTypeDefinition: true });
+    expect(() => normalizeJavaNavigation({ ...result, savedKotlinFunctionDefinition: true }, query)).toThrow();
+    expect(() => normalizeJavaNavigation({ ...result, savedKotlinTypeDefinition: true }, query)).toThrow();
+    expect(() => normalizeJavaNavigation({ ...result, savedKotlinPropertyDefinition: false }, query)).toThrow();
+    expect(() => normalizeJavaNavigation({ ...result, locations: plain.locations, sourceFiles: plain.sourceFiles }, query)).toThrow();
+    expect(() => normalizeJavaNavigation({ ...result, projectContext: undefined }, request)).toThrow();
+  });
+
   it("preserves bounded typed provider refusal codes", () => {
     const message = "Java source analysis is unqualified for this context.";
     const refusal = {
@@ -705,6 +745,126 @@ describe("saved-source Java navigation adapter", () => {
         request,
       ),
     ).toThrow();
+  });
+
+  it("forwards mixed editor captures to native definition and references queries only", async () => {
+    const adapter = new TauriJavaNavigationAdapter();
+    const selected: JavaNavigationRequest = {
+      ...request,
+      projectContext: {
+        projectPath: "",
+        sdkHome: "/jdk",
+        mavenRepository: "/maven",
+        activeMavenProfiles: [],
+        inactiveMavenProfiles: [],
+        snapshotHash: "a".repeat(64),
+        contextHash: "c".repeat(64),
+        platformIdentities: ["d".repeat(64)],
+      },
+      editorOverlay: {
+        documents: [request.document, { path: "Helper.kt", text: "fun help() = 42", version: 3 }],
+      },
+    };
+    for (const kind of ["definition", "references"] as const) {
+      const query = { ...selected, kind };
+      vi.mocked(invoke).mockResolvedValueOnce({
+        ...ready(query),
+        status: "unavailable",
+        message: "RefactorKit does not advertise this JVM navigation query.",
+      });
+      await expect(adapter.query(query)).resolves.toMatchObject({ kind, status: "unavailable" });
+      expect(invoke).toHaveBeenLastCalledWith("query_refactorkit_java_navigation", { request: query });
+    }
+
+    await expect(adapter.query({ ...selected, kind: "typeDefinition" })).rejects.toThrow(
+      "Invalid immutable Java editor overlay.",
+    );
+    expect(invoke).toHaveBeenCalledTimes(2);
+  });
+
+  it("preserves attested coverage for partial JVM references", () => {
+    const kotlin = { path: "Helper.kt", text: "fun help() = 42", version: 3 };
+    const query: JavaNavigationRequest = {
+      ...request,
+      kind: "references",
+      projectContext: {
+        projectPath: "",
+        sdkHome: "/jdk",
+        mavenRepository: "/maven",
+        activeMavenProfiles: [],
+        inactiveMavenProfiles: [],
+        snapshotHash: "a".repeat(64),
+        contextHash: "c".repeat(64),
+        platformIdentities: ["d".repeat(64)],
+      },
+      editorOverlay: { documents: [request.document, kotlin] },
+    };
+    const response = {
+      ...ready(query),
+      complete: false,
+      projectContext: {
+        projectPath: "",
+        contextHash: "c".repeat(64),
+        contextSchemaVersion: "java-project-context-v1",
+        platformIdentities: ["d".repeat(64)],
+      },
+      sourceFiles: [{ path: kotlin.path, text: kotlin.text }],
+      locations: [
+        { path: kotlin.path, range: { start: { line: 0, character: 4 }, end: { line: 0, character: 8 } } },
+      ],
+      editorOverlay: {
+        baseSnapshotHash: "a".repeat(64),
+        providerSnapshotHash: "e".repeat(64),
+        overlayHash: "f".repeat(64),
+        documents: query.editorOverlay!.documents.map(({ path, version }) => ({
+          path, version, contentSha256: "b".repeat(64),
+        })),
+      },
+    };
+    const marked = { ...response, sameModuleMixedDraftCallersAnalyzed: true };
+    expect(normalizeJavaNavigation(marked, query)).toMatchObject({
+      sameModuleMixedDraftCallersAnalyzed: true,
+      locations: response.locations,
+    });
+    const savedQuery = { ...query, editorOverlay: undefined };
+    const savedMethod = {
+      ...response, editorOverlay: undefined, sameModuleJavaMethodReferencesAnalyzed: true,
+    };
+    expect(normalizeJavaNavigation(savedMethod, savedQuery))
+      .toMatchObject({ sameModuleJavaMethodReferencesAnalyzed: true });
+    expect(normalizeJavaNavigation({ ...savedMethod, dependentMainModuleCount: 1 }, savedQuery))
+      .toMatchObject({ sameModuleJavaMethodReferencesAnalyzed: true, dependentMainModuleCount: 1 });
+    expect(() => normalizeJavaNavigation({ ...savedMethod, dependentMainModuleCount: 0 }, savedQuery)).toThrow();
+    expect(() => normalizeJavaNavigation({ ...response, editorOverlay: undefined, dependentMainModuleCount: 1 }, savedQuery))
+      .toThrow();
+    const kotlinGraph = {
+      ...response, editorOverlay: undefined, downstreamMainKotlinFunctionAnalyzed: true, dependentMainModuleCount: 1,
+    };
+    expect(normalizeJavaNavigation(kotlinGraph, savedQuery))
+      .toMatchObject({ downstreamMainKotlinFunctionAnalyzed: true, dependentMainModuleCount: 1 });
+    const javaDraft = { ...query, editorOverlay: { documents: [request.document] } };
+    const draftGraph = {
+      ...kotlinGraph,
+      editorOverlay: { ...response.editorOverlay, documents: response.editorOverlay.documents.slice(0, 1) },
+    };
+    expect(normalizeJavaNavigation(draftGraph, javaDraft)).toMatchObject({
+      downstreamMainKotlinFunctionAnalyzed: true,
+      dependentMainModuleCount: 1,
+      editorOverlay: draftGraph.editorOverlay,
+      locations: response.locations,
+    });
+    const mixedGraph = { ...draftGraph, editorOverlay: response.editorOverlay };
+    expect(normalizeJavaNavigation(mixedGraph, query)).toMatchObject({
+      downstreamMainKotlinFunctionAnalyzed: true,
+      dependentMainModuleCount: 1,
+      editorOverlay: response.editorOverlay,
+    });
+    expect(() => normalizeJavaNavigation({
+      ...mixedGraph, sameModuleMixedDraftCallersAnalyzed: true,
+    }, query)).toThrow();
+    expect(() => normalizeJavaNavigation({ ...kotlinGraph, dependentMainModuleCount: undefined }, savedQuery)).toThrow();
+    expect(() => normalizeJavaNavigation({ ...marked, editorOverlay: undefined }, savedQuery)).toThrow();
+    expect(() => normalizeJavaNavigation({ ...marked, complete: true }, query)).toThrow();
   });
 
   it("refuses invalid source authority before native invocation", async () => {

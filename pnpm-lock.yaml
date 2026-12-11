@@ -19,7 +19,7 @@ overrides:
   undici@7: 7.29.0
 
 patchedDependencies:
-  monaco-editor@0.52.2: 98795c3dd0c558d2135494bec3eb1318ee73921332b7f15ee3c8f9f99aa6d2b7
+  monaco-editor@0.52.2: b02ec812f8644110f625aec5706eb2706ba4e3f776d6d2442b810a14501f5fa7
 
 importers:
 
@@ -286,10 +286,10 @@ importers:
         version: link:../web-core
       '@monaco-editor/react':
         specifier: 4.7.0
-        version: 4.7.0(monaco-editor@0.52.2(patch_hash=98795c3dd0c558d2135494bec3eb1318ee73921332b7f15ee3c8f9f99aa6d2b7))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+        version: 4.7.0(monaco-editor@0.52.2(patch_hash=b02ec812f8644110f625aec5706eb2706ba4e3f776d6d2442b810a14501f5fa7))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       monaco-editor:
         specifier: 0.52.2
-        version: 0.52.2(patch_hash=98795c3dd0c558d2135494bec3eb1318ee73921332b7f15ee3c8f9f99aa6d2b7)
+        version: 0.52.2(patch_hash=b02ec812f8644110f625aec5706eb2706ba4e3f776d6d2442b810a14501f5fa7)
       react:
         specifier: ^18.3.0
         version: 18.3.1
@@ -4094,10 +4094,10 @@ snapshots:
     dependencies:
       state-local: 1.0.7
 
-  '@monaco-editor/react@4.7.0(monaco-editor@0.52.2(patch_hash=98795c3dd0c558d2135494bec3eb1318ee73921332b7f15ee3c8f9f99aa6d2b7))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
+  '@monaco-editor/react@4.7.0(monaco-editor@0.52.2(patch_hash=b02ec812f8644110f625aec5706eb2706ba4e3f776d6d2442b810a14501f5fa7))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
     dependencies:
       '@monaco-editor/loader': 1.7.0
-      monaco-editor: 0.52.2(patch_hash=98795c3dd0c558d2135494bec3eb1318ee73921332b7f15ee3c8f9f99aa6d2b7)
+      monaco-editor: 0.52.2(patch_hash=b02ec812f8644110f625aec5706eb2706ba4e3f776d6d2442b810a14501f5fa7)
       react: 18.3.1
       react-dom: 18.3.1(react@18.3.1)
 
@@ -5774,7 +5774,7 @@ snapshots:
 
   modern-tar@0.7.6: {}
 
-  monaco-editor@0.52.2(patch_hash=98795c3dd0c558d2135494bec3eb1318ee73921332b7f15ee3c8f9f99aa6d2b7): {}
+  monaco-editor@0.52.2(patch_hash=b02ec812f8644110f625aec5706eb2706ba4e3f776d6d2442b810a14501f5fa7): {}
 
   ms@2.1.3: {}
 

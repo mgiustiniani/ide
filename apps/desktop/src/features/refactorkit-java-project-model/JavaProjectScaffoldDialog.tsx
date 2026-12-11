@@ -58,6 +58,7 @@ export function JavaProjectScaffoldDialog({
 
   if (!open) return null;
 
+  const kotlin = framework === "kotlin-jvm";
   const current = () => {
     const active = getWorkspaceContext();
     return Boolean(
@@ -129,7 +130,7 @@ export function JavaProjectScaffoldDialog({
       >
         <div>
           <h2 id="java-project-wizard-title" className="text-base font-semibold">
-            New {buildSystem === "maven" ? "Maven" : "Gradle"} Java project
+            New {buildSystem === "maven" ? "Maven" : "Gradle"} {kotlin ? "Kotlin/JVM" : "Java"} project
           </h2>
           <p className="mt-1 text-xs text-[var(--text-secondary)]">
             Creates a {buildSystem === "maven" ? "Maven" : "Gradle"} starter{" "}
@@ -138,8 +139,9 @@ export function JavaProjectScaffoldDialog({
               : "application with a JUnit test"}{" "}
             inside the active workspace and selects it in Java Project. It includes a pinned wrapper
             whose first run downloads and verifies its build-tool distribution. The Gradle wrapper
-            selects a distribution compatible with the selected JDK. Gradle build-script evaluation
-            requires a separate explicit action.
+            {kotlin ? "downloads Gradle 8.10.2 for the Kotlin/JVM starter. " :
+              "selects a distribution compatible with the selected JDK. "}
+            Gradle build-script evaluation requires a separate explicit action.
           </p>
         </div>
         <label className="block">
@@ -165,10 +167,11 @@ export function JavaProjectScaffoldDialog({
               if (selected === "spring-boot-mvc") {
                 if (layout !== "single-module") onLayoutChange("single-module");
                 setJavaRelease((release) => (release < 17 ? 17 : release > 25 ? 25 : release));
-              }
+              } else if (selected === "kotlin-jvm") setJavaRelease(21);
             }}
           >
             <option value="plain-java">Plain Java</option>
+            <option value="kotlin-jvm">Kotlin/JVM application</option>
             <option value="spring-boot-mvc">Spring Boot MVC application</option>
           </select>
         </label>
@@ -187,7 +190,7 @@ export function JavaProjectScaffoldDialog({
             onChange={(event) => onLayoutChange(event.target.value as JavaProjectLayout)}
           >
             <option value="single-module">Single module</option>
-            <option value="multi-module" disabled={framework !== "plain-java"}>
+            <option value="multi-module" disabled={framework === "spring-boot-mvc"}>
               Multi-module (application and library)
             </option>
           </select>
@@ -216,7 +219,7 @@ export function JavaProjectScaffoldDialog({
           />
         </label>
         <label className="block">
-          Java package
+          {kotlin ? "Kotlin package" : "Java package"}
           <input
             className={field}
             value={packageName}
@@ -230,6 +233,7 @@ export function JavaProjectScaffoldDialog({
           <select
             className={field}
             value={javaRelease}
+            disabled={kotlin}
             aria-describedby={javaRelease >= 26 ? "java-project-wizard-release-help" : undefined}
             onChange={(event) =>
               setJavaRelease(Number(event.target.value) as JavaProjectJavaRelease)

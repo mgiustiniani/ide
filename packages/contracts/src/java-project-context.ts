@@ -1,3 +1,5 @@
+import type { LanguageRange } from "./language-service";
+
 export interface JavaGradleSettings {
   executable: string;
   userHome: string;
@@ -73,7 +75,7 @@ export type JavaProjectDependencyScope =
   "compile" | "provided" | "runtime" | "test" | "system" | "custom";
 export type JavaProjectLayout = "single-module" | "multi-module";
 export type JavaGradleDsl = "groovy" | "kotlin";
-export type JavaProjectFramework = "plain-java" | "spring-boot-mvc";
+export type JavaProjectFramework = "plain-java" | "kotlin-jvm" | "spring-boot-mvc";
 export type JavaProjectJavaRelease = 8 | 11 | 17 | 21 | 25 | 26 | 27;
 export interface CreateJavaProjectRequest extends JavaProjectContextAuthority {
   requestId: string;
@@ -180,6 +182,12 @@ export interface JavaProjectSourceRootEvidence {
   phase: string | null;
   availability: JavaProjectContextAvailability;
 }
+export interface GradleKotlinSettingsReference {
+  path: string;
+  contentSha256: string;
+  range: LanguageRange;
+}
+
 export interface JavaProjectModulePathEntry {
   path: string;
   moduleNames: string[];
@@ -284,6 +292,14 @@ export interface JavaProjectSourceSet {
   runtimeClasspath: JavaProjectClasspathEntry[];
   moduleDependencies: { moduleId: string; scope: string }[];
   sourceRootEvidence?: JavaProjectSourceRootEvidence[];
+  kotlinSourceOwnership?: {
+    availability: "complete";
+    origin: "gradle-evaluated-kotlin-source-directory-set";
+    pluginId: "org.jetbrains.kotlin.jvm";
+    sourceRoots: string[];
+    outputDirectory: string;
+    compileTaskPath: string;
+  };
   compilerOptionsAvailability?: JavaProjectContextAvailability;
   compilerOptionsRefusalCode?: string | null;
   compilerOptions?: JavaProjectCompilerOption[];
@@ -297,6 +313,18 @@ export interface JavaProjectSourceSet {
   /** Present in v7; reports explicit origin-bearing Maven test JVM facts only. */
   mavenTestJvm?: JavaMavenTestJvmContext;
 }
+export interface GradleKotlinProjectDependency {
+  configuration: string;
+  targetModuleId: string;
+  range: LanguageRange;
+}
+
+export interface GradleKotlinBuildScript {
+  /** Workspace-relative path of the build file selected by Gradle for this module. */
+  path: string;
+  contentSha256: string;
+  projectDependencies?: GradleKotlinProjectDependency[];
+}
 export interface JavaProjectModule {
   providerId: string;
   id: string;
@@ -306,6 +334,8 @@ export interface JavaProjectModule {
   buildRoot?: string;
   /** Gradle logical project path, which is independent of the module's filesystem root. */
   projectPath?: string;
+  gradleKotlinBuildScript?: GradleKotlinBuildScript;
+  gradleKotlinSettingsReference?: GradleKotlinSettingsReference;
   root: string;
   sourceSets: JavaProjectSourceSet[];
 }
@@ -321,6 +351,11 @@ export interface JavaProjectSourceAssociation {
   bindingKey: string | null;
   evidence: string;
 }
+export interface GradleKotlinIncludedBuildReference {
+  source: GradleKotlinSettingsReference;
+  target: Pick<GradleKotlinBuildScript, "path" | "contentSha256">;
+}
+
 export interface JavaEffectiveProjectContext {
   schemaVersion: JavaProjectContextSchemaVersion;
   status: "available" | "partial";
@@ -329,6 +364,7 @@ export interface JavaEffectiveProjectContext {
   sdk: JavaProjectSdk[];
   providers: JavaProjectProvider[];
   modules: JavaProjectModule[];
+  gradleKotlinIncludedBuildReferences?: GradleKotlinIncludedBuildReference[];
   buildEvidence: { path: string; kind: string; fingerprint: string }[];
   selectedSource: JavaProjectSourceAssociation | null;
   analysis: {

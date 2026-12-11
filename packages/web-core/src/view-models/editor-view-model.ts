@@ -65,6 +65,10 @@ export class EditorViewModel {
     return this.getState().bufferLifetimes.get(filePath);
   }
 
+  bufferVersion(filePath: string): number {
+    return this.bufferVersions.get(filePath) ?? 0;
+  }
+
   /** RefactorKit operates on saved sources; dirty buffers and pending I/O cannot authorize a review. */
   reviewSavedBuffers({ allowNewBuffers = false }: { allowNewBuffers?: boolean } = {}): () => void {
     this.requireSavedBuffers();
@@ -411,6 +415,13 @@ export class EditorViewModel {
       );
   }
 
+  /** Wait for saves already in progress, including those that fail. */
+  pendingSaveCompletion(): Promise<void> | undefined {
+    if (this.pendingSaves.size > 0) {
+      return Promise.allSettled(this.pendingSaves.values()).then(() => undefined);
+    }
+  }
+
   get activeFilePath(): string | null {
     return this.getState().activeFilePath;
   }
@@ -469,18 +480,23 @@ export class EditorViewModel {
     return true;
   }
 
-  /** Open a file – loads content from the port and updates the store. */
-  async openFile(filePath: string): Promise<void> {
+  /** Open a file, optionally checking its bytes and the navigation request before changing tabs. */
+  async openFile(filePath: string, expectedText?: string, canOpen?: () => boolean): Promise<void> {
     this.requireNoExternalWrite();
     const intent = ++this.openIntent;
     const state = this.getState();
     const existing = state.openFiles.find((file) => file.filePath === filePath);
 
     if (existing && Object.prototype.hasOwnProperty.call(state.contents, filePath)) {
+      if (canOpen && !canOpen()) throw new Error("The navigation request changed before opening the file.");
+      if (expectedText !== undefined && state.contents[filePath] !== expectedText) {
+        throw new Error("The file changed before it could be opened.");
+      }
       state.setActiveFile(filePath);
       return;
     }
 
+    let loading = true;
     this.beginLoading();
     try {
       const content = await this.port.loadContent(filePath);
@@ -488,6 +504,20 @@ export class EditorViewModel {
       // Explicit cancellation/reset discards the result entirely. A newer open intent
       // may still retain this buffer, but must never take ownership of selection.
       if (intent <= this.discardOpenIntentsThrough) return;
+
+      if (canOpen) {
+        // The read has finished. Source guards can require all file I/O to be settled.
+        loading = false;
+        this.endLoading();
+        if (intent !== this.openIntent || !canOpen()) {
+          throw new Error("The navigation request changed before opening the file.");
+        }
+        this.requireNoExternalWrite();
+      }
+
+      if (expectedText !== undefined && (content.filePath !== filePath || content.content !== expectedText)) {
+        throw new Error("The file changed before it could be opened.");
+      }
 
       if (existing) {
         const targetPath = this.applyLoadedOpenFile(filePath, content);
@@ -516,7 +546,7 @@ export class EditorViewModel {
       this.bumpBufferVersion(content.filePath);
       this.adoptSavedContent(content.filePath, content.content);
     } finally {
-      this.endLoading();
+      if (loading) this.endLoading();
     }
   }
 

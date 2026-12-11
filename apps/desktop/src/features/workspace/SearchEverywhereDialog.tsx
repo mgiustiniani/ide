@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -9,10 +10,13 @@ import type {
   JavaProjectTextSearchMatch,
   JavaWorkspaceSymbol,
   JavaWorkspaceSymbolsResponse,
+  KotlinWorkspaceSymbol,
+  KotlinWorkspaceSymbolResult,
   LanguageRange,
   WorkspaceFileSearchResult,
 } from "@ide/contracts";
 import type { CommandPaletteCommand } from "@ide/ui";
+import { KotlinToolchainRecoveryActions } from "../kotlin-structure/KotlinToolchainRecovery";
 import type { JavaProjectTextSearchSnapshot } from "../refactorkit-java-project-model/useJavaProjectTextSearchController";
 
 type SearchTarget =
@@ -23,7 +27,7 @@ export type SearchEverywhereTarget = SearchTarget;
 
 type SearchEntry = {
   readonly id: string;
-  readonly category: "Command" | "File" | "Java symbol" | "Project text";
+  readonly category: "Command" | "File" | "Java symbol" | "Kotlin symbol" | "Project text";
   readonly label: string;
   readonly detail: string;
   readonly run: () => void | Promise<void>;
@@ -50,6 +54,21 @@ const emptyState: SearchState = {
 };
 const RESULT_LIMIT_PER_SOURCE = 50;
 
+interface KotlinSymbolSource {
+  search(query: string, signal: AbortSignal): Promise<KotlinWorkspaceSymbolResult | null>;
+  open(symbol: KotlinWorkspaceSymbol, signal: AbortSignal): Promise<void>;
+  recover(target: "compiler" | "jdk"): void;
+}
+
+interface KotlinSymbolSearch {
+  source: KotlinSymbolSource;
+  query: string;
+  generation: number;
+  cancellation: AbortController;
+  result?: KotlinWorkspaceSymbolResult;
+  error?: Error;
+}
+
 function isTextEntryTarget(target: HTMLElement | null): boolean {
   return Boolean(
     target?.closest("input, textarea, select, [contenteditable='true'], [role='textbox']"),
@@ -62,6 +81,7 @@ export interface SearchEverywhereDialogProps {
   readonly workspaceGeneration: number;
   readonly commands: readonly CommandPaletteCommand[];
   readonly javaSymbolSearchAvailable: boolean;
+  readonly kotlinSymbols?: KotlinSymbolSource;
   readonly searchFiles: (
     query: string,
     workspaceGeneration: number,
@@ -90,6 +110,7 @@ export function SearchEverywhereDialog({
   workspaceGeneration,
   commands,
   javaSymbolSearchAvailable,
+  kotlinSymbols,
   searchFiles,
   searchJavaSymbols,
   searchProjectText,
@@ -116,9 +137,11 @@ export function SearchEverywhereDialog({
   });
   const [query, setQuery] = useState("");
   const [result, setResult] = useState<SearchState>(emptyState);
-  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [selectedEntryId, setSelectedEntryId] = useState<string>();
   const [runningEntry, setRunningEntry] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [kotlinSearch, setKotlinSearch] = useState<KotlinSymbolSearch>();
+  const kotlinCancellation = useRef<AbortController>();
   callbacksRef.current = {
     enabled,
     open,
@@ -135,6 +158,9 @@ export function SearchEverywhereDialog({
   useEffect(() => {
     if (open && !enabled) callbacksRef.current.onClose();
   }, [enabled, open]);
+
+  useLayoutEffect(() => () => kotlinCancellation.current?.abort(),
+    [enabled, open, kotlinSymbols, workspaceGeneration]);
 
   useEffect(() => {
     const handleShortcut = (event: globalThis.KeyboardEvent) => {
@@ -168,7 +194,7 @@ export function SearchEverywhereDialog({
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setQuery("");
     setResult(emptyState);
-    setSelectedIndex(0);
+    setSelectedEntryId(undefined);
     setRunningEntry(null);
     setError(null);
     requestAnimationFrame(() => inputRef.current?.focus());
@@ -280,7 +306,6 @@ export function SearchEverywhereDialog({
           query: normalizedQuery,
           workspaceGeneration,
         });
-        setSelectedIndex(0);
       });
     }, 120);
 
@@ -295,6 +320,30 @@ export function SearchEverywhereDialog({
     result.query === query.trim() && result.workspaceGeneration === workspaceGeneration
       ? result
       : emptyState;
+  const currentKotlin = kotlinSearch && kotlinSearch.source === kotlinSymbols && kotlinSearch.query === query.trim() &&
+    kotlinSearch.generation === workspaceGeneration && !kotlinSearch.cancellation.signal.aborted
+    ? kotlinSearch : undefined;
+  const kotlinLoading = currentKotlin && !currentKotlin.result && !currentKotlin.error;
+  const searchKotlin = async () => {
+    const name = query.trim();
+    if (!kotlinSymbols || !name || kotlinLoading) return;
+    kotlinCancellation.current?.abort();
+    const cancellation = new AbortController();
+    kotlinCancellation.current = cancellation;
+    const pending = { source: kotlinSymbols, query: name, generation: workspaceGeneration, cancellation };
+    setKotlinSearch(pending);
+    inputRef.current?.focus();
+    try {
+      const result = await kotlinSymbols.search(name, cancellation.signal);
+      if (!cancellation.signal.aborted) {
+        setKotlinSearch(result ? { ...pending, result } : { ...pending, error: new Error("The project changed. Search again.") });
+      }
+    } catch (failure) {
+      if (!cancellation.signal.aborted) {
+        setKotlinSearch({ ...pending, error: failure instanceof Error ? failure : new Error("Kotlin symbol search failed.") });
+      }
+    }
+  };
   const entries = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();
     if (!needle) return [];
@@ -329,7 +378,7 @@ export function SearchEverywhereDialog({
     const symbols = (currentResult.symbols?.ok ? currentResult.symbols.result.symbols : [])
       .slice(0, RESULT_LIMIT_PER_SOURCE)
       .map<SearchEntry>((symbol: JavaWorkspaceSymbol) => ({
-        id: `symbol:${symbol.path}:${symbol.range.start.line}:${symbol.name}`,
+        id: JSON.stringify(["java", symbol.path, symbol.range.start, symbol.range.end, symbol.name]),
         category: "Java symbol",
         label: symbol.name,
         detail: [symbol.containerName, symbol.path, `line ${symbol.range.start.line + 1}`]
@@ -356,8 +405,22 @@ export function SearchEverywhereDialog({
             workspaceGeneration,
           ),
       }));
-    return [...matches, ...files, ...symbols, ...textMatches].slice(0, RESULT_LIMIT_PER_SOURCE * 4);
-  }, [commands, currentResult, query, workspaceGeneration]);
+    const kotlinMatches = currentKotlin?.result ? currentKotlin.result.symbols
+      .slice(0, RESULT_LIMIT_PER_SOURCE)
+      .map<SearchEntry>((symbol) => ({
+        id: JSON.stringify(["kotlin", symbol.id, symbol.location.path, symbol.location.range.start]),
+        category: "Kotlin symbol",
+        label: symbol.name,
+        detail: `${symbol.sourceSet.moduleId} · ${symbol.sourceSet.sourceSetKind.toUpperCase()} · ${symbol.location.path} · line ${symbol.location.range.start.line + 1}`,
+        run: () => currentKotlin.source.open(symbol, currentKotlin.cancellation.signal),
+      })) : [];
+    return [...matches, ...files, ...symbols, ...kotlinMatches, ...textMatches];
+  }, [commands, currentResult, currentKotlin, query, workspaceGeneration]);
+  const firstEntryId = entries[0]?.id;
+  useLayoutEffect(() => {
+    if (selectedEntryId === undefined && firstEntryId !== undefined) setSelectedEntryId(firstEntryId);
+  }, [firstEntryId, selectedEntryId]);
+  const selectedIndex = entries.findIndex(entry => entry.id === selectedEntryId);
   const normalizedQuery = query.trim().toLocaleLowerCase();
   const matchingCommandCount = normalizedQuery
     ? commands.filter(
@@ -376,32 +439,38 @@ export function SearchEverywhereDialog({
     (currentResult.symbols?.ok
       ? currentResult.symbols.result.symbols.length > RESULT_LIMIT_PER_SOURCE
       : false) ||
-    (currentResult.text?.matches.length ?? 0) > RESULT_LIMIT_PER_SOURCE;
+    (currentResult.text?.matches.length ?? 0) > RESULT_LIMIT_PER_SOURCE ||
+    (currentKotlin?.result?.symbols.length ?? 0) > RESULT_LIMIT_PER_SOURCE;
 
   if (!open || !enabled) return null;
 
   const execute = async (entry: SearchEntry) => {
     if (runningEntry) return;
+    const signal = entry.category === "Kotlin symbol" ? currentKotlin?.cancellation.signal : undefined;
     setRunningEntry(entry.id);
     setError(null);
     try {
       await entry.run();
+      if (signal?.aborted) {
+        setRunningEntry((running) => running === entry.id ? null : running);
+        return;
+      }
       callbacksRef.current.onClose();
     } catch (failure) {
-      setError(
-        failure instanceof Error ? failure.message : "The search result could not be opened.",
-      );
-      setRunningEntry(null);
+      if (!signal?.aborted) {
+        setError(failure instanceof Error ? failure.message : "The search result could not be opened.");
+      }
+      setRunningEntry((running) => running === entry.id ? null : running);
     }
   };
 
   const handleInputKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.key === "ArrowDown" && entries.length > 0) {
       event.preventDefault();
-      setSelectedIndex((index) => (index + 1) % entries.length);
+      setSelectedEntryId(entries[(selectedIndex + 1) % entries.length].id);
     } else if (event.key === "ArrowUp" && entries.length > 0) {
       event.preventDefault();
-      setSelectedIndex((index) => (index - 1 + entries.length) % entries.length);
+      setSelectedEntryId(entries[(Math.max(0, selectedIndex) - 1 + entries.length) % entries.length].id);
     } else if (event.key === "Enter") {
       event.preventDefault();
       const selected = entries[selectedIndex];
@@ -456,21 +525,41 @@ export function SearchEverywhereDialog({
           }
           aria-controls="search-everywhere-results"
           aria-expanded={entries.length > 0}
-          aria-label="Search commands, files, Java symbols, and project text"
+          aria-label={kotlinSymbols ? "Search commands, files, Java and Kotlin symbols, and project text" :
+            "Search commands, files, Java symbols, and project text"}
           autoComplete="off"
           className="w-full border-b border-[var(--border-default)] bg-[var(--surface-background)] px-4 py-3 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--border-focus)]"
           onChange={(event) => {
+            kotlinCancellation.current?.abort();
+            setKotlinSearch(undefined);
             setQuery(event.currentTarget.value);
-            setSelectedIndex(0);
+            setSelectedEntryId(undefined);
             setResult(emptyState);
             setError(null);
           }}
           onKeyDown={handleInputKeyDown}
-          placeholder="Search commands, files, Java symbols, and project text…"
+          placeholder={kotlinSymbols ? "Search commands, files, symbols, and project text…" :
+            "Search commands, files, Java symbols, and project text…"}
           ref={inputRef}
+          readOnly={runningEntry !== null}
           role="combobox"
           value={query}
         />
+        {kotlinSymbols && query.trim() ? (
+          <div className="flex items-center gap-3 border-b border-[var(--border-default)] px-3 py-2 text-xs">
+            <button type="button" className="rounded border px-2 py-1 disabled:opacity-50"
+              disabled={Boolean(kotlinLoading) || runningEntry !== null} onClick={() => void searchKotlin()}>
+              Search Kotlin Symbols
+            </button>
+            {kotlinLoading && <>
+              <span role="status">Searching Kotlin source sets…</span>
+              <button type="button" className="underline" onClick={() => {
+                kotlinCancellation.current?.abort();
+                setKotlinSearch(undefined);
+              }}>Cancel Kotlin Search</button>
+            </>}
+          </div>
+        ) : null}
         <div
           aria-label="Search results"
           className="max-h-[55vh] overflow-y-auto p-1"
@@ -486,7 +575,7 @@ export function SearchEverywhereDialog({
               id={`search-everywhere-option-${index}`}
               key={entry.id}
               onClick={() => void execute(entry)}
-              onMouseEnter={() => setSelectedIndex(index)}
+              onMouseEnter={() => setSelectedEntryId(entry.id)}
               role="option"
               type="button"
             >
@@ -504,15 +593,20 @@ export function SearchEverywhereDialog({
           ) : null}
           {query.trim() &&
           !currentResult.loading &&
+          !kotlinLoading &&
           entries.length === 0 &&
           currentResult.errors.length === 0 ? (
             <p className="px-3 py-5 text-center text-sm text-[var(--text-muted)]">
-              No results match “{query.trim()}”.
+              {kotlinSymbols && !currentKotlin?.result
+                ? "No results from the automatic search."
+                : `No results match “${query.trim()}”.`}
             </p>
           ) : null}
           {!query.trim() ? (
             <p className="px-3 py-5 text-center text-sm text-[var(--text-muted)]">
-              Search available commands, workspace files, Java declarations, and project text.
+              {kotlinSymbols
+                ? "Search commands, files, Java declarations, and project text. Search Kotlin declarations on request."
+                : "Search available commands, workspace files, Java declarations, and project text."}
             </p>
           ) : null}
         </div>
@@ -532,6 +626,25 @@ export function SearchEverywhereDialog({
             Project text search reached its result limit; narrow the query for more results.
           </p>
         ) : null}
+        {currentKotlin?.result && (!currentKotlin.result.complete || !currentKotlin.result.symbols.length) ? (
+          <p role="status" className="border-t border-[var(--border-default)] px-3 py-2 text-xs text-[var(--text-muted)]">
+            {currentKotlin.result.symbols.length === 0 && "No saved Kotlin declarations matched. "}
+            {!currentKotlin.result.complete && "Kotlin symbol results are partial. "}
+            {currentKotlin.result.omittedSourceSets.length > 0 &&
+              `${currentKotlin.result.omittedSourceSets.length} source sets omitted. `}
+            {currentKotlin.result.unownedFiles > 0 &&
+              `${currentKotlin.result.unownedFiles} files have no qualified source set.`}
+          </p>
+        ) : null}
+        {currentKotlin?.error && (
+          <div className="space-y-2 border-t border-[var(--border-default)] px-3 py-2 text-xs text-[var(--text-muted)]">
+            <p role="status">{currentKotlin.error.message}</p>
+            <KotlinToolchainRecoveryActions error={currentKotlin.error} open={target => {
+              callbacksRef.current.onClose();
+              currentKotlin.source.recover(target);
+            }} />
+          </div>
+        )}
         {sourceResultLimitReached ? (
           <p className="border-t border-[var(--border-default)] px-3 py-2 text-xs text-[var(--text-muted)]">
             Some sources returned more than 50 results. Narrow the query to see other matches.

@@ -4,17 +4,20 @@ import type {
   JavaEditorDiagnosticsResult,
   JavaEffectiveProjectContext,
   JavaProjectContextSettings,
+  EditorTab,
   LanguageDiagnostic,
 } from "@ide/contracts";
 import type { EditorViewModel, JavaEditorDiagnosticsPort } from "@ide/web-core";
 import type { ProblemItem } from "@ide/ui";
+import { jvmProjectBuildInputMatcher } from "../jvmProjectBuildInputs";
 
 interface Dependencies {
   port: JavaEditorDiagnosticsPort;
   workspaceId: string | null;
   generation: number;
   activeDocument: { path: string; text: string } | null;
-  getEditorState(): { contents: Record<string, string> };
+  getEditorState(): { contents: Record<string, string>; tabs: readonly EditorTab[] };
+  captureProjectBuildInputs?(): () => boolean;
   navigate(
     location: { path: string; range: LanguageDiagnostic["range"] },
     canReveal: (afterOpen: boolean) => boolean,
@@ -36,7 +39,23 @@ interface Frame {
   request: JavaEditorDiagnosticsRequest;
   verify(): void;
   contextKey: string;
+  buildInputsAreCurrent?(): boolean;
 }
+
+function modifiedBuildInput(dependencies: Dependencies) {
+  const { settings, context } = dependencies.getProjectContext();
+  if (context?.status !== "available") return;
+  const drafts = dependencies.getEditorState().tabs.filter(tab => tab.isDirty || tab.isNew);
+  if (drafts.length === 0) return;
+  const projectPath = settings.projectPath === "." ? "" : settings.projectPath;
+  const isBuildInput = jvmProjectBuildInputMatcher(projectPath, context);
+  const tab = drafts.find(({ filePath }) => isBuildInput(filePath));
+  if (tab) return {
+    projectPath,
+    message: `Build input ${tab.filePath} has unsaved changes. Discard them, or save and synchronize the project before checking Java compiler errors.`,
+  };
+}
+
 function projectKey(dependencies: Dependencies): string {
   const { settings, context } = dependencies.getProjectContext();
   return JSON.stringify({
@@ -47,6 +66,7 @@ function projectKey(dependencies: Dependencies): string {
     hash: context?.contextHash,
     sdk: context?.sdk,
     semanticAnalysis: context?.semanticAnalysis,
+    buildEvidence: context?.buildEvidence,
   });
 }
 
@@ -55,6 +75,7 @@ export function useJavaEditorDiagnosticsController(dependencies: Dependencies) {
   const latest = useRef(dependencies);
   latest.current = dependencies;
   const pending = useRef<Frame | null>(null);
+  const buildBlock = useRef<string | undefined>(undefined);
   const accepted = useRef<(Frame & { result: Ready }) | null>(null);
   const mounted = useRef(true);
   const navigation = useRef<symbol | null>(null);
@@ -78,6 +99,8 @@ export function useJavaEditorDiagnosticsController(dependencies: Dependencies) {
       context.isSwitching ||
       context.workspaceId !== frame.request.workspaceId ||
       context.generation !== frame.request.generation ||
+      frame.buildInputsAreCurrent?.() === false ||
+      modifiedBuildInput(latest.current) !== undefined ||
       projectKey(latest.current) !== frame.contextKey
     )
       return false;
@@ -109,6 +132,12 @@ export function useJavaEditorDiagnosticsController(dependencies: Dependencies) {
   useEffect(
     () =>
       dependencies.subscribeEditor(() => {
+        const block = modifiedBuildInput(latest.current)?.message;
+        if (block !== buildBlock.current) {
+          buildBlock.current = block;
+          invalidate();
+          return;
+        }
         const frame = pending.current ?? accepted.current;
         if (frame && !current(frame))
           invalidate("Java buffers changed; run the compiler check again.", true);
@@ -142,25 +171,16 @@ export function useJavaEditorDiagnosticsController(dependencies: Dependencies) {
       setState({ busy: false, result: null, message: SOURCE_ANALYSIS_UNAVAILABLE });
       return;
     }
+    const block = modifiedBuildInput(d);
+    if (block) {
+      buildBlock.current = block.message;
+      setState({ busy: false, result: null, message: block.message });
+      return;
+    }
     let frame: Frame;
     try {
       const capture = d.editor.captureEditorBuffers();
       const projectPath = selected.settings.projectPath;
-      const legacyPaths =
-        selected.context.schemaVersion === "java-project-context-v1" ||
-        selected.context.schemaVersion === "java-project-context-v2";
-      const buildInputs = new Set(
-        selected.context.buildEvidence.map(({ path }) =>
-          legacyPaths ? [projectPath, path].filter(Boolean).join("/") : path,
-        ),
-      );
-      const dirtyBuildInput = capture.documents.find(
-        (document) => (document.isDirty || document.isNew) && buildInputs.has(document.path),
-      );
-      if (dirtyBuildInput)
-        throw new Error(
-          `Build input ${dirtyBuildInput.path} has unsaved changes; save or discard them and synchronize the project before checking Java compiler errors.`,
-        );
       const documents = capture.documents.filter(
         (document) =>
           document.path.endsWith(".java") &&
@@ -176,6 +196,7 @@ export function useJavaEditorDiagnosticsController(dependencies: Dependencies) {
       frame = {
         port: d.port,
         verify: capture.verify,
+        buildInputsAreCurrent: d.captureProjectBuildInputs?.(),
         contextKey: projectKey(d),
         request: {
           workspaceId: workspace.workspaceId,
@@ -275,6 +296,11 @@ export function useJavaEditorDiagnosticsController(dependencies: Dependencies) {
         setState({ busy: false, result: null, message: SOURCE_ANALYSIS_UNAVAILABLE });
         return;
       }
+      if (modifiedBuildInput(d)) {
+        clearScheduled();
+        lastSignature = null;
+        return;
+      }
       let signature: string;
       try {
         signature = JSON.stringify(
@@ -363,6 +389,8 @@ export function useJavaEditorDiagnosticsController(dependencies: Dependencies) {
           context.isSwitching ||
           context.workspaceId !== frame.request.workspaceId ||
           context.generation !== frame.request.generation ||
+          frame.buildInputsAreCurrent?.() === false ||
+          modifiedBuildInput(d) ||
           projectKey(d) !== frame.contextKey
         )
           return false;
@@ -397,9 +425,12 @@ export function useJavaEditorDiagnosticsController(dependencies: Dependencies) {
   );
 
   // Verify again during render so an unobserved workspace/context change cannot expose markers.
-  const frame = accepted.current;
-  const result = state.result && frame && current(frame) ? state.result : null;
   const active = dependencies.activeDocument;
+  const buildDraft = modifiedBuildInput(dependencies);
+  const blocked = active?.path.endsWith(".java") && buildDraft &&
+    (!buildDraft.projectPath || active.path.startsWith(`${buildDraft.projectPath}/`)) ? buildDraft : undefined;
+  const frame = accepted.current;
+  const result = !buildDraft && state.result && frame && current(frame) ? state.result : null;
   const document =
     result && active
       ? frame?.request.editorOverlay.documents.find(
@@ -436,7 +467,8 @@ export function useJavaEditorDiagnosticsController(dependencies: Dependencies) {
     openProblem,
     cancel: () => invalidate("Java compiler check canceled."),
     busy: state.busy,
-    message: state.result && !result ? null : state.message,
+    message: blocked?.message ?? (state.result && !result ? null : state.message),
+    buildInputNotice: buildDraft,
     result,
     checkedProjectPath: result ? frame!.request.projectContext.projectPath : undefined,
     activeDiagnostics,

@@ -3,6 +3,7 @@ import { startTransition, useState } from "react";
 import { flushSync } from "react-dom";
 import { describe, expect, it, vi } from "vitest";
 import type { JavaProjectContextChangeEvent, JavaProjectContextPort } from "@ide/web-core";
+import { createEditorStore } from "@ide/web-core/state";
 import type {
   JavaProjectContextRequest,
   JavaProjectLanguageSettingsResult,
@@ -18,6 +19,9 @@ function setup(
   supportsAggregateGradleCompositeIdentity = false,
   supportsJavaProjectContextV7 = false,
   canRefreshSourceContext?: () => boolean,
+  subscribeEditor?: ReturnType<typeof createEditorStore>["subscribe"],
+  pendingEditorSaveCompletion?: () => Promise<void> | undefined,
+  isGitSourceWriteInProgress?: () => boolean,
 ) {
   let workspace = {
     workspaceId: "one" as string | null,
@@ -38,6 +42,9 @@ function setup(
     supportsAggregateGradleCompositeIdentity,
     getWorkspaceContext: () => workspace,
     canRefreshSourceContext,
+    subscribeEditor,
+    pendingEditorSaveCompletion,
+    isGitSourceWriteInProgress,
   });
   const hook = renderHook(() => useJavaProjectContextController(props()));
   act(() =>
@@ -60,6 +67,34 @@ function setup(
   };
 }
 describe("Java project synchronization", () => {
+  it("keeps context acquisition out of an active Git source write", async () => {
+    let writing = true;
+    const h = setup(false, false, false, undefined, undefined, undefined, () => writing);
+    act(() => h.hook.result.current.requireSynchronizationAfterGit());
+    await act(() => h.hook.result.current.synchronize());
+    await act(() => h.hook.result.current.evaluateGradle());
+    expect(h.port.query).not.toHaveBeenCalled();
+    expect(h.hook.result.current.getProjectSyncRequirement()).toEqual({ kind: "git" });
+
+    writing = false;
+    let finish!: () => void;
+    const waiting = new Promise<void>(resolve => { finish = resolve; });
+    vi.mocked(h.port.query).mockImplementationOnce(async request => {
+      await waiting;
+      return javaProjectContextResponse(request);
+    });
+    const controller = h.hook.result.current;
+    let synchronizing!: Promise<void>;
+    act(() => {
+      synchronizing = controller.synchronize();
+      expect(controller.isSynchronizing()).toBe(true);
+    });
+    await act(async () => { finish(); await synchronizing; });
+    expect(controller.isSynchronizing()).toBe(false);
+    expect(h.port.query).toHaveBeenCalledOnce();
+    expect(h.hook.result.current.getProjectSyncRequirement()).toBeUndefined();
+  });
+
   it("recovers saved files only after explicit approval under the workspace write guard", async () => {
     const { hook, port } = setup();
     const recover = vi.fn(async () => {});
@@ -260,6 +295,29 @@ describe("Java project synchronization", () => {
     expect(screen.getByText(/Module coordinates:/).textContent).toContain(
       "org.example:service:2.4.1",
     );
+  });
+
+  it("opens only the evaluated build script of the selected Gradle module", async () => {
+    const { hook, port } = setup();
+    const script = { path: "detached/api/conventions.gradle.kts", contentSha256: "f".repeat(64) };
+    vi.mocked(port.query).mockImplementation(async (request) => {
+      const response = javaProjectContextResponse(request);
+      const ordinary = response.context.modules[0]!;
+      response.context.modules.push({
+        ...ordinary, providerId: "gradle-effective-v1", id: ":api", name: "API",
+        buildRoot: ".", projectPath: ":api", root: "detached/api", gradleKotlinBuildScript: script,
+      });
+      return response;
+    });
+    await act(() => hook.result.current.synchronize());
+    const open = vi.fn();
+    render(<JavaProjectContextPanel controller={hook.result.current} onOpenGradleBuildScript={open} />);
+    expect(screen.queryByRole("button", { name: "Open build script" })).toBeNull();
+    fireEvent.change(screen.getByLabelText("Module and source set"), {
+      target: { value: JSON.stringify(["gradle-effective-v1", ":api", "main"]) },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Open build script" }));
+    expect(open).toHaveBeenCalledExactlyOnceWith(script);
   });
 
   it("offers explorer navigation for the selected source set's generated roots", async () => {
@@ -489,6 +547,108 @@ describe("Java project synchronization", () => {
     expect(port.stop).not.toHaveBeenCalled();
   });
 
+  it.each(["gradle/libs.versions.toml", "build/company.properties"])(
+    "keeps the context after discard and retires it as soon as %s is saved",
+    async (filePath) => {
+      const editor = createEditorStore();
+      const { hook, port } = setup(false, false, false, undefined, editor.subscribe);
+      const stop = vi.fn();
+      port.watch = vi.fn(async () => stop);
+      port.clearLanguageSettings = vi.fn(async () => {});
+      vi.mocked(port.query).mockImplementation(async request => {
+        const response = javaProjectContextResponse(request);
+        response.context.buildEvidence.push({
+          path: "build/company.properties", kind: "declaration-file", fingerprint: "file:current",
+        });
+        return response;
+      });
+      await act(() => hook.result.current.synchronize());
+      const current = hook.result.current.context;
+      expect(current?.status).toBe("available");
+
+      act(() => {
+        const state = editor.getState();
+        state.openFile({ filePath, name: filePath, language: "text", openedAt: 0 });
+        state.setContent(filePath, "version=1");
+        state.acknowledgeSavedContent(filePath, "version=1", editor.getState().bufferLifetimes.get(filePath)!);
+        state.editContent(filePath, "version=2");
+        state.editContent(filePath, "version=1");
+        state.acknowledgeSavedContent(filePath, "version=1", editor.getState().bufferLifetimes.get(filePath)!);
+      });
+      expect(hook.result.current.context).toBe(current);
+      expect(hook.result.current.projectSyncRequirement?.path).toBeUndefined();
+      expect(stop).not.toHaveBeenCalled();
+
+      vi.mocked(port.stop).mockClear();
+      vi.mocked(port.clearLanguageSettings).mockClear();
+      act(() => {
+        const state = editor.getState();
+        state.editContent(filePath, "version=2");
+        state.editContent(filePath, "version=3");
+        state.acknowledgeSavedContent(filePath, "version=2", editor.getState().bufferLifetimes.get(filePath)!);
+        expect(hook.result.current.getProjectSyncRequirement()?.path).toBe(filePath);
+      });
+      expect(editor.getState().tabs[0]?.isDirty).toBe(true);
+      expect(editor.getState().contents[filePath]).toBe("version=3");
+      expect(hook.result.current.context).toBeNull();
+      expect(hook.result.current.projectSyncRequirement?.path).toBe(filePath);
+      expect(hook.result.current.message).toMatch(/Synchronize the project/);
+      expect(port.clearLanguageSettings).toHaveBeenCalledOnce();
+      expect(stop).toHaveBeenCalledOnce();
+      expect(port.stop).not.toHaveBeenCalled();
+      expect(port.query).toHaveBeenCalledOnce();
+
+      act(() => hook.result.current.setSettings({ ...hook.result.current.settings }));
+      expect(hook.result.current.getProjectSyncRequirement()?.path).toBe(filePath);
+      vi.mocked(port.query).mockImplementationOnce(async request => javaProjectContextResponse(request, "partial"));
+      await act(() => hook.result.current.synchronize());
+      expect(hook.result.current.context?.status).toBe("partial");
+      expect(hook.result.current.projectSyncRequirement?.path).toBe(filePath);
+      await act(() => hook.result.current.synchronize());
+      expect(hook.result.current.context?.status).toBe("available");
+      expect(hook.result.current.projectSyncRequirement?.path).toBeUndefined();
+    },
+  );
+
+  it("rejects a pending synchronization if an attested build input is saved", async () => {
+    const editor = createEditorStore();
+    const filePath = "build/company.properties";
+    const { hook, port } = setup(false, false, false, undefined, editor.subscribe);
+    vi.mocked(port.query).mockImplementationOnce(async request => {
+      const response = javaProjectContextResponse(request);
+      response.context.buildEvidence.push({
+        path: filePath, kind: "declaration-file", fingerprint: "file:current",
+      });
+      return response;
+    });
+    await act(() => hook.result.current.synchronize());
+    const state = editor.getState();
+    state.openFile({ filePath, name: filePath, language: "text", openedAt: 0 });
+    state.setContent(filePath, "version=1");
+    const lifetime = editor.getState().bufferLifetimes.get(filePath)!;
+    state.acknowledgeSavedContent(filePath, "version=1", lifetime);
+
+    let respond!: () => void;
+    vi.mocked(port.query).mockImplementationOnce(request => new Promise(resolve => {
+      respond = () => resolve(javaProjectContextResponse(request));
+    }));
+    let synchronization!: Promise<void>;
+    act(() => { synchronization = hook.result.current.synchronize(); });
+    await waitFor(() => expect(port.query).toHaveBeenCalledTimes(2));
+    expect(hook.result.current.isBusy).toBe(true);
+    act(() => {
+      state.editContent(filePath, "version=2");
+      state.acknowledgeSavedContent(filePath, "version=2", lifetime);
+    });
+    await act(async () => {
+      respond();
+      await synchronization;
+    });
+    expect(hook.result.current.isBusy).toBe(false);
+    expect(hook.result.current.context).toBeNull();
+    expect(hook.result.current.projectSyncRequirement?.path).toBe(filePath);
+  });
+
   it("refreshes source-only changes without evaluating Gradle or stopping the SDK session", async () => {
     vi.useFakeTimers();
     const h = setup(false, false, false, () => true);
@@ -525,9 +685,12 @@ describe("Java project synchronization", () => {
       vi.useRealTimers();
     }
   });
-  it("waits for language-setting cleanup and still cancels a refresh paused after its timer", async () => {
+  it.each(["language settings", "editor saves"] as const)("cancels paused source refresh while waiting for %s", async pending => {
     vi.useFakeTimers();
-    const h = setup(false, false, false, () => true);
+    let finish!: () => void;
+    const completion = new Promise<void>(resolve => { finish = resolve; });
+    const saveCompletion = pending === "editor saves" ? vi.fn().mockReturnValueOnce(completion) : undefined;
+    const h = setup(false, false, false, () => true, undefined, saveCompletion);
     let notify!: (event: JavaProjectContextChangeEvent) => void;
     let watchId = "";
     h.port.watch = vi.fn(async (_authority, _path, id, listener) => {
@@ -537,16 +700,9 @@ describe("Java project synchronization", () => {
     });
     try {
       await act(() => h.hook.result.current.synchronize());
-      let cleaned!: () => void;
-      h.port.clearLanguageSettings = vi
-        .fn()
-        .mockImplementationOnce(
-          () =>
-            new Promise<void>((done) => {
-              cleaned = done;
-            }),
-        )
-        .mockResolvedValue(undefined);
+      if (pending === "language settings") {
+        h.port.clearLanguageSettings = vi.fn().mockReturnValueOnce(completion).mockResolvedValue(undefined);
+      }
       act(() =>
         notify({
           workspaceId: "one",
@@ -561,13 +717,15 @@ describe("Java project synchronization", () => {
         await vi.advanceTimersByTimeAsync(300);
       });
       expect(h.port.query).toHaveBeenCalledOnce();
+      if (saveCompletion) expect(saveCompletion).toHaveBeenCalledOnce();
       await act(() => h.hook.result.current.pauseMonitoring());
       await act(async () => {
-        cleaned();
+        finish();
         await vi.advanceTimersByTimeAsync(500);
       });
       expect(h.port.query).toHaveBeenCalledOnce();
     } finally {
+      finish();
       h.hook.unmount();
       vi.useRealTimers();
     }
@@ -605,6 +763,52 @@ describe("Java project synchronization", () => {
       vi.useRealTimers();
     }
   });
+  it("cancels a source refresh when the same watch detects a build change during a save", async () => {
+    vi.useFakeTimers();
+    let finish!: () => void;
+    const completion = new Promise<void>(resolve => { finish = resolve; });
+    const saveCompletion = vi.fn().mockReturnValueOnce(completion);
+    const h = setup(false, false, false, () => true, undefined, saveCompletion);
+    let change!: (changeKind: "source" | "buildConfiguration") => void;
+    const stop = vi.fn();
+    h.port.watch = vi.fn(async (authority, projectPath, watchId, listener) => {
+      change = changeKind => listener({ ...authority, projectPath, watchId, status: "changed", changeKind });
+      return stop;
+    });
+    try {
+      await act(() => h.hook.result.current.synchronize());
+      act(() => change("source"));
+      await act(() => vi.advanceTimersByTimeAsync(300));
+      expect(saveCompletion).toHaveBeenCalledOnce();
+      expect(stop).not.toHaveBeenCalled();
+
+      act(() => change("buildConfiguration"));
+      expect(stop).toHaveBeenCalledOnce();
+      expect(h.hook.result.current.getProjectSyncRequirement()).toEqual({ kind: "build-input" });
+      await act(async () => {
+        finish();
+        await vi.advanceTimersByTimeAsync(500);
+      });
+      expect(h.port.query).toHaveBeenCalledOnce();
+      expect(h.hook.result.current.context).toBeNull();
+
+      // An execution refresh can acquire its own context but cannot acknowledge this change.
+      await act(async () => { await h.hook.result.current.refreshForExecution(h.hook.result.current.settings); });
+      expect(h.hook.result.current.getProjectSyncRequirement()).toEqual({ kind: "build-input" });
+      vi.mocked(h.port.query).mockImplementationOnce(async request => ({
+        ...request, status: "refused", code: "gradle.sync.exportFailed", message: "Synchronization failed.",
+      }));
+      await act(() => h.hook.result.current.synchronize());
+      expect(h.hook.result.current.getProjectSyncRequirement()).toEqual({ kind: "build-input" });
+      await act(() => h.hook.result.current.synchronize());
+      expect(h.hook.result.current.getProjectSyncRequirement()).toBeUndefined();
+    } finally {
+      finish();
+      h.hook.unmount();
+      vi.useRealTimers();
+    }
+  });
+
   it.each(["buildConfiguration", undefined] as const)(
     "keeps %s changes manual even with source refresh enabled",
     async (changeKind) => {
@@ -635,6 +839,9 @@ describe("Java project synchronization", () => {
         expect(h.port.query).toHaveBeenCalledOnce();
         expect(h.hook.result.current.context).toBeNull();
         expect(h.hook.result.current.message).toMatch(/Synchronize/);
+        expect(h.hook.result.current.getProjectSyncRequirement()).toEqual(changeKind ? { kind: "build-input" } : undefined);
+        await act(() => h.hook.result.current.synchronize());
+        expect(h.hook.result.current.getProjectSyncRequirement()).toBeUndefined();
       } finally {
         h.hook.unmount();
         vi.useRealTimers();
@@ -848,12 +1055,41 @@ describe("Java project synchronization", () => {
     expect(hook.result.current.context?.status).toBe("available");
     expect(hook.result.current.message).not.toContain("Declare the intended Java release");
   });
+  it("focuses the project JDK after an evaluated Gradle compiler SDK mismatch", async () => {
+    const { hook, port } = setup();
+    act(() => hook.result.current.setSettings({
+      ...hook.result.current.settings,
+      sdkHome: "/jdk25",
+      gradle: { executable: "/gradle", userHome: "/cache", gradleRuntimeHome: "/jdk21", projectProperties: {} },
+    }));
+    vi.mocked(port.query).mockImplementationOnce(async request => ({
+      ...request, status: "refused", code: "gradle.sync.compilerSdkMismatch",
+      message: "A Gradle source set selects a different compiler SDK",
+    }));
+    await act(() => hook.result.current.evaluateGradle());
+    const view = render(<JavaProjectContextPanel controller={hook.result.current} />);
+    const action = screen.getByRole("button", { name: "Edit project JDK" });
+    fireEvent.click(action);
+    const projectJdk = screen.getByLabelText("Project JDK home");
+    expect(document.activeElement).toBe(projectJdk);
+    expect(screen.getByText(/Gradle runtime JDK only controls the Gradle process/)).toBeDefined();
+    expect((projectJdk as HTMLInputElement).value).toBe("/jdk25");
+    expect((screen.getByLabelText("Gradle runtime JDK home") as HTMLInputElement).value).toBe("/jdk21");
+    expect(port.query).toHaveBeenCalledOnce();
+    expect(hook.result.current.context).toBeNull();
+
+    fireEvent.change(projectJdk, { target: { value: "/jdk21" } });
+    view.rerender(<JavaProjectContextPanel controller={hook.result.current} />);
+    expect(screen.queryByRole("button", { name: "Edit project JDK" })).toBeNull();
+    expect(port.query).toHaveBeenCalledOnce();
+  });
   it.each([
     ["offlineDependencyUnavailable", "select Prepare Gradle dependencies", "prepare-gradle"],
     ["offlinePluginResolutionFailed", "Check the plugin version and plugin repositories", "prepare-gradle"],
-    ["unknown", "If dependencies are missing", undefined],
+    ["unknown", "Build the same project in Java Run", "open-gradle-build"],
     ["cachePermissionDenied", "Choose a writable Gradle user home", "edit-gradle-user-home"],
     ["cacheReadOnly", "Choose a writable Gradle user home", "edit-gradle-user-home"],
+    ["daemonSocketPermissionDenied", "Gradle needs a local socket to start its daemon", undefined],
     ["filesystemReadOnly", null, undefined],
     ["filesystemPermissionDenied", null, undefined],
   ] as const)("scopes Gradle recovery guidance for %s", async (cause, guidance, recoveryAction) => {
@@ -877,7 +1113,18 @@ describe("Java project synchronization", () => {
     expect(hook.result.current.recoveryAction).toBe(recoveryAction);
     if (guidance) expect(hook.result.current.message).toContain(guidance);
     else expect(hook.result.current.message).toBeNull();
-    const view = render(<JavaProjectContextPanel controller={hook.result.current} />);
+    const openJavaRun = vi.fn();
+    const view = render(<JavaProjectContextPanel controller={hook.result.current} onOpenJavaRun={openJavaRun} />);
+    const openBuildOutput = screen.queryByRole("button", { name: "Open Java Run for build output" });
+    if (recoveryAction === "open-gradle-build") {
+      expect(openBuildOutput).not.toBeNull();
+      const queries = vi.mocked(port.query).mock.calls.length;
+      fireEvent.click(openBuildOutput!);
+      expect(openJavaRun).toHaveBeenCalledOnce();
+      expect(port.query).toHaveBeenCalledTimes(queries);
+    } else {
+      expect(openBuildOutput).toBeNull();
+    }
     if (recoveryAction === "edit-gradle-user-home") {
       const field = screen.getByLabelText("Gradle user home");
       const settings = field.closest("details") as HTMLDetailsElement;
@@ -889,14 +1136,19 @@ describe("Java project synchronization", () => {
       expect(port.query).toHaveBeenCalledTimes(queryCount);
     } else {
       expect(screen.queryByRole("button", { name: "Edit Gradle user home" })).toBeNull();
+      if (cause === "daemonSocketPermissionDenied") {
+        expect(screen.getByText(/Gradle needs a local socket/)).toBeDefined();
+        expect(hook.result.current.message).not.toContain("Prepare Gradle dependencies");
+      }
     }
     act(() => hook.result.current.setSettings({
       ...hook.result.current.settings,
       projectPath: "another-project",
     }));
     expect(hook.result.current.recoveryAction).toBeUndefined();
-    view.rerender(<JavaProjectContextPanel controller={hook.result.current} />);
+    view.rerender(<JavaProjectContextPanel controller={hook.result.current} onOpenJavaRun={openJavaRun} />);
     expect(screen.queryByRole("button", { name: "Edit Gradle user home" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open Java Run for build output" })).toBeNull();
   });
   it.each(["not reported", "unavailable", "partial"] as const)(
     "requests Gradle JPMS facts when the selected source set initially reports %s",

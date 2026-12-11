@@ -42,6 +42,7 @@ mod declared_jdk;
 mod structured_debugger;
 mod test_discovery;
 mod gradle_test_methods;
+mod maven_test_methods;
 mod test_results;
 use super::refactorkit_daemon::{
     JavaExecutionProjectContext, JavaExecutionProjectSelection, JavaProjectContextState,
@@ -313,6 +314,12 @@ pub struct Snapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     application_input: Option<application_input::Snapshot>,
 }
+#[derive(Clone)]
+struct DebuggerSourceRoots {
+    ordinary: Vec<PathBuf>,
+    kotlin: Vec<PathBuf>,
+}
+
 struct Job {
     binding: CurrentWorkspaceBinding,
     request: Request,
@@ -325,7 +332,7 @@ struct Job {
     test_listener_port: Mutex<Option<u16>>,
     cancelled: AtomicBool,
     sources: Mutex<Option<Result<debugger_sources::Sources, String>>>,
-    debugger_source_roots: Mutex<Option<Vec<PathBuf>>>,
+    debugger_source_roots: Mutex<Option<DebuggerSourceRoots>>,
     /// Workspace output directories on the captured project runtime classpath for this JDI run.
     debugger_class_output_roots: Mutex<Option<Vec<PathBuf>>>,
     class_reload: Mutex<Option<class_reload::Pending>>,
@@ -676,7 +683,7 @@ fn collect_sources(
     visited: &mut usize,
     depth: usize,
 ) -> Result<(), String> {
-    collect_sources_with_policy(root, directory, paths, visited, depth, false)
+    collect_sources_with_policy(root, directory, paths, visited, depth, false, &["java"])
 }
 
 fn collect_sources_with_policy(
@@ -686,6 +693,7 @@ fn collect_sources_with_policy(
     visited: &mut usize,
     depth: usize,
     explicit_roots: bool,
+    extensions: &[&str],
 ) -> Result<(), String> {
     if depth > 32 {
         return Err("Java source traversal is too deep.".into());
@@ -716,11 +724,11 @@ fn collect_sources_with_policy(
             ]
             .contains(&entry.file_name().to_string_lossy().as_ref())
             {
-                collect_sources_with_policy(root, &path, paths, visited, depth + 1, explicit_roots)?;
+                collect_sources_with_policy(root, &path, paths, visited, depth + 1, explicit_roots, extensions)?;
             }
         } else if path
             .extension()
-            .is_some_and(|extension| extension == "java")
+            .is_some_and(|extension| extensions.iter().any(|allowed| extension == *allowed))
         {
             let canonical = resolve_existing_path_in_root(root, &path)?;
             paths.push(canonical.to_string_lossy().into_owned());
@@ -2495,11 +2503,34 @@ impl JavaExecutionState {
                     Err(_) => None,
                 }
             } else { None };
+            let maven_method_artifact = if testing && worker.request.configuration.build_tool == "maven"
+                && matches!(worker.request.operation.as_str(),
+                    "test" | "debug-test" | "coverage" | "integration-test" | "debug-integration-test" | "integration-coverage")
+                && !worker.request.testng_selection
+                && maven_test_methods::can_attach(&worker.binding.canonical_root, &project, &worker.request.configuration)
+            {
+                (|| {
+                    let invocation = plan.last_mut()?;
+                    if invocation.arguments.iter().any(|arg| arg.contains("maven.test.additionalClasspath")) {
+                        return None;
+                    }
+                    let artifact = maven_test_methods::Artifact::create().ok()?;
+                    let compilation = artifact.compile_invocation(&invocation.directory, &invocation.java_home).ok()?;
+                    if execute(&worker, compilation).ok()? != 0 { return None; }
+                    artifact.attach(invocation)?;
+                    Some(artifact)
+                })()
+            } else { None };
             if let Ok(mut snapshot) = worker.snapshot.lock() {
                 snapshot.profile_path = plan
                     .iter()
                     .find_map(|invocation| invocation.profile_path.clone());
             }
+            let kotlin_source_digests = if testing && worker.project_context.is_some() {
+                debugger_sources::Sources::capture_kotlin_test_digests(&worker).unwrap_or_default()
+            } else {
+                Default::default()
+            };
             let source_error = if ["debug", "attach", "debug-test", "debug-integration-test"].contains(&worker.request.operation.as_str())
                 && worker.request.configuration.debugger_mode == "jdi"
             {
@@ -2548,11 +2579,11 @@ impl JavaExecutionState {
                 Some((file.test_jvm_marker.clone()?, file.argument_reference().ok()?))
             });
             let test_operation = debug_test::test_operation(&worker.request.operation);
-            // Maven verify runs Surefire before the selected Failsafe task. Check
-            // fresh unit reports in conventional directories without displaying
-            // them as integration results or requiring a project to run unit tests.
-            let surefire_tracker = test_jvm_invocation
-                .filter(|_| ["integration-test", "integration-coverage"].contains(&test_operation))
+            // Maven verify can run Surefire before Failsafe. Capture fresh unit
+            // reports for JVM option verification and method correlation.
+            let surefire_tracker = ["integration-test", "integration-coverage"].contains(&test_operation)
+                .then(|| test_jvm_invocation.or_else(|| maven_method_artifact.as_ref().and(plan.last())))
+                .flatten()
                 .map(|invocation| Tracker::prepare_for_operation(
                     &worker.binding.canonical_root, &invocation.directory, "maven", &[], "test",
                 ));
@@ -2731,11 +2762,25 @@ impl JavaExecutionState {
                     }
                 }
                 if results.status == "ready" && !worker.cancelled.load(Ordering::SeqCst) && current_workspace_binding_is_current(&worker.binding) {
+                    if results.summary.failed + results.summary.error > 0 {
+                        results.kotlin_source_digests = kotlin_source_digests;
+                    }
+                    if let Some(identities) = maven_method_artifact.as_ref()
+                        .and_then(|artifact| artifact.read(&worker.binding.canonical_root).ok())
+                    {
+                        let surefire = surefire_tracker.as_ref().map(|tracker| tracker.finish_with_jvm_options("", None));
+                        results.correlate_maven_methods(&identities, surefire.as_ref());
+                    }
                     if let Some(artifact) = method_artifact.as_ref() {
                         match artifact.read(&worker.binding.canonical_root) {
                             Ok(identities) => results.correlate_gradle_methods(&worker.binding.canonical_root, &identities),
-                            Err(error) if results.can_rerun_failed => worker.append(format!("Gradle test method identities are unavailable: {error}\n").as_bytes()),
-                            Err(_) => {},
+                            Err(error) => {
+                                if let Ok(identities) = artifact.read_legacy_junit(&worker.binding.canonical_root) {
+                                    results.correlate_legacy_gradle_junit_methods(&worker.binding.canonical_root, &identities);
+                                } else if results.can_rerun_failed {
+                                    worker.append(format!("Gradle test method identities are unavailable: {error}\n").as_bytes());
+                                }
+                            }
                         }
                     }
                 }
@@ -2882,7 +2927,7 @@ impl JavaExecutionState {
             .as_ref()
             .ok_or("Project-context validation is unavailable.")?;
         let resolved =
-            provider.resolve(&job.binding, job.request.generation, selection, true, false)?;
+            provider.resolve(&job.binding, job.request.generation, selection, true, false, false)?;
         let current_roots = project_execution::class_output_roots(
             &job.binding.canonical_root,
             &resolved.runtime_classpath,
@@ -3240,7 +3285,14 @@ impl JavaExecutionState {
         binding: &CurrentWorkspaceBinding,
         request: &SessionRequest,
     ) -> Result<Snapshot, String> {
-        self.session(binding, request)?.read()
+        let job = self.session(binding, request)?;
+        let mut snapshot = job.read()?;
+        if snapshot.state == "running" && snapshot.class_reload.is_none() {
+            if let Some(state) = &mut snapshot.debugger_state {
+                state.frame_source = debugger_sources::frame_source(&job, state);
+            }
+        }
+        Ok(snapshot)
     }
     pub(crate) fn debug_command_at(
         &self, binding: &CurrentWorkspaceBinding, request: DebugRequest,

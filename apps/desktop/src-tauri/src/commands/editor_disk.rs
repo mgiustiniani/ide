@@ -52,20 +52,24 @@ impl EditorDiskInspectionState {
         Ok(WorkerSlot(self.busy.clone()))
     }
 }
+fn valid_scope(label: &str, workspace_id: &str, generation: u64) -> bool {
+    label == "main"
+        && (1..=9_007_199_254_740_991).contains(&generation)
+        && !workspace_id.trim().is_empty()
+        && workspace_id.len() <= 256
+        && !workspace_id.contains('\0')
+}
+
+fn valid_relative_path(path: &str) -> bool {
+    !path.is_empty()
+        && path.len() <= 4096
+        && !path.contains(['\\', ':', '\0'])
+        && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
+}
+
 fn validate(label: &str, request: &Request) -> Result<(), String> {
-    if label != "main"
-        || request.generation == 0
-        || request.generation > 9_007_199_254_740_991
-        || request.workspace_id.trim().is_empty()
-        || request.workspace_id.len() > 256
-        || request.workspace_id.contains('\0')
-        || request.file_path.is_empty()
-        || request.file_path.len() > 4096
-        || request.file_path.contains(['\\', ':', '\0'])
-        || request
-            .file_path
-            .split('/')
-            .any(|part| part.is_empty() || part == "." || part == "..")
+    if !valid_scope(label, &request.workspace_id, request.generation)
+        || !valid_relative_path(&request.file_path)
         || request.expected_revision.len() != 64
         || !request
             .expected_revision
@@ -144,25 +148,27 @@ fn same_file(before: &fs::Metadata, after: &fs::Metadata) -> bool {
     }
     before.len() == after.len() && before.modified().ok() == after.modified().ok()
 }
-fn inspect_revision(root: &Path, request: &Request) -> &'static str {
-    let started = Instant::now();
-    let mut file = match open_checked(root, &request.file_path) {
+fn read_revision(root: &Path, path: &str, started: Instant) -> Result<Option<String>, ()> {
+    if started.elapsed() > WORK_BUDGET {
+        return Err(());
+    }
+    let mut file = match open_checked(root, path) {
         Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return "missing",
-        Err(_) => return "unavailable",
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(()),
     };
     let before = match file.metadata() {
         Ok(metadata) => metadata,
-        Err(_) => return "unavailable",
+        Err(_) => return Err(()),
     };
     if !before.is_file() || before.len() > MAX_BYTES {
-        return "unavailable";
+        return Err(());
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
         if before.nlink() != 1 {
-            return "unavailable";
+            return Err(());
         }
     }
     let mut hash = Sha256::new();
@@ -170,41 +176,91 @@ fn inspect_revision(root: &Path, request: &Request) -> &'static str {
     let mut total = 0_u64;
     loop {
         if started.elapsed() > WORK_BUDGET {
-            return "unavailable";
+            return Err(());
         }
         let count = match file.read(&mut chunk) {
             Ok(count) => count,
-            Err(_) => return "unavailable",
+            Err(_) => return Err(()),
         };
         if count == 0 {
             break;
         }
         total += count as u64;
         if total > MAX_BYTES {
-            return "unavailable";
+            return Err(());
         }
         hash.update(&chunk[..count]);
     }
     let after = match file.metadata() {
         Ok(metadata) => metadata,
-        Err(_) => return "unavailable",
+        Err(_) => return Err(()),
     };
-    let at_path = match open_checked(root, &request.file_path).and_then(|file| file.metadata()) {
+    let at_path = match open_checked(root, path).and_then(|file| file.metadata()) {
         Ok(metadata) => metadata,
-        Err(_) => return "unavailable",
+        Err(_) => return Err(()),
     };
     if total != before.len()
         || !same_file(&before, &after)
         || !same_file(&after, &at_path)
         || started.elapsed() > WORK_BUDGET
     {
-        return "unavailable";
+        return Err(());
     }
-    if format!("{:x}", hash.finalize()) == request.expected_revision {
-        "unchanged"
-    } else {
-        "changed"
+    Ok(Some(format!("{:x}", hash.finalize())))
+}
+
+fn inspect_revision(root: &Path, request: &Request) -> &'static str {
+    match read_revision(root, &request.file_path, Instant::now()) {
+        Ok(Some(revision)) if revision == request.expected_revision => "unchanged",
+        Ok(Some(_)) => "changed",
+        Ok(None) => "missing",
+        Err(()) => "unavailable",
     }
+}
+
+fn read_style_revisions(root: &Path, paths: &[String]) -> Result<Vec<Option<String>>, String> {
+    let started = Instant::now();
+    paths
+        .iter()
+        .map(|path| {
+            read_revision(root, path, started)
+                .map_err(|()| format!("Could not verify the saved Kotlin style file {path}."))
+        })
+        .collect()
+}
+
+#[tauri::command]
+pub async fn read_kotlin_style_revisions(
+    window: WebviewWindow,
+    workspace_id: String,
+    generation: u64,
+    paths: Vec<String>,
+) -> Result<Vec<Option<String>>, String> {
+    if !valid_scope(window.label(), &workspace_id, generation)
+        || paths.iter().map(String::len).sum::<usize>() > 1024 * 1024
+        || paths.iter().any(|path| {
+            !valid_relative_path(path) || path.rsplit('/').next() != Some(".editorconfig")
+        })
+    {
+        return Err(
+            "Kotlin style inspection requires current workspace .editorconfig paths.".into(),
+        );
+    }
+    super::blocking::run(move || {
+        let binding =
+            current_workspace_binding_at(&workspace_root()?, &workspace_registry_path()?)?;
+        if binding.workspace_id != workspace_id {
+            return Err("The Kotlin style inspection workspace changed.".into());
+        }
+        let revisions = read_style_revisions(&binding.canonical_root, &paths)?;
+        if workspace_root()? != binding.canonical_root
+            || !current_workspace_binding_is_current(&binding)
+        {
+            return Err("The Kotlin style inspection workspace changed.".into());
+        }
+        Ok(revisions)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -277,6 +333,25 @@ mod tests {
         let root = root();
         assert_eq!(inspect_revision(&root, &request()), "missing");
         assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn kotlin_style_revisions_track_absence_and_same_length_edits() {
+        let root = root();
+        let paths = vec!["src/.editorconfig".into(), ".editorconfig".into()];
+        let style = root.join(".editorconfig");
+        fs::create_dir(root.join("src")).unwrap();
+        assert_eq!(read_style_revisions(&root, &paths).unwrap(), [None, None]);
+        fs::write(&style, "indent_size = 4\n").unwrap();
+        let created = read_style_revisions(&root, &paths).unwrap();
+        assert_eq!(created[0], None);
+        assert!(created[1].is_some());
+        fs::write(&style, "indent_size = 2\n").unwrap();
+        assert_ne!(read_style_revisions(&root, &paths).unwrap(), created);
+        fs::remove_file(&style).unwrap();
+        assert_eq!(read_style_revisions(&root, &paths).unwrap(), [None, None]);
+        fs::create_dir(&style).unwrap();
+        assert!(read_style_revisions(&root, &paths).is_err());
         fs::remove_dir_all(root).unwrap();
     }
     #[test]

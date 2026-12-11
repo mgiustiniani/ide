@@ -1,3 +1,5 @@
+import { isJavaRuntimeIdentifier } from "@ide/contracts";
+import type { JavaTestSourceTarget } from "./useJavaTestSourceAction";
 import type {
   JavaEffectiveProjectContext,
   JavaProjectModule,
@@ -108,4 +110,33 @@ export function javaTestSourceBelongsToOwner(value: string, owner: JavaTestSourc
   if (moduleRoot && !value.startsWith(`${moduleRoot}/`)) return false;
   return [...owner.sourceSet.sourceRoots, ...owner.sourceSet.generatedSourceRoots].some((root) =>
     relative(root, true) && (path(root) === "" || value.startsWith(`${path(root)}/`)));
+}
+
+/** Match an ordinary test report or discovery row to one synchronized TEST owner. */
+export function resolveKotlinTestSourceOwner(
+  context: JavaEffectiveProjectContext,
+  buildTool: string,
+  modulePath: string,
+  test: JavaTestSourceTarget,
+): JavaTestSourceOwner | undefined {
+  if (!qualified(context) || !relative(modulePath, true)) return undefined;
+  if (test.methodSource?.testOrigin) {
+    const runtime = resolveJavaTestRuntimeOwner(context, modulePath, test.methodSource.testOrigin);
+    return runtime.kind === "resolved" && runtime.owner.sourceSet.kind === "test" ? runtime.owner : undefined;
+  }
+  const providerId = buildTool === "gradle" ? "gradle-effective-v1" : "maven-effective-v1";
+  const matches = owners(context).filter(owner =>
+    owner.module.providerId === providerId && path(owner.module.root) === path(modulePath) &&
+    owner.sourceSet.kind === "test" && providerAvailable(context, owner));
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+export function kotlinTestMethodName(test: JavaTestSourceTarget): string | undefined {
+  if (test.methodSource && (
+    test.methodSource.className !== test.className ||
+    (test.methodSource.declaringClassName && test.methodSource.declaringClassName !== test.className)
+  )) return undefined;
+  // The compiler rechecks a plain runner name against the selected test class.
+  const name = test.methodSource?.methodName ?? test.name;
+  return name && isJavaRuntimeIdentifier(name) ? name : undefined;
 }

@@ -13,6 +13,34 @@ use std::sync::Arc;
 const FILE_LIMIT: u64 = 2 * 1024 * 1024;
 const TOTAL_LIMIT: u64 = 64 * 1024 * 1024;
 
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct FrameSource {
+    path: String,
+    line: u32,
+    content_sha256: String,
+}
+
+pub(super) fn frame_source(job: &Job, state: &structured_debugger::DebugState) -> Option<FrameSource> {
+    if job.project_context.is_none()
+        || state.status != structured_debugger::Status::Suspended
+    {
+        return None;
+    }
+    let selected = state.selected_frame_id.as_deref()?;
+    let frame = state.frames.iter().find(|frame| frame.id == selected && !frame.obsolete)?;
+    let sources = job.sources.try_lock().ok()?;
+    let sources = sources.as_ref()?.as_ref().ok()?;
+    let path = sources.source(frame.source_path.as_deref()?)?;
+    let line = frame.line.filter(|line| *line > 0)?;
+    let digest = sources.files.get(path)?;
+    Some(FrameSource {
+        path: path.into(),
+        line,
+        content_sha256: format!("{:x}", sha2::digest::Output::<Sha256>::from(*digest)),
+    })
+}
+
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SavedBreakpoint {
@@ -47,7 +75,7 @@ pub(super) fn validate_initial(request: &super::Request) -> Result<(), String> {
                 .is_err()
                 || point.line > i32::MAX as u32
                 || path.len() > 1024
-                || !path.ends_with(".java")
+                || !(path.ends_with(".java") || path.ends_with(".kt"))
                 || path.starts_with('/')
                 || path.contains(['\\', ':', '\0', '\n', '\r'])
                 || path
@@ -152,30 +180,62 @@ impl Sources {
     }
     pub(super) fn capture(job: &Arc<Job>) -> Result<Self, String> {
         let root = &job.binding.canonical_root;
-        let directories = if job.project_context.is_some() {
-            job.debugger_source_roots
+        let mut paths = Vec::new();
+        let mut visited = 0;
+        if job.project_context.is_some() {
+            let directories = job
+                .debugger_source_roots
                 .lock()
                 .map_err(|_| "Debugger source-root state is unavailable.")?
                 .clone()
-                .filter(|roots| !roots.is_empty())
-                .ok_or("The synchronized source set has no available debugger sources.")?
+                .filter(|roots| !roots.ordinary.is_empty() || !roots.kotlin.is_empty())
+                .ok_or("The synchronized source set has no available debugger sources.")?;
+            let extensions: &[&str] = if job.request.configuration.build_tool == "maven" {
+                &["java", "kt"]
+            } else {
+                &["java"]
+            };
+            for directory in directories.ordinary {
+                super::collect_sources_with_policy(root, &directory, &mut paths, &mut visited, 0, true, extensions)?;
+            }
+            for directory in directories.kotlin {
+                super::collect_sources_with_policy(root, &directory, &mut paths, &mut visited, 0, true, &["kt"])?;
+            }
         } else {
             let project = execution_root(root, &job.request.configuration.project_path)?;
             if let Some(modules) = &job.maven_test_projects {
-                modules.keys().map(|module| project.join(module)).collect()
+                for module in modules.keys() {
+                    collect_sources(root, &project.join(module), &mut paths, &mut visited, 0)?;
+                }
             } else {
-                vec![project]
+                collect_sources(root, &project, &mut paths, &mut visited, 0)?;
             }
-        };
+        }
+        Self::capture_paths(job, paths)
+    }
+    pub(super) fn capture_kotlin_test_digests(job: &Job) -> Result<BTreeMap<String, String>, String> {
+        let root = &job.binding.canonical_root;
+        let roots = job.debugger_source_roots.lock()
+            .map_err(|_| "Test source roots are unavailable.")?
+            .clone()
+            .ok_or("Test source roots are unavailable.")?;
+        let directories = if job.request.configuration.build_tool == "maven" { roots.ordinary } else { roots.kotlin };
         let mut paths = Vec::new();
         let mut visited = 0;
         for directory in directories {
-            if job.project_context.is_some() {
-                super::collect_sources_with_policy(root, &directory, &mut paths, &mut visited, 0, true)?;
-            } else {
-                collect_sources(root, &directory, &mut paths, &mut visited, 0)?;
-            }
+            super::collect_sources_with_policy(root, &directory, &mut paths, &mut visited, 0, true, &["kt"])?;
         }
+        let sources = Self::capture_paths(job, paths)?;
+        if sources.files.len() > 256 {
+            return Err("Kotlin test sources exceed the report metadata limit.".into());
+        }
+        Ok(sources.files.into_iter().filter(|(path, _)| !path.contains(':')).map(|(path, digest)| {
+            (path, format!("{:x}", sha2::digest::Output::<Sha256>::from(digest)))
+        }).collect())
+    }
+
+    fn capture_paths(job: &Job, mut paths: Vec<String>) -> Result<Self, String> {
+        let root = &job.binding.canonical_root;
         paths.sort();
         paths.dedup();
         let mut files = BTreeMap::new();
@@ -216,9 +276,7 @@ impl Sources {
             || document.path.len() > 4096
             || document.path.contains('\0')
         {
-            return Err(
-                "The Java editor document is invalid or exceeds its debugger limit.".into(),
-            );
+            return Err("The editor document is invalid or exceeds its debugger limit.".into());
         }
         let path = resolve_existing_path_in_root(&self.root, Path::new(&document.path))?;
         let relative = path
@@ -450,7 +508,7 @@ pub(super) fn run_to_cursor(job: &Arc<Job>, request: &RunToCursorRequest) -> Res
         || request.line > i32::MAX as u32
         || request.line as usize > request.source.document.text.lines().count()
     {
-        return Err("Choose an existing Java source line for Run to Cursor.".into());
+        return Err("Choose an existing source line for Run to Cursor.".into());
     }
     let frame = state
         .frames

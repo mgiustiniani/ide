@@ -15,6 +15,14 @@ describe("compiler output locations", () => {
       truncated: true,
     });
   });
+  it("preserves a reported Kotlin location", () => {
+    const kotlin = { ...item, path: "app/src/main/kotlin/Café Kotlin.kt" };
+    expect(normalizeJavaCompilerDiagnostics({ items: [kotlin], truncated: false }).items).toEqual([kotlin]);
+  });
+  it("preserves a reported Gradle Kotlin script location", () => {
+    const script = { ...item, path: "build logic/settings.gradle.kts" };
+    expect(normalizeJavaCompilerDiagnostics({ items: [script], truncated: false }).items).toEqual([script]);
+  });
   it.each([
     { path: "../Main.java" },
     { path: "/tmp/Main.java" },
@@ -22,6 +30,7 @@ describe("compiler output locations", () => {
     { path: "src\\Main.java" },
     { path: "src//Main.java" },
     { path: "src/Main.txt" },
+    { path: "src/setup.kts" },
     { path: "src/\u0000Main.java" },
     { line: 0 },
     { line: 1.5 },

@@ -40,6 +40,7 @@ export type LanguageToolingDiagnosticsPresentation =
   | { readonly state: "error"; readonly message: string };
 
 export interface JavaIntelligencePanelProps {
+  settingsExtension?: import("react").ReactNode;
   /** Settings shows global tooling; project (default) includes workspace operations. */
   presentationMode?: JavaIntelligencePresentationMode;
   /** Backward-compatible shorthand for presentationMode. */
@@ -67,6 +68,7 @@ export interface JavaIntelligencePanelProps {
   onNavigateWorkspaceSymbol?: (symbol: JavaWorkspaceSymbol) => void | Promise<unknown>;
   /** Per-kind saved-snapshot and editor-overlay capability admission. */
   javaPositionCapabilities?: {
+    references?: boolean;
     typeDefinition: boolean;
     typeHierarchy: boolean;
     callHierarchy: boolean;
@@ -78,7 +80,7 @@ export interface JavaIntelligencePanelProps {
   /** Active Java editor cursor for JDT LS operations, independent of RefactorKit admission. */
   isJavaLanguageServicePositionAvailable?: boolean;
   onQueryJavaPosition?: (
-    kind: "typeDefinition" | "typeHierarchy" | "callHierarchy" | "implementations",
+    kind: "references" | "typeDefinition" | "typeHierarchy" | "callHierarchy" | "implementations",
     direction?: "supertypes" | "subtypes" | "both" | "incoming" | "outgoing",
   ) => Promise<JavaNavigationResult | null>;
   onNavigateJavaPosition?: (
@@ -616,6 +618,7 @@ function LanguageToolingDiagnosticsSection({
 
 export function JavaIntelligencePanel({
   presentationMode,
+  settingsExtension,
   mode,
   languageServiceStatus,
   isLanguageServiceRefreshing = false,
@@ -789,7 +792,7 @@ export function JavaIntelligencePanel({
   };
 
   const queryJavaPosition = async (
-    kind: "typeDefinition" | "typeHierarchy" | "callHierarchy" | "implementations",
+    kind: "references" | "typeDefinition" | "typeHierarchy" | "callHierarchy" | "implementations",
     direction?: "supertypes" | "subtypes" | "both" | "incoming" | "outgoing",
   ) => {
     if (globalThis.document.body.hasAttribute("data-native-java-navigation-diagnostics")) {
@@ -804,7 +807,7 @@ export function JavaIntelligencePanel({
         }),
       );
     }
-    if (!onQueryJavaPosition || !isJavaPositionAvailable) return;
+    if (!onQueryJavaPosition || !isJavaPositionAvailable || !javaPositionCapabilities?.[kind]) return;
     const sequence = ++positionNavigationSequence.current;
     setPositionNavigationBusy(true);
     setPositionNavigationError(null);
@@ -976,6 +979,7 @@ export function JavaIntelligencePanel({
       </header>
 
       <div className="min-h-0 flex-1 space-y-2 overflow-auto p-2">
+        {isSettingsMode ? settingsExtension : null}
         <LanguageServiceSection
           status={languageServiceStatus}
           refreshing={isLanguageServiceRefreshing}
@@ -1136,6 +1140,17 @@ export function JavaIntelligencePanel({
               role="group"
               aria-label="Java position navigation queries"
             >
+              {javaPositionCapabilities?.references ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={!isJavaPositionAvailable || positionNavigationBusy}
+                  onClick={() => void queryJavaPosition("references")}
+                >
+                  Find JVM usages
+                </Button>
+              ) : null}
               <Button
                 type="button"
                 variant="secondary"
@@ -1313,7 +1328,42 @@ export function JavaIntelligencePanel({
                     .
                   </p>
                 ) : null}
-                {positionNavigationResult.kind === "typeDefinition" ? (
+                {positionNavigationResult.sameModuleJavaMethodReferencesAnalyzed ? (
+                  <p className="mt-1 text-[0.68rem] text-[var(--text-secondary)]">
+                    {positionNavigationResult.sourceSetKind === "test"
+                      ? "Includes Java and Kotlin calls to the selected Java overload in this test source set."
+                      : positionNavigationResult.dependentMainModuleCount === undefined
+                        ? "Includes Java and Kotlin calls to the selected Java overload in this production module."
+                        : `Includes Java and Kotlin calls to the selected Java overload across ${positionNavigationResult.dependentMainModuleCount} verified dependent modules.`}
+                  </p>
+                ) : positionNavigationResult.downstreamMainKotlinFunctionAnalyzed ? (
+                  <p className="mt-1 text-[0.68rem] text-[var(--text-secondary)]">
+                    Includes Java and Kotlin calls to the selected Kotlin overload across {positionNavigationResult.dependentMainModuleCount} verified dependent modules.
+                  </p>
+                ) : positionNavigationResult.sameModuleMixedDraftCallersAnalyzed ? (
+                  <p className="mt-1 text-[0.68rem] text-[var(--text-secondary)]">
+                    Uses the captured Java and Kotlin buffers in this production module.
+                  </p>
+                ) : null}
+                {positionNavigationResult.kind === "references" ? (
+                  positionNavigationResult.locations.length ? (
+                    <ul className="mt-1 max-h-48 space-y-1 overflow-auto" aria-label="JVM usages">
+                      {positionNavigationResult.locations.map((location) => (
+                        <li key={`${location.path}:${location.range.start.line}:${location.range.start.character}`}>
+                          <button
+                            type="button"
+                            className="w-full truncate rounded px-2 py-1 text-left text-xs hover:bg-[var(--surface-hover)] focus:bg-[var(--surface-hover)] focus:outline-none"
+                            onClick={() => void onNavigateJavaPosition?.(positionNavigationResult.requestId, location)}
+                          >
+                            {location.path}:{location.range.start.line + 1}:{location.range.start.character + 1}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="mt-1 text-xs text-[var(--text-secondary)]">No workspace usages were found.</p>
+                  )
+                ) : positionNavigationResult.kind === "typeDefinition" ? (
                   <ul className="mt-1 space-y-1" aria-label="Java type definition results">
                     {positionNavigationResult.locations.map((location, index) => (
                       <li key={`${location.path}:${location.range.start.line}:${index}`}>

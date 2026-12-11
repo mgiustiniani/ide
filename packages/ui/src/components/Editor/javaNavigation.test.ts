@@ -944,6 +944,35 @@ describe("Monaco Java binding navigation", () => {
     expect(h.previews[2].dispose).toHaveBeenCalledOnce();
   });
 
+  it("reports partial references and opens the selected Kotlin call from a shared preview", async () => {
+    const h = harness();
+    const path = "app/src/main/kotlin/pkg/Calls.kt";
+    const source = "val a = Answer.score(1)\nval b = Answer.Companion.score(2)\n";
+    const first = { line: 0, character: 15 };
+    const second = { line: 1, character: 25 };
+    vi.mocked(h.navigation.query).mockImplementationOnce(async request => ({
+      ...ready(request),
+      sourceFiles: [{ path, text: source }],
+      locations: [
+        { path, range: { start: first, end: { line: 0, character: 20 } } },
+        { path, range: { start: second, end: { line: 1, character: 30 } } },
+      ],
+      returned: 2,
+      total: 2,
+      complete: false,
+    }));
+    const locations = (await h.references(false)) as Monaco.languages.Location[];
+    expect(locations).toHaveLength(2);
+    expect(h.createModel).toHaveBeenCalledExactlyOnceWith(source, "kotlin", locations[1]!.uri);
+    expect(h.navigationStatus).toHaveBeenLastCalledWith("RefactorKit returned a partial set of references.");
+    expect(await h.open(locations[1]!.uri, { lineNumber: 2, column: 26 })).toBe(true);
+    expect(h.navigation.openLocation).toHaveBeenCalledWith(
+      vi.mocked(h.navigation.query).mock.calls[0][0].requestId,
+      { path, range: { start: second, end: second } },
+    );
+    h.registration.dispose();
+  });
+
   it.each(["cancel", "model edit", "workspace", "dispose"])(
     "suppresses a late response after %s",
     async (change) => {

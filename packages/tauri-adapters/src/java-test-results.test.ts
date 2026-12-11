@@ -12,6 +12,12 @@ describe("native structured Java test result validation", () => {
     for (const state of ["failed", "succeeded"])
       expect(normalizeJavaTestResults(reports(), state)).toEqual(reports());
   });
+  it("accepts Kotlin source fingerprints only with a complete build-tool report", () => {
+    const report = { ...reports(), kotlinSourceDigests: { "src/test/kotlin/Test.kt": "a".repeat(64) } };
+    expect(normalizeJavaTestResults(report, "failed")).toEqual(report);
+    expect(() => normalizeJavaTestResults({ ...report, status: "partial" }, "failed")).toThrow();
+    expect(() => normalizeJavaTestResults({ ...report, kotlinSourceDigests: { "../Test.kt": "a".repeat(64) } }, "failed")).toThrow();
+  });
   it.each([
     { summary: { ...reports().summary, total: 3 } },
     { status: "imaginary" },
@@ -138,4 +144,23 @@ it("accepts optional runner method identities and refuses malformed or unsupport
   }
   expect(() => normalizeJavaTestResults({ ...withSource(source), buildTool: "maven" }, "failed")).toThrow();
   expect(() => normalizeJavaTestResults({ ...withSource(source), status: "partial", canRerunFailed: false, message: "Incomplete" }, "failed")).toThrow();
+});
+
+it("admits a Maven parameterized source only for the report class and a supported JVM descriptor", () => {
+  const base = { ...reports(), buildTool: "maven" };
+  const test = base.suites[0].cases[0];
+  const source = { className: test.className, declaringClassName: test.className,
+    methodName: "selected", methodDescriptor: "(I)V" };
+  const withSource = (methodSource: unknown) => ({ ...base, suites: [
+    { ...base.suites[0], cases: [{ ...test, methodSource }, ...base.suites[0].cases.slice(1)] },
+    ...base.suites.slice(1),
+  ] });
+  expect(normalizeJavaTestResults(withSource(source), "failed").suites[0].cases[0].methodSource).toEqual(source);
+  for (const invalid of [
+    { ...source, methodDescriptor: undefined }, { ...source, methodDescriptor: "(II)V" },
+    { ...source, methodDescriptor: "(Ljava/lang/Object;)V" }, { ...source, methodDescriptor: "(I)V\n" },
+    { ...source, className: "Other", declaringClassName: "Other" },
+    { ...source, declaringClassName: "Other" },
+    { ...source, testOrigin: { path: "target/test-classes", kind: "directory" } },
+  ]) expect(() => normalizeJavaTestResults(withSource(invalid), "failed")).toThrow();
 });

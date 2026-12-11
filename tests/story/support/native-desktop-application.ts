@@ -184,7 +184,7 @@ export class NativeDesktopApplication {
       .replace(/\/(?:[^\s:'\"]+\/?)+/g, "<PATH>")
       .slice(-16 * 1024);
   }
-  async launch(extraEnvironment: Record<string, string> = {}): Promise<void> {
+  async launch(extraEnvironment: NodeJS.ProcessEnv = {}): Promise<void> {
     assert.equal(this.#driver, undefined, "native application already launched");
     await Promise.all(
       [

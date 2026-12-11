@@ -16,7 +16,7 @@ export function normalizeJavaCompilerDiagnostics(
     const item = raw as Record<string, unknown>;
     if (
       typeof item.path !== "string" ||
-      !item.path.endsWith(".java") ||
+      !/\.(?:java|kt|gradle\.kts)$/.test(item.path) ||
       item.path.startsWith("/") ||
       /[\\:\u0000-\u001f\u007f]/u.test(item.path) ||
       new TextEncoder().encode(item.path).length > 4096 ||

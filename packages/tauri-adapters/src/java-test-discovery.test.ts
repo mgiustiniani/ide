@@ -78,6 +78,26 @@ it("retains exact Unicode class and method identities in discovery", () => {
   expect(result.tests[1].methodName).toBe("réussit𐐀");
 });
 
+it("accepts only compatible source metadata for a project method group", () => {
+  const base = discovery();
+  const method = base.tests[1];
+  for (const metadata of [{ methodDescriptor: "(I)V" }, { methodSourceUnavailable: true }]) {
+    expect(normalizeJavaTestDiscovery({ ...base, tests: [{ ...method, ...metadata }] }, "succeeded").tests[0])
+      .toMatchObject(metadata);
+    expect(normalizeJavaTestDiscovery({ ...base, buildTool: "maven", scope: "engines",
+      tests: [{ ...method, ...metadata }] }, "succeeded").tests[0]).toMatchObject(metadata);
+  }
+  for (const tests of [
+    [{ ...method, methodDescriptor: "()V" }],
+    [{ ...method, methodDescriptor: "(I)V", methodSourceUnavailable: true }],
+    [{ ...method, methodSourceUnavailable: false }],
+    [{ ...base.tests[0], methodDescriptor: "(I)V" }],
+  ]) expect(() => normalizeJavaTestDiscovery({ ...base, tests }, "succeeded")).toThrow();
+  expect(() => normalizeJavaTestDiscovery({
+    ...base, buildTool: "jdk", scope: "engines", tests: [{ ...method, methodDescriptor: "(I)V" }],
+  }, "succeeded")).toThrow();
+});
+
 it("preserves bounded display-name groups and refuses inconsistent group metadata", () => {
   const base = discovery();
   const method = {

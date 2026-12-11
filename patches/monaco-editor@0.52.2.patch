@@ -1,3 +1,200 @@
+diff --git a/esm/vs/editor/common/cursor/cursor.js b/esm/vs/editor/common/cursor/cursor.js
+index da851bd6a9b8a5921cea1a8746f0e7f730eb3dd6..d79f64830438f38844c89de11bf3975dd899f88c 100644
+--- a/esm/vs/editor/common/cursor/cursor.js
++++ b/esm/vs/editor/common/cursor/cursor.js
+@@ -63,7 +63,7 @@
+             const selections = this._cursors.getSelections();
+             for (let i = 0; i < this._autoClosedActions.length; i++) {
+                 const autoClosedAction = this._autoClosedActions[i];
+-                if (!autoClosedAction.isValid(selections)) {
++                if (!autoClosedAction.isValid(selections, this.context.cursorConfig.autoClosingPairs)) {
+                     autoClosedAction.dispose();
+                     this._autoClosedActions.splice(i, 1);
+                     i--;
+@@ -562,15 +562,19 @@
+         }
+         return result;
+     }
+-    isValid(selections) {
++    isValid(selections, autoClosingPairs) {
+         const enclosingRanges = [];
+         for (let i = 0; i < this._autoClosedEnclosingDecorations.length; i++) {
+             const decorationRange = this._model.getDecorationRange(this._autoClosedEnclosingDecorations[i]);
+             if (decorationRange) {
+                 enclosingRanges.push(decorationRange);
+                 if (decorationRange.startLineNumber !== decorationRange.endLineNumber) {
+-                    // Stop tracking if the range becomes multiline...
+-                    return false;
++                    // Keep the tracked closing quotes of raw strings when their content spans lines.
++                    const closing = this._model.getDecorationRange(this._autoClosedCharactersDecorations[i]);
++                    if (!closing || closing.startLineNumber !== closing.endLineNumber ||
++                        !autoClosingPairs.isRawStringClose(this._model.getValueInRange(closing))) {
++                        return false;
++                    }
+                 }
+             }
+         }
+diff --git a/esm/vs/editor/common/cursor/cursorDeleteOperations.js b/esm/vs/editor/common/cursor/cursorDeleteOperations.js
+index b80d634abe82a6b85e7d745bab84300539109ef1..2f88c95ed83d80694ab0c98186172b5205bfdb1b 100644
+--- a/esm/vs/editor/common/cursor/cursorDeleteOperations.js
++++ b/esm/vs/editor/common/cursor/cursorDeleteOperations.js
+@@ -80,7 +80,8 @@
+                 let found = false;
+                 for (let j = 0, lenJ = autoClosedCharacters.length; j < lenJ; j++) {
+                     const autoClosedCharacter = autoClosedCharacters[j];
+-                    if (position.lineNumber === autoClosedCharacter.startLineNumber && position.column === autoClosedCharacter.startColumn) {
++                    if (position.lineNumber === autoClosedCharacter.startLineNumber && position.column === autoClosedCharacter.startColumn &&
++                        position.lineNumber === autoClosedCharacter.endLineNumber && position.column + 1 === autoClosedCharacter.endColumn) {
+                         found = true;
+                         break;
+                     }
+@@ -92,18 +93,49 @@
+         }
+         return true;
+     }
+-    static _runAutoClosingPairDelete(config, model, selections) {
+-        const commands = [];
+-        for (let i = 0, len = selections.length; i < len; i++) {
+-            const position = selections[i].getPosition();
+-            const deleteSelection = new Range(position.lineNumber, position.column - 1, position.lineNumber, position.column + 1);
+-            commands[i] = new ReplaceCommand(deleteSelection, '');
+-        }
+-        return [true, commands];
++    static _getAutoClosingPairDeleteRanges(config, model, selections, autoClosedCharacters) {
++        if (config.autoClosingDelete === 'never') {
++            return null;
++        }
++        const pairsByEnd = config.autoClosingPairs.autoClosingPairsOpenByEnd;
++        const ranges = [];
++        for (const selection of selections) {
++            if (!selection.isEmpty()) {
++                return null;
++            }
++            const { lineNumber, column } = selection.getPosition();
++            const lineText = model.getLineContent(lineNumber);
++            const offset = column - 1;
++            const character = lineText.charAt(offset - 1);
++            const pair = pairsByEnd.get(character)?.find(candidate =>
++                candidate.deleteGeneratedClose && lineText.slice(0, offset).endsWith(candidate.open));
++            if (pair) {
++                let setting = isQuote(character) ? config.autoClosingQuotes : config.autoClosingBrackets;
++                if (config.blockCommentStartToken && pair.open.includes(config.blockCommentStartToken)) {
++                    setting = config.autoClosingComments;
++                }
++                const endColumn = column + pair.close.length;
++                // Only remove the complete suffix when it still coincides with the generated range.
++                if (setting === 'never' || !lineText.startsWith(pair.close, offset) || !autoClosedCharacters.some(range =>
++                    range.startLineNumber === lineNumber && range.startColumn === column &&
++                    range.endLineNumber === lineNumber && range.endColumn === endColumn)) {
++                    return null;
++                }
++                ranges.push(new Range(lineNumber, column - 1, lineNumber, endColumn));
++            }
++            else {
++                if (!this.isAutoClosingPairDelete(config.autoClosingDelete, config.autoClosingBrackets, config.autoClosingQuotes, pairsByEnd, model, [selection], autoClosedCharacters)) {
++                    return null;
++                }
++                ranges.push(new Range(lineNumber, column - 1, lineNumber, column + 1));
++            }
++        }
++        return ranges;
+     }
+     static deleteLeft(prevEditOperationType, config, model, selections, autoClosedCharacters) {
+-        if (this.isAutoClosingPairDelete(config.autoClosingDelete, config.autoClosingBrackets, config.autoClosingQuotes, config.autoClosingPairs.autoClosingPairsOpenByEnd, model, selections, autoClosedCharacters)) {
+-            return this._runAutoClosingPairDelete(config, model, selections);
++        const autoClosingRanges = this._getAutoClosingPairDeleteRanges(config, model, selections, autoClosedCharacters);
++        if (autoClosingRanges) {
++            return [true, autoClosingRanges.map(range => new ReplaceCommand(range, ''))];
+         }
+         const commands = [];
+         let shouldPushStackElementBefore = (prevEditOperationType !== 2 /* EditOperationType.DeletingLeft */);
+diff --git a/esm/vs/editor/common/cursor/cursorTypeEditOperations.js b/esm/vs/editor/common/cursor/cursorTypeEditOperations.js
+index 3f428218743a5701f4d22940f46cba217e78509a..b64c0ea52140a71d601ec936960256e977557211 100644
+--- a/esm/vs/editor/common/cursor/cursorTypeEditOperations.js
++++ b/esm/vs/editor/common/cursor/cursorTypeEditOperations.js
+@@ -238,6 +238,24 @@
+             if (!pair.shouldAutoClose(scopedLineTokens, beforeColumn - scopedLineTokens.firstCharOffset)) {
+                 return null;
+             }
++            if (pair.requiresCodeToken &&
++                model.tokenization.getTokenTypeIfInsertingCharacter(lineNumber, beforeColumn, ch) !== 0 /* StandardTokenType.Other */) {
++                return null;
++            }
++            if (pair.requiresCodeBeforeOpen) {
++                const openingOffset = beforeColumn - pair.open.length;
++                const openingToken = lineTokens.findTokenIndexAtOffset(openingOffset);
++                // The opener cannot start midway through an existing non-code token.
++                if (lineTokens.getStartOffset(openingToken) < openingOffset &&
++                    lineTokens.getStandardTokenType(openingToken) !== 0 /* StandardTokenType.Other */) {
++                    return null;
++                }
++                // Probe before the partial opener, which may have changed the token at the caret.
++                if (model.tokenization.getTokenTypeIfInsertingCharacter(lineNumber, openingOffset + 1, 'x') !== 0 /* StandardTokenType.Other */ ||
++                    lineAfter.trimStart().startsWith(pair.close.trimStart())) {
++                    return null;
++                }
++            }
+             // Typing for example a quote could either start a new string, in which case auto-closing is desirable
+             // or it could end a previously started string, in which case auto-closing is not desirable
+             //
+@@ -902,23 +920,14 @@
+         if (afterCharacter !== ch) {
+             return false;
+         }
+-        // Do not over-type quotes after a backslash
+-        const chIsQuote = isQuote(ch);
+-        const beforeCharacter = position.column > 2 ? lineText.charCodeAt(position.column - 2) : 0 /* CharCode.Null */;
+-        if (beforeCharacter === 92 /* CharCode.Backslash */ && chIsQuote) {
+-            return false;
+-        }
+-        // Must over-type a closing character typed by the editor
+-        if (config.autoClosingOvertype === 'auto') {
+-            let found = false;
+-            for (let j = 0, lenJ = autoClosedCharacters.length; j < lenJ; j++) {
+-                const autoClosedCharacter = autoClosedCharacters[j];
+-                if (position.lineNumber === autoClosedCharacter.startLineNumber && position.column === autoClosedCharacter.startColumn) {
+-                    found = true;
+-                    break;
+-                }
+-            }
+-            if (!found) {
++        const quoteAfterBackslash = isQuote(ch) && lineText.charAt(position.column - 2) === '\\';
++        if (config.autoClosingOvertype === 'auto' || quoteAfterBackslash) {
++            const closing = autoClosedCharacters.find(range =>
++                position.lineNumber === range.startLineNumber &&
++                position.column >= range.startColumn && position.column < range.endColumn);
++            // Backslashes escape ordinary quotes. Raw strings can overtype a tracked closing delimiter.
++            if (!closing || (quoteAfterBackslash &&
++                !config.autoClosingPairs.isRawStringClose(model.getValueInRange(closing)))) {
+                 return false;
+             }
+         }
+diff --git a/esm/vs/editor/common/languages/languageConfiguration.js b/esm/vs/editor/common/languages/languageConfiguration.js
+index 96f9dce867404cfb9452dfead67f505799e30f94..25c801ab382d8bdde4297be315a490ba51651970 100644
+--- a/esm/vs/editor/common/languages/languageConfiguration.js
++++ b/esm/vs/editor/common/languages/languageConfiguration.js
+@@ -35,6 +35,10 @@
+         this._neutralCharacterSearched = false;
+         this.open = source.open;
+         this.close = source.close;
++        this.requiresCodeToken = source.requiresCodeToken === true;
++        this.requiresCodeBeforeOpen = source.requiresCodeBeforeOpen === true;
++        this.rawStringDelimiter = source.rawStringDelimiter === true;
++        this.deleteGeneratedClose = source.deleteGeneratedClose === true;
+         // initially allowed in all tokens
+         this._inString = true;
+         this._inComment = true;
+@@ -125,6 +129,10 @@
+             }
+         }
+     }
++    isRawStringClose(text) {
++        return this.autoClosingPairsCloseByStart.get(text.charAt(0))?.some(pair =>
++            pair.rawStringDelimiter && pair.close === text) ?? false;
++    }
+ }
+ function appendEntry(target, key, value) {
+     if (target.has(key)) {
 diff --git a/esm/vs/editor/contrib/codeAction/browser/codeActionModel.js b/esm/vs/editor/contrib/codeAction/browser/codeActionModel.js
 --- a/esm/vs/editor/contrib/codeAction/browser/codeActionModel.js
 +++ b/esm/vs/editor/contrib/codeAction/browser/codeActionModel.js
@@ -12,3 +209,187 @@ diff --git a/esm/vs/editor/contrib/codeAction/browser/codeActionModel.js b/esm/v
          const selection = this._getRangeOfSelectionUnlessWhitespaceEnclosed(trigger);
          this._signalChange(selection ? { trigger, selection } : undefined);
      }
+@@ -173,7 +177,14 @@
+             && !this._editor.getOption(92 /* EditorOption.readOnly */)) {
+             const supportedActions = this._registry.all(model).flatMap(provider => provider.providedCodeActionKinds ?? []);
+             this._supportedCodeActions.set(supportedActions.join(' '));
++            let pendingInvocation;
+             this._codeActionOracle.value = new CodeActionOracle(this._editor, this._markerService, trigger => {
++                // Refreshing markers must not cancel an explicit request at the same document and selection.
++                if (trigger?.trigger.type !== 1 /* CodeActionTriggerType.Invoke */ &&
++                    pendingInvocation?.version === model.getVersionId() &&
++                    this._editor.hasModel() && pendingInvocation.selection.equalsSelection(this._editor.getSelection())) {
++                    return;
++                }
+                 if (!trigger) {
+                     this.setState(CodeActionsState.Empty);
+                     return;
+@@ -279,6 +290,14 @@
+                     return getCodeActions(this._registry, model, trigger.selection, trigger.trigger, Progress.None, token);
+                 });
+                 if (trigger.trigger.type === 1 /* CodeActionTriggerType.Invoke */) {
++                    const invocation = { version: model.getVersionId(), selection: trigger.selection };
++                    pendingInvocation = invocation;
++                    const finished = () => {
++                        if (pendingInvocation === invocation) {
++                            pendingInvocation = undefined;
++                        }
++                    };
++                    actions.then(finished, finished);
+                     this._progressService?.showWhile(actions, 250);
+                 }
+                 const newState = new CodeActionsState.Triggered(trigger.trigger, startPosition, actions);
+diff --git a/esm/vs/editor/contrib/inlayHints/browser/inlayHintsController.js b/esm/vs/editor/contrib/inlayHints/browser/inlayHintsController.js
+--- a/esm/vs/editor/contrib/inlayHints/browser/inlayHintsController.js
++++ b/esm/vs/editor/contrib/inlayHints/browser/inlayHintsController.js
+@@ -25,6 +25,7 @@
+ import { StableEditorScrollState } from '../../../browser/stableEditorScroll.js';
+ import { EDITOR_FONT_DEFAULTS } from '../../../common/config/editorOptions.js';
+ import { EditOperation } from '../../../common/core/editOperation.js';
++import { countEOL } from '../../../common/core/eolCounter.js';
+ import { Range } from '../../../common/core/range.js';
+ import * as languages from '../../../common/languages.js';
+ import { InjectedTextCursorStops } from '../../../common/model.js';
+@@ -221,8 +222,18 @@
+                 scheduler.schedule();
+             }
+         }));
++        let contentLength = model.getValueLength();
+         this._sessionDisposables.add(this._editor.onDidChangeModelContent((e) => {
+             cts?.cancel();
++            const previousLength = contentLength;
++            contentLength = model.getValueLength();
++            const change = e.changes.length === 1 ? e.changes[0] : undefined;
++            // A whole-buffer replacement invalidates the old labels, even if a fresh query is unavailable.
++            if (e.isFlush || (change?.rangeOffset === 0 && change.rangeLength === previousLength)) {
++                this._removeAllDecorations();
++            } else if (e.changes.length > 0 && this._decorationsMetadata.size > 0) {
++                this._removeHintsOnEditedLines(model, e.changes);
++            }
+             // update less aggressive when typing
+             const delay = Math.max(scheduler.delay, 1250);
+             scheduler.schedule(delay);
+@@ -547,12 +558,35 @@
+             && fontSize === editorFontSize;
+         return { fontSize, fontFamily, padding, isUniform };
+     }
++    _removeHintsOnEditedLines(model, changes) {
++        const lines = [];
++        let lineDelta = 0;
++        // Content events describe edits in the old document, in reverse order.
++        for (let i = changes.length - 1; i >= 0; i--) {
++            const { range, text } = changes[i];
++            const start = range.startLineNumber + lineDelta;
++            const [addedLines] = countEOL(text);
++            lines.push([start, start + addedLines]);
++            lineDelta += addedLines - (range.endLineNumber - range.startLineNumber);
++        }
++        const ids = Array.from(this._decorationsMetadata.keys()).filter(id => {
++            const anchor = model.getDecorationRange(id);
++            return !anchor || lines.some(([first, last]) => anchor.startLineNumber <= last && anchor.endLineNumber >= first);
++        });
++        this._removeDecorations(ids);
++    }
++    _removeDecorations(ids) {
++        if (ids.length === 0) {
++            return;
++        }
++        for (const id of ids) {
++            this._decorationsMetadata.get(id).classNameRef.dispose();
++            this._decorationsMetadata.delete(id);
++        }
++        this._editor.removeDecorations(ids);
++    }
+     _removeAllDecorations() {
+-        this._editor.removeDecorations(Array.from(this._decorationsMetadata.keys()));
+-        for (const obj of this._decorationsMetadata.values()) {
+-            obj.classNameRef.dispose();
+-        }
+-        this._decorationsMetadata.clear();
++        this._removeDecorations(Array.from(this._decorationsMetadata.keys()));
+     }
+ };
+ InlayHintsController = InlayHintsController_1 = __decorate([
+diff --git a/esm/vs/editor/common/languages/enterAction.js b/esm/vs/editor/common/languages/enterAction.js
+index 9b494f4cd239133aeef73b3fbc6ab7ef69da844c..7c8113c77b0fb247c9ee225a25b251c9459052f4 100644
+--- a/esm/vs/editor/common/languages/enterAction.js
++++ b/esm/vs/editor/common/languages/enterAction.js
+@@ -17,7 +17,11 @@
+     const previousLineText = processedContextTokens.previousLineProcessedTokens.getLineContent();
+     const beforeEnterText = processedContextTokens.beforeRangeProcessedTokens.getLineContent();
+     const afterEnterText = processedContextTokens.afterRangeProcessedTokens.getLineContent();
+-    const enterResult = richEditSupport.onEnter(autoIndent, previousLineText, beforeEnterText, afterEnterText);
++    const lineTokens = model.tokenization.getLineTokens(range.startLineNumber);
++    const beforeCursor = lineTokens.getLineContent().slice(0, range.startColumn - 1).trimEnd();
++    const inComment = beforeCursor.length > 0 &&
++        lineTokens.getStandardTokenType(lineTokens.findTokenIndexAtOffset(beforeCursor.length - 1)) === 1 /* StandardTokenType.Comment */;
++    const enterResult = richEditSupport.onEnter(autoIndent, previousLineText, beforeEnterText, afterEnterText, inComment);
+     if (!enterResult) {
+         return null;
+     }
+diff --git a/esm/vs/editor/common/languages/languageConfigurationRegistry.js b/esm/vs/editor/common/languages/languageConfigurationRegistry.js
+index 4c74071ef91a5fccd74d5c34ccbf4aa7405aae35..5d6108836bab5fa6335d946be802f0dc167a57e1 100644
+--- a/esm/vs/editor/common/languages/languageConfigurationRegistry.js
++++ b/esm/vs/editor/common/languages/languageConfigurationRegistry.js
+@@ -317,11 +317,11 @@
+         }
+         return this._electricCharacter;
+     }
+-    onEnter(autoIndent, previousLineText, beforeEnterText, afterEnterText) {
++    onEnter(autoIndent, previousLineText, beforeEnterText, afterEnterText, inComment) {
+         if (!this._onEnterSupport) {
+             return null;
+         }
+-        return this._onEnterSupport.onEnter(autoIndent, previousLineText, beforeEnterText, afterEnterText);
++        return this._onEnterSupport.onEnter(autoIndent, previousLineText, beforeEnterText, afterEnterText, inComment);
+     }
+     getAutoClosingPairs() {
+         return new AutoClosingPairs(this.characterPair.getAutoClosingPairs());
+diff --git a/esm/vs/editor/common/languages/supports/onEnter.js b/esm/vs/editor/common/languages/supports/onEnter.js
+index 50165baca69ff9be039ad02f413b56bcfc648cb1..336de005efdcac874d4c843e6146886ef890a636 100644
+--- a/esm/vs/editor/common/languages/supports/onEnter.js
++++ b/esm/vs/editor/common/languages/supports/onEnter.js
+@@ -28,11 +28,14 @@
+         });
+         this._regExpRules = opts.onEnterRules || [];
+     }
+-    onEnter(autoIndent, previousLineText, beforeEnterText, afterEnterText) {
++    onEnter(autoIndent, previousLineText, beforeEnterText, afterEnterText, inComment) {
+         // (1): `regExpRules`
+         if (autoIndent >= 3 /* EditorAutoIndentStrategy.Advanced */) {
+             for (let i = 0, len = this._regExpRules.length; i < len; i++) {
+                 const rule = this._regExpRules[i];
++                if (rule.requiresCommentToken && !inComment) {
++                    continue;
++                }
+                 const regResult = [{
+                         reg: rule.beforeText,
+                         text: beforeEnterText
+diff --git a/esm/vs/editor/editor.api.d.ts b/esm/vs/editor/editor.api.d.ts
+index 6e21bfb0ceac3a097f10ec3a060142b6418782b3..c50d61134138ccdf15f2e71822abd513b61c3939 100644
+--- a/esm/vs/editor/editor.api.d.ts
++++ b/esm/vs/editor/editor.api.d.ts
+@@ -6762,6 +6762,8 @@
+      * Describes a rule to be evaluated when pressing Enter.
+      */
+     export interface OnEnterRule {
++        /** The text before the cursor must end in a comment token. */
++        requiresCommentToken?: boolean;
+         /**
+          * This rule will only execute if the text before the cursor matches this regular expression.
+          */
+@@ -6807,6 +6809,14 @@
+ 
+     export interface IAutoClosingPairConditional extends IAutoClosingPair {
+         notIn?: string[];
++        /** The last character of the opening sequence must tokenize as code. */
++        requiresCodeToken?: boolean;
++        /** The opening sequence must start in code and have no existing closing sequence. */
++        requiresCodeBeforeOpen?: boolean;
++        /** Track generated quotes across lines and overtype after literal backslashes. */
++        rawStringDelimiter?: boolean;
++        /** Backspace at an empty pair removes the generated closing sequence with the last opening character. */
++        deleteGeneratedClose?: boolean;
+     }
+ 
+     /**

@@ -1,6 +1,7 @@
-import type { JavaDiscoveredTest, JavaTestDiscovery } from "@ide/contracts";
+import { isJavaRuntimeIdentifier, type JavaDiscoveredTest, type JavaTestDiscovery } from "@ide/contracts";
 import { useMemo, useState } from "react";
-import { useJavaTestSourceRequest, type OpenJavaTestSource } from "./useJavaTestSourceAction";
+import { KotlinToolchainRecoveryActions } from "../kotlin-structure/KotlinToolchainRecovery";
+import { useJavaTestSourceRequest, type JavaTestSourceTarget, type KotlinTestSourceRecovery, type OpenJavaTestSource } from "./useJavaTestSourceAction";
 
 export function JavaTestDiscoveryPanel({
   discovery,
@@ -9,6 +10,7 @@ export function JavaTestDiscoveryPanel({
   cover,
   debug,
   openTestSource,
+  kotlinRecovery,
 }: {
   discovery: JavaTestDiscovery;
   disabled: boolean;
@@ -16,11 +18,12 @@ export function JavaTestDiscoveryPanel({
   cover?: (id: string) => void;
   debug?: (id: string) => void;
   openTestSource?: OpenJavaTestSource;
+  kotlinRecovery?: KotlinTestSourceRecovery;
 }) {
   const { openingTestId, sourceError, openSource } = useJavaTestSourceRequest<
-    JavaDiscoveredTest,
+    JavaDiscoveredTest & Pick<JavaTestSourceTarget, "methodSource" | "classMethodCandidates">,
     JavaTestDiscovery
-  >(discovery, openTestSource);
+  >(discovery, openTestSource, kotlinRecovery?.scope);
   const [search, setSearch] = useState("");
   const [kind, setKind] = useState("all");
   const [page, setPage] = useState(0);
@@ -42,6 +45,22 @@ export function JavaTestDiscoveryPanel({
     );
   }, [indexed, search, kind]);
   const start = Math.min(page, Math.max(0, Math.ceil(matches.length / 100) - 1)) * 100;
+  function openDiscoveredSource(test: JavaDiscoveredTest, methodName: string | null | undefined) {
+    if (methodName) {
+      return openSource({
+        ...test, methodSource: { className: test.className, methodName,
+          ...(test.methodDescriptor ? { methodDescriptor: test.methodDescriptor } : {}) },
+      });
+    }
+    const candidates = discovery.tests.flatMap(method => {
+      if (method.className !== test.className || method.methodSourceUnavailable ||
+          !method.methodDescriptor || !isJavaRuntimeIdentifier(method.methodName)) return [];
+      return [{ methodName: method.methodName, methodDescriptor: method.methodDescriptor }];
+    }).slice(0, 4);
+    return openSource(candidates.length
+      ? { ...test, classMethodCandidates: candidates }
+      : test);
+  }
   return (
     <section aria-label="Discovered Java tests" className="flex flex-col gap-2">
       <h3 className="font-semibold">Discovered tests</h3>
@@ -67,7 +86,8 @@ export function JavaTestDiscoveryPanel({
       {discovery.message && (
         <p role={discovery.status === "unavailable" ? "alert" : "status"}>{discovery.message}</p>
       )}
-      {sourceError && <p role="status">{sourceError}</p>}
+      {sourceError && <p role="status">{sourceError.message}</p>}
+      {sourceError && kotlinRecovery && <KotlinToolchainRecoveryActions error={sourceError} open={kotlinRecovery.open} />}
       {discovery.tests.length > 0 && (
         <>
           <label>
@@ -122,84 +142,92 @@ export function JavaTestDiscoveryPanel({
             </button>
           </div>
           <ul className="flex max-h-80 flex-col gap-1 overflow-auto">
-            {matches.slice(start, start + 100).map(({ test }) => (
-              <li
-                key={test.id}
-                className={`flex items-center gap-2 ${test.kind === "method" ? "pl-4" : "font-semibold"}`}
-              >
-                <span className="min-w-0 break-all">
-                  <span>{test.label}</span>
-                  {test.kind === "method" && (
-                    <span className="block text-xs">Method-name group</span>
-                  )}
-                  {test.displayNames && (
-                    <details className="text-xs">
-                      <summary>Discovered display names ({test.displayNameCount})</summary>
-                      <ul>
-                        {test.displayNames.map((name) => (
-                          <li key={name}>{name}</li>
-                        ))}
-                      </ul>
-                      {test.displayNameCount! > test.displayNames.length && (
-                        <p>
-                          Showing the first {test.displayNames.length} names. These are discovery
-                          labels, not an execution count.
-                        </p>
-                      )}
-                    </details>
-                  )}
-                  {test.label !==
-                    `${test.className}${test.methodName ? `#${test.methodName}` : ""}` && (
-                    <span className="block text-xs font-normal text-[var(--text-secondary)]">
-                      {test.className}
-                      {test.methodName ? `#${test.methodName}` : ""}
-                    </span>
-                  )}
-                </span>
-                {openTestSource && test.kind === "class" && (
-                  <button
-                    type="button"
-                    className="rounded border border-[var(--border-default)] px-2 py-1 disabled:opacity-40"
-                    disabled={openingTestId !== null}
-                    aria-label={`Open test class ${test.className}`}
-                    onClick={() => void openSource(test)}
-                  >
-                    {openingTestId === test.id ? "Opening test class…" : "Open test class"}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="rounded border border-[var(--border-default)] px-2 py-1 disabled:opacity-40"
-                  disabled={disabled || discovery.status !== "ready"}
-                  aria-label={`Run ${test.kind === "method" ? "method group" : "class"} ${test.className}${test.methodName ? `#${test.methodName}` : ""}`}
-                  onClick={() => run(test.id)}
+            {matches.slice(start, start + 100).map(({ test }) => {
+              const methodName = test.kind === "method" && isJavaRuntimeIdentifier(test.methodName)
+                ? test.methodName : undefined;
+              const sourceLabel = test.kind === "class" ? "test class" : "test method";
+              return (
+                <li
+                  key={test.id}
+                  className={`flex items-center gap-2 ${test.kind === "method" ? "pl-4" : "font-semibold"}`}
                 >
-                  Run {test.kind === "method" ? "method group" : "class"}
-                </button>
-                {debug && (
+                  <span className="min-w-0 break-all">
+                    <span>{test.label}</span>
+                    {test.kind === "method" && (
+                      <span className="block text-xs">Method-name group</span>
+                    )}
+                    {test.displayNames && (
+                      <details className="text-xs">
+                        <summary>Discovered display names ({test.displayNameCount})</summary>
+                        <ul>
+                          {test.displayNames.map((name) => (
+                            <li key={name}>{name}</li>
+                          ))}
+                        </ul>
+                        {test.displayNameCount! > test.displayNames.length && (
+                          <p>
+                            Showing the first {test.displayNames.length} names. These are discovery
+                            labels, not an execution count.
+                          </p>
+                        )}
+                      </details>
+                    )}
+                    {test.label !==
+                      `${test.className}${test.methodName ? `#${test.methodName}` : ""}` && (
+                      <span className="block text-xs font-normal text-[var(--text-secondary)]">
+                        {test.className}
+                        {test.methodName ? `#${test.methodName}` : ""}
+                      </span>
+                    )}
+                  </span>
+                  {openTestSource && test.methodSourceUnavailable && (
+                    <span className="text-xs">No single supported source signature</span>
+                  )}
+                  {openTestSource && (test.kind === "class" || (methodName && !test.methodSourceUnavailable)) && (
+                    <button
+                      type="button"
+                      className="rounded border border-[var(--border-default)] px-2 py-1 disabled:opacity-40"
+                      disabled={openingTestId !== null}
+                      aria-label={`Open ${sourceLabel} ${test.className}${methodName ? `#${methodName}` : ""}`}
+                      onClick={() => void openDiscoveredSource(test, methodName)}
+                    >
+                      {openingTestId === test.id ? `Opening ${sourceLabel}…` : `Open ${sourceLabel}`}
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="rounded border border-[var(--border-default)] px-2 py-1 disabled:opacity-40"
                     disabled={disabled || discovery.status !== "ready"}
-                    aria-label={`Debug ${test.kind === "method" ? "method group" : "class"} ${test.className}${test.methodName ? `#${test.methodName}` : ""}`}
-                    onClick={() => debug(test.id)}
+                    aria-label={`Run ${test.kind === "method" ? "method group" : "class"} ${test.className}${test.methodName ? `#${test.methodName}` : ""}`}
+                    onClick={() => run(test.id)}
                   >
-                    Debug {test.kind === "method" ? "method group" : "class"}
+                    Run {test.kind === "method" ? "method group" : "class"}
                   </button>
-                )}
-                {cover && (
-                  <button
-                    type="button"
-                    className="rounded border border-[var(--border-default)] px-2 py-1 disabled:opacity-40"
-                    disabled={disabled || discovery.status !== "ready"}
-                    aria-label={`Cover ${test.kind === "method" ? "method group" : "class"} ${test.className}${test.methodName ? `#${test.methodName}` : ""}`}
-                    onClick={() => cover(test.id)}
-                  >
-                    Run with coverage
-                  </button>
-                )}
-              </li>
-            ))}
+                  {debug && (
+                    <button
+                      type="button"
+                      className="rounded border border-[var(--border-default)] px-2 py-1 disabled:opacity-40"
+                      disabled={disabled || discovery.status !== "ready"}
+                      aria-label={`Debug ${test.kind === "method" ? "method group" : "class"} ${test.className}${test.methodName ? `#${test.methodName}` : ""}`}
+                      onClick={() => debug(test.id)}
+                    >
+                      Debug {test.kind === "method" ? "method group" : "class"}
+                    </button>
+                  )}
+                  {cover && (
+                    <button
+                      type="button"
+                      className="rounded border border-[var(--border-default)] px-2 py-1 disabled:opacity-40"
+                      disabled={disabled || discovery.status !== "ready"}
+                      aria-label={`Cover ${test.kind === "method" ? "method group" : "class"} ${test.className}${test.methodName ? `#${test.methodName}` : ""}`}
+                      onClick={() => cover(test.id)}
+                    >
+                      Run with coverage
+                    </button>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         </>
       )}

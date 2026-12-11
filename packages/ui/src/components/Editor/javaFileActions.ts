@@ -1,5 +1,5 @@
 import type * as Monaco from "monaco-editor/esm/vs/editor/editor.api";
-import type { JavaEditorFileActions } from "./Editor";
+import type { JavaEditorFileActions, JavaEditorKotlinRenameActions } from "./Editor";
 
 export function registerJavaFileActions(options: {
   api: typeof Monaco;
@@ -166,6 +166,49 @@ export function registerJavaFileActions(options: {
     dispose() {
       disposed = true;
       registrations.forEach((registration) => registration.dispose());
+    },
+  };
+}
+
+export function registerJavaKotlinRenameActions(options: {
+  editor: Monaco.editor.IStandaloneCodeEditor;
+  model: Monaco.editor.ITextModel;
+  filePath: string;
+  actions: JavaEditorKotlinRenameActions;
+  getCurrentActions(): JavaEditorKotlinRenameActions | undefined;
+  onStatus(message: string | null): void;
+}): Monaco.IDisposable {
+  const { editor, model, actions } = options;
+  let disposed = false;
+  const registrations = actions.items.map(({ kind, label }, index) =>
+    editor.addAction({
+      id: kind === "return-type" ? "ide.java.review-kotlin-return-type" : `ide.java.review-kotlin-${kind}-rename`,
+      label,
+      precondition: "editorLangId == java && !editorReadonly",
+      contextMenuGroupId: "1_modification",
+      contextMenuOrder: 50 + index,
+      run() {
+        if (disposed || model.isDisposed() || editor.getModel() !== model) return;
+        const current = options.getCurrentActions();
+        if (!current || current.context.workspaceId !== actions.context.workspaceId ||
+            current.context.generation !== actions.context.generation ||
+            !current.items.some(item => item.kind === kind)) {
+          options.onStatus(kind === "return-type"
+            ? "This Kotlin return type review is stale or no longer available."
+            : "This Kotlin rename action is stale or no longer available.");
+          return;
+        }
+        const position = editor.getPosition();
+        if (!position) return;
+        options.onStatus(null);
+        current.review(kind, options.filePath, { line: position.lineNumber, column: position.column });
+      },
+    }),
+  );
+  return {
+    dispose() {
+      disposed = true;
+      registrations.forEach(registration => registration.dispose());
     },
   };
 }

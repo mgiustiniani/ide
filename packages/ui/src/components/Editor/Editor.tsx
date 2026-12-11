@@ -1,3 +1,4 @@
+import type { KotlinTestTemplateFramework } from "./kotlinTemplates";
 import type {
   EditorTab as EditorTabType,
   JavaCompletionRequest,
@@ -64,6 +65,10 @@ import type { LanguageDiagnostic, LanguageDocumentIdentity } from "../diagnostic
 import { EditorTab } from "./EditorTab";
 import { loadMonacoCodeEditor } from "./lazyMonaco";
 import { WelcomePage } from "./WelcomePage";
+import type { KotlinDraftAssist } from "./kotlinDraftAssist";
+import type { CommandPaletteCommand } from "../CommandPalette";
+
+export type { KotlinDraftAssist } from "./kotlinDraftAssist";
 
 export interface EditorRevealRequest {
   /** File that should receive focus. Must match the active Editor filePath. */
@@ -178,6 +183,15 @@ export interface JavaEditorCoverage {
 export interface JavaEditorLaunch {
   readonly context: { workspaceId: string; generation: number };
   readonly available: boolean;
+  readonly testAtCursor?: {
+    readonly debugAvailable: boolean;
+    readonly coverageAvailable?: boolean;
+    run(
+      document: Parameters<JavaEditorLaunch["run"]>[0],
+      isCurrent: () => boolean,
+      operation?: "run" | "debug" | "coverage",
+    ): Promise<void>;
+  };
   run(
     document: {
       path: string;
@@ -187,7 +201,17 @@ export interface JavaEditorLaunch {
     },
     isCurrent: () => boolean,
     operation?: "run" | "debug",
+    withSelection?: (launch: (isCurrent: () => boolean) => Promise<void>) => Promise<void>,
   ): Promise<void>;
+}
+
+export type JavaKotlinRenameTarget = NonNullable<Exclude<JavaNavigationRequest["reviewKotlinTarget"], "returnType">>;
+export type JavaKotlinReviewKind = JavaKotlinRenameTarget | "return-type";
+
+export interface JavaEditorKotlinRenameActions {
+  readonly context: { workspaceId: string; generation: number };
+  readonly items: readonly { kind: JavaKotlinReviewKind; label: string }[];
+  review(kind: JavaKotlinReviewKind, path: string, position: { line: number; column: number }): void;
 }
 
 export interface JavaEditorFileActions {
@@ -269,8 +293,29 @@ export interface EditorProps {
   onCursorPositionChange?(filePath: string, position: CursorPosition): void;
   /** Opens Java Intelligence and searches JDT LS references from this editor cursor. */
   onFindJavaReferences?(filePath: string, position: CursorPosition): void;
+  onShowKotlinCallHierarchy?(filePath: string, position: CursorPosition): void;
+  onShowKotlinTypeHierarchy?(filePath: string, position: CursorPosition): void;
+  onFindKotlinImplementations?(filePath: string, position: CursorPosition): void;
+  onFindKotlinReferences?(filePath: string, position: CursorPosition): void;
+  onSearchKotlinDocumentSymbols?(): void;
+  onReviewKotlinRename?(filePath: string, position: CursorPosition): void;
+  onReviewKotlinExtractMethod?(filePath: string, range: LanguageRange, text: string, selection: AbortSignal): void | Promise<void>;
+  onReviewKotlinExtractVariable?(filePath: string, range: LanguageRange, text: string, selection: AbortSignal): void | Promise<void>;
+  onReviewKotlinInlineVariable?(filePath: string, position: CursorPosition, text: string): void;
+  onReviewKotlinInlineMethod?(filePath: string, position: CursorPosition, text: string): void;
+  kotlinDraftAssist?: KotlinDraftAssist;
+  kotlinDraftAssistRevision?: number | string;
+  kotlinDraftFormatting?: boolean;
+  kotlinDraftSelectionFormatting?: boolean;
+  kotlinDraftOrganizeImports?: boolean;
+  kotlinDraftQuickFix?: boolean;
+  onKotlinBufferCommandsChange?(path: string, commands: readonly CommandPaletteCommand[], source?: "editing" | "launch" | "structure"): void;
+  kotlinSemanticHighlightingScope?: string;
+  kotlinParameterHintLines?: boolean;
   /** Resolves the current Java editor cursor through JDT LS and opens its workspace definition. */
   onGoToJavaDefinition?(filePath: string, position: CursorPosition): void | Promise<void>;
+  onGoToKotlinDefinition?(filePath: string, position: CursorPosition): void | Promise<void>;
+  onGoToKotlinTypeDefinition?(filePath: string, position: CursorPosition): void | Promise<void>;
   /** Opens a correlated JDT LS definition returned as a fallback for RefactorKit navigation. */
   onNavigateJavaDefinition?(
     location: JavaReferenceLocation,
@@ -306,18 +351,23 @@ export interface EditorProps {
   /** Markers require the exact document path; language-service URI metadata is optional. */
   documentIdentity?: Pick<LanguageDocumentIdentity, "path"> & Partial<LanguageDocumentIdentity>;
   diagnosticOwner?: string;
+  diagnosticText?: string;
+  /** Verified Find Usages locations in the matching editor text. */
+  kotlinUsageHighlights?: { text: string; ranges: readonly LanguageRange[] };
   /** Omit this value, or its context, to disable interactive Java semantics. */
   javaSemantics?: JavaEditorSemantics;
   /** Current RefactorKit context used to offer test templates only for known test source sets. */
   javaTemplateProjectContext?: JavaEffectiveProjectContext;
   /** Workspace-relative project root for context source-root resolution. */
   javaTemplateProjectPath?: string;
+  kotlinTestTemplateFrameworks?: readonly KotlinTestTemplateFramework[];
   /** Saved-source binding navigation is independent of the JDT LS completion session. */
   javaNavigation?: JavaEditorNavigation;
   javaDebugger?: JavaEditorDebugger;
   javaLaunch?: JavaEditorLaunch;
   javaCoverage?: JavaEditorCoverage;
   javaFileActions?: JavaEditorFileActions;
+  javaKotlinRenameActions?: JavaEditorKotlinRenameActions;
   /** Workspace indentation supplied to Monaco and Java formatter requests. */
   workspaceEditorPreferences?: WorkspaceEditorPreferences;
 }
@@ -571,7 +621,7 @@ export function Editor(props: EditorProps): JSX.Element {
                   <Suspense fallback={null}>
                     <LazyMonacoCodeEditor
                       key={
-                        /^(?:refactorkit-java-source|refactorkit-java-platform-source):\/\//.test(
+                        /^(?:refactorkit-java-source|refactorkit-java-platform-source|refactorkit-kotlin-source):\/\//.test(
                           filePath,
                         )
                           ? filePath
@@ -585,7 +635,28 @@ export function Editor(props: EditorProps): JSX.Element {
                       onWorkspaceDocumentChanges={props.onWorkspaceDocumentChanges}
                       onCursorPositionChange={props.onCursorPositionChange}
                       onFindJavaReferences={props.onFindJavaReferences}
+                      onShowKotlinCallHierarchy={props.onShowKotlinCallHierarchy}
+                      onShowKotlinTypeHierarchy={props.onShowKotlinTypeHierarchy}
+                      onFindKotlinImplementations={props.onFindKotlinImplementations}
+                      onFindKotlinReferences={props.onFindKotlinReferences}
+                      onSearchKotlinDocumentSymbols={props.onSearchKotlinDocumentSymbols}
+                      onReviewKotlinRename={props.onReviewKotlinRename}
+                      onReviewKotlinExtractMethod={props.onReviewKotlinExtractMethod}
+                      onReviewKotlinExtractVariable={props.onReviewKotlinExtractVariable}
+                      onReviewKotlinInlineVariable={props.onReviewKotlinInlineVariable}
+                      onReviewKotlinInlineMethod={props.onReviewKotlinInlineMethod}
+                      kotlinDraftAssist={props.kotlinDraftAssist}
+                      kotlinDraftAssistRevision={props.kotlinDraftAssistRevision}
+                      kotlinDraftFormatting={props.kotlinDraftFormatting}
+                      kotlinDraftSelectionFormatting={props.kotlinDraftSelectionFormatting}
+                      kotlinDraftOrganizeImports={props.kotlinDraftOrganizeImports}
+                      kotlinDraftQuickFix={props.kotlinDraftQuickFix}
+                      onKotlinBufferCommandsChange={props.onKotlinBufferCommandsChange}
+                      kotlinSemanticHighlightingScope={props.kotlinSemanticHighlightingScope}
+                      kotlinParameterHintLines={props.kotlinParameterHintLines}
                       onGoToJavaDefinition={props.onGoToJavaDefinition}
+                      onGoToKotlinDefinition={props.onGoToKotlinDefinition}
+                      onGoToKotlinTypeDefinition={props.onGoToKotlinTypeDefinition}
                       onNavigateJavaDefinition={props.onNavigateJavaDefinition}
                       onRevealHandled={props.onRevealHandled}
                       filePath={filePath}
@@ -596,14 +667,18 @@ export function Editor(props: EditorProps): JSX.Element {
                       diagnostics={props.diagnostics}
                       documentIdentity={props.documentIdentity}
                       diagnosticOwner={props.diagnosticOwner}
+                      diagnosticText={props.diagnosticText}
+                      kotlinUsageHighlights={props.kotlinUsageHighlights}
                       javaSemantics={props.javaSemantics}
                       javaTemplateProjectContext={props.javaTemplateProjectContext}
                       javaTemplateProjectPath={props.javaTemplateProjectPath}
+                      kotlinTestTemplateFrameworks={props.kotlinTestTemplateFrameworks}
                       javaNavigation={props.javaNavigation}
                       javaDebugger={props.javaDebugger}
                       javaLaunch={props.javaLaunch}
                       javaCoverage={props.javaCoverage}
                       javaFileActions={props.javaFileActions}
+                      javaKotlinRenameActions={props.javaKotlinRenameActions}
                       workspaceEditorPreferences={props.workspaceEditorPreferences}
                       onFailure={handleMonacoFailure}
                       onReadyChange={handleMonacoReady}

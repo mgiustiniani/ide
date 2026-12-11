@@ -24,6 +24,10 @@ pub(super) struct DiscoveredTest {
     pub kind: String,
     pub class_name: String,
     pub method_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub method_descriptor: Option<&'static str>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub method_source_unavailable: bool,
     pub label: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub display_names: Option<Vec<String>>,
@@ -87,9 +91,16 @@ struct RawDiscovery {
 struct RawTest {
     class_name: String,
     method_name: Option<String>,
+    parameter_types: Option<String>,
     label: String,
     #[serde(default)]
     testng: bool,
+}
+
+#[derive(Default)]
+struct TestGroup {
+    labels: BTreeSet<String>,
+    parameter_types: BTreeSet<Option<String>>,
 }
 
 fn parse(bytes: &[u8], identity: &str, project: &str, tool: &str) -> Result<TestDiscovery, String> {
@@ -118,6 +129,12 @@ fn parse(bytes: &[u8], identity: &str, project: &str, tool: &str) -> Result<Test
                 .method_name
                 .as_ref()
                 .is_some_and(|name| name.len() > 512 || name.contains('\0'))
+            || test.parameter_types.as_ref().is_some_and(|types| {
+                test.testng
+                    || test.method_name.is_none()
+                    || types.len() > 4096
+                    || types.chars().any(char::is_control)
+            })
         {
             return Err("Test discovery contains invalid or oversized names.".into());
         }
@@ -132,19 +149,27 @@ fn parse(bytes: &[u8], identity: &str, project: &str, tool: &str) -> Result<Test
         }
         entries
             .entry((test.class_name.clone(), None, test.testng))
-            .or_insert_with(|| {
-                BTreeSet::from([if test.testng {
+            .or_insert_with(|| TestGroup {
+                labels: BTreeSet::from([if test.testng {
                     format!("{} (TestNG)", test.class_name)
                 } else {
                     test.class_name.clone()
-                }])
+                }]),
+                ..TestGroup::default()
             });
         if let Some(method) = test.method_name {
             if main_class(&method) && !method.contains('.') {
-                entries
+                let group = entries
                     .entry((test.class_name, Some(method), test.testng))
-                    .or_insert_with(BTreeSet::new)
-                    .insert(test.label);
+                    .or_default();
+                group.labels.insert(test.label);
+                // Plain JDK source navigation keeps its Java method-name policy.
+                let parameter_types = if tool == "jdk" {
+                    None
+                } else {
+                    test.parameter_types
+                };
+                group.parameter_types.insert(parameter_types);
             } else {
                 class_only = true;
             }
@@ -155,7 +180,17 @@ fn parse(bytes: &[u8], identity: &str, project: &str, tool: &str) -> Result<Test
     }
     result.tests = entries
         .into_iter()
-        .map(|((class_name, method_name, testng), labels)| {
+        .map(|((class_name, method_name, testng), group)| {
+            let labels = group.labels;
+            let (method_descriptor, method_source_unavailable) = match group.parameter_types.iter().find_map(Option::as_deref) {
+                None => (None, false),
+                Some(_) if group.parameter_types.len() != 1 => (None, true),
+                Some("") => (None, false),
+                Some(types) => {
+                    let descriptor = super::gradle_test_methods::value_source_descriptor(types);
+                    (descriptor, descriptor.is_none())
+                }
+            };
             let count = labels.len();
             let grouped = method_name.is_some() && count > 1;
             let label = labels
@@ -177,6 +212,8 @@ fn parse(bytes: &[u8], identity: &str, project: &str, tool: &str) -> Result<Test
                 .into(),
                 class_name,
                 method_name,
+                method_descriptor,
+                method_source_unavailable,
                 label,
                 display_names,
                 display_name_count: grouped.then_some(count),
@@ -273,10 +310,22 @@ impl DiscoveryArtifact {
             directory
                 .create(&classes)
                 .map_err(|_| "Cannot allocate private discovery classes.")?;
-            let data = serde_json::to_vec(&serde_json::json!({"projectPath": project, "buildRoot":build_root, "output": artifact.output, "requestId": artifact.identity, "options":options, "testngSource":source, "testngMethods":methods, "testngClasses":classes, "testngClassName":class_name, "sourceSet":source_set, "task":artifact.gradle_task})).map_err(|_| "Cannot encode test discovery settings.")?;
+            let junit = artifact.source.path.with_file_name("junit-discovery");
+            let junit_source = junit.join("IdeGradleJunitDiscovery.java");
+            let junit_classes = junit.join("classes");
+            let junit_methods = junit.join("methods.tsv");
+            let services = junit_classes.join("META-INF/services");
+            fs::create_dir_all(&services).map_err(|_| "Cannot allocate private JUnit discovery classes.")?;
+            write_private(&junit_source, include_bytes!("IdeGradleJunitDiscovery.java"))?;
+            write_private(&junit_methods, b"")?;
+            write_private(&services.join("org.junit.platform.launcher.LauncherInterceptor"), b"IdeGradleJunitDiscovery\n")?;
+            let data = serde_json::to_vec(&serde_json::json!({"projectPath": project, "buildRoot":build_root, "output": artifact.output, "requestId": artifact.identity, "options":options, "testngSource":source, "testngMethods":methods, "testngClasses":classes, "testngClassName":class_name, "sourceSet":source_set, "task":artifact.gradle_task,
+                "junitSource":junit_source, "junitClasses":junit_classes, "junitMethods":junit_methods})).map_err(|_| "Cannot encode test discovery settings.")?;
             let encoded = base64::engine::general_purpose::STANDARD.encode(data);
+            let junit_discovery = include_str!("GradleJunitDiscovery.gradle");
             format!(
                 r#"def ideDiscovery = new groovy.json.JsonSlurper().parseText(new String(java.util.Base64.getDecoder().decode('{encoded}'), 'UTF-8'))
+{junit_discovery}
 gradle.projectsEvaluated {{
     if (ideDiscovery.buildRoot != null && gradle.rootProject.projectDir.canonicalPath != ideDiscovery.buildRoot) return
     def selected = gradle.rootProject.allprojects.find {{ it.projectDir.canonicalPath == ideDiscovery.projectPath }}
@@ -337,6 +386,8 @@ gradle.projectsEvaluated {{
         }}
         def sourceAccessor = org.gradle.api.tasks.testing.TestDescriptor.methods.find {{ it.name == 'getSource' && it.parameterCount == 0 }}
         def methodSource = sourceAccessor == null ? null : org.gradle.api.tasks.testing.TestDescriptor.classLoader.loadClass('org.gradle.api.tasks.testing.source.MethodSource')
+        def captureJunitPlan = getOptions() instanceof org.gradle.api.tasks.testing.junitplatform.JUnitPlatformOptions
+        def verifyFilteredPlan = false
         getDryRun().set(true)
         gradle.taskGraph.whenReady {{ getDryRun().finalizeValue() }}
         jvmArgs(ideDiscovery.options)
@@ -358,6 +409,13 @@ gradle.projectsEvaluated {{
         }}
         doFirst {{
             if (!getDryRun().get()) throw new org.gradle.api.GradleException('The project disabled test discovery dry-run.')
+            if (captureJunitPlan) captureJunitPlan = ideRegisterJunitDiscovery(testTask)
+            // A filtered parameterized method can be in the JUnit plan without
+            // producing any Gradle dry-run test events.
+            if (captureJunitPlan && filter.failOnNoMatchingTests && !filter.includePatterns.isEmpty()) {{
+                verifyFilteredPlan = true
+                filter.failOnNoMatchingTests = false
+            }}
         }}
         doLast {{
             if (isTestNg) {{
@@ -369,6 +427,10 @@ gradle.projectsEvaluated {{
                     if (discovered.size() >= 10000) throw new org.gradle.api.GradleException('Test discovery limit exceeded.')
                     discovered.add([className:method.className,methodName:method.methodName,label:method.label])
                 }}
+            }}
+            if (captureJunitPlan) ideMergeJunitDiscovery(discovered)
+            if (verifyFilteredPlan && discovered.isEmpty() && unsupported.get() == 0) {{
+                throw new org.gradle.api.GradleException('No tests matched the configured discovery filters.')
             }}
             def json = groovy.json.JsonOutput.toJson([version: 1, requestId: ideDiscovery.requestId, scope: 'test-task', unsupportedEntries: unsupported.get(), tests: discovered])
             if (json.getBytes('UTF-8').length > 2*1024*1024) throw new org.gradle.api.GradleException('Test discovery output exceeds 2 MiB.')
@@ -526,6 +588,7 @@ impl Drop for DiscoveryArtifact {
             let classes = self.source.path.with_file_name("testng-classes");
             let _ = fs::remove_file(classes.join(format!("{class_name}.class")));
             let _ = fs::remove_dir(classes);
+            let _ = fs::remove_dir_all(self.source.path.with_file_name("junit-discovery"));
         }
     }
 }
@@ -539,12 +602,39 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
     }
     open.open(path)
         .and_then(|mut file| file.write_all(bytes))
-        .map_err(|_| "Cannot allocate private TestNG discovery metadata.".into())
+        .map_err(|_| "Cannot allocate private test discovery metadata.".into())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn keeps_source_signature_separate_from_project_method_group_selection() {
+        let raw = serde_json::json!({"version":1,"requestId":"one","scope":"test-task","tests":[
+            {"className":"p.Probe","methodName":"unique","label":"first","parameterTypes":"int"},
+            {"className":"p.Probe","methodName":"unique","label":"second","parameterTypes":"int"},
+            {"className":"p.Probe","methodName":"overloaded","label":"same","parameterTypes":"int"},
+            {"className":"p.Probe","methodName":"overloaded","label":"same","parameterTypes":"java.lang.String"},
+            {"className":"p.Probe","methodName":"unsupported","label":"other","parameterTypes":"long, int"},
+            {"className":"p.Probe","methodName":"ordinary","label":"plain","parameterTypes":""}
+        ]});
+        for (tool, scope) in [("gradle", "test-task"), ("maven", "engines"), ("jdk", "engines")] {
+            let mut raw = raw.clone();
+            raw["scope"] = serde_json::json!(scope);
+            let result = parse(&serde_json::to_vec(&raw).unwrap(), "one", "", tool).unwrap();
+            let method = |name| result.tests.iter().find(|test| test.method_name.as_deref() == Some(name)).unwrap();
+            assert_eq!(method("unique").method_descriptor, (tool != "jdk").then_some("(I)V"));
+            assert_eq!(method("unique").selection(), "p.Probe#unique");
+            for name in ["overloaded", "unsupported"] {
+                assert_eq!(method(name).method_source_unavailable, tool != "jdk");
+                assert!(method(name).method_descriptor.is_none());
+                assert_eq!(method(name).selection(), format!("p.Probe#{name}"));
+            }
+            assert!(!method("ordinary").method_source_unavailable);
+            assert!(method("ordinary").method_descriptor.is_none());
+        }
+    }
+
     #[test]
     fn bounded_correlated_runner_identities_and_class_fallback() {
         let raw = serde_json::json!({"version":1,"requestId":"one","scope":"test-task","tests":[{"className":"p.ExampleTest","methodName":"works","label":"works 😀"},{"className":"p.ExampleTest","methodName":"works","label":"duplicate"},{"className":"p.ExampleTest","methodName":"parameterized[0]","label":"parameterized[0]"}]});
@@ -703,10 +793,17 @@ mod tests {
             "testClassesDirs",
             "runtimeClasspath",
             "getDryRun().set(true)",
+            "captureJunitPlan = ideRegisterJunitDiscovery(testTask)",
+            "ideMergeJunitDiscovery(discovered)",
             "outputs.upToDateWhen",
         ] {
             assert!(script.contains(required), "{required}");
         }
+        let junit = artifact.source.path.with_file_name("junit-discovery");
+        let service = junit.join("classes/META-INF/services/org.junit.platform.launcher.LauncherInterceptor");
+        assert_eq!(fs::read_to_string(service).unwrap(), "IdeGradleJunitDiscovery\n");
+        drop(artifact);
+        assert!(!junit.exists());
     }
     #[test]
     #[cfg(unix)]

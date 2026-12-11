@@ -11,11 +11,13 @@ export interface DocumentNavigationHistoryContext {
   isCurrent(): boolean;
   getCursorPosition(filePath: string): EditorPoint | null;
   isAvailable?(filePath: string): boolean;
-  openLocation?(location: NavigationHistoryLocation, isCurrent: () => boolean): Promise<boolean>;
+  openLocation?(location: NavigationHistoryLocation, isCurrent: () => boolean, signal: AbortSignal): Promise<boolean>;
 }
 export interface UseDocumentNavigationControllerDependencies {
   displayedFilePath: string | null;
-  openFileProgrammatically(node: FileNode, rejectOnError?: boolean): Promise<boolean>;
+  openFileProgrammatically(
+    node: FileNode, rejectOnError?: boolean, signal?: AbortSignal, expectedText?: string, canOpen?: () => boolean,
+  ): Promise<boolean>;
   history?: DocumentNavigationHistoryContext;
 }
 export type DocumentNavigationLocation =
@@ -53,18 +55,37 @@ export function useDocumentNavigationController(
   latest.current = { ...dependencies, view };
   const alive = useRef(true);
   const navigationSequence = useRef(0);
-  const pending = useRef<{ view: typeof view; sequence: number; target: string } | null>(null);
+  const pending = useRef<{
+    view: typeof view;
+    sequence: number;
+    target: string;
+    cancellation: AbortController;
+  } | null>(null);
   const [, setVersion] = useState(0);
   const refresh = useCallback(() => {
     if (alive.current) setVersion((value) => value + 1);
   }, []);
+  const cancelPending = useCallback(() => {
+    navigationSequence.current += 1;
+    const travel = pending.current;
+    pending.current = null;
+    if (travel) {
+      travel.view.busy = false;
+      travel.cancellation.abort();
+    }
+  }, []);
+  const cancelHistoryTravel = useCallback(() => {
+    if (!pending.current) return;
+    cancelPending();
+    refresh();
+  }, [cancelPending, refresh]);
   useEffect(() => {
     alive.current = true;
     return () => {
       alive.current = false;
-      navigationSequence.current += 1;
+      cancelPending();
     };
-  }, []);
+  }, [cancelPending]);
   const current = useCallback(
     (expected: typeof view) =>
       alive.current &&
@@ -134,12 +155,6 @@ export function useDocumentNavigationController(
     },
     [current],
   );
-  const cancelPending = useCallback(() => {
-    navigationSequence.current += 1;
-    if (pending.current) pending.current.view.busy = false;
-    pending.current = null;
-  }, []);
-
   useEffect(() => {
     if (!enabled() || !current(view)) return;
     const previous = view.observed;
@@ -181,17 +196,26 @@ export function useDocumentNavigationController(
       filePath: string,
       location: DocumentNavigationLocation,
       canReveal: (afterOpen: boolean) => boolean = () => true,
+      signal?: AbortSignal,
+      expectedText?: string,
     ): Promise<boolean> => {
-      if (!current(view) || !canReveal(false)) return false;
+      if (signal?.aborted || !current(view) || !canReveal(false)) return false;
       cancelPending();
       view.error = null;
       refresh();
       const sequence = navigationSequence.current,
         origin = capture();
       try {
-        const opened = await latest.current.openFileProgrammatically(nodeFor(filePath), true);
+        const node = nodeFor(filePath);
+        const opened = expectedText !== undefined
+          ? await latest.current.openFileProgrammatically(node, false, signal, expectedText,
+              () => !signal?.aborted && current(view) && sequence === navigationSequence.current && canReveal(false))
+          : signal
+            ? await latest.current.openFileProgrammatically(node, true, signal)
+            : await latest.current.openFileProgrammatically(node, true);
         if (
           !opened ||
+          signal?.aborted ||
           !current(view) ||
           sequence !== navigationSequence.current ||
           !canReveal(true)
@@ -220,7 +244,8 @@ export function useDocumentNavigationController(
       if (origin) view.history.updateCurrent(origin);
       view.busy = true;
       view.error = null;
-      pending.current = { view, sequence, target: destination.location.filePath };
+      const cancellation = new AbortController();
+      pending.current = { view, sequence, target: destination.location.filePath, cancellation };
       refresh();
       try {
         const open = latest.current.history?.openLocation;
@@ -228,10 +253,12 @@ export function useDocumentNavigationController(
           ? await open(
               destination.location,
               () => current(view) && sequence === navigationSequence.current,
+              cancellation.signal,
             )
           : await latest.current.openFileProgrammatically(
               nodeFor(destination.location.filePath),
               true,
+              cancellation.signal,
             );
         if (!current(view) || sequence !== navigationSequence.current) return false;
         if (!opened) {
@@ -308,6 +335,7 @@ export function useDocumentNavigationController(
     navigateToProblem,
     goBack,
     goForward,
+    cancelHistoryTravel,
     clearHistory,
     recordExternalNavigation,
     reconcileHistoryRenames,

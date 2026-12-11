@@ -10,28 +10,40 @@ import {
 import type { EditorViewModel, JavaNavigationPort } from "@ide/web-core";
 import type { JavaEditorNavigation } from "@ide/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { isJvmProjectBuildInput } from "../jvmProjectBuildInputs";
+import { matchesJvmDraftBases, matchesKotlinSavedSource, type KotlinSavedSourceLoader } from "../kotlin-structure/kotlinSavedSource";
 
 interface Dependencies {
   port: JavaNavigationPort;
+  loadSaved: KotlinSavedSourceLoader;
   workspaceId: string | null;
   generation: number;
   getContext(): { workspaceId: string | null; generation: number; isSwitching: boolean };
-  getEditorState(): { contents: Record<string, string> };
+  getEditorState(): { contents: Record<string, string>; lastSavedContents: Record<string, string> };
   getProjectContext?(): {
     settings: JavaProjectContextSettings;
     context: JavaEffectiveProjectContext | null;
+    revision?: number;
+    synchronizationNotice?: string;
   };
+  supportsMixedJvmDraftReferences?: boolean;
+  supportsMixedJvmDraftDefinition?: boolean;
+  captureKotlinCompiler?(): () => boolean;
+  captureProjectBuildInputs?(): () => boolean;
   onProjectContextRetired?(message: string): void;
   editor: Pick<EditorViewModel, "reviewSavedBuffers" | "captureEditorBuffers" | "bufferLifetime">;
   navigate(
     location: JavaNavigationLocation,
     canReveal: (afterOpen: boolean) => boolean,
+    expectedText: string,
   ): Promise<boolean>;
 }
 
 function projectAuthority(dependencies: Dependencies): JavaProjectOperationContext | undefined {
   const selected = dependencies.getProjectContext?.();
   if (!selected?.settings.sdkHome.trim()) return undefined;
+  if (selected.synchronizationNotice)
+    throw new Error(`${selected.synchronizationNotice} Synchronize the project in Java Project before using project navigation.`);
   if (!selected.context || selected.context.status !== "available")
     throw new Error(
       "Synchronize an effective Java project context before navigating with the selected project JDK.",
@@ -65,18 +77,23 @@ interface ReviewedNavigation {
   request: JavaNavigationRequest;
   result: Extract<JavaNavigationResult, { status: "ready" }>;
   verifyBuffers(): void;
+  verifySavedBases?(): Promise<boolean>;
+  analysisIsCurrent(): boolean;
   sourceLifetime: symbol | undefined;
 }
 
-/** SDK queries preserve Java drafts; navigation revokes edited or replaced buffers. */
+const savedOverlayChanged = "A saved file used by Java navigation changed or could not be read. Review the files on disk and resolve the location again.";
+
+/** SDK queries preserve editor drafts; navigation revokes edited or replaced buffers. */
 export function useJavaNavigationController(dependencies: Dependencies) {
   const latest = useRef(dependencies);
   latest.current = dependencies;
   const approved = useRef(new Map<string, ReviewedNavigation>());
   const pending = useRef(new Map<string, symbol>());
   const messageRequest = useRef<string | null>(null);
+  const messageAnalysisIsCurrent = useRef<(() => boolean) | undefined>(undefined);
   const lifecycle = useRef(0);
-  const [message, setMessage] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ message: string; needsKotlinCompilerSettings: boolean } | null>(null);
   const contextMatches = useCallback(
     (request: Pick<JavaNavigationRequest, "workspaceId" | "generation" | "projectContext">) => {
       const context = latest.current.getContext();
@@ -101,7 +118,7 @@ export function useJavaNavigationController(dependencies: Dependencies) {
     approved.current.clear();
     pending.current.clear();
     messageRequest.current = null;
-    setMessage(null);
+    setNotice(null);
     const { workspaceId, generation, port } = dependencies;
     return () => {
       lifecycle.current += 1;
@@ -125,7 +142,7 @@ export function useJavaNavigationController(dependencies: Dependencies) {
     approved.current.delete(requestId);
     if (messageRequest.current === requestId) {
       messageRequest.current = null;
-      setMessage(null);
+      setNotice(null);
     }
   }, []);
 
@@ -147,10 +164,23 @@ export function useJavaNavigationController(dependencies: Dependencies) {
           error instanceof Error
             ? error.message
             : "The selected Java project context is unavailable.";
-        setMessage(reason);
+        messageAnalysisIsCurrent.current = undefined;
+        setNotice({ message: reason, needsKotlinCompilerSettings: false });
         return javaNavigationRefusal(editorRequest, "refused", reason);
       }
       const epoch = lifecycle.current;
+      const compilerIsCurrent = request.projectContext &&
+        (request.kind === "definition" || request.kind === "references")
+        ? latest.current.captureKotlinCompiler?.()
+        : undefined;
+      const buildInputsAreCurrent = request.projectContext
+        ? latest.current.captureProjectBuildInputs?.()
+        : undefined;
+      const projectRevision = request.projectContext ? latest.current.getProjectContext?.()?.revision : undefined;
+      const analysisIsCurrent = () =>
+        compilerIsCurrent?.() !== false &&
+        buildInputsAreCurrent?.() !== false &&
+        (projectRevision === undefined || latest.current.getProjectContext?.()?.revision === projectRevision);
       const identity = Symbol(request.requestId);
       pending.current.set(request.requestId, identity);
       approved.current.delete(request.requestId);
@@ -164,9 +194,13 @@ export function useJavaNavigationController(dependencies: Dependencies) {
       const current = () =>
         epoch === lifecycle.current &&
         pending.current.get(request.requestId) === identity &&
+        analysisIsCurrent() &&
         contextMatches(request);
-      const publish = (value: string | null) => {
-        if (current() && messageRequest.current === request.requestId) setMessage(value);
+      const publish = (message: string | null, compilerNoticeIsCurrent?: () => boolean) => {
+        if (current() && messageRequest.current === request.requestId) {
+          messageAnalysisIsCurrent.current = compilerNoticeIsCurrent ?? analysisIsCurrent;
+          setNotice(message ? { message, needsKotlinCompilerSettings: compilerNoticeIsCurrent !== undefined } : null);
+        }
       };
       const refuse = (reason: string) => {
         publish(reason);
@@ -180,21 +214,47 @@ export function useJavaNavigationController(dependencies: Dependencies) {
         )
           return refuse("The Java editor changed; retry from the current cursor.");
         let verifyBuffers: () => void;
+        let verifySavedBases: (() => Promise<boolean>) | undefined;
+        let unanalysedKotlinDrafts = false;
         try {
           const capture = request.projectContext
             ? latest.current.editor.captureEditorBuffers()
             : undefined;
-          const documents = capture?.documents.filter(
+          const projectDocuments = capture?.documents.filter(
+            (document) => !request.projectContext?.projectPath ||
+              document.path.startsWith(`${request.projectContext.projectPath}/`),
+          );
+          if (projectDocuments?.some(document => (document.isDirty || document.isNew) &&
+              isJvmProjectBuildInput(document.path, ""))) {
+            return refuse("Save or discard the modified Maven or Gradle build files before using project navigation.");
+          }
+          const kotlinDrafts = request.kind === "references" || request.kind === "definition"
+            ? projectDocuments?.filter((document) => document.isDirty && document.path.endsWith(".kt")) ?? []
+            : [];
+          if (request.kind === "references" && kotlinDrafts.length && !latest.current.supportsMixedJvmDraftReferences)
+            return refuse("The selected provider cannot search JVM usages with unsaved Kotlin edits.");
+          unanalysedKotlinDrafts = request.kind === "definition" &&
+            kotlinDrafts.length > 0 && !latest.current.supportsMixedJvmDraftDefinition;
+          const kotlinOverlay = unanalysedKotlinDrafts ? [] : kotlinDrafts;
+          const javaDocuments = projectDocuments?.filter(
             (document) =>
               document.path.endsWith(".java") &&
-              (!request.projectContext?.projectPath ||
-                document.path.startsWith(`${request.projectContext.projectPath}/`)),
+              (!kotlinOverlay.length || document.isDirty || document.path === request.document.path),
           );
+          const documents = javaDocuments && [...javaDocuments, ...kotlinOverlay];
           if (capture) {
-            if (documents?.some((document) => document.isDirty))
+            if (documents?.some((document) => document.isDirty)) {
               request.editorOverlay = {
                 documents: documents.map(({ path, text, version }) => ({ path, text, version })),
               };
+              if (request.kind === "definition" || request.kind === "references") {
+                const { lastSavedContents } = latest.current.getEditorState();
+                const bases = documents.map(({ path, text, isDirty, isNew }) => ({
+                  path, savedBase: isNew ? undefined : isDirty ? lastSavedContents[path] : text,
+                }));
+                verifySavedBases = () => matchesJvmDraftBases(latest.current.loadSaved, bases);
+              }
+            }
             verifyBuffers = capture.verify;
           } else verifyBuffers = latest.current.editor.reviewSavedBuffers();
         } catch {
@@ -211,6 +271,16 @@ export function useJavaNavigationController(dependencies: Dependencies) {
           implementations: "implementations",
         }[request.kind];
         publish(`Resolving Java ${operation}…`);
+        if (verifySavedBases) {
+          const matches = await verifySavedBases();
+          if (!current()) return refuse("The Java navigation request is no longer current.");
+          if (!matches) return refuse(savedOverlayChanged);
+          try {
+            verifyBuffers();
+          } catch {
+            return refuse("Editor buffers changed during Java navigation; retry from the current cursor.");
+          }
+        }
         let result: JavaNavigationResult;
         const portStarted = performance.now();
         recordNavigationLifecycleEvidence({
@@ -263,15 +333,36 @@ export function useJavaNavigationController(dependencies: Dependencies) {
         )
           return refuse("RefactorKit returned a Java location for another editor request.");
         if (result.status !== "ready") {
-          publish(result.message);
+          const needsKotlinCompilerSettings = request.projectContext != null && !result.projectContextRetired &&
+            (request.kind === "definition" || request.kind === "references") &&
+            result.refusalCode === "kotlin.compilerSettingsRequired";
+          const compilerNoticeIsCurrent = needsKotlinCompilerSettings ? () => {
+            if (!analysisIsCurrent() || !contextMatches(request)) return false;
+            try {
+              verifyBuffers();
+              return true;
+            } catch {
+              return false;
+            }
+          } : undefined;
+          if (compilerNoticeIsCurrent?.() === false)
+            return refuse("Editor buffers changed during Java navigation; retry from the current cursor.");
+          publish(result.message, compilerNoticeIsCurrent);
           if (result.projectContextRetired && request.projectContext)
             latest.current.onProjectContextRetired?.(result.message);
           return result;
         }
+        if (unanalysedKotlinDrafts && result.locations.some(location => location.path.endsWith(".kt")))
+          return refuse("The selected provider cannot verify the Kotlin definition with unsaved Kotlin edits.");
+        if (verifySavedBases) {
+          const matches = await verifySavedBases();
+          if (!current()) return refuse("The Java navigation request is no longer current.");
+          if (!matches) return refuse(savedOverlayChanged);
+        }
         try {
           verifyBuffers();
         } catch {
-          return refuse("Editor buffers changed during Java navigation; retry after saving.");
+            return refuse("Editor buffers changed during Java navigation; retry from the current cursor.");
         }
         if (
           request.projectContext &&
@@ -296,11 +387,13 @@ export function useJavaNavigationController(dependencies: Dependencies) {
                 ),
             ))
         )
-          return refuse("RefactorKit did not attest the immutable Java editor buffers.");
+          return refuse("RefactorKit did not attest the immutable editor buffers.");
         approved.current.set(request.requestId, {
           request,
           result,
           verifyBuffers,
+          verifySavedBases,
+          analysisIsCurrent,
           sourceLifetime: latest.current.editor.bufferLifetime(request.document.path),
         });
         while (approved.current.size > 2)
@@ -333,9 +426,28 @@ export function useJavaNavigationController(dependencies: Dependencies) {
   const openLocation = useCallback(
     async (requestId: string, location: JavaNavigationLocation): Promise<boolean> => {
       const review = approved.current.get(requestId);
-      if (!review || !contextMatches(review.request)) return false;
+      if (!review || !review.analysisIsCurrent() || !contextMatches(review.request)) return false;
       const target = review.result.sourceFiles.find((file) => file.path === location.path);
       if (!target) return false;
+      const savedKotlinTarget = target.path.endsWith(".kt") &&
+        !review.request.editorOverlay?.documents.some(document => document.path === target.path);
+      if (review.verifySavedBases || savedKotlinTarget) {
+        const [basesMatch, targetMatches] = await Promise.all([
+          review.verifySavedBases?.() ?? true,
+          !savedKotlinTarget || matchesKotlinSavedSource(latest.current.loadSaved, target.path, target.text),
+        ]);
+        if (approved.current.get(requestId) !== review || !review.analysisIsCurrent() || !contextMatches(review.request))
+          return false;
+        if (!basesMatch || !targetMatches) {
+          approved.current.delete(requestId);
+          setNotice({
+            message: !basesMatch ? savedOverlayChanged
+              : "The saved Kotlin target changed or could not be read. Review the file on disk and resolve the location again.",
+            needsKotlinCompilerSettings: false,
+          });
+          return false;
+        }
+      }
       let verifyExistingBuffers: () => void;
       try {
         review.verifyBuffers();
@@ -343,7 +455,10 @@ export function useJavaNavigationController(dependencies: Dependencies) {
           ? latest.current.editor.captureEditorBuffers({ allowNewBuffers: true }).verify
           : latest.current.editor.reviewSavedBuffers({ allowNewBuffers: true });
       } catch {
-        setMessage("Editor buffers changed after Java navigation; resolve the location again.");
+        setNotice({
+          message: "Editor buffers changed after Java navigation; resolve the location again.",
+          needsKotlinCompilerSettings: false,
+        });
         return false;
       }
       const canReveal = (afterOpen: boolean) => {
@@ -354,6 +469,7 @@ export function useJavaNavigationController(dependencies: Dependencies) {
         }
         return (
           approved.current.get(requestId) === review &&
+          review.analysisIsCurrent() &&
           contextMatches(review.request) &&
           latest.current.editor.bufferLifetime(review.request.document.path) ===
             review.sourceLifetime &&
@@ -366,14 +482,16 @@ export function useJavaNavigationController(dependencies: Dependencies) {
       };
       let opened = false;
       try {
-        opened = await latest.current.navigate(location, canReveal);
+        opened = await latest.current.navigate(location, canReveal, target.text);
       } catch {
         /* An opener failure cannot authorize a reveal. */
       }
-      if (!opened && approved.current.get(requestId) === review && contextMatches(review.request))
-        setMessage(
-          "The Java target changed or could not be opened. Compare open buffers with disk, then resolve the location again.",
-        );
+      if (!opened && approved.current.get(requestId) === review &&
+          review.analysisIsCurrent() && contextMatches(review.request))
+        setNotice({
+          message: "The navigation target changed or could not be opened. Compare open buffers with disk, then resolve the location again.",
+          needsKotlinCompilerSettings: false,
+        });
       return opened;
     },
     [contextMatches],
@@ -391,5 +509,6 @@ export function useJavaNavigationController(dependencies: Dependencies) {
         : undefined,
     [dependencies.workspaceId, dependencies.generation, query, cancel, openLocation],
   );
-  return { navigation, message };
+  const visible = messageAnalysisIsCurrent.current?.() === false ? null : notice;
+  return { navigation, message: visible?.message ?? null, needsKotlinCompilerSettings: visible?.needsKotlinCompilerSettings === true };
 }

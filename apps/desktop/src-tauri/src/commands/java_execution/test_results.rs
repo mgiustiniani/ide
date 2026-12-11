@@ -34,6 +34,8 @@ pub struct MethodSource {
     pub class_name: String,
     pub method_name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub method_descriptor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub declaring_class_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub test_origin: Option<ClassOrigin>,
@@ -117,6 +119,8 @@ pub struct TestResults {
     pub status: String,
     pub project_path: String,
     pub build_tool: String,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub kotlin_source_digests: BTreeMap<String, String>,
     pub suites: Vec<Suite>,
     pub summary: Summary,
     pub unchanged_reports: usize,
@@ -124,6 +128,10 @@ pub struct TestResults {
     pub can_rerun_failed: bool,
     pub rerun_reason: Option<String>,
     pub rerun_selections: Vec<RerunSelection>,
+    #[serde(skip)]
+    report_root: Option<PathBuf>,
+    #[serde(skip)]
+    reports_complete: bool,
     #[serde(skip)]
     rerun_methods: BTreeMap<String, Option<String>>,
     #[serde(skip)]
@@ -137,6 +145,7 @@ impl TestResults {
             status: "collecting".into(),
             project_path: project_path.into(),
             build_tool: build_tool.into(),
+            kotlin_source_digests: BTreeMap::new(),
             suites: vec![],
             summary: Summary::default(),
             unchanged_reports: 0,
@@ -144,6 +153,8 @@ impl TestResults {
             can_rerun_failed: false,
             rerun_reason: None,
             rerun_selections: vec![],
+            report_root: None,
+            reports_complete: false,
             rerun_methods: BTreeMap::new(),
             maven_rerun_projects: Ok(None),
             test_jvm_options_error: None,
@@ -152,6 +163,7 @@ impl TestResults {
     pub fn unavailable(&mut self, reason: &str) {
         self.status = "unavailable".into();
         self.suites.clear();
+        self.kotlin_source_digests.clear();
         self.summary = Summary::default();
         self.message = Some(reason.into());
         self.can_rerun_failed = false;
@@ -160,6 +172,73 @@ impl TestResults {
         self.maven_rerun_projects = Ok(None);
         self.rerun_reason = Some("Fresh completed test results are required.".into());
     }
+    pub fn correlate_maven_methods(
+        &mut self,
+        methods: &super::maven_test_methods::MethodIndex,
+        surefire: Option<&Self>,
+    ) {
+        if self.build_tool != "maven" || self.status != "ready" || !self.reports_complete
+            || surefire.is_some_and(|reports| !reports.reports_complete)
+        {
+            return;
+        }
+        let mut classes = BTreeMap::<_, Vec<_>>::new();
+        // Maven verify can execute the same class in Surefire and Failsafe.
+        // Match against both fresh report sets before presenting the selected phase.
+        for reports in [Some(&*self), surefire].into_iter().flatten() {
+            let Some(root) = &reports.report_root else { return; };
+            for suite in &reports.suites {
+                let Some(module) = &suite.maven_module else { continue; };
+                let module = root.join(module);
+                for case in &suite.cases {
+                    classes.entry((module.clone(), case.class_name.as_str())).or_default().push(case);
+                }
+            }
+        }
+        let mut matched = BTreeMap::new();
+        for ((module, class), cases) in classes {
+            matched.extend(methods.correlate(&module, class, &cases));
+        }
+        self.publish_junit_method_matches(matched);
+    }
+
+    pub fn correlate_legacy_gradle_junit_methods(
+        &mut self,
+        workspace: &Path,
+        methods: &super::maven_test_methods::MethodIndex,
+    ) {
+        if self.build_tool != "gradle" || self.status != "ready" || !self.reports_complete {
+            return;
+        }
+        let mut classes = BTreeMap::<_, Vec<_>>::new();
+        for suite in &self.suites {
+            let report = workspace.join(&suite.report_path);
+            let Some(directory) = report.parent().and_then(|path| path.canonicalize().ok()) else { continue; };
+            for case in &suite.cases {
+                classes.entry((directory.clone(), case.class_name.as_str())).or_default().push(case);
+            }
+        }
+        let mut matched = BTreeMap::new();
+        for ((directory, class), cases) in classes {
+            matched.extend(methods.correlate(&directory, class, &cases));
+        }
+        self.publish_junit_method_matches(matched);
+    }
+
+    fn publish_junit_method_matches(&mut self, mut matched: BTreeMap<String, MethodSource>) {
+        self.rerun_methods.clear();
+        for case in self.suites.iter_mut().flat_map(|suite| &mut suite.cases) {
+            case.method_source = matched.remove(&case.id);
+            if matches!(case.state.as_str(), "failed" | "error") {
+                if let Some(method) = &case.method_source {
+                    self.rerun_methods
+                        .insert(case.id.clone(), Some(method.method_name.clone()));
+                }
+            }
+        }
+        self.finish_method_correlation();
+    }
+
     pub fn correlate_gradle_methods(
         &mut self,
         workspace: &Path,
@@ -178,6 +257,7 @@ impl TestResults {
                 if let Some(Method::Known {
                     source_class,
                     name,
+                    method_descriptor,
                     declaring_class,
                     test_origin,
                     declaring_origin,
@@ -186,6 +266,7 @@ impl TestResults {
                     case.method_source = Some(MethodSource {
                         class_name: source_class.clone(),
                         method_name: name.clone(),
+                        method_descriptor: method_descriptor.clone(),
                         declaring_class_name: declaring_class.clone(),
                         test_origin: test_origin.clone(),
                         declaring_origin: declaring_origin.clone(),
@@ -205,6 +286,10 @@ impl TestResults {
                 }
             }
         }
+        self.finish_method_correlation();
+    }
+
+    fn finish_method_correlation(&mut self) {
         self.refresh_rerun();
         if serde_json::to_vec(self).map_or(true, |bytes| bytes.len() > MAX_BYTES) {
             self.unavailable("Structured test results exceed the 8 MiB presentation limit.");
@@ -259,7 +344,11 @@ impl TestResults {
                     && selected.iter().any(|selector| {
                         selector == &case.class_name
                             || selector.split_once('#').is_some_and(|(class, method)| {
-                                class == case.class_name && method == case.name
+                                class == case.class_name
+                                    && case.method_source.as_ref().map_or_else(
+                                        || !identifier(&case.name) || method == case.name,
+                                        |source| method == source.method_name,
+                                    )
                             })
                     })
             });
@@ -362,7 +451,7 @@ impl TestResults {
                     "A failed test has no usable Java class name; select it manually.".into(),
                 );
             }
-            // A display/parameterized name is not a Java method identity. Rerun its class.
+            // Without a runner binding, only a literal method name can narrow the selection.
             let method = self
                 .rerun_methods
                 .get(&case.id)
@@ -463,6 +552,10 @@ fn fingerprint(metadata: &Metadata, bytes: &[u8]) -> Result<Fingerprint, String>
         ),
     })
 }
+pub(super) fn read_owned_test_metadata(directory: &Path, path: &Path) -> Result<Vec<u8>, String> {
+    read_report(directory, path).map(|(bytes, _)| bytes)
+}
+
 fn read_report(workspace: &Path, path: &Path) -> Result<(Vec<u8>, Fingerprint), String> {
     let canonical = path
         .canonicalize()
@@ -808,6 +901,9 @@ impl Tracker {
         result.refresh_rerun();
         if serde_json::to_vec(&result).map_or(true, |bytes| bytes.len() > MAX_BYTES) {
             result.unavailable("Structured test results exceed the 8 MiB presentation limit.");
+        } else {
+            result.report_root = Some(self.project.clone());
+            result.reports_complete = refused == 0;
         }
         result
     }

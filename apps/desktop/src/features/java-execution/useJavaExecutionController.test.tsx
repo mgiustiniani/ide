@@ -10,6 +10,7 @@ import { useJavaExecutionController } from "./useJavaExecutionController";
 import { javaConfigurationsStorageKey } from "./javaLaunchConfigurations";
 import { debuggerState } from "../../../../../packages/tauri-adapters/src/java-debugger-state.test-fixtures";
 import { coverage } from "../../../../../packages/tauri-adapters/src/java-coverage.test-fixtures";
+import { KotlinCompilerSettingsRequiredError } from "@ide/contracts";
 
 function port(): JavaExecutionPort {
   return {
@@ -100,6 +101,37 @@ beforeEach(() => localStorage.clear());
 afterEach(() => cleanup());
 
 describe("Java execution controller", () => {
+  it("retires compiler locations during launch preparation and after a replacement session", async () => {
+    const native = port();
+    const prepare = vi.fn(async () => {});
+    const hook = renderHook(() => useJavaExecutionController({ ...props, port: native, prepare }));
+    await waitFor(() => expect(hook.result.current.capabilities?.available).toBe(true));
+    act(() => {
+      hook.result.current.setTrusted(true);
+      hook.result.current.updateConfiguration({ buildTool: "jdk", mainClass: "", classPath: [] });
+    });
+    const report: JavaExecutionSnapshot = {
+      ...props, sessionId: "failed-build", operation: "build", state: "failed", exitCode: 1,
+      output: "Compilation failed", outputTruncated: false,
+      compilerDiagnostics: { items: [
+        { path: "Main.kt", line: 2, reportedColumn: 19, severity: "error", message: "Unresolved reference" },
+      ], truncated: false },
+    };
+    vi.mocked(native.start).mockResolvedValueOnce(report);
+    await act(() => hook.result.current.start("build"));
+    const isCurrent = hook.result.current.isCompilerReportCurrent;
+    expect(isCurrent(report)).toBe(true);
+
+    let release!: () => void;
+    prepare.mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve; }));
+    let rebuilding!: Promise<void>;
+    act(() => { rebuilding = hook.result.current.start("build"); });
+    expect(isCurrent(report)).toBe(false);
+    await act(async () => { release(); await rebuilding; });
+    expect(hook.result.current.snapshot?.state).toBe("succeeded");
+    expect(isCurrent(report)).toBe(false);
+  });
+
   it.each((["gradle", "maven"] as const).flatMap((tool) =>
     (["saved", "draft", "changed settings"] as const).map((state) => [tool, state] as const)))(
     "prepares %s only after trust and a stable saved workspace (%s)",
@@ -1494,7 +1526,9 @@ describe("Java execution controller", () => {
 });
 
 describe("synchronized project execution", () => {
-  async function setupProject(restartExecution = false) {
+  async function setupProject(restartExecution = false, kotlinDiscovery?: Pick<
+    Parameters<typeof useJavaExecutionController>[0], "discoverKotlinEntryPoints" | "verifyKotlinEntryPoint"
+  >) {
     const { javaProjectContextResponse } =
       await import("../../../../../tests/story/fixtures/java-project-context-response");
     let settings = {
@@ -1548,6 +1582,7 @@ describe("synchronized project execution", () => {
       (p) =>
         useJavaExecutionController({
           ...p,
+          ...kotlinDiscovery,
           port: native,
           prepare,
           projectContext: project,
@@ -1589,6 +1624,60 @@ describe("synchronized project execution", () => {
       },
     };
   }
+  it.each(["current", "caret during refresh", "caret during disk check", "disk drift"] as const)(
+    "guards a chosen Kotlin main through preparation (%s)",
+    async change => {
+      const path = "src/main/kotlin/Start.kt";
+      const candidate = {
+        binaryName: "pkg.KotlinLauncher",
+        source: { path, range: { start: { line: 2, character: 4 }, end: { line: 2, character: 8 } } },
+        contentSha256: "a".repeat(64),
+      };
+      let selectionCurrent = true;
+      const verifyKotlinEntryPoint = vi.fn(async () => {});
+      const h = await setupProject(false, {
+        discoverKotlinEntryPoints: async request => ({
+          requestId: request.requestId, complete: false, truncated: false, total: 1, candidates: [candidate],
+        }),
+        verifyKotlinEntryPoint,
+      });
+      if (change === "caret during refresh") {
+        h.refresh.mockImplementationOnce(async () => {
+          selectionCurrent = false;
+          return h.response.context;
+        });
+      } else if (change === "caret during disk check") {
+        verifyKotlinEntryPoint.mockImplementationOnce(async () => {}).mockImplementationOnce(async () => {
+          selectionCurrent = false;
+        });
+      } else if (change === "disk drift") {
+        verifyKotlinEntryPoint.mockImplementationOnce(async () => {})
+          .mockRejectedValueOnce(new Error("The Kotlin main changed on disk."));
+      }
+
+      const withSelection = vi.fn(async (launch: (isCurrent: () => boolean) => Promise<void>) =>
+        launch(() => selectionCurrent));
+      await act(async () => h.hook.result.current.entryPoints.discoverKotlin({
+        path, position: { line: 2, character: 5 }, contentSha256: candidate.contentSha256,
+        isCurrent: () => true, operation: "run", withSelection,
+      }));
+      expect(h.hook.result.current.entryPoints.kotlinResult?.candidates).toEqual([candidate]);
+      await act(async () => h.hook.result.current.entryPoints.selectKotlin(candidate));
+      expect(withSelection).toHaveBeenCalledOnce();
+      expect(h.refresh).toHaveBeenCalledOnce();
+      if (change === "current") {
+        expect(h.native.start).toHaveBeenCalledOnce();
+        expect(h.native.start).toHaveBeenCalledWith(expect.objectContaining({
+          operation: "run", configuration: expect.objectContaining({ mainClass: candidate.binaryName }),
+        }));
+        expect(verifyKotlinEntryPoint).toHaveBeenCalledTimes(2);
+      } else {
+        expect(h.native.start).not.toHaveBeenCalled();
+        expect(h.project.retire).not.toHaveBeenCalled();
+        expect(h.hook.result.current.error).toMatch(change === "disk drift" ? /changed on disk/ : /selection changed/);
+      }
+    },
+  );
   it("refreshes tool capabilities when the synchronized project's selected Gradle executable changes", async () => {
     const h = await setupProject();
     for (const executable of ["/selected/gradle", "/another/gradle"]) {
@@ -1600,6 +1689,24 @@ describe("synchronized project execution", () => {
         expect.objectContaining({ gradleExecutable: executable }),
       ));
     }
+  });
+
+  it.each([true, false])("preserves Kotlin test toolchain recovery only for the current selection (%s)", async stillCurrent => {
+    const h = await setupProject();
+    const refusal = new KotlinCompilerSettingsRequiredError("Choose a Kotlin compiler.");
+    let current = true;
+    await act(async () => h.hook.result.current.start("test", false, {
+      isCurrent: () => current,
+      verifySaved: async () => {},
+      resolve: async () => {
+        current = stillCurrent;
+        throw refusal;
+      },
+    }));
+    expect(h.native.start).not.toHaveBeenCalled();
+    expect(h.hook.result.current.kotlinToolchainError).toBe(stillCurrent ? refusal : undefined);
+    expect(h.hook.result.current.error).toBe(stillCurrent ? refusal.message
+      : "The Kotlin test selection changed before it could be started.");
   });
   it("saves before refreshing metadata and uses fresh authority without persisting it", async () => {
     const h = await setupProject();
@@ -1768,6 +1875,49 @@ describe("synchronized project execution", () => {
       sessionId: "coverage-running",
       sourceFilesCurrent: false,
     });
+  });
+  it.each(["current", "cursor during lookup", "cursor during disk check", "disk drift", "selection during handoff"] as const)(
+    "launches a Kotlin method only under the verified selection (%s)", async change => {
+    const h = await setupProject();
+    const module = h.response.context.modules[0]!;
+    module.sourceSets.push({ ...module.sourceSets[0]!, id: "test", kind: "test" });
+    const configuredFilter = "pkg.SampleTest#differentMethod";
+    const selectedFilter = "pkg.SampleTest#selectedMethod";
+    act(() => h.hook.result.current.updateConfiguration({
+      ...h.hook.result.current.configuration,
+      projectModule: { moduleId: "app", sourceSetId: "test" },
+      testFilter: configuredFilter,
+    }));
+    let current = true;
+    const resolve = vi.fn(async () => {
+      expect(h.refresh).toHaveBeenCalledOnce();
+      if (change === "cursor during lookup") current = false;
+      return selectedFilter;
+    });
+    const verifySaved = vi.fn(async () => {
+      if (change === "cursor during disk check") current = false;
+      if (change === "disk drift") throw new Error("The Kotlin test changed on disk.");
+    });
+    if (change === "selection during handoff")
+      h.project.retire.mockImplementationOnce(() => { current = false; });
+    await act(() => h.hook.result.current.start("test", false, {
+      isCurrent: () => current,
+      resolve,
+      verifySaved,
+    }));
+    expect(resolve).toHaveBeenCalledWith(expect.objectContaining({ sourceSetId: "test" }));
+    expect(verifySaved).toHaveBeenCalledTimes(change === "cursor during lookup" ? 0 : 1);
+    if (change === "current") {
+      expect(h.native.start).toHaveBeenCalledWith(expect.objectContaining({
+        operation: "test",
+        configuration: expect.objectContaining({ testFilter: selectedFilter }),
+      }));
+    } else {
+      expect(h.native.start).not.toHaveBeenCalled();
+      expect(h.project.retire).toHaveBeenCalledTimes(change === "selection during handoff" ? 1 : 0);
+      expect(h.hook.result.current.error).toMatch(change === "disk drift" ? /changed on disk/ : /selection changed/);
+    }
+    expect(h.hook.result.current.configuration.testFilter).toBe(configuredFilter);
   });
   it("retains synchronized project settings across failed-test reruns and refuses a later SDK change", async () => {
     const h = await setupProject();

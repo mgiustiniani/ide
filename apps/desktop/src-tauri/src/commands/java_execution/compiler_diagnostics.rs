@@ -3,6 +3,7 @@ use regex::Regex;
 use serde::Serialize;
 use std::path::Path;
 use std::sync::OnceLock;
+use url::Url;
 
 const MAX_ITEMS: usize = 100;
 const MAX_LINE: usize = 8192;
@@ -52,18 +53,37 @@ fn parse(root: &Path, directory: &Path, bytes: &[u8]) -> Option<Diagnostic> {
         return None;
     }
     static MAVEN: OnceLock<Regex> = OnceLock::new();
+    static MAVEN_KOTLIN: OnceLock<Regex> = OnceLock::new();
+    static GRADLE_KOTLIN: OnceLock<Regex> = OnceLock::new();
     static JAVAC: OnceLock<Regex> = OnceLock::new();
     let maven = MAVEN.get_or_init(|| {
-        Regex::new(r"^\[(ERROR|WARNING)\] (.+\.java):\[([0-9]+),([0-9]+)\] (.+)$").unwrap()
+        Regex::new(r"^\[(ERROR|WARNING)\] (.+\.(?:java|kt)):\[([0-9]+),([0-9]+)\] (.+)$").unwrap()
+    });
+    let maven_kotlin = MAVEN_KOTLIN.get_or_init(|| {
+        Regex::new(r"^\[(ERROR|WARNING)\] (.+\.kt): \(([0-9]+), ([0-9]+)\) (.+)$").unwrap()
+    });
+    let gradle_kotlin = GRADLE_KOTLIN.get_or_init(|| {
+        Regex::new(r"^([ew]): (file:///.+\.(?:kt|gradle\.kts)):([0-9]+):([0-9]+):? (.+)$").unwrap()
     });
     let javac =
         JAVAC.get_or_init(|| Regex::new(r"^(.+\.java):([0-9]+): (error|warning): (.+)$").unwrap());
-    let (file, line, column, severity, message) = if let Some(c) = maven.captures(&text) {
+    let (file, line, column, severity, message) = if let Some(c) = maven
+        .captures(&text)
+        .or_else(|| maven_kotlin.captures(&text))
+    {
         (
             c[2].to_owned(),
             c[3].parse::<u32>().ok()?,
             Some(c[4].parse::<u32>().ok()?),
             c[1].to_lowercase(),
+            c[5].to_owned(),
+        )
+    } else if let Some(c) = gradle_kotlin.captures(&text) {
+        (
+            c[2].to_owned(),
+            c[3].parse::<u32>().ok()?,
+            Some(c[4].parse::<u32>().ok()?),
+            if &c[1] == "e" { "error" } else { "warning" }.into(),
             c[5].to_owned(),
         )
     } else if let Some(c) = javac.captures(&text) {
@@ -85,7 +105,17 @@ fn parse(root: &Path, directory: &Path, bytes: &[u8]) -> Option<Diagnostic> {
     {
         return None;
     }
-    let candidate = directory.join(file).canonicalize().ok()?;
+    let candidate = if file.starts_with("file:///") {
+        let url = Url::parse(&file).ok()?;
+        if url.host_str().is_some() || url.query().is_some() || url.fragment().is_some() {
+            return None;
+        }
+        url.to_file_path().ok()?
+    } else {
+        directory.join(file)
+    }
+    .canonicalize()
+    .ok()?;
     if !candidate.is_file() {
         return None;
     }
@@ -93,8 +123,9 @@ fn parse(root: &Path, directory: &Path, bytes: &[u8]) -> Option<Diagnostic> {
     let path = relative.to_str()?.replace(std::path::MAIN_SEPARATOR, "/");
     if path.is_empty()
         || path.len() > 4096
-        || path.contains(['\\', ':', '\0'])
-        || !path.ends_with(".java")
+        || path.contains(['\\', ':'])
+        || path.chars().any(char::is_control)
+        || !(path.ends_with(".java") || path.ends_with(".kt") || path.ends_with(".gradle.kts"))
     {
         return None;
     }
@@ -236,5 +267,61 @@ mod tests {
         assert_eq!(report.items.len(), MAX_ITEMS);
         assert!(report.truncated);
         assert_eq!(report.items[0].message, "failed");
+    }
+
+    #[test]
+    fn maven_and_gradle_kotlin_locations_resolve_to_one_workspace_source() {
+        let temp = TestDirectory::new();
+        let root = temp.path().canonicalize().unwrap();
+        let path = root.join("Café Kotlin.kt");
+        fs::write(&path, "fun broken(): Int = unresolvedName()\n").unwrap();
+        let uri = Url::from_file_path(&path).unwrap();
+        let mut report = Report::default();
+        let mut stream = Stream::default();
+        let output = format!(
+            "[ERROR] {}: (3, 30) Unresolved reference.\n[ERROR] {}:[3,30] Unresolved reference.\ne: {}:3:30 Unresolved reference.\nw: {}:4:2 Example warning.\n",
+            path.display(), path.display(), uri, uri,
+        );
+        for bytes in output.as_bytes().chunks(3) {
+            stream.push(bytes, &root, &root, |d, t| report.record(d, t));
+        }
+        assert_eq!(report.items.len(), 2);
+        assert_eq!(report.items[0].path, "Café Kotlin.kt");
+        assert_eq!(report.items[0].line, 3);
+        assert_eq!(report.items[0].reported_column, Some(30));
+        assert_eq!(report.items[0].severity, "error");
+        assert_eq!(report.items[1].severity, "warning");
+
+        let elsewhere = TestDirectory::new();
+        let outside = elsewhere.path().join("Outside.kt");
+        fs::write(&outside, "fun outside() {}\n").unwrap();
+        let outside_uri = Url::from_file_path(outside).unwrap();
+        for row in [
+            format!("e: {outside_uri}:3:30 Outside."),
+            format!("e: {uri}:0:2 Invalid line."),
+            format!("e: {uri}:1:0 Invalid column."),
+            "e: file://host/outside.kt:1:2 Remote.".into(),
+        ] {
+            assert!(parse(&root, &root, row.as_bytes()).is_none(), "{row}");
+        }
+    }
+
+    #[test]
+    fn gradle_script_locations_preserve_the_filename_and_reported_column() {
+        let temp = TestDirectory::new();
+        let root = temp.path().canonicalize().unwrap();
+        let module = root.join("module with spaces");
+        fs::create_dir(&module).unwrap();
+        for name in ["build.gradle.kts", "settings.gradle.kts"] {
+            let file = module.join(name);
+            fs::write(&file, "val broken = missingValue\n").unwrap();
+            let uri = Url::from_file_path(file).unwrap();
+            let output = format!("e: {uri}:1:14: Unresolved reference 'missingValue'.");
+            let location = parse(&root, &root, output.as_bytes()).unwrap();
+            assert_eq!(location.path, format!("module with spaces/{name}"));
+            assert_eq!(location.reported_column, Some(14));
+            assert_eq!(location.severity, "error");
+        }
+        assert!(parse(&root, &root, b"  Line 1: val broken = missingValue").is_none());
     }
 }

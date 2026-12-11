@@ -169,12 +169,12 @@ fn qualify(case: &str) {
             "GRADLE_DIAGNOSTIC_OBSERVATION case={case} native={observed} providerError={}",
             receipt["error"]
         );
-        let expected = if case == "permission" {
-            "gradle.sync.cause.cachePermissionDenied"
-        } else if case == "opaque" {
-            "gradle.sync.cause.unknown"
-        } else {
-            "gradle.sync.cause.offlineDependencyUnavailable"
+        let expected = match case {
+            "permission" => "gradle.sync.cause.cachePermissionDenied",
+            "opaque" => "gradle.sync.cause.unknown",
+            "offline" => "gradle.sync.cause.offlineDependencyUnavailable",
+            "daemon-socket" => "gradle.sync.cause.daemonSocketPermissionDenied",
+            _ => panic!("Unknown Gradle diagnostic case: {case}"),
         };
         assert_eq!(receipt["error"]["cause"]["code"], expected, "{receipt}");
         assert_eq!(observed["gradleFailureCause"], expected, "{observed}");
@@ -231,4 +231,11 @@ fn real_gradle_success_remains_available_with_diagnostic_runtime() {
 #[ignore = "requires real diagnostic RefactorKit, Gradle and JDK; qualifies opaque output from an empty nonwritable cache; run serially"]
 fn real_gradle_opaque_permission_output_does_not_invent_a_cause() {
     qualify("opaque");
+}
+
+#[test]
+#[cfg(unix)]
+#[ignore = "requires diagnostic RefactorKit, Gradle and JDK in an environment that denies the Gradle daemon's local socket; run serially"]
+fn real_gradle_daemon_socket_refusal_reaches_the_native_ide() {
+    qualify("daemon-socket");
 }

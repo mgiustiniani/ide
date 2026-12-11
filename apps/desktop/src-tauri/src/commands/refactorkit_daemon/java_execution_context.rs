@@ -6,7 +6,7 @@ use crate::workspace::ensure_within_root;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -244,6 +244,7 @@ impl JavaExecutionProjectContext {
         selection: &JavaExecutionProjectSelection,
         after_build: bool,
         require_jpms: bool,
+        debugger: bool,
     ) -> Result<ResolvedProject, String> {
         self.resolve_mode(
             binding,
@@ -252,6 +253,8 @@ impl JavaExecutionProjectContext {
             after_build,
             after_build,
             require_jpms,
+            false,
+            debugger,
             false,
         )
     }
@@ -277,8 +280,13 @@ impl JavaExecutionProjectContext {
         repeated: bool,
         require_jpms: bool,
         qualify_test_jvm: bool,
+        debugger: bool,
+        qualify_test_sources: bool,
     ) -> Result<ResolvedProject, String> {
-        self.resolve_mode(binding, generation, selection, repeated, false, require_jpms, qualify_test_jvm)
+        self.resolve_mode(
+            binding, generation, selection, repeated, false, require_jpms,
+            qualify_test_jvm, debugger, qualify_test_sources,
+        )
     }
     fn resolve_mode(
         &self,
@@ -289,6 +297,8 @@ impl JavaExecutionProjectContext {
         require_runtime: bool,
         require_jpms: bool,
         qualify_test_jvm: bool,
+        debugger: bool,
+        qualify_test_sources: bool,
     ) -> Result<ResolvedProject, String> {
         if [
             &selection.provider_id,
@@ -513,6 +523,27 @@ impl JavaExecutionProjectContext {
                     return Err("The synchronized Gradle runtime is not a full JDK.".into());
                 }
                 resolved.gradle_runtime_home = Some(runtime_home);
+                if (debugger || qualify_test_sources) && gradle_kotlin_source_ownership_advertised(&owned.capabilities) {
+                    let roots = session_call_detailed(
+                        &mut owned.session,
+                        "project.context.aggregate",
+                        json!({
+                            "expectedSnapshotHash": snapshot,
+                            "sdkHome": sdk,
+                            "includeGradleKotlinSourceOwnership": true
+                        }),
+                        REQUEST_TIMEOUT,
+                    )
+                    .map_err(|_| "Gradle Kotlin debugger source ownership is unavailable.".to_owned())
+                    .and_then(|ownership| {
+                        gradle_kotlin_debugger_roots(&ownership, context, &resolved, selection, &binding.canonical_root)
+                    });
+                    if debugger {
+                        resolved.debugger_kotlin_source_roots = roots?;
+                    } else if let Ok(roots) = roots {
+                        resolved.debugger_kotlin_source_roots = roots;
+                    }
+                }
             }
             owned.observe_context(context.clone(), verification);
             Ok(resolved)
@@ -541,6 +572,8 @@ pub(crate) struct ResolvedProject {
     pub source_set_kind: String,
     pub runtime_classpath: Vec<PathBuf>,
     pub debugger_source_roots: Vec<PathBuf>,
+    pub debugger_kotlin_source_roots: Vec<PathBuf>,
+    pub(crate) debugger_gradle_archive_owners: BTreeSet<(String, String)>,
     pub output_directories: Vec<PathBuf>,
     pub module_name: Option<String>,
     pub module_descriptor_hash: Option<String>,
@@ -901,7 +934,7 @@ fn project_paths_with_jpms(
         .into_iter()
         .flatten()
         .filter(|provider| provider["providerId"] == selection.provider_id);
-    let gradle_archives = if gradle_identity.0.is_some()
+    let mut gradle_archives = if gradle_identity.0.is_some()
         && providers
             .next()
             .is_some_and(|provider| provider["status"] == "available")
@@ -912,7 +945,7 @@ fn project_paths_with_jpms(
         HashMap::new()
     };
     let debugger_source_roots =
-        debugger_source_roots(path_root, modules, selection, entries, gradle_archives)?;
+        debugger_source_roots(path_root, modules, selection, entries, &mut gradle_archives)?;
     Ok(ResolvedProject {
         project_context_schema_version,
         root: selected_project_root.to_path_buf(),
@@ -928,6 +961,10 @@ fn project_paths_with_jpms(
         source_set_kind: kind.into(),
         runtime_classpath,
         debugger_source_roots,
+        debugger_kotlin_source_roots: Vec::new(),
+        debugger_gradle_archive_owners: gradle_archives.values()
+            .map(|(module, source_set)| (module.to_string(), source_set.to_string()))
+            .collect(),
         output_directories,
         module_name,
         module_descriptor_hash,
@@ -1035,6 +1072,201 @@ fn gradle_project_archives<'a>(
         .collect()
 }
 
+fn gradle_kotlin_source_ownership_advertised(capabilities: &Value) -> bool {
+    capabilities["methods"].as_array().is_some_and(|methods| {
+        methods.iter().any(|method| {
+            method["name"] == "project.context.aggregate"
+                && method["requiresProject"] == true
+                && method["writesWorkspace"] == false
+                && method["features"]["gradleKotlinSourceOwnership"] == true
+        })
+    })
+}
+
+fn gradle_kotlin_debugger_roots(
+    ownership: &Value,
+    context: &Value,
+    project: &ResolvedProject,
+    selection: &JavaExecutionProjectSelection,
+    workspace_root: &Path,
+) -> Result<Vec<PathBuf>, String> {
+    let invalid = "RefactorKit returned inconsistent Gradle Kotlin debugger source ownership.";
+    if ownership["schemaVersion"] != "java-project-context-v3"
+        || !matches!(ownership["status"].as_str(), Some("available" | "partial"))
+        || ownership["snapshotHash"] != context["snapshotHash"]
+        || ownership["contextHash"].as_str().is_none_or(|value| !hash(value))
+        || ownership["sdk"] != context["sdk"]
+    {
+        return Err(invalid.into());
+    }
+    let modules = ownership["modules"].as_array().filter(|items| items.len() <= 128).ok_or(invalid)?;
+    let mut matches = modules.iter().filter(|module| {
+        module["providerId"] == "gradle-effective-v1" && module["id"] == selection.module_id
+    });
+    let module = matches.next().ok_or(invalid)?;
+    if matches.next().is_some() || local_path(&project.root, &module["root"])? != project.module_root {
+        return Err(invalid.into());
+    }
+    if let (Some(build_root), Some(project_path)) = (&project.gradle_build_root, &project.gradle_project_path) {
+        if local_path(&project.root, &module["buildRoot"])? != *build_root
+            || module["projectPath"] != *project_path
+        {
+            return Err(invalid.into());
+        }
+    }
+    let sets = module["sourceSets"].as_array().filter(|items| items.len() <= 128).ok_or(invalid)?;
+    let mut matches = sets.iter().filter(|set| set["id"] == selection.source_set_id);
+    let set = matches.next().ok_or(invalid)?;
+    if matches.next().is_some() || set["kind"] != project.source_set_kind {
+        return Err(invalid.into());
+    }
+    let mut roots = Vec::new();
+    if let Some(output) = gradle_kotlin_output(set)? {
+        if !project.output_directories.contains(&local_path(&project.root, output)?) {
+            return Err(invalid.into());
+        }
+        append_gradle_kotlin_roots(&project.root, set, &mut roots)?;
+    }
+    if set["kind"] == "test" {
+        append_gradle_kotlin_main_roots(sets, context, project, selection, workspace_root, &mut roots)?;
+    }
+    for (module_id, set_id) in &project.debugger_gradle_archive_owners {
+        if module_id != &selection.module_id {
+            append_gradle_kotlin_archive_roots(
+                modules, context, &project.root, workspace_root, module_id, set_id, &mut roots,
+            )?;
+        }
+    }
+    Ok(roots)
+}
+
+fn append_gradle_kotlin_archive_roots(
+    ownership_modules: &[Value],
+    context: &Value,
+    project_root: &Path,
+    workspace_root: &Path,
+    module_id: &str,
+    set_id: &str,
+    roots: &mut Vec<PathBuf>,
+) -> Result<(), String> {
+    let owner = |module: &&Value| module["providerId"] == "gradle-effective-v1" && module["id"] == module_id;
+    let mut owners = ownership_modules.iter().filter(owner);
+    let mut synchronized_owners = context["modules"].as_array().into_iter().flatten().filter(owner);
+    let (Some(owner), None, Some(synchronized), None) =
+        (owners.next(), owners.next(), synchronized_owners.next(), synchronized_owners.next())
+    else {
+        return Ok(());
+    };
+    let mut sets = owner["sourceSets"].as_array().into_iter().flatten().filter(|set| set["id"] == set_id);
+    let mut synchronized_sets = synchronized["sourceSets"].as_array().into_iter().flatten()
+        .filter(|set| set["id"] == set_id);
+    let (Some(set), None, Some(synchronized_set), None) =
+        (sets.next(), sets.next(), synchronized_sets.next(), synchronized_sets.next())
+    else {
+        return Ok(());
+    };
+    if set["kind"] != "main" || synchronized_set["kind"] != "main" {
+        return Ok(());
+    }
+    let Some(output) = gradle_kotlin_output(set)? else {
+        return Ok(());
+    };
+    let output = local_path(project_root, output)?;
+    if owner["projectPath"] != synchronized["projectPath"]
+        || local_path(project_root, &owner["buildRoot"])? != local_path(workspace_root, &synchronized["buildRoot"])?
+        || local_path(project_root, &owner["root"])? != local_path(workspace_root, &synchronized["root"])?
+        || !synchronized_set["outputDirectories"].as_array().into_iter().flatten().any(|entry| {
+            local_path(workspace_root, entry).is_ok_and(|path| path == output)
+        })
+    {
+        return Err("RefactorKit returned inconsistent Gradle Kotlin archive ownership.".into());
+    }
+    append_gradle_kotlin_roots(project_root, set, roots)?;
+    Ok(())
+}
+
+fn append_gradle_kotlin_main_roots(
+    sets: &[Value],
+    context: &Value,
+    project: &ResolvedProject,
+    selection: &JavaExecutionProjectSelection,
+    workspace_root: &Path,
+    roots: &mut Vec<PathBuf>,
+) -> Result<(), String> {
+    let mut mains = sets.iter().filter(|set| set["kind"] == "main");
+    let (Some(main), None) = (mains.next(), mains.next()) else {
+        return Ok(());
+    };
+    let Some(output) = gradle_kotlin_output(main)? else {
+        return Ok(());
+    };
+    let output_path = local_path(&project.root, output)?;
+    let runtime_root = if project::provider_qualified_context_schema(
+        context["schemaVersion"].as_str().unwrap_or_default(),
+    ) {
+        workspace_root
+    } else {
+        &project.root
+    };
+    let mut runtime_sets = context["modules"].as_array().into_iter().flatten()
+        .filter(|module| module["providerId"] == selection.provider_id
+            && module["id"] == selection.module_id)
+        .flat_map(|module| module["sourceSets"].as_array().into_iter().flatten())
+        .filter(|set| set["id"] == selection.source_set_id);
+    let (Some(test), None) = (runtime_sets.next(), runtime_sets.next()) else {
+        return Ok(());
+    };
+    // The evaluated test runtime classpath identifies the producer even on a clean build.
+    let mut entries = test["runtimeClasspath"].as_array().into_iter().flatten().filter(|entry| {
+        local_path(runtime_root, &entry["path"]).is_ok_and(|path| path == output_path)
+    }).peekable();
+    if entries.peek().is_some() && entries.all(|entry| {
+        entry["providerId"] == selection.provider_id
+            && entry["moduleId"] == selection.module_id
+            && entry["sourceSetId"] == main["id"]
+    }) {
+        append_gradle_kotlin_roots(&project.root, main, roots)?;
+    }
+    Ok(())
+}
+
+fn gradle_kotlin_output(set: &Value) -> Result<Option<&Value>, String> {
+    let Some(kotlin) = set.get("kotlinSourceOwnership") else {
+        return Ok(None);
+    };
+    let output = &kotlin["outputDirectory"];
+    if kotlin["availability"] != "complete"
+        || kotlin["origin"] != "gradle-evaluated-kotlin-source-directory-set"
+        || kotlin["pluginId"] != "org.jetbrains.kotlin.jvm"
+        || !kotlin["compileTaskPath"].as_str().is_some_and(gradle_project_path)
+        || !set["outputDirectories"].as_array().is_some_and(|outputs| outputs.contains(output))
+    {
+        return Err("RefactorKit returned inconsistent Gradle Kotlin debugger source ownership.".into());
+    }
+    Ok(Some(output))
+}
+
+fn append_gradle_kotlin_roots(root: &Path, set: &Value, roots: &mut Vec<PathBuf>) -> Result<(), String> {
+    let source_roots = set["kotlinSourceOwnership"]["sourceRoots"].as_array()
+        .filter(|items| items.len() <= 128)
+        .ok_or("Missing or oversized Gradle Kotlin debugger source roots.")?;
+    for entry in source_roots {
+        let directory = local_path(root, entry)?;
+        if directory.is_dir() && !roots.contains(&directory) {
+            roots.push(directory);
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn gradle_kotlin_source_roots(root: &Path, set: &Value) -> Result<Vec<PathBuf>, String> {
+    let mut roots = Vec::new();
+    if gradle_kotlin_output(set)?.is_some() {
+        append_gradle_kotlin_roots(root, set, &mut roots)?;
+    }
+    Ok(roots)
+}
+
 /// Test workers compile after launch preparation. Their declared runtime outputs
 /// can identify source roots even before the build creates the output directories.
 fn debugger_source_roots(
@@ -1042,9 +1274,9 @@ fn debugger_source_roots(
     modules: &[Value],
     selection: &JavaExecutionProjectSelection,
     entries: &[Value],
-    mut gradle_archives: HashMap<PathBuf, (&str, &str)>,
+    gradle_archives: &mut HashMap<PathBuf, (&str, &str)>,
 ) -> Result<Vec<PathBuf>, String> {
-    let declared_paths: HashSet<_> = entries
+    let mut declared_paths: HashSet<_> = entries
         .iter()
         .filter_map(|entry| entry["path"].as_str())
         .filter(|path| !path.is_empty() && path.len() <= 4096)
@@ -1054,16 +1286,54 @@ fn debugger_source_roots(
     let mut output_owners = HashMap::new();
     let mut archive_owners = HashMap::new();
     for module in modules {
-        for set in module["sourceSets"]
+        let module_sets = module["sourceSets"]
             .as_array()
             .filter(|sets| sets.len() <= 128)
-            .ok_or("Missing or oversized source sets.")?
-        {
-            let index = source_sets.len();
-            let selected = module["providerId"] == selection.provider_id
-                && module["id"] == selection.module_id
-                && set["id"] == selection.source_set_id;
-            source_sets.push((set, selected));
+            .ok_or("Missing or oversized source sets.")?;
+        let selected_set = (module["providerId"] == selection.provider_id
+            && module["id"] == selection.module_id)
+            .then(|| module_sets.iter().find(|set| set["id"] == selection.source_set_id))
+            .flatten();
+        let integration_kotlin_owner = selected_set
+            .filter(|_| selection.provider_id == "maven-effective-v1")
+            .and_then(|integration| maven_shared_integration_test_source_set(module_sets, integration));
+        // Maven reports dependency entries separately from the test worker's own
+        // main output. Add that output only when the test analysis owns its roots.
+        if selection.provider_id == "maven-effective-v1" {
+            if let Some(test) = selected_set.filter(|set| set["kind"] == "test") {
+                if let Some(analysis) = test["analysisSourceRoots"].as_array() {
+                    let mut mains = module_sets.iter().filter(|set| set["kind"] == "main");
+                    if let (Some(main), None) = (mains.next(), mains.next()) {
+                        if main["sourceRoots"].as_array().is_some_and(|roots| {
+                            !roots.is_empty() && roots.iter().all(|root| analysis.contains(root))
+                        }) {
+                            let outputs = main["outputDirectories"].as_array()
+                                .filter(|outputs| outputs.len() <= 128)
+                                .ok_or("Missing or oversized main output directories.")?;
+                            for output in outputs {
+                                declared_paths.insert(local_path(path_root, output)?);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let module_offset = source_sets.len();
+        for (local_index, set) in module_sets.iter().enumerate() {
+            let index = module_offset + local_index;
+            let mut shared_owner = module_sets.iter().enumerate().filter(|(_, owner)| {
+                module["providerId"] == "maven-effective-v1"
+                    && maven_kotlin_source_set_for_output(owner, set)
+            });
+            let output_owner = match (shared_owner.next(), shared_owner.next()) {
+                (Some((owner_index, _)), None) => module_offset + owner_index,
+                _ => index,
+            };
+            let selected = selected_set.is_some_and(|owner| {
+                std::ptr::eq(owner, set) || (selection.provider_id == "maven-effective-v1"
+                    && maven_kotlin_source_set_for_output(owner, set))
+            }) || integration_kotlin_owner.is_some_and(|test| maven_kotlin_source_set_for_test_analysis(test, set));
+            source_sets.push((set, selected, output_owner));
             if !gradle_archives.is_empty() && module["providerId"] == selection.provider_id {
                 if let Some(id) = module["id"].as_str().zip(set["id"].as_str()) {
                     archive_owners
@@ -1080,26 +1350,25 @@ fn debugger_source_roots(
                 let path = local_path(path_root, output)?;
                 gradle_archives.remove(&path);
                 if declared_paths.contains(&path) {
-                    let owner = output_owners.entry(path).or_insert(Some(index));
-                    if *owner != Some(index) {
+                    let owner = output_owners.entry(path).or_insert(Some(output_owner));
+                    if *owner != Some(output_owner) {
                         *owner = None;
                     }
                 }
             }
         }
     }
-    // A shared output directory cannot identify which source set supplied a runtime class.
-    for index in output_owners.into_values().flatten() {
-        source_sets[index].1 = true;
-    }
-    for owner in gradle_archives.values() {
-        if let Some(Some(index)) = archive_owners.get(owner) {
-            source_sets[*index].1 = true;
-        }
-    }
+    // An output shared by unrelated source sets cannot identify a source owner.
+    // The Kotlin Maven plugin's view of a standard source set belongs to the same output.
+    let runtime_owners: HashSet<_> = output_owners.into_values().flatten().collect();
+    gradle_archives.retain(|_, owner| {
+        let Some(Some(index)) = archive_owners.get(owner) else { return false; };
+        source_sets[*index].1 = true;
+        true
+    });
     let mut directories = Vec::new();
-    for (set, included) in source_sets {
-        if !included {
+    for (set, included, output_owner) in source_sets {
+        if !included && !runtime_owners.contains(&output_owner) {
             continue;
         }
         for key in ["sourceRoots", "generatedSourceRoots"] {
@@ -1120,6 +1389,61 @@ fn debugger_source_roots(
         }
     }
     Ok(directories)
+}
+
+pub(super) fn maven_kotlin_source_set_for_output(owner: &Value, candidate: &Value) -> bool {
+    if !matches!(owner["kind"].as_str(), Some("main" | "test"))
+        || candidate["kind"] != "custom"
+        || !owner["outputDirectories"].as_array().is_some_and(|paths| !paths.is_empty())
+        || candidate["outputDirectories"] != owner["outputDirectories"]
+    {
+        return false;
+    }
+    let Some(analysis_roots) = candidate["analysisSourceRoots"].as_array() else {
+        return false;
+    };
+    let Some(evidence) = candidate["sourceRootEvidence"].as_array() else {
+        return false;
+    };
+    owner["sourceRoots"].as_array().is_some_and(|roots| {
+        !roots.is_empty() && roots.iter().all(|root| analysis_roots.contains(root))
+    }) && candidate["sourceRoots"].as_array().is_some_and(|roots| {
+        !roots.is_empty() && roots.iter().all(|root| evidence.iter().any(|entry| {
+            entry["path"] == *root
+                && entry["providerId"] == "maven-effective-v1"
+                && entry["origin"] == "build-plugin"
+                && entry["pluginId"] == "org.jetbrains.kotlin:kotlin-maven-plugin"
+        }))
+    })
+}
+
+// Failsafe can execute Kotlin from the standard test compilation.
+pub(super) fn maven_shared_integration_test_source_set<'a>(
+    sets: &'a [Value],
+    integration: &Value,
+) -> Option<&'a Value> {
+    if integration["kind"] != "integration-test"
+        || !integration["outputDirectories"].as_array().is_some_and(|paths| !paths.is_empty())
+        || !integration["analysisSourceRoots"].as_array().is_some_and(|roots| !roots.is_empty())
+    {
+        return None;
+    }
+    let mut tests = sets.iter().filter(|set| set["kind"] == "test");
+    match (tests.next(), tests.next()) {
+        (Some(test), None)
+            if test["outputDirectories"] == integration["outputDirectories"]
+                && test["analysisSourceRoots"] == integration["analysisSourceRoots"] => Some(test),
+        _ => None,
+    }
+}
+
+pub(super) fn maven_kotlin_source_set_for_test_analysis(test: &Value, candidate: &Value) -> bool {
+    maven_kotlin_source_set_for_output(test, candidate)
+        && candidate["sourceRoots"].as_array().is_some_and(|roots| {
+            test["analysisSourceRoots"].as_array().is_some_and(|analysis| {
+                roots.iter().all(|root| analysis.contains(root))
+            })
+        })
 }
 
 /// Capture the entire Maven reactor slice that `--projects <module> --also-make` can execute.

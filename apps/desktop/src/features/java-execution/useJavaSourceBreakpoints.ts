@@ -266,7 +266,7 @@ export function useJavaSourceBreakpoints(dependencies: Dependencies) {
       const state = latest.current.getEditorState(),
         path = state.activeFilePath;
       if (!path || state.contents[path] === undefined)
-        throw new Error("Open the Java source to review and rebind its breakpoints.");
+        throw new Error("Open the source file to review and rebind its breakpoints.");
       const document = { path, text: state.contents[path], version: 1 },
         initialBreakpointSnapshot = pointsRef.current,
         inspection = await inspect(document),

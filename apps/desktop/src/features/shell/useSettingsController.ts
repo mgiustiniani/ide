@@ -1,11 +1,16 @@
 import { useCallback, useState } from "react";
+import type { SettingsPanelSection } from "@ide/ui";
 
 export function useSettingsController() {
   const [isOpen, setIsOpen] = useState(false);
+  const [requestedSection, requestSection] = useState<SettingsPanelSection>();
   const open = useCallback((): void => setIsOpen(true), []);
-  const close = useCallback((): void => setIsOpen(false), []);
+  const close = useCallback((): void => {
+    setIsOpen(false);
+    requestSection(undefined);
+  }, []);
 
-  return { isOpen, open, close };
+  return { isOpen, open, close, requestedSection, requestSection };
 }
 
 export interface UseSettingsOpenCoordinatorDependencies {

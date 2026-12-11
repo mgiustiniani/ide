@@ -1289,6 +1289,52 @@ function pendingHierarchy() {
   return { promise, resolve };
 }
 
+it.each([
+  ["sameModuleMixedDraftCallersAnalyzed", "Uses the captured Java and Kotlin buffers in this production module."],
+  ["sameModuleJavaMethodReferencesAnalyzed", "Includes Java and Kotlin calls to the selected Java overload in this production module."],
+] as const)("opens an attested Kotlin draft usage with %s", async (marker, coverage) => {
+  const location = {
+    path: "src/main/kotlin/pkg/Calls.kt",
+    range: { start: { line: 1, character: 28 }, end: { line: 1, character: 33 } },
+  };
+  const onQueryJavaPosition = vi.fn(async (): Promise<JavaNavigationResult> => ({
+    ...retainedHierarchy,
+    kind: "references",
+    locations: [location],
+    items: [],
+    returned: 1,
+    total: 1,
+    complete: false,
+    [marker]: true,
+    warningCount: 0,
+  }));
+  const onNavigateJavaPosition = vi.fn();
+  const props = {
+    ...callbacks(),
+    isJavaPositionAvailable: true,
+    onQueryJavaPosition,
+    onNavigateJavaPosition,
+    javaPositionCapabilities: {
+      typeDefinition: false,
+      typeHierarchy: false,
+      callHierarchy: false,
+      implementations: false,
+    },
+  };
+  const { rerender } = render(<JavaIntelligencePanel {...props} />);
+  expect(screen.queryByRole("button", { name: "Find JVM usages" })).toBeNull();
+  rerender(<JavaIntelligencePanel {...props} javaPositionCapabilities={{
+    ...props.javaPositionCapabilities,
+    references: true,
+  }} />);
+  fireEvent.click(screen.getByRole("button", { name: "Find JVM usages" }));
+  expect(onQueryJavaPosition).toHaveBeenCalledWith("references", undefined);
+  expect(await screen.findByText("This result is partial.")).toBeDefined();
+  expect(screen.getByText(coverage)).toBeDefined();
+  fireEvent.click(await screen.findByRole("button", { name: "src/main/kotlin/pkg/Calls.kt:2:29" }));
+  expect(onNavigateJavaPosition).toHaveBeenCalledWith(retainedHierarchy.requestId, location);
+});
+
 it("retains an independent RefactorKit query when JDT LS cancellation callbacks change", async () => {
   const pending = pendingHierarchy();
   const props = {

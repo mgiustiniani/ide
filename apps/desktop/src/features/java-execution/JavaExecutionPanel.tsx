@@ -22,6 +22,7 @@ import { JavaDebuggerPanel } from "./JavaDebuggerPanel";
 import { JavaClassReloadPanel } from "./JavaClassReloadPanel";
 import { JavaSourceBreakpointsPanel } from "./JavaSourceBreakpointsPanel";
 import type { JavaSourceBreakpoints } from "./useJavaSourceBreakpoints";
+import { KotlinToolchainRecoveryActions } from "../kotlin-structure/KotlinToolchainRecovery";
 
 function providerLabel(providerId: string) {
   if (providerId === "java-declared-v1") return "JDK";
@@ -38,6 +39,8 @@ export function JavaExecutionPanel({
   onOpenCompilerSource,
   onOpenTestSource,
   onOpenJavaProject,
+  onOpenKotlinCompilerSettings,
+  kotlinCompilerRevision = 0,
 }: {
   controller: JavaExecutionController;
   sourceBreakpoints?: JavaSourceBreakpoints;
@@ -46,12 +49,21 @@ export function JavaExecutionPanel({
   onOpenCompilerSource?(diagnostic: JavaCompilerDiagnostic): void;
   onOpenTestSource?: OpenJavaTestSource;
   onOpenJavaProject?(): void;
+  onOpenKotlinCompilerSettings?(): void;
+  kotlinCompilerRevision?: number;
 }) {
   const [breakpoint, setBreakpoint] = useState("");
   const [expression, setExpression] = useState("");
   const [jfrEventFilter, setJfrEventFilter] = useState("");
   const [selectedJfrEventType, setSelectedJfrEventType] = useState<string | null>(null);
   const { configuration, capabilities, snapshot, running } = controller;
+  const openKotlinRecovery = onOpenJavaProject && onOpenKotlinCompilerSettings
+    ? (target: "compiler" | "jdk") => target === "compiler" ? onOpenKotlinCompilerSettings() : onOpenJavaProject()
+    : undefined;
+  const kotlinSourceRecovery = openKotlinRecovery ? {
+    scope: JSON.stringify([kotlinCompilerRevision, controller.projectContext?.settings.sdkHome]),
+    open: openKotlinRecovery,
+  } : undefined;
   const availability = javaExecutionAvailability(controller);
   const {
     projectMode,
@@ -272,6 +284,7 @@ export function JavaExecutionPanel({
           Main class
           <input
             className={fieldClass}
+            aria-describedby={projectMode ? "java-execution-main-class-help" : undefined}
             value={configuration.mainClass}
             placeholder="com.example.Main"
             disabled={running || controller.pending}
@@ -280,6 +293,11 @@ export function JavaExecutionPanel({
             }
           />
         </label>
+        {projectMode && (
+          <p id="java-execution-main-class-help" className="text-xs text-[var(--text-secondary)]">
+            Enter the JVM binary class name. For a Kotlin top-level main, use the generated file facade.
+          </p>
+        )}
         {projectMode && controller.entryPoints && (
           <section aria-label="Main-class discovery" className="flex flex-col gap-2 text-[var(--text-primary)]">
             <label>Launcher discovery rules
@@ -296,11 +314,39 @@ export function JavaExecutionPanel({
               onClick={() => void controller.entryPoints.discover()}>
               {controller.entryPoints.pending ? "Discovering main classes…" : "Discover main classes"}
             </button>
+            {controller.entryPoints.kotlinAvailable && <button type="button" className={buttonClass}
+              disabled={controller.entryPoints.pending} onClick={() => void controller.entryPoints.discoverKotlin()}>
+              Discover Kotlin mains
+            </button>}
+            {controller.entryPoints.kotlinResult && <div>
+              <p className="text-xs text-[var(--text-secondary)]">
+                {controller.entryPoints.kotlinResult.truncated ? "Partial coverage. Result limit reached." : "Partial coverage."}
+                {controller.entryPoints.kotlinResult.candidates.length === 0
+                  ? controller.entryPoints.sourcePath
+                    ? " No verified Kotlin main matched the source selection."
+                    : " No verified Kotlin main was found in the selected main source set."
+                  : controller.entryPoints.sourceOperation
+                    ? " Choose the JVM class to launch."
+                    : " Choose a JVM class to fill the launch configuration."}
+              </p>
+              <ul aria-label="Kotlin main classes">
+                {controller.entryPoints.kotlinResult.candidates.map(candidate => <li key={candidate.binaryName}>
+                  <button type="button" className={buttonClass} disabled={!controller.entryPoints.kotlinAvailable || controller.entryPoints.pending}
+                    onClick={() => void controller.entryPoints.selectKotlin(candidate)}>
+                    {controller.entryPoints.sourceOperation === "run" ? "Run " :
+                      controller.entryPoints.sourceOperation === "debug" ? "Debug " : ""}
+                    {candidate.binaryName} · {candidate.source.path}
+                  </button>
+                </li>)}
+              </ul>
+            </div>}
             {controller.entryPoints.pending && <button type="button" className={buttonClass} onClick={controller.entryPoints.cancel}>Cancel main-class discovery</button>}
-            <p className="text-xs text-[var(--text-secondary)]">Find provider-qualified main methods in the selected module and source set. Save source changes first. Java 25 profiles require a compatible RefactorKit runtime and a qualified SDK 25/source 25 project; unsupported combinations are refused.</p>
+            <p className="text-xs text-[var(--text-secondary)]">Find provider-qualified Java main methods in the selected module and source set. Save source changes first. Java 25 profiles require a compatible RefactorKit runtime and a qualified SDK 25/source 25 project.</p>
             {controller.entryPoints.sourcePath && <p>Main classes from {controller.entryPoints.sourcePath}</p>}
             {controller.entryPoints.result?.discovery?.selection && <p>Selected type: {controller.entryPoints.result.discovery.selection.binaryName}</p>}
             {controller.entryPoints.message && <p role="status">{controller.entryPoints.message}</p>}
+            {controller.entryPoints.kotlinToolchainError && openKotlinRecovery &&
+              <KotlinToolchainRecoveryActions error={controller.entryPoints.kotlinToolchainError} open={openKotlinRecovery} />}
             {controller.entryPoints.result?.discovery && (
               <>
                 <p className="text-xs text-[var(--text-secondary)]">{controller.entryPoints.result.discovery.complete ? "Complete for the qualified profile and selected scope" : "Partial coverage"}{controller.entryPoints.result.discovery.truncated ? "; result limit reached" : ""}.
@@ -693,6 +739,8 @@ export function JavaExecutionPanel({
             {controller.error}
           </p>
         )}
+        {controller.kotlinToolchainError && openKotlinRecovery &&
+          <KotlinToolchainRecoveryActions error={controller.kotlinToolchainError} open={openKotlinRecovery} />}
         {snapshot && (
           <>
             {controller.sessionConfigurationName && (
@@ -966,6 +1014,7 @@ export function JavaExecutionPanel({
                 key={snapshot.sessionId}
                 discovery={snapshot.testDiscovery}
                 openTestSource={onOpenTestSource}
+                kotlinRecovery={kotlinSourceRecovery}
                 disabled={!controller.trusted || running || controller.pending}
                 run={(id) => void controller.runDiscovered(id)}
                 debug={capabilities?.debugTests === true ? (id) => void controller.runDiscovered(id, false, true) : undefined}
@@ -1007,6 +1056,7 @@ export function JavaExecutionPanel({
                   canDebugFailed={availability.canDebugFailed}
                   debugFailed={() => void controller.rerunFailed(true)}
                   openTestSource={onOpenTestSource}
+                  kotlinRecovery={kotlinSourceRecovery}
                 />
               ) : (
                 <p role="status">

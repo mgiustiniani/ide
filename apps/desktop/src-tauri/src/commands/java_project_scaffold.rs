@@ -1,4 +1,5 @@
-//! Create a small Maven or Gradle Java project without maintaining a competing project model.
+//! Create Maven or Gradle JVM project files for evaluation by the selected build tool.
+mod kotlin;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -74,6 +75,7 @@ enum GradleDsl {
 enum ProjectFramework {
     #[default]
     PlainJava,
+    KotlinJvm,
     SpringBootMvc,
 }
 
@@ -166,18 +168,20 @@ fn create_project_at(root: &Path, request: &CreateRequest) -> Result<PathBuf, St
 }
 
 fn write_project_contents(root: &Path, request: &CreateRequest) -> Result<(), String> {
-    if request.framework == ProjectFramework::SpringBootMvc {
-        return write_spring_boot_mvc_contents(root, request);
-    }
-    match request.layout {
-        ProjectLayout::SingleModule => write_single_module_contents(root, request),
-        ProjectLayout::MultiModule => write_multi_module_contents(root, request),
+    match request.framework {
+        ProjectFramework::KotlinJvm => kotlin::write_contents(root, request),
+        ProjectFramework::SpringBootMvc => write_spring_boot_mvc_contents(root, request),
+        ProjectFramework::PlainJava => match request.layout {
+            ProjectLayout::SingleModule => write_single_module_contents(root, request),
+            ProjectLayout::MultiModule => write_multi_module_contents(root, request),
+        },
     }
 }
 
 fn validate_framework_settings(request: &CreateRequest) -> Result<(), String> {
     match request.framework {
         ProjectFramework::PlainJava => Ok(()),
+        ProjectFramework::KotlinJvm => kotlin::validate_settings(request),
         ProjectFramework::SpringBootMvc => match request.layout {
             ProjectLayout::MultiModule => Err(
                 "The Spring Boot MVC starter currently supports a single-module project.".into(),
@@ -212,14 +216,16 @@ fn write_wrapper_files(root: &Path, request: &CreateRequest) -> Result<(), Strin
             let wrapper_directory = root.join("gradle/wrapper");
             fs::create_dir_all(&wrapper_directory)
                 .map_err(|error| format!("Cannot create Gradle wrapper directory: {error}"))?;
-            let legacy = gradle_wrapper_properties(
-                GRADLE_JAVA_8_TO_24_VERSION,
-                GRADLE_JAVA_8_TO_24_DISTRIBUTION_SHA256,
-            );
-            let modern = gradle_wrapper_properties(
-                GRADLE_JAVA_25_PLUS_VERSION,
-                GRADLE_JAVA_25_PLUS_DISTRIBUTION_SHA256,
-            );
+            let (legacy, modern) = if request.framework == ProjectFramework::KotlinJvm {
+                let properties = gradle_wrapper_properties(kotlin::GRADLE_VERSION, kotlin::GRADLE_SHA256);
+                // The Kotlin starter targets JDK 21 and uses one pinned Gradle distribution.
+                (properties.clone(), properties)
+            } else {
+                (
+                    gradle_wrapper_properties(GRADLE_JAVA_8_TO_24_VERSION, GRADLE_JAVA_8_TO_24_DISTRIBUTION_SHA256),
+                    gradle_wrapper_properties(GRADLE_JAVA_25_PLUS_VERSION, GRADLE_JAVA_25_PLUS_DISTRIBUTION_SHA256),
+                )
+            };
             let default_properties = if request.java_release >= 25 {
                 modern.as_str()
             } else {

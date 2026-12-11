@@ -193,6 +193,62 @@ describe("Java compiler-check editor lifecycle", () => {
     expect(h.hook.result.current.result?.status).toBe("ready");
     expect(h.filePort.saveContent).not.toHaveBeenCalled();
   });
+
+  it("withdraws errors and pauses automatic checks for a dirty Gradle catalog absent from build evidence", async () => {
+    vi.useFakeTimers();
+    const h = await harness();
+    const catalog = "gradle/libs.versions.toml";
+    const original = '[versions]\nkotlin = "2.0.21"\n';
+    h.selected.context.buildEvidence = [];
+    h.hook.rerender({ ...h.props });
+    h.disk.set(catalog, original);
+    await act(async () => { await h.editor.openFile(catalog); });
+    await h.check();
+    expect(h.hook.result.current.activeDiagnostics).toHaveLength(1);
+    act(() => {
+      h.hook.result.current.setAutomaticChecks(true);
+      h.editor.updateContent(catalog, original.replace("2.0.21", "2.1.0"));
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(h.port.query).toHaveBeenCalledOnce();
+    expect(h.hook.result.current.buildInputNotice).toMatchObject({
+      projectPath: "", message: expect.stringContaining(catalog),
+    });
+    expect(h.hook.result.current.activeDiagnostics).toEqual([]);
+    expect(h.hook.result.current.problemItems).toEqual([]);
+    expect(h.hook.result.current.result).toBeNull();
+
+    act(() => h.editor.updateContent(catalog, original));
+    await act(async () => { await vi.advanceTimersByTimeAsync(750); });
+    expect(h.port.query).toHaveBeenCalledTimes(2);
+    expect(h.hook.result.current.buildInputNotice).toBeUndefined();
+    expect(h.hook.result.current.result?.status).toBe("ready");
+    expect(h.filePort.saveContent).not.toHaveBeenCalled();
+  });
+
+  it("cancels Java compiler work on a build script edit and discards the late reply", async () => {
+    const h = await harness();
+    h.disk.set("build.gradle.kts", "plugins {}");
+    await act(async () => { await h.editor.openFile("build.gradle.kts"); });
+    let resolve!: (result: JavaEditorDiagnosticsResult) => void;
+    let request!: JavaEditorDiagnosticsRequest;
+    vi.mocked(h.port.query).mockImplementationOnce(query => {
+      request = query;
+      return new Promise(done => { resolve = done; });
+    });
+    let pending!: Promise<void>;
+    act(() => { pending = h.hook.result.current.check(); });
+    act(() => h.editor.updateContent("build.gradle.kts", "plugins { java }"));
+    expect(h.port.cancel).toHaveBeenCalledWith(request.requestId);
+    expect(h.hook.result.current.busy).toBe(false);
+    act(() => h.editor.updateContent("build.gradle.kts", "plugins {}"));
+    await act(async () => {
+      resolve(ready(request));
+      await pending;
+    });
+    expect(h.hook.result.current.problemItems).toEqual([]);
+    expect(h.hook.result.current.result).toBeNull();
+  });
   it("cancels superseded automatic queries and accepts only the latest buffer frame", async () => {
     vi.useFakeTimers();
     const h = await harness();
@@ -373,18 +429,18 @@ describe("Java compiler-check editor lifecycle", () => {
       h.selected.context!.schemaVersion = schemaVersion;
       h.selected.context!.buildEvidence = [
         {
-          path: schemaVersion === "java-project-context-v1" ? "pom.xml" : "nested/pom.xml",
+          path: schemaVersion === "java-project-context-v1" ? "build-config.xml" : "nested/build-config.xml",
           kind: "declaration-file",
           fingerprint: "file:current",
         },
       ];
       h.disk.set("nested/Main.java", "class Main {}");
-      h.disk.set("nested/pom.xml", "<project />");
+      h.disk.set("nested/build-config.xml", "<project />");
       await act(async () => {
         await h.editor.openFile("nested/Main.java");
-        await h.editor.openFile("nested/pom.xml");
+        await h.editor.openFile("nested/build-config.xml");
       });
-      act(() => h.editor.updateContent("nested/pom.xml", "<project>changed</project>"));
+      act(() => h.editor.updateContent("nested/build-config.xml", "<project>changed</project>"));
       h.hook.rerender({
         ...h.props,
         activeDocument: { path: "nested/Main.java", text: "class Main {}" },
@@ -392,10 +448,10 @@ describe("Java compiler-check editor lifecycle", () => {
       await h.check();
       expect(h.port.query).not.toHaveBeenCalled();
       expect(h.hook.result.current.result).toBeNull();
-      expect(h.hook.result.current.message).toContain("nested/pom.xml");
+      expect(h.hook.result.current.message).toContain("nested/build-config.xml");
       expect(h.hook.result.current.message).toContain("synchronize");
       expect(h.filePort.saveContent).not.toHaveBeenCalled();
-      expect(h.store.getState().contents["nested/pom.xml"]).toBe("<project>changed</project>");
+      expect(h.store.getState().contents["nested/build-config.xml"]).toBe("<project>changed</project>");
     },
   );
   it("allows unrelated drafts and clean provider-declared build inputs", async () => {

@@ -34,6 +34,7 @@ import {
   reuseNativeAppImage,
   runNativeDesktopStory,
   runOwnedProcess,
+  waylandAppImageProfiles,
 } from "../../scripts/run-native-desktop-story.mjs";
 
 const repositoryRoot = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
@@ -170,6 +171,13 @@ test("a missing native prerequisite fails with a typed error before execution", 
       error.code === "NATIVE_DESKTOP_STORY_PREREQUISITE" &&
       /TAURI_DRIVER_PATH/.test(error.message),
   );
+});
+
+test("the AppImage runner admits the automatic saved Kotlin diagnostics profile on Wayland", () => {
+  const profile = "kotlinAutomaticSavedDiagnosticsAppImageNativeGui";
+  const selection = discoverNativeDesktopSelection(profile);
+  assertAuthoredSelection(profile, 2, 14, selection.scenarios);
+  assert.equal(waylandAppImageProfiles.get(profile), true);
 });
 
 test("Wayland chooses the private compositor launcher and resolves its tools without Xvfb", async () => {

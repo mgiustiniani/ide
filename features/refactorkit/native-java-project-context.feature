@@ -25,6 +25,22 @@ Business Need: Develop Java modules using the selected SDK and effective project
     When the person closes the Maven scaffold IDE
     Then the native window exits cleanly and the scenario environment is restored
 
+  @native-kotlin-jvm-scaffold
+  Scenario: Create and run Kotlin JVM applications using Maven or Gradle
+    Given the Maven scaffold GUI has an empty isolated workspace
+    When the person creates single-module and multi-module Kotlin JVM starters for Maven and both Gradle DSLs
+    Then all six generated Kotlin starters pass their tests and run their application on JDK 21
+    When the person closes the Maven scaffold IDE
+    Then the native window exits cleanly and the scenario environment is restored
+
+  @native-kotlin-jvm-scaffold-run
+  Scenario: Discover, run and test the generated Kotlin JVM starters in Java Run
+    Given the Maven scaffold GUI has an empty isolated workspace
+    When the person creates Kotlin JVM Maven and Gradle starters for Java Run
+    Then Java Run discovers the Kotlin main before compilation and runs the generated applications and tests
+    When the person closes the Maven scaffold IDE
+    Then the native window exits cleanly and the scenario environment is restored
+
   @native-java-project-scaffold @native-java26-scaffold
   Scenario: Create Java 26 Maven and Gradle starters without compiling them
     Given the Maven scaffold GUI has an empty isolated workspace
@@ -394,9 +410,598 @@ Business Need: Develop Java modules using the selected SDK and effective project
     When the person restores the saved reference source and closes the project execution IDE
     Then the IDE exits cleanly with all reference source and build inputs preserved
 
+  @native-kotlin-compiler-locations
+  Scenario Outline: Open a Kotlin compiler error and repair the source with <build>
+    Given the Java Run GUI has a mixed Java and Kotlin <build> module and a capable daemon
+    And the application module has a Kotlin compiler-location fixture
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Java Run opens the reported Kotlin line and preserves the repair draft
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | build  |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-main-launch
+  Scenario Outline: Run and debug a Kotlin top-level main through its configured JVM facade
+    Given the Java Run GUI has a mixed Java and Kotlin <build> module and a capable daemon
+    And the application module contains a top-level Kotlin main with a custom JVM facade
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Run and Debug launch the configured Kotlin main and JDI opens its saved breakpoint
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | build  |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-editor-execution-shortcuts
+  Scenario Outline: Run and debug the configured JVM facade from the Kotlin editor with <build>
+    Given the Java Run GUI has a mixed Java and Kotlin <build> module and a capable daemon
+    And the application module contains a top-level Kotlin main with a custom JVM facade
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin editor shortcuts launch the configured main and resume its saved breakpoint
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | build  |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-main-discovery
+  Scenario Outline: Discover a Kotlin main and launch its compiler-verified JVM facade
+    Given the Java Run GUI has a mixed Java and Kotlin <build> module and a capable daemon
+    And the application module contains a top-level Kotlin main with a custom JVM facade
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Java Run discovers the Kotlin facade from saved source and uses it for Run and Debug
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | build  |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-editor-source-launch
+  Scenario Outline: Run from a saved Kotlin file and Debug from its main declaration
+    Given the Java Run GUI has a mixed Java and Kotlin <build> module and a capable daemon
+    And the application has a custom Kotlin facade and another launcher in the same module
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then editor Run and Debug launch only the Kotlin main selected by file or cursor
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | build  |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-editor-source-scope
+  Scenario Outline: Run and debug a Kotlin main beyond the module catalogue limit
+    Given the Java Run GUI has a mixed Java and Kotlin <build> module and a capable daemon
+    And the application has a custom Kotlin facade after 100 other launchers in the module catalogue
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then editor Run and Debug launch the selected Kotlin main beyond the module catalogue limit
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | build  |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-source-debugger
+  Scenario Outline: Stop at a saved Kotlin breakpoint in a synchronized mixed JVM module
+    Given the Java Run GUI has a mixed Java and Kotlin <build> module and a capable daemon for Kotlin source debugger
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then JDI stops at the saved Kotlin breakpoint and then at the Java callback
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    @native-kotlin-source-debugger-maven
+    Examples:
+      | build  |
+      | Maven  |
+
+    Examples:
+      | build  |
+      | Gradle |
+
+  @native-kotlin-source-stepping
+  Scenario Outline: Step between Kotlin and Java from the editor with <build>
+    Given the Java Run GUI has a mixed Java and Kotlin <build> module and a capable daemon for Kotlin source stepping
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then keyboard stepping moves between Kotlin and Java and honors the class exclusion
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | build  |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-hotswap
+  Scenario Outline: Review and reload a Kotlin method body in a suspended mixed JVM application
+    Given the Java Run GUI has a mixed Java and Kotlin <build> module and a capable daemon for Kotlin source hotswap
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then the debugger applies a reviewed Kotlin method body to the suspended application
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | build  |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-test-debugger
+  Scenario Outline: Debug one Kotlin test in a synchronized mixed JVM module
+    Given the Java Run GUI has a mixed Java and Kotlin <build> module and a capable daemon for Kotlin TEST debugger
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then JDI stops inside the selected Kotlin test and its Java callback before reporting the result
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | build  |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-test-source
+  Scenario Outline: Open and run a Kotlin test method from <build> discovery
+    Given the Java Run GUI has a mixed Java and Kotlin <build> module and a capable daemon for Kotlin TEST report source
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then discovery opens the Kotlin test class without executing its body
+    And discovery opens the exact Kotlin test method without executing its body
+    When the person runs that Kotlin method group from discovery
+    And Open test source reveals the exact Kotlin method from the fresh report
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | build  |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-test-source
+  Scenario Outline: Open and run a parameterized Kotlin test method from <build> discovery
+    Given the Java Run GUI has a mixed Java and Kotlin <build> module with ValueSource and CsvSource tests
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then discovery opens the Kotlin test class without executing its body
+    And discovery opens the exact Kotlin test method without executing its body
+    When the person runs that Kotlin method group from discovery
+    And Open test source reveals the Kotlin declaration for both parameterized results
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | build  |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-test-report-compiler-recovery
+  Scenario Outline: Recover Kotlin navigation from an existing <build> test report
+    Given the Java Run GUI has a mixed Java and Kotlin <build> module and a capable daemon for Kotlin TEST report source
+    When the person opens the reference Java source without a Kotlin compiler and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Open test source recovers the Kotlin compiler and opens the method in the existing report
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | build  |
+      | Maven  |
+      | Gradle |
+
+  Scenario Outline: Run and debug only the saved Kotlin test selected in the editor
+    Given the Java Run GUI has a mixed Java and Kotlin <build> module and a capable daemon for Kotlin <test scope>
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then the editor runs and debugs only the Kotlin test at the cursor
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    @native-kotlin-test-at-cursor
+    Examples:
+      | build  | test scope         |
+      | Maven  | TEST report source |
+      | Gradle | TEST report source |
+
+    @native-kotlin-jupiter-at-cursor
+    Examples:
+      | build  | test scope                 |
+      | Maven  | TEST Jupiter report source |
+      | Gradle | TEST Jupiter report source |
+
+    @native-kotlin-value-source-at-cursor
+    Examples:
+      | build  | test scope                             |
+      | Maven  | TEST Jupiter ValueSource report source |
+      | Gradle | TEST Jupiter ValueSource report source |
+
+    @native-kotlin-mixed-test-at-cursor
+    Examples:
+      | build  | test scope             |
+      | Maven  | TEST Java Kotlin cycle |
+      | Gradle | TEST Java Kotlin cycle |
+
+  @native-kotlin-test-at-cursor-compiler-recovery
+  Scenario Outline: Configure the Kotlin compiler from Java Run and retry the selected <build> test
+    Given the Java Run GUI has a mixed Java and Kotlin <build> module and a capable daemon for Kotlin TEST report source
+    When the person opens the reference Java source without a Kotlin compiler and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Java Run opens Kotlin compiler settings and the editor can then run and debug the selected test
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | build  |
+      | Maven  |
+      | Gradle |
+
+  Scenario Outline: Open a Kotlin declaration from two parameterized <build> results
+    Given the Java Run GUI has a mixed Java and Kotlin <build> module and a capable daemon for Kotlin TEST Jupiter ValueSource report source
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then the editor runs and debugs only the Kotlin test at the cursor
+    And Open test source reveals the Kotlin declaration for both parameterized results
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    @native-kotlin-parameterized-test-report
+    Examples:
+      | build  |
+      | Gradle |
+
+    @native-kotlin-maven-parameterized-test-report
+    Examples:
+      | build |
+      | Maven |
+
+  @native-kotlin-failsafe-parameterized-test-report
+  Scenario: Open a Kotlin declaration from a Failsafe run that also runs Surefire
+    Given the Java Run GUI has a mixed Java and Kotlin Maven module and a capable daemon for Kotlin TEST Jupiter ValueSource Failsafe report source
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Failsafe reports only the two Kotlin invocations while Surefire runs the control
+    And Open test source reveals the Kotlin declaration for both parameterized results
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+  @native-kotlin-failsafe-coverage
+  Scenario: Open and highlight measured Kotlin lines from Failsafe coverage
+    Given the Java Run GUI has a mixed Java and Kotlin Maven module and a capable daemon for Kotlin TEST Jupiter ValueSource Failsafe coverage
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Failsafe coverage opens the measured Kotlin line and highlights the covered and missed paths
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+  @native-kotlin-gradle-coverage
+  Scenario: Open and highlight measured Kotlin lines in a custom Gradle source directory
+    Given the Java Run GUI has a mixed Java and Kotlin Gradle module and a capable daemon for Kotlin TEST Jupiter ValueSource Gradle coverage
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Gradle coverage opens the measured Kotlin line and highlights the covered and missed paths
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+  @native-kotlin-test-coverage-at-cursor
+  Scenario Outline: Measure a Kotlin parameterized test from its declaration with <runner>
+    Given the Java Run GUI has a mixed Java and Kotlin <build> module and a capable daemon for Kotlin TEST Jupiter ValueSource <runner> coverage
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Run test with coverage at cursor measures the selected Kotlin method with <runner>
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | build  | runner   |
+      | Maven  | Surefire |
+      | Maven  | Failsafe |
+      | Gradle | Gradle   |
+
+  @native-kotlin-failsafe-test-at-cursor
+  Scenario: Run and debug a parameterized Kotlin integration test from its declaration
+    Given the Java Run GUI has a mixed Java and Kotlin Maven module and a capable daemon for Kotlin TEST Jupiter ValueSource Failsafe report source
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Run and Debug test at cursor select the Kotlin method in the Failsafe report
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+  @native-kotlin-test-run-to-cursor
+  Scenario Outline: Resume the parameterized Kotlin test to a source line with <runner>
+    Given the Java Run GUI has a mixed Java and Kotlin <build> module and a capable daemon for Kotlin <fixture>
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Run Kotlin to Cursor stops once during the parameterized <runner> test
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | build  | runner   | fixture                                        |
+      | Maven  | Surefire | TEST Jupiter ValueSource report source         |
+      | Maven  | Failsafe | TEST Jupiter ValueSource Failsafe report source |
+      | Gradle | Gradle   | TEST Jupiter ValueSource report source         |
+
+  @native-kotlin-test-failure-location
+  Scenario Outline: Open a failing Kotlin invocation at its reported line with <runner>
+    Given the Java Run GUI has a mixed Java and Kotlin <build> module and a capable daemon for Kotlin <fixture>
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then the <runner> report opens the failed Kotlin invocation at its assertion and the passed invocation at its method
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | build  | runner   | fixture                                 |
+      | Maven  | Surefire | TEST Jupiter ValueSource rerun          |
+      | Maven  | Failsafe | TEST Jupiter ValueSource Failsafe rerun |
+      | Gradle | Gradle   | TEST Jupiter ValueSource rerun          |
+
+  @native-kotlin-test-breakpoint-conditions
+  Scenario Outline: Use a saved Kotlin logpoint and a conditional stop with <runner>
+    Given the Java Run GUI has a mixed Java and Kotlin <build> module and a capable daemon for Kotlin <fixture>
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then the saved Kotlin breakpoints log the first and stop on the second <runner> invocation
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | build  | runner   | fixture                                        |
+      | Maven  | Surefire | TEST Jupiter ValueSource report source         |
+      | Maven  | Failsafe | TEST Jupiter ValueSource Failsafe report source |
+      | Gradle | Gradle   | TEST Jupiter ValueSource report source         |
+
+  Scenario Outline: <action> the failed Kotlin parameterized method with <phase>
+    Given the Java Run GUI has a mixed Java and Kotlin Maven module and a capable daemon for Kotlin <fixture>
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then <action> failed tests reruns the repaired Kotlin method in the <phase> report
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    @native-kotlin-parameterized-test-rerun
+    Examples:
+      | action | phase    | fixture                                 |
+      | Rerun  | Surefire | TEST Jupiter ValueSource rerun          |
+      | Rerun  | Failsafe | TEST Jupiter ValueSource Failsafe rerun |
+
+    @native-kotlin-parameterized-test-debug-failed
+    Examples:
+      | action | phase    | fixture                                 |
+      | Debug  | Surefire | TEST Jupiter ValueSource rerun          |
+      | Debug  | Failsafe | TEST Jupiter ValueSource Failsafe rerun |
+
+  Scenario Outline: Open a Kotlin test class and method when Java shares its test source set
+    Given the Java Run GUI has a mixed Java and Kotlin <build> module and a capable daemon for Kotlin <test scope>
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then discovery opens the Kotlin test class without executing its body
+    And the selected Kotlin method runs and produces a fresh JUnit report
+    And Open test source reveals the exact Kotlin method from the fresh report
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    @native-kotlin-mixed-test-source
+    Examples:
+      | build  | test scope               |
+      | Maven  | TEST mixed report source |
+      | Gradle | TEST mixed report source |
+
+    @native-kotlin-java-calls-kotlin-test-source
+    Examples:
+      | build  | test scope            |
+      | Maven  | TEST Java calls Kotlin |
+      | Gradle | TEST Java calls Kotlin |
+
+    @native-kotlin-java-kotlin-test-cycle
+    Examples:
+      | build  | test scope             |
+      | Maven  | TEST Java Kotlin cycle |
+      | Gradle | TEST Java Kotlin cycle |
+
+  @native-kotlin-owning-test-java-navigation
+  Scenario Outline: Navigate a Java test method from reciprocal Kotlin test sources
+    Given the Java Run GUI has a mixed Java and Kotlin <build> module and a capable daemon for Kotlin TEST local Java navigation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 and Find Usages resolve Java TEST methods before and after compilation
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | build  |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-mixed-test-overload-navigation
+  Scenario Outline: Follow Kotlin and Java overload bindings in a mixed test source set
+    Given the Java Run GUI has a mixed Java and Kotlin <build> module and a capable daemon for Kotlin TEST local Java navigation
+    And the isolated RefactorKit distribution is in the standard user installation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    Then the IDE discovers RefactorKit from the standard user installation without provider overrides
+    When the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 and Find Usages follow both calls as a Java draft changes the Kotlin overload
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | build  |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-reciprocal-test-draft-navigation
+  Scenario Outline: Follow nested test calls when both Java and Kotlin have unsaved edits
+    Given the Java Run GUI has a mixed Java and Kotlin <build> module and a capable daemon for Kotlin TEST local Java navigation
+    And the isolated RefactorKit distribution is in the standard user installation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    Then the IDE discovers RefactorKit from the standard user installation without provider overrides
+    When the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 and Find Usages follow both calls in the captured Java and Kotlin TEST drafts
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | build  |
+      | Maven  |
+      | Gradle |
+
+  @native-java-owning-test-kotlin-navigation
+  Scenario Outline: Navigate reciprocal Java and Kotlin tests from a Java cursor
+    Given the Java Run GUI has a mixed Java and Kotlin <build> module and a capable daemon for Kotlin TEST local Java navigation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Java F12 and Find JVM usages resolve mixed TEST sources before and after compilation
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | build  |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-reciprocal-test-diagnostics
+  Scenario Outline: Check Kotlin tests that share a source set with Java
+    Given the Java Run GUI has a mixed Java and Kotlin <build> module and a capable daemon for Kotlin TEST local Java navigation
+    And the isolated RefactorKit distribution is in the standard user installation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    Then the IDE discovers RefactorKit from the standard user installation without provider overrides
+    When the person synchronizes the selected execution project with its full JDK
+    Then Kotlin TEST diagnostics follow the Java draft before and after executing the test
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | build  |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-reciprocal-test-missing-import
+  Scenario Outline: Add and undo a Java method import in a reciprocal Kotlin test
+    Given the Java Run GUI has a mixed Java and Kotlin <build> module and a capable daemon for Kotlin TEST reciprocal missing import
+    And the isolated RefactorKit distribution is in the standard user installation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    Then the IDE discovers RefactorKit from the standard user installation without provider overrides
+    When the person synchronizes the selected execution project with its full JDK
+    Then Kotlin TEST Quick Fix adds and undoes imports from reciprocal Java sources
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | build  |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-reciprocal-test-signature-help
+  Scenario Outline: Browse Java overloads at a missing argument in a reciprocal Kotlin test
+    Given the Java Run GUI has a mixed Java and Kotlin <build> module and a capable daemon for Kotlin TEST reciprocal signature help
+    And the isolated RefactorKit distribution is in the standard user installation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    Then the IDE discovers RefactorKit from the standard user installation without provider overrides
+    When the person synchronizes the selected execution project with its full JDK
+    Then Kotlin TEST Signature Help browses both Java overloads before and after executing the test
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | build  |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-library-test-debugger
+  Scenario: Stop in a Kotlin library used by a Gradle test worker
+    Given the Java Run GUI has a mixed Java and Kotlin Gradle module (Kotlin in a library) and a capable daemon for Kotlin library debugger
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then the selected Gradle test stops at the breakpoint in the Kotlin library
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+  @native-kotlin-included-library-test-debugger
+  Scenario Outline: Stop in a Kotlin library in an included build used by a Gradle test worker
+    Given the Java Run GUI has a mixed Java and Kotlin Gradle module (Kotlin in a library) and a capable daemon for Kotlin <layout>
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then the selected Gradle test stops at the breakpoint in the Kotlin library
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | layout                      |
+      | included library debugger   |
+      | transitive library debugger |
+
+  @native-kotlin-gradle-dependency-coverage
+  Scenario Outline: Open distinct coverage sources in the app and a <dependency> included Gradle build
+    Given the Java Run GUI has a mixed Java and Kotlin Gradle module (Kotlin in a library) and a capable daemon for Kotlin <fixture>
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Gradle coverage opens both measured Kotlin files that share a package and filename
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | dependency | fixture                     |
+      | direct     | included library coverage   |
+      | transitive | transitive library coverage |
+
   @native-java-gradle-kotlin-definition
-  Scenario: Open saved Kotlin declarations from Java after a Gradle build
-    Given the Java Run GUI has a mixed Java and Kotlin Gradle module and a capable daemon
+  Scenario Outline: Open saved Kotlin declarations from Java after a Gradle build
+    Given the Java Run GUI has a mixed Java and Kotlin Gradle module (<layout>) and a capable daemon
     When the person opens the reference Java source and leaves an unsaved edit
     And the person explicitly saves the edited Java source before project synchronization
     And the person synchronizes the selected execution project with its full JDK
@@ -406,6 +1011,4255 @@ Business Need: Develop Java modules using the selected SDK and effective project
     And F12 rejects changed Kotlin source until a rebuild produces matching class files
     When the person restores the saved reference source and closes the project execution IDE
     Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | layout              |
+      | single module       |
+      | Kotlin in a library |
+
+  @native-kotlin-gradle-reads
+  Scenario: Check saved Kotlin and open its Java dependency in a Gradle library
+    Given the Java Run GUI has a mixed Java and Kotlin Gradle module (Kotlin in a library) and a capable daemon
+    And a saved Java class declares overloads with different parameter types
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    And Kotlin signature help shows each Java overload proved for a missing argument
+    And the person runs the synchronized application module from Java Run
+    Then the Java application calls Kotlin and receives the result of its call back into Java
+    And the Kotlin editor reports no diagnostics and F12 opens the saved Java declaration
+    And Find Usages from Kotlin opens the verified Java call and identifies the results as partial
+    And the Kotlin editor completes and explains the unsaved call without saving it
+    And Kotlin signature help selects parameters in variadic, Java and constructor calls
+    And Kotlin signature help highlights the named parameter in each overload
+    And Kotlin signature help preserves the arguments after a missing positional value
+    And the Kotlin editor helps with an open call, completes a receiver member and describes the Java binding
+    And F2 reviews and applies a saved private Kotlin function rename and Undo restores the exact source
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+  @native-kotlin-maven-reads
+  Scenario: Check saved Kotlin and open its Java dependency in a Maven reactor
+    Given the Java Run GUI has a mixed Java and Kotlin Maven module and a capable daemon
+    And a saved Java class declares overloads with different parameter types
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    And Kotlin signature help shows each Java overload proved for a missing argument
+    And the person runs the synchronized application module from Java Run
+    Then the Java application calls Kotlin and receives the result of its call back into Java
+    And the Kotlin editor reports no diagnostics and F12 opens the saved Java declaration
+    And Find Usages from Kotlin opens the verified Java call and identifies the results as partial
+    And the Kotlin editor completes and explains the unsaved call without saving it
+    And Kotlin signature help selects parameters in variadic, Java and constructor calls
+    And Kotlin signature help highlights the named parameter in each overload
+    And Kotlin signature help preserves the arguments after a missing positional value
+    And the Kotlin editor helps with an open call, completes a receiver member and describes the Java binding
+    And F2 reviews and applies a saved private Kotlin function rename and Undo restores the exact source
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+  @native-kotlin-dependency-source
+  Scenario Outline: Open a Kotlin dependency declaration as a read-only editor tab
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST draft assistance
+    And a compiled Kotlin dependency has a local source attachment
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then F12 opens exact attached declarations read-only from saved and unsaved Kotlin
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-attached-expression-type-definition
+  Scenario Outline: Open the inferred type of a Kotlin expression from an attached source
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST draft assistance
+    And a compiled dependency has attached Kotlin and Java types
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Go to Type Definition opens attached types read-only from saved and unsaved Kotlin expressions
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-refactorkit-runtime-selection
+  Scenario: Select a RefactorKit distribution for Kotlin editing from Settings
+    Given the Java Run GUI has a mixed Java and Kotlin Maven module and a capable daemon for Kotlin JDK expression type definition
+    And the isolated RefactorKit distribution is in the standard user installation
+    When the person selects an alternate RefactorKit runtime, verifies Kotlin navigation, and restores automatic discovery
+    And the person closes the project context IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+  @native-kotlin-platform-expression-type-definition
+  Scenario Outline: Open the inferred type of a Kotlin expression in the selected JDK source archive
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin JDK expression type definition
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Go to Type Definition opens JDK sources read-only from saved and unsaved Kotlin expressions
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-dependency-source-cancellation
+  Scenario Outline: Cancel a superseded F12 lookup of attached Kotlin sources
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST draft assistance
+    And a compiled Kotlin dependency has a local source attachment
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then editing the Kotlin caller cancels an attached-source lookup and F12 can open the current overload
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-dependency-property
+  Scenario Outline: Open the exact Kotlin property from a dependency
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST draft assistance
+    And a compiled JVM dependency has attached Kotlin properties and Java accessors
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then F12 follows the Kotlin property or Java accessor selected by the saved or draft caller
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-dependency-suspend
+  Scenario Outline: Open the exact suspend overload from a Kotlin dependency
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST draft assistance
+    And a compiled Kotlin dependency has attached suspend overloads
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then F12 and Signature Help follow the suspend overload selected in Kotlin
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-dependency-generic-receiver
+  Scenario Outline: Follow Kotlin dependency members through a generic receiver
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST draft assistance
+    And a compiled Kotlin dependency has an attached generic class and a reified function
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Signature Help shows the receiver type and F12 opens the original Kotlin declaration
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-typed-hover
+  Scenario Outline: Show the verified Kotlin signature at declarations and calls
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST draft assistance
+    And a compiled Kotlin dependency has attached suspend overloads
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin hover shows typed Kotlin declarations and calls and the verified Java descriptor
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-value-hover
+  Scenario Outline: Show the resolved type of a Kotlin value
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST draft assistance
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin hover shows resolved types for properties, local variables and parameters
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-receiver-completion
+  Scenario Outline: Complete members of a generic Kotlin receiver
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST draft assistance
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin completion inserts a compiler-resolved property or method in the current buffer
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-argument-name-completion
+  Scenario Outline: Complete an argument label in an overloaded Kotlin call
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST draft assistance
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin completion inserts the label of a compiler-resolved argument
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-constructor-inference-completion
+  Scenario Outline: Complete arguments in inferred and aliased Kotlin constructors
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST draft assistance
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin completion inserts labels in inferred and aliased constructor calls
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-dependency-argument-completion
+  Scenario Outline: Complete argument labels from compiled Kotlin dependencies
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST draft assistance
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin completion inserts labels for calls into compiled dependencies
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-lexical-completion
+  Scenario Outline: Complete lexical names and receiver members in Kotlin
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST draft assistance
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin completion inserts the visible property, local variable, parameter or function
+    And Kotlin completion replaces only the selected name in a string or integer expression
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-arithmetic-completion
+  Scenario Outline: Complete a Java integer field in Kotlin arithmetic
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST draft assistance
+    And the isolated RefactorKit distribution is in the standard user installation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    Then the IDE discovers RefactorKit from the standard user installation without provider overrides
+    When the person synchronizes the selected execution project with its full JDK
+    Then Kotlin completion replaces only the selected field name on the left of an arithmetic operator
+    And Kotlin completion replaces only the selected field name on the right of an arithmetic operator
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-typed-arithmetic-completion
+  Scenario Outline: Complete Java Long, Float and Double fields in Kotlin arithmetic
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST draft assistance
+    And the isolated RefactorKit distribution is in the standard user installation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    Then the IDE discovers RefactorKit from the standard user installation without provider overrides
+    When the person synchronizes the selected execution project with its full JDK
+    Then Kotlin completion inserts the compatible Long, Float or Double field in arithmetic
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-alias-completion
+  Scenario Outline: Complete a Kotlin import alias
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST draft assistance
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin completion inserts the alias for a property or function
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-object-alias-navigation
+  Scenario Outline: Navigate to the original declaration and usages of a Kotlin object-member alias
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST draft assistance
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 and Find Usages resolve an object member imported under an alias
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-saved-object-alias-navigation
+  Scenario Outline: Navigate from a saved Kotlin object-member alias
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin saved object alias navigation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 and Find Usages resolve a saved object-member alias
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-workspace-generic-signature
+  Scenario Outline: Show generic signatures from the current Kotlin workspace buffer
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST draft assistance
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Signature Help shows workspace generic declarations and the receiver's types
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-binary-signature
+  Scenario Outline: Follow named arguments to compiled Kotlin signatures in unsaved buffers
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST draft assistance
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin signature help follows named arguments to compiled declarations in production and tests
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-implementations
+  Scenario Outline: Navigate to direct Kotlin implementations in a saved source set
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin implementation search
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    And the person runs the synchronized application module from Java Run
+    Then the Java application runs the Kotlin entry point
+    And Find Implementations opens the exact Kotlin type and distinguishes an empty result from unavailable analysis
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-implementations-before-build
+  Scenario Outline: Navigate to direct Kotlin implementations before the first build
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin implementation search
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Find Implementations resolves the Kotlin type without compiled project outputs
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-type-hierarchy
+  Scenario Outline: Navigate a saved Kotlin type hierarchy before the first build
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin type hierarchy
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Type Hierarchy opens transitive relations and distinguishes an isolated type from unavailable analysis
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-call-hierarchy
+  Scenario Outline: Navigate saved Kotlin callers, callees and call sites before the first build
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin call hierarchy
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Call Hierarchy opens declarations and call sites and distinguishes a function without calls from unavailable analysis
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-test-source-set
+  Scenario Outline: Check saved Kotlin tests and navigate to production Java after compiling the main sources
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin test source set
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin TEST resolves MAIN Java and its test dependency without exposing that dependency to MAIN
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-test-source-set-before-build
+  Scenario Outline: Check saved Kotlin tests and navigate to production Java without compiled project outputs
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin test source set
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin TEST resolves MAIN Java and its test dependency without exposing that dependency to MAIN before the first build
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-test-usages
+  Scenario Outline: Find a Kotlin test caller from a production declaration before the first build
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin test usages
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Find Usages opens the matching Kotlin test call and preserves the verified MAIN calls
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-owned-test-usages
+  Scenario Outline: Find usages from a saved Kotlin test declaration or call
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin usages from TEST
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Find Usages from a Kotlin test declaration or call opens only the verified usage in the selected test source set
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-test-draft-assist
+  Scenario Outline: Use unsaved Kotlin editor assistance in the test source set
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST draft assistance
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin TEST offers completion hover and signature help without saving the draft
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-test-draft-import
+  Scenario Outline: Add and undo an import from the Kotlin test classpath in an unsaved file
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST missing import
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin TEST inserts the verified import into the draft and preserves source set isolation
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-test-structural
+  Scenario Outline: Navigate Kotlin implementations and hierarchies within the owning test source set
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST structural navigation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin TEST navigation verifies exact destinations before and after building MAIN
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-test-rename
+  Scenario Outline: Rename a private Kotlin function without changing other declarations in the test or main sources
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST rename
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin TEST Rename reviews and undoes only the bound edits before and after building MAIN
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-test-lexical-rename
+  Scenario Outline: Rename a Kotlin test parameter and locals without changing their homonyms
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST lexical rename
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then F2 renames only the bound TEST parameter and locals before and after building MAIN
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-private-property-rename
+  Scenario Outline: Rename private Kotlin production properties without changing their homonyms
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin property rename
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then F2 renames and restores private top-level properties
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-private-property-rename
+  Scenario Outline: Rename private Kotlin test properties without changing their homonyms
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST property rename
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then F2 renames and restores private top-level properties in TEST before and after building MAIN
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-private-property-rename-extensions
+  Scenario Outline: Rename private Kotlin production properties with member references and primitive compound updates
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin property rename extensions
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then F2 renames and restores private member properties and a top-level property with compound updates
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-private-property-rename-extensions
+  Scenario Outline: Rename private Kotlin test properties with member references and primitive compound updates
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST property rename extensions
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then F2 renames and restores private member properties and a top-level property with compound updates in TEST before and after building MAIN
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-private-constructor-property-rename
+  Scenario Outline: Rename private Kotlin production properties in primary constructors and compound member updates
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin primary property rename
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then F2 renames and restores private constructor properties and a member with compound updates
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-private-constructor-property-rename
+  Scenario Outline: Rename private Kotlin test properties in primary constructors and compound member updates
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST primary property rename
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then F2 renames and restores private constructor properties and a member with compound updates in TEST before and after building MAIN
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-private-compound-constructor-property-rename
+  Scenario Outline: Rename a private Kotlin production constructor property from a callable reference or named argument
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin compound primary property rename
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then F2 renames and restores a primary constructor property with compound updates
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-private-compound-constructor-property-rename
+  Scenario Outline: Rename a private Kotlin test constructor property from a callable reference or named argument
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST compound primary property rename
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then F2 renames and restores a primary constructor property with compound updates in TEST before and after building MAIN
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-private-standard-lazy-property-rename
+  Scenario Outline: Rename and restore a private lazy Kotlin property
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin standard lazy property rename
+    When the person opens the reference Java source through Quick Open and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then F2 renames and restores a Kotlin property delegated to standard lazy
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-private-standard-lazy-property-rename
+  Scenario Outline: Rename and restore a private lazy Kotlin test property before and after building MAIN
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST standard lazy property rename
+    When the person opens the reference Java source through Quick Open and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then F2 renames and restores a Kotlin property delegated to standard lazy in TEST before and after building MAIN
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-private-member-function-rename
+  Scenario Outline: Rename a private Kotlin member function overload and restore it with Undo
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin member function rename
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then F2 renames only the selected private Kotlin member function overload
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-private-member-function-rename
+  Scenario Outline: Rename a private Kotlin test member function before and after building production sources
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST member function rename
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then F2 renames only the selected private Kotlin member function overload in TEST
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-private-member-parameter-rename
+  Scenario Outline: Rename a private Kotlin member parameter and restore it with Undo
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin member parameter rename
+    And the isolated RefactorKit distribution is in the standard user installation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then F2 renames only the selected private Kotlin member parameter
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-private-member-parameter-rename
+  Scenario Outline: Rename a private Kotlin test member parameter before and after building production sources
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST member parameter rename
+    And the isolated RefactorKit distribution is in the standard user installation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then F2 renames only the selected private Kotlin member parameter in TEST
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-private-extension-parameter-rename
+  Scenario Outline: Rename a private Kotlin extension parameter and restore it with Undo
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin extension parameter rename
+    And the isolated RefactorKit distribution is in the standard user installation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then F2 renames only the selected private Kotlin extension parameter
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-private-extension-parameter-rename
+  Scenario Outline: Rename a private Kotlin test extension parameter before and after building production sources
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST extension parameter rename
+    And the isolated RefactorKit distribution is in the standard user installation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then F2 renames only the selected private Kotlin extension parameter in TEST
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-private-constructor-parameter-rename
+  Scenario Outline: Rename an ordinary Kotlin constructor parameter and restore it with Undo
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin constructor parameter rename
+    And the isolated RefactorKit distribution is in the standard user installation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then F2 renames only the selected ordinary Kotlin constructor parameter
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-private-constructor-parameter-rename
+  Scenario Outline: Rename an ordinary Kotlin constructor parameter in tests before and after building production sources
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST constructor parameter rename
+    And the isolated RefactorKit distribution is in the standard user installation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then F2 renames only the selected ordinary Kotlin constructor parameter in TEST
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-private-suspend-jvmname-parameter-rename
+  Scenario Outline: Rename a parameter of a private suspend or @JvmName function and restore it with Undo
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin suspend and @JvmName parameter rename
+    And the isolated RefactorKit distribution is in the standard user installation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then F2 renames the selected parameter of a private suspend or @JvmName function
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-private-suspend-jvmname-parameter-rename
+  Scenario Outline: Rename a parameter of a private suspend or @JvmName test function before and after building production sources
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST suspend and @JvmName parameter rename
+    And the isolated RefactorKit distribution is in the standard user installation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then F2 renames the selected parameter of a private suspend or @JvmName function in TEST
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-public-parameter-rename
+  Scenario Outline: Rename a parameter of a public Kotlin <function> and preserve Java callers
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin <fixture>
+    And the isolated RefactorKit distribution is in the standard user installation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then F2 renames a public Kotlin parameter with consent and restores the original sources
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                       | function                     | fixture                               |
+      | Maven module                  | top-level function           | public JVM parameter rename           |
+      | Gradle module (single module) | top-level function           | public JVM parameter rename           |
+      | Maven module                  | method                       | public JVM member parameter rename    |
+      | Gradle module (single module) | method                       | public JVM member parameter rename    |
+      | Maven module                  | extension function           | public JVM extension parameter rename |
+      | Gradle module (single module) | extension function           | public JVM extension parameter rename |
+      | Maven module                  | function with a JVM name     | public JVM named parameter rename     |
+      | Gradle module (single module) | function with a JVM name     | public JVM named parameter rename     |
+
+  @native-kotlin-public-suspend-parameter-rename
+  Scenario Outline: Rename a parameter of a public Kotlin suspend <callable> and preserve Java callers
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin <fixture>
+    And the isolated RefactorKit distribution is in the standard user installation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then F2 renames a public Kotlin parameter with consent and restores the original sources
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                       | callable | fixture                                    |
+      | Maven module                  | function | public JVM suspend parameter rename        |
+      | Gradle module (single module) | function | public JVM suspend parameter rename        |
+      | Maven module                  | method   | public JVM suspend member parameter rename |
+      | Gradle module (single module) | method   | public JVM suspend member parameter rename |
+
+  @native-kotlin-public-constructor-parameter-rename
+  Scenario Outline: Rename public Kotlin constructor parameters and preserve overloads and Java callers
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin public JVM constructor parameter rename
+    And the isolated RefactorKit distribution is in the standard user installation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then F2 renames the public Kotlin primary constructor parameter and restores the original sources
+    When the person synchronizes the selected execution project with its full JDK
+    Then F2 renames the public Kotlin secondary constructor parameter and restores the original sources
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                       |
+      | Maven module                  |
+      | Gradle module (single module) |
+
+  @native-kotlin-private-extension-function-rename
+  Scenario Outline: Rename one private Kotlin extension overload and restore it with Undo
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin private extension function rename
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then F2 renames and restores only the private Kotlin extension with the selected receiver
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-private-extension-function-rename
+  Scenario Outline: Rename one private extension in Kotlin test sources before and after building production
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin TEST private extension function rename
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then F2 renames and restores only the private Kotlin extension with the selected receiver in TEST before and after building MAIN
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-private-suspend-function-rename
+  Scenario Outline: Rename one private suspend function overload and restore it with Undo
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin private suspend function rename
+    When the person opens the reference Java source through Quick Open and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then F2 renames and restores only the selected private suspend overload
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-private-suspend-function-rename
+  Scenario Outline: Rename one private suspend function in Kotlin test sources before and after building production
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin TEST private suspend function rename
+    When the person opens the reference Java source through Quick Open and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then F2 renames and restores only the selected private suspend overload in TEST before and after building MAIN
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-private-jvmname-function-rename
+  Scenario Outline: Rename a private suspend overload while preserving its explicit JVM name
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin private @JvmName function rename
+    When the person opens the reference Java source through Quick Open and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then F2 renames and restores only the selected private @JvmName overload
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-private-jvmname-function-rename
+  Scenario Outline: Rename a private overload with an explicit JVM name in Kotlin test sources before and after building production
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin TEST private @JvmName function rename
+    When the person opens the reference Java source through Quick Open and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then F2 renames and restores only the selected private @JvmName overload in TEST before and after building MAIN
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-test-safe-delete
+  Scenario Outline: Safely delete an unused private Kotlin property in its test source set
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST safe delete
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin TEST Safe Delete protects referenced declarations and restores the exact saved file
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-test-organize-imports
+  Scenario Outline: Organize saved Kotlin test imports while preserving aliases to Java test code
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST organize imports
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin TEST Organize Imports uses the test classpath and restores the exact saved file
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-organize-imports
+  Scenario Outline: Organize imports in production and test buffers without saving
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST organize imports
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Organize Imports preserves the Java draft and Undo restores the Kotlin imports
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-test-format
+  Scenario Outline: Format a saved Kotlin test file while preserving comments, raw strings and Java calls
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST format
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin TEST Format Document uses the verified formatter and restores the exact saved file
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-test-local-variable
+  Scenario Outline: Review <operation> in a saved Kotlin test and preserve evaluation order
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST <operation>
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin TEST <operation> preserves evaluation order and restores the exact saved file
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            | operation        |
+      | Maven module                       | extract variable |
+      | Maven module                       | inline variable  |
+      | Gradle module (Kotlin in a library) | extract variable |
+      | Gradle module (Kotlin in a library) | inline variable  |
+
+  @native-kotlin-test-managed-methods
+  Scenario Outline: Apply <operation> to a saved Kotlin test and preserve its result
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST <operation>
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin TEST <operation> applies and restores a verified edit before and after building MAIN
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            | operation      |
+      | Maven module                       | extract method |
+      | Maven module                       | inline method  |
+      | Gradle module (Kotlin in a library) | extract method |
+      | Gradle module (Kotlin in a library) | inline method  |
+
+  @native-kotlin-inline-callable-binding
+  Scenario Outline: Inline a Kotlin helper while preserving a callable reference to another function
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin <fixture>
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Inline Method preserves the unrelated callable reference in <scope>
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            | fixture                                               | scope |
+      | Maven module                       | managed inline method with a callable reference review | MAIN  |
+      | Gradle module (Kotlin in a library) | TEST inline method with a callable reference           | TEST  |
+
+  @native-kotlin-upstream-java-definition
+  Scenario Outline: Follow Kotlin F12 to a Java overload in an upstream module before compilation
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin upstream Java definition
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then F12 opens the exact upstream Java overload and protects the draft and stale binary
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-public-jvm-rename
+  Scenario Outline: Rename a public Kotlin function with Kotlin and Java callers
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin <layout>
+    When the person opens the reference Java source through Quick Open and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then the Java call opens the Kotlin function rename review and the person undoes it as one edit
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   | layout                                  |
+      | Maven  | public JVM rename                       |
+      | Gradle | public JVM rename                       |
+
+    @native-kotlin-public-jvm-rename-reciprocal
+    Examples:
+      | tool   | layout                                  |
+      | Maven  | public JVM rename with reciprocal calls |
+      | Gradle | public JVM rename with reciprocal calls |
+
+  @native-kotlin-public-jvm-dependency-function-rename
+  Scenario Outline: Review a Kotlin library function rename from a Java call
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin public JVM function rename across modules
+    When the person opens the reference Java source through Quick Open and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then F2 reviews the public dependency function rename across Kotlin and Java and undoes it as one edit
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-public-jvm-member-function-rename
+  Scenario Outline: Rename one public Kotlin member overload with Kotlin and Java callers
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin public JVM member function rename
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then the Java call opens the Kotlin member function rename review and the person undoes it as one edit
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-public-jvm-extension-function-rename
+  Scenario Outline: Rename one public Kotlin extension overload with Kotlin and Java callers
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin public JVM extension function rename
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then the Java call opens the Kotlin extension function rename review and the person undoes it as one edit
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-public-jvm-suspend-extension-rename
+  Scenario Outline: Rename the saved public suspend extension on <receiver> and its Kotlin and Java calls
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin public JVM suspend <receiver> extension rename
+    And the isolated RefactorKit distribution is in the standard user installation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then the person reviews the public Kotlin suspend extension on <receiver> and undoes it as one edit
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   | receiver |
+      | Maven  | String   |
+      | Gradle | String   |
+      | Maven  | Int      |
+      | Gradle | Int      |
+
+  @native-kotlin-generated-data-member-definition
+  Scenario Outline: Open generated data class member declarations in the <source set> source set of a mixed <build> project
+    Given the Java Run GUI has a mixed Java and Kotlin <build> project with generated data class members in <source set>
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 opens the class or constructor property from an exact generated member call in <source set>
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | build  | source set |
+      | Maven  | MAIN       |
+      | Gradle | MAIN       |
+      | Maven  | TEST       |
+      | Gradle | TEST       |
+
+  @native-kotlin-test-to-main-generated-data-member-definition
+  Scenario Outline: Open a saved or draft MAIN data class and its constructor property from Kotlin TEST in <build>
+    Given the Java Run GUI has a mixed Java and Kotlin <build> project with generated data class members in TEST to MAIN
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 opens the class or constructor property from an exact generated member call in TEST to MAIN
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | build  |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-data-class-copy-argument-references
+  Scenario Outline: Find uses of a data class property and filter generated copy arguments in <build> <scope>
+    Given the Java Run GUI has a mixed Java and Kotlin <build> project with a generated copy and an explicit overload in <scope>
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Find Usages shows property reads and verified generated copy arguments in <scope>
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | build  | scope |
+      | Maven  | MAIN  |
+      | Gradle | TEST  |
+
+  @native-kotlin-type-alias-definition
+  Scenario Outline: Open a Kotlin type alias from saved and unsaved annotations
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin public JVM suspend String extension rename
+    And the isolated RefactorKit distribution is in the standard user installation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 opens the exact type alias from saved and unsaved type annotations
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-type-alias-usages
+  Scenario Outline: Navigate, rename and safely delete Kotlin type aliases
+    Given the Java Run GUI has a mixed <tool> module with Kotlin type aliases
+    And the isolated RefactorKit distribution is in the standard user installation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin navigates the type aliases, renames a private alias and safely deletes an unused alias with Undo
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-public-jvm-suspend-function-rename
+  Scenario Outline: Rename a public Kotlin suspend <target> and its Kotlin and Java calls
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin <fixture>
+    And the isolated RefactorKit distribution is in the standard user installation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then the person reviews the public Kotlin suspend <target> rename and undoes it as one edit
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   | target   | fixture                                   |
+      | Maven  | function | public JVM suspend function rename        |
+      | Gradle | function | public JVM suspend function rename        |
+      | Maven  | method   | public JVM suspend member function rename |
+      | Gradle | method   | public JVM suspend member function rename |
+
+  @native-kotlin-public-jvm-fixed-name-function-rename
+  Scenario Outline: Rename a public Kotlin overload while keeping its explicit JVM name
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin public JVM fixed-name function rename
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then F2 reviews the public fixed-name function rename across Kotlin and Java and undoes it as one edit
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-public-jvm-type-rename
+  Scenario Outline: Rename a public Kotlin type with Kotlin and Java callers
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin <layout>
+    When the person opens the reference Java source through Quick Open and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then the Java constructor opens the Kotlin class rename review and the person undoes it as one edit
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   | layout                                  |
+      | Maven  | public JVM type rename                  |
+      | Gradle | public JVM type rename                  |
+
+    @native-kotlin-public-jvm-type-rename-constructor-argument
+    Examples:
+      | tool   | layout                                           |
+      | Maven  | public JVM type rename with constructor argument |
+      | Gradle | public JVM type rename with constructor argument |
+
+  @native-kotlin-public-jvm-property-rename
+  Scenario Outline: Rename a public Kotlin property with Kotlin and Java callers
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin <layout>
+    When the person opens the reference Java source through Quick Open and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then the Java accessors open the Kotlin property rename reviews and the person undoes each rename as one edit
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   | layout                                  |
+      | Maven  | public JVM property rename              |
+      | Gradle | public JVM property rename              |
+
+  @native-kotlin-public-jvm-dependency-property-rename
+  Scenario Outline: Review a Kotlin library property rename from its Java getter or setter
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin <layout>
+    When the person opens the reference Java source through Quick Open and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then F2 renames a public library property and its accessors in a direct dependent module
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   | layout                                  |
+      | Maven  | public JVM property rename across modules |
+      | Gradle | public JVM property rename across modules |
+
+  @native-kotlin-public-jvm-dependency-property-navigation
+  Scenario Outline: Navigate saved Kotlin library properties and Java accessors from a direct dependent module
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin public JVM property rename across modules
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then F12 and Find Usages navigate the public library properties and their verified reads and writes
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-script-format
+  Scenario: Format standalone and Gradle Kotlin script drafts in the editor
+    Given the Java Run GUI has a mixed Java and Kotlin Maven module and a capable daemon for Kotlin standalone script formatting
+    When the person opens the Java Project panel for the Maven project
+    Then Format Document and Format Selection format both Kotlin script buffers without running or saving them
+    When the person closes the project context IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+  @native-gradle-kotlin-build-script-navigation
+  Scenario: Navigate Gradle project dependencies and composite settings inclusions
+    Given the project test GUI has a real multi-module Gradle Kotlin DSL project for build script navigation and a capable daemon
+    When the person opens the Java Project panel for the Gradle project
+    Then F12 and Find Usages follow evaluated Gradle project and included-build references
+    When the person closes the project context IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+  @native-gradle-kotlin-script-build-locations
+  Scenario Outline: Open a Gradle compilation error in <script> from Java Run
+    Given the project test GUI has a real multi-module Gradle Kotlin DSL project for build script errors and a capable daemon
+    When the person opens the Java Project panel for the Gradle project
+    Then Java Run opens the reported Gradle Kotlin script error in <script>
+    When the person closes the project context IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | script               |
+      | app/build.gradle.kts |
+      | settings.gradle.kts  |
+
+  @native-gradle-kotlin-script-syntax
+  Scenario: Check saved and unsaved Gradle Kotlin DSL syntax
+    Given the Java Run GUI has a mixed Java and Kotlin Maven module and a capable daemon for Kotlin Gradle script syntax
+    When the person opens the Java Project panel for the Maven project
+    Then Problems follows saved and unsaved Gradle script syntax without running Gradle
+    When the person closes the project context IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+  @native-kotlin-standalone-script
+  Scenario: Analyze a saved standalone Kotlin script outside the selected build project
+    Given the Java Run GUI has a mixed Java and Kotlin Maven module and a capable daemon for Kotlin standalone script analysis
+    When the person opens the Java Project panel for the Maven project
+    And the person synchronizes the Maven project with its selected full JDK
+    Then the editor checks the saved Kotlin script and opens the selected local overload without executing it
+    When the person closes the project context IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+  @native-kotlin-standalone-script-draft
+  Scenario: Analyze one standalone Kotlin script draft without saving it
+    Given the Java Run GUI has a mixed Java and Kotlin Maven module and a capable daemon for Kotlin standalone script analysis
+    When the person opens the Java Project panel for the Maven project
+    And the person synchronizes the Maven project with its selected full JDK
+    Then the editor checks a standalone Kotlin script draft and opens its local overload without saving
+    When the person closes the project context IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+  @native-kotlin-standalone-script-outline-hover
+  Scenario: Browse declarations and hover on the selected overload in a standalone Kotlin script
+    Given the Java Run GUI has a mixed Java and Kotlin Maven module and a capable daemon for Kotlin standalone script analysis
+    When the person opens the Java Project panel for the Maven project
+    And the person synchronizes the Maven project with its selected full JDK
+    Then the Kotlin structure and hover follow the saved and draft standalone script
+    When the person closes the project context IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+  @native-kotlin-standalone-script-assistance
+  Scenario: Complete a local call and show its parameters in a standalone Kotlin script
+    Given the Java Run GUI has a mixed Java and Kotlin Maven module and a capable daemon for Kotlin standalone script assistance
+    When the person opens the Java Project panel for the Maven project
+    And the person synchronizes the Maven project with its selected full JDK
+    Then Kotlin shows script overload hints and applies independent argument and type hint preferences
+    Then completion and signature help follow the resolved overloads in saved and draft standalone scripts
+    When the person closes the project context IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+  @native-kotlin-standalone-script-usages
+  Scenario: Find usages of local overloads, properties and types in a standalone Kotlin script
+    Given the Java Run GUI has a mixed Java and Kotlin Maven module and a capable daemon for Kotlin standalone script usages
+    When the person opens the Java Project panel for the Maven project
+    And the person synchronizes the Maven project with its selected full JDK
+    Then Find Usages lists references to the selected declaration in saved and draft Kotlin scripts
+    When the person closes the project context IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+  @native-kotlin-standalone-script-call-hierarchy
+  Scenario: Show direct callers and callees of a standalone Kotlin script overload
+    Given the Java Run GUI has a mixed Java and Kotlin Maven module and a capable daemon for Kotlin standalone script call hierarchy
+    When the person opens the Java Project panel for the Maven project
+    And the person synchronizes the Maven project with its selected full JDK
+    Then Call Hierarchy lists the callers, callees and call sites of the selected Kotlin script overload
+    When the person closes the project context IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+  @native-kotlin-standalone-script-type-navigation
+  Scenario: Find direct implementations and traverse the type hierarchy in a standalone Kotlin script
+    Given the Java Run GUI has a mixed Java and Kotlin Maven module and a capable daemon for Kotlin standalone script type navigation
+    When the person opens the Java Project panel for the Maven project
+    And the person synchronizes the Maven project with its selected full JDK
+    Then Type Hierarchy and Find Implementations follow the verified types in the saved and draft script
+    When the person closes the project context IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+  @native-kotlin-standalone-script-type-declarations
+  Scenario: Outline and open class and interface declarations in a standalone Kotlin script
+    Given the Java Run GUI has a mixed Java and Kotlin Maven module and a capable daemon for Kotlin standalone script type declarations
+    When the person opens the Java Project panel for the Maven project
+    And the person synchronizes the Maven project with its selected full JDK
+    Then Kotlin Structure and F12 open the class and interface declarations in the saved and draft script
+    When the person closes the project context IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+  @native-kotlin-extension-navigation
+  Scenario Outline: Navigate receiver-specific extension functions in a mixed Kotlin JVM source set
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin extension navigation
+    When the person opens the reference Java source through Quick Open and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then F12 and Find Usages follow the receiver-specific Kotlin extension in saved and draft source
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-suspend-navigation
+  Scenario Outline: Navigate a suspend overload whose JVM name differs from its Kotlin name
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin suspend navigation
+    When the person opens the reference Java source through Quick Open and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then F12 and Find Usages follow the resolved suspend overload with its Kotlin source name
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-java-kotlin-dependency-property-definition
+  Scenario Outline: Navigate from Java accessors to a Kotlin property in a direct library dependency
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin public JVM property rename across modules
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Java F12 navigates generated accessors to the saved Kotlin library property
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-java-kotlin-jvm-static-definition
+  Scenario Outline: Navigate from a Java static call to its Kotlin companion declaration
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin Java @JvmStatic definition
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Java F12 follows the JVM static bridge to the saved Kotlin companion declaration
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-java-kotlin-jvm-name-definition
+  Scenario Outline: Navigate from Java to the Kotlin declaration with an explicit JVM name
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin Java @JvmName definition
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Java F12 opens the saved Kotlin declaration by its explicit JVM name
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-java-kotlin-jvm-static-usages
+  Scenario Outline: Find calls through a Kotlin companion and its Java bridge
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin Java @JvmStatic usages
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Find JVM usages resolves the same companion calls from Java and Kotlin
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-java-kotlin-jvm-name-usages
+  Scenario Outline: Find calls to a Kotlin function with an explicit JVM name
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin Java @JvmName usages
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Find JVM usages resolves the same calls to a function with an explicit JVM name from Java and Kotlin
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-java-kotlin-jvm-name-draft-usages
+  Scenario Outline: Find Java and Kotlin calls across drafts for a function with an explicit JVM name
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin Java @JvmName usages from draft
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Find JVM usages follows the bound @JvmName overload in Java and Kotlin drafts
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-draft-saved-java-jvm-static-usages
+  Scenario Outline: Find saved Java calls while editing Kotlin callers of a JVM static companion function
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin Java @JvmStatic usages
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin draft Find Usages keeps the verified saved Java call after an overload edit
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-java-kotlin-jvm-static-draft-definition
+  Scenario Outline: Navigate from unsaved Java buffers to the bound Kotlin companion declaration
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin Java @JvmStatic definition from draft
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Java F12 follows the current draft through the JVM static bridge to saved Kotlin
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-java-kotlin-jvm-static-mixed-draft-definition
+  Scenario Outline: Open the JVM static companion declaration in a Kotlin draft from Java
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin Java @JvmStatic definition from draft
+    When the person opens the reference Java source through Quick Open and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Java F12 opens the bound overload in the current Kotlin draft
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-java-kotlin-jvm-name-draft-definition
+  Scenario Outline: Open the Kotlin overload with an explicit JVM name from an unsaved Java call
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin Java @JvmName definition from draft
+    When the person opens the reference Java source through Quick Open and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Java F12 opens the bound @JvmName overload in the current Kotlin draft
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-java-draft-kotlin-jvm-static-usages
+  Scenario Outline: Find saved Kotlin calls using the overload selected by unsaved Java buffers
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin Java @JvmStatic definition from draft
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Java draft Find JVM usages selects saved Kotlin calls using both Java buffers
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-saved-java-draft-jvm-static-usages
+  Scenario Outline: Find current Java draft calls from a saved Kotlin companion overload
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin Java @JvmStatic definition from draft
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Find Usages from saved Kotlin follows the overload in the current Java drafts
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-java-mixed-draft-jvm-static-usages
+  Scenario Outline: Find JVM static usages across simultaneous Kotlin and Java drafts
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin Java @JvmStatic definition from draft
+    When the person opens the reference Java source through Quick Open and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Find Usages follows separate overload changes in Kotlin and Java drafts
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-java-mixed-draft-kotlin-jvm-static-usages
+  Scenario Outline: Find JVM static usages across editor drafts from a Java call
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin Java @JvmStatic definition from draft
+    When the person opens the reference Java source through Quick Open and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Find JVM usages at the Java cursor follows changes in both languages
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-java-kotlin-method-usages
+  Scenario Outline: Find Java and Kotlin calls to an instance overload before and after compilation
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin Java method usages
+    When the person opens the reference Java source through Quick Open and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Find JVM usages opens the exact Kotlin call to the selected Java overload
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-java-method-usages
+  Scenario Outline: Find the same instance overload from saved Kotlin and from captured buffers
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin Java method usages
+    When the person opens the reference Java source through Quick Open and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Find Usages follows the Java overload across captured Java and Kotlin buffers
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-java-method-definition
+  Scenario Outline: Open the selected Java overload from Kotlin before and after compilation
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin Java method definition
+    When the person opens the reference Java source through Quick Open and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 opens the bound overload in the saved Java source or draft
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-public-jvm-imported-type-rename
+  Scenario Outline: Rename an imported public Kotlin type used in Kotlin and Java signatures
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin <layout>
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then F2 reviews the public imported type rename across Kotlin and Java and undoes it as one edit
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   | layout                                  |
+      | Maven  | public JVM type rename with imports     |
+      | Gradle | public JVM type rename with imports     |
+
+  @native-kotlin-public-jvm-dependency-type-rename
+  Scenario Outline: Review a Kotlin library class rename from a Java type or constructor reference
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin <layout>
+    When the person opens the reference Java source through Quick Open and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then the Java reference opens the Kotlin library class rename review and the person undoes it as one edit
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   | layout                                  |
+      | Maven  | public JVM type rename across modules     |
+      | Gradle | public JVM type rename across modules     |
+
+  @native-kotlin-public-jvm-dependency-type-usages
+  Scenario Outline: Find Kotlin and Java usages of a library Kotlin type in a dependent module
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin <layout>
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Find Usages opens the verified Kotlin and Java references in the dependent module
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   | layout                                  |
+      | Maven  | public JVM type rename across modules     |
+      | Gradle | public JVM type rename across modules     |
+
+  @native-kotlin-upstream-kotlin-type-definition
+  Scenario Outline: Navigate from Kotlin production references to a library class
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin <layout>
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 follows imports, signature types and constructor calls and preserves an unsaved destination
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   | layout                                  |
+      | Maven  | public JVM type rename across modules     |
+      | Gradle | public JVM type rename across modules     |
+
+  @native-kotlin-cross-module-draft-diagnostics
+  Scenario Outline: Check an application Kotlin draft against a library draft
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin <layout>
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin draft diagnostics follow changes in the dependent library buffer
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   | layout                                  |
+      | Maven  | public JVM type rename across modules     |
+      | Gradle | public JVM type rename across modules     |
+
+  @native-kotlin-cross-module-draft-completion
+  Scenario Outline: Complete a Kotlin receiver member declared in a library draft
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin <layout>
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin draft completion follows member changes in the library without saving either buffer
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   | layout                                  |
+      | Maven  | public JVM type rename across modules     |
+      | Gradle | public JVM type rename across modules     |
+
+  @native-kotlin-cross-module-draft-call-assistance
+  Scenario Outline: Inspect a Kotlin receiver call into a library draft
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin <layout>
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Hover and Signature Help follow the changed library signature while the application draft stays unchanged
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   | layout                                  |
+      | Maven  | public JVM type rename across modules     |
+      | Gradle | public JVM type rename across modules     |
+
+  @native-kotlin-cross-module-draft-import
+  Scenario Outline: Import a Kotlin type from a direct library draft
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin <layout>
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Add Missing Import follows the library draft and changes only the application buffer
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   | layout                                  |
+      | Maven  | public JVM type rename across modules     |
+      | Gradle | public JVM type rename across modules     |
+
+  @native-kotlin-draft-implementations
+  Scenario Outline: Find direct Kotlin implementations in production drafts and saved source
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin <fixture>
+    When the person opens the reference Java source through Quick Open and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Find Implementations navigates direct implementations in drafts and saved source
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                             | fixture                            |
+      | Maven module                        | draft implementation search        |
+      | Gradle module (Kotlin in a library) | draft implementation search        |
+      | Maven module                        | sealed draft implementation search |
+      | Gradle module (Kotlin in a library) | sealed draft implementation search |
+
+  @native-kotlin-draft-implementations
+  Scenario Outline: Find direct Kotlin implementations in test drafts and saved source
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST draft implementation search
+    When the person opens the reference Java source through Quick Open and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Find Implementations navigates direct implementations in drafts and saved source in TEST
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-type-hierarchy
+  Scenario Outline: Show Kotlin type hierarchy in production drafts and saved source
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin <fixture>
+    When the person opens the reference Java source through Quick Open and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Show Type Hierarchy navigates related types in drafts and saved source
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                             | fixture                     |
+      | Maven module                        | draft type hierarchy        |
+      | Gradle module (Kotlin in a library) | draft type hierarchy        |
+      | Maven module                        | sealed draft type hierarchy |
+      | Gradle module (Kotlin in a library) | sealed draft type hierarchy |
+
+  @native-kotlin-draft-type-hierarchy
+  Scenario Outline: Show Kotlin type hierarchy in test drafts and saved source
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST draft type hierarchy
+    When the person opens the reference Java source through Quick Open and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Show Type Hierarchy navigates related types in drafts and saved source in TEST
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-call-hierarchy
+  Scenario Outline: Show Kotlin production call hierarchy when a Java draft changes the overload
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin draft call hierarchy
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Show Call Hierarchy opens caller and callee declarations and call sites in drafts and saved source
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-call-hierarchy
+  Scenario Outline: Show Kotlin test call hierarchy when a Java draft changes the overload
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST draft call hierarchy
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Show Call Hierarchy opens caller and callee declarations and call sites in drafts and saved source in TEST
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-downstream-type-usages
+  Scenario Outline: Find usages of a Kotlin library type in the drafts and saved sources of its direct consumer
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin downstream Kotlin draft type usages
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Find Usages opens verified references in the library draft and the directly dependent application
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-cross-module-draft-definition
+  Scenario Outline: Follow F12 to a declaration that exists in a library draft
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin <layout>
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 opens the exact declaration in the current unsaved library buffer
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   | layout                                  |
+      | Maven  | public JVM type rename across modules     |
+      | Gradle | public JVM type rename across modules     |
+
+  @native-kotlin-draft-to-saved-upstream-definition
+  Scenario Outline: Open a Kotlin dependency function through an import alias
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin <layout>
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 <route> opens the saved library declaration and follows changes in its draft
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   | layout                                           | route                          |
+      | Maven  | upstream Kotlin saved draft definition            | through a direct dependency    |
+      | Gradle | upstream Kotlin saved draft definition            | through a direct dependency    |
+      | Maven  | transitive upstream Kotlin saved draft definition | through an intermediate module |
+      | Gradle | transitive upstream Kotlin saved draft definition | through an intermediate module |
+
+  @native-kotlin-draft-upstream-type-definition
+  Scenario Outline: Open a Kotlin class from a draft through an intermediate module
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin transitive upstream Kotlin saved draft definition
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 from a draft import, type annotation and constructor opens the upstream class
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-transitive-type-usages
+  Scenario Outline: Find usages of a Kotlin class through an intermediate module
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin transitive upstream Kotlin saved draft definition
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Find Usages opens Java and Kotlin references across verified dependent modules
+    And Find Usages and F12 resolve public Kotlin overloads across saved sources and Java drafts
+    And Kotlin Find Usages follows the selected overload with one or more production drafts across modules
+    And Kotlin Find Usages reflects edits in a transitive Kotlin draft
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-public-jvm-aliased-type-rename
+  Scenario Outline: Rename a public Kotlin type while preserving its Kotlin import alias
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin <layout>
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then F2 reviews the public aliased type rename across Kotlin and Java and undoes it as one edit
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   | layout                                  |
+      | Maven  | public JVM type rename with alias     |
+      | Gradle | public JVM type rename with alias     |
+
+  @native-kotlin-lexical-rename
+  Scenario Outline: Rename a saved Kotlin parameter and local variables by their bindings
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon
+    And the isolated RefactorKit distribution is in the standard user installation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    And the person runs the synchronized application module from Java Run
+    Then the Java application calls Kotlin and receives the result of its call back into Java
+    And F2 renames a private Kotlin parameter and local variables without touching their homonyms
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  Scenario Outline: Organize saved Kotlin imports with the project layout and undo the edit
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin <review> review
+    And the isolated RefactorKit distribution is in the standard user installation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    And the person runs the synchronized application module from Java Run
+    Then the Java application calls Kotlin and receives the result of its call back into Java
+    And Kotlin import review preserves comments and applies and undoes the supported project layout
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    @native-kotlin-organize-imports
+    Examples:
+      | project                            | review |
+      | Maven module                       | import |
+      | Gradle module (Kotlin in a library) | import |
+
+    @native-kotlin-external-field-imports
+    Examples:
+      | project                            | review       |
+      | Maven module                       | field import |
+      | Gradle module (Kotlin in a library) | field import |
+
+  @native-kotlin-review-capabilities
+  Scenario: Offer only the Kotlin reviews advertised by the selected runtime
+    Given the Java Run GUI has a mixed Java and Kotlin Maven module and a capable daemon for Kotlin import review
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    And the person runs the synchronized application module from Java Run
+    Then the Java application calls Kotlin and receives the result of its call back into Java
+    And the runtime allows Kotlin import and format reviews and leaves move and safe delete unavailable
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+  @native-kotlin-format-document
+  Scenario Outline: Format a saved Kotlin document with project style and undo byte for byte
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin format review
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    And the person runs the synchronized application module from Java Run
+    Then the Java application calls Kotlin and receives the result of its call back into Java
+    And Kotlin formatting waits for saved style and preserves the comment and raw string
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-format-selection
+  Scenario Outline: Format Kotlin selections and organize imports from Commands
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin format review
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    And the person runs the synchronized application module from Java Run
+    Then the Java application calls Kotlin and receives the result of its call back into Java
+    And Kotlin Commands format selected lines and organize imports without saving the draft
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-add-missing-import
+  Scenario Outline: Add a missing import to a Kotlin buffer using the compiler
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin quick fix review
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    And the person runs the synchronized application module from Java Run
+    Then the Java application calls Kotlin and receives the result of its call back into Java
+    And Kotlin Quick Fix adds the unique import to the buffer and refuses an ambiguous type
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-import-binary-static-functions
+  Scenario Outline: Import static methods from the JDK and a dependency into a Kotlin draft
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin binary method import review
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Quick Fix imports static methods from the JDK and dependency JAR
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-project-imports
+  Scenario Outline: Add an import from the Kotlin source set's visible dependencies
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin project import review
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    And the person runs the synchronized application module from Java Run
+    Then the Java application calls Kotlin and receives the result of its call back into Java
+    And Kotlin Quick Fix imports visible dependency and workspace types and preserves the buffer on refusal
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  Scenario Outline: Move a saved Kotlin function and undo the provider transaction
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin <review> review
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    And the person runs the synchronized application module from Java Run
+    Then the Java application runs the Kotlin entry point
+    And Kotlin Move updates the caller and restores both open files with Undo
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    @native-kotlin-move
+    Examples:
+      | project                            | review |
+      | Maven module                       | move   |
+      | Gradle module (Kotlin in a library) | move   |
+
+    @native-kotlin-move-mixed
+    Examples:
+      | project                            | review     |
+      | Maven module                       | mixed move |
+      | Gradle module (Kotlin in a library) | mixed move |
+
+  @native-kotlin-safe-delete
+  Scenario Outline: Safely delete an unused Kotlin property and undo the transaction
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin safe delete review
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    And the person runs the synchronized application module from Java Run
+    Then the Java application runs the Kotlin entry point
+    And Kotlin Safe Delete refuses a used property and restores an unused property with Undo
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  Scenario Outline: Review extraction of a Kotlin expression with the selected runtime
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin extract variable review
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    And the person runs the synchronized application module from Java Run
+    Then the Java application runs the Kotlin entry point
+    And Kotlin Extract Variable <outcome>
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    @native-kotlin-extract-variable
+    Examples:
+      | project                            | outcome                                             |
+      | Maven module                       | preserves evaluation order and restores the source with Undo |
+      | Gradle module (Kotlin in a library) | preserves evaluation order and restores the source with Undo |
+
+    @native-kotlin-extract-variable-unavailable
+    Examples:
+      | project      | outcome                                              |
+      | Maven module | is unavailable when the runtime lacks saved selection support |
+
+  @native-kotlin-inline-variable
+  Scenario Outline: Inline a Kotlin variable at all verified reads and undo the transaction
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin inline variable review
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    And the person runs the synchronized application module from Java Run
+    Then the Java application runs the Kotlin entry point
+    And Kotlin Inline Variable replaces verified reads and preserves evaluation order through Undo
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-inline-method-proposal
+  Scenario Outline: Review a read-only Kotlin Inline Method proposal
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin inline method review
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Inline Method shows a read-only proposal and refuses a helper with two calls
+    When the person runs the synchronized application module from Java Run
+    Then the Java application runs the Kotlin entry point
+    And Kotlin Inline Method shows the provider outcome after compilation
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-extract-method-proposal
+  Scenario Outline: Review a read-only Kotlin Extract Method proposal
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin extract method review
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Extract Method shows a read-only proposal and refuses a partial expression
+    When the person runs the synchronized application module from Java Run
+    Then the Java application runs the Kotlin entry point
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-managed-extract-method
+  Scenario Outline: Apply Kotlin Extract Method and restore the saved source
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin managed extract method review
+    And the isolated RefactorKit distribution is in the standard user installation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Extract Method applies a verified plan and preserves the result before Undo
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-managed-inline-method
+  Scenario Outline: Apply Kotlin Inline Method and restore the saved source
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin managed inline method review
+    And the isolated RefactorKit distribution is in the standard user installation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Inline Method applies a verified plan and preserves the result before Undo
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-reorder-parameters
+  Scenario Outline: Move a Kotlin parameter to the front and preserve argument bindings
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin reorder parameters review
+    And the isolated RefactorKit distribution is in the standard user installation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Change Signature reads the declared order and verifies the reordered result before Undo
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-constructor-reorder
+  Scenario Outline: Reorder a Kotlin primary constructor and preserve call evaluation order
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin reorder constructor parameters review
+    And the isolated RefactorKit distribution is in the standard user installation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Change Signature reorders a primary constructor and restores it on Undo
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-constructor-add-remove
+  Scenario Outline: Add and remove a Kotlin primary constructor parameter
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin edit constructor parameters review
+    And the isolated RefactorKit distribution is in the standard user installation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Change Signature adds a constructor parameter, removes an unused parameter and undoes both edits
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-secondary-constructor-edits
+  Scenario Outline: Edit a Kotlin secondary constructor and preserve other overloads
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin edit constructor parameters review
+    And the isolated RefactorKit distribution is in the standard user installation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Change Signature reviews three edits to the selected secondary constructor and undoes each edit
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-private-member-parameter-edits
+  Scenario Outline: Edit a Kotlin private member signature and preserve other overloads
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin edit member parameters review
+    And the isolated RefactorKit distribution is in the standard user installation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Change Signature reviews edits to the selected private member overload and undoes each edit
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-private-extension-parameter-edits
+  Scenario Outline: Edit a Kotlin private extension signature and preserve other overloads
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin edit extension parameters review
+    And the isolated RefactorKit distribution is in the standard user installation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Change Signature reviews edits to the selected private extension overload and undoes each edit
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-private-suspend-parameter-edits
+  Scenario Outline: Edit a Kotlin private suspend signature and preserve other overloads
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin edit suspend parameters review
+    And the isolated RefactorKit distribution is in the standard user installation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Change Signature reviews edits to the selected private suspend overload and undoes each edit
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-private-jvmname-parameter-edits
+  Scenario Outline: Edit a Kotlin private @JvmName signature and preserve other overloads
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin edit @JvmName parameters review
+    And the isolated RefactorKit distribution is in the standard user installation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Change Signature reviews edits to the selected private @JvmName overload and undoes each edit
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-add-parameter
+  Scenario Outline: Append a Kotlin Int parameter while preserving defaults and nested calls
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin add parameter review
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Change Signature adds an Int argument to existing calls and verifies the result before Undo
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-remove-parameter
+  Scenario Outline: Remove an unused Kotlin Int parameter while retaining defaults and effectful arguments
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin remove parameter review
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Change Signature removes an unused Int parameter and verifies the result before Undo
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-change-parameter-type
+  Scenario Outline: Widen a Kotlin parameter and preserve the verified arithmetic
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin change parameter type review
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Change Signature widens an Int parameter and verifies the arithmetic and Undo
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-same-source-set-draft-definition
+  Scenario Outline: Follow F12 within a Kotlin production source set before saving
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin multi-file draft
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 follows definitions in the current draft and a companion draft in the same source set
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-same-source-set-draft-definition @native-kotlin-test-draft-definition
+  Scenario Outline: Follow an unsaved Kotlin test declaration before and after building production sources
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST multi-file draft
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 follows definitions in the current draft and a companion draft in the same source set in TEST
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-to-saved-definition
+  Scenario Outline: Open a saved production definition from a Kotlin draft
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin multi-file draft
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 opens the saved declaration from a draft and follows changes in the destination draft
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-to-saved-definition
+  Scenario Outline: Open a saved test definition from a Kotlin draft before and after building production sources
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST multi-file draft
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 opens the saved declaration from a draft and follows changes in the destination draft in TEST
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-member-definition
+  Scenario Outline: Open the exact Kotlin class method overload from an unsaved production call
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin member draft definition
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 opens the exact class method overload from a draft
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-companion-definition
+  Scenario Outline: Open the exact Kotlin companion function overload from an unsaved production call
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin companion draft definition
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 opens the exact companion function overload from a draft
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-jvm-static-companion-definition
+  Scenario Outline: Open the exact Kotlin @JvmStatic companion function overload from an unsaved production call
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin @JvmStatic companion draft definition
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 opens the exact @JvmStatic companion function overload from a draft
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-companion-definition
+  Scenario Outline: Open the exact Kotlin companion function overload from an unsaved test call
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST companion draft definition
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 opens the exact companion function overload from a draft in TEST
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-member-definition
+  Scenario Outline: Open the exact Kotlin test overload before and after building production sources
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST member draft definition
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 opens the exact class method overload from a draft in TEST
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-mutable-delegated-property-navigation
+  Scenario Outline: Navigate from an update in a Kotlin production draft to a mutable delegated property
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin delegated read-write top-level property draft definition
+    When the person opens the reference Java source through Quick Open and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 follows a top-level property from compound updates and rejects a renamed declaration
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-mutable-delegated-property-navigation
+  Scenario Outline: Find reads, assignments and updates of a mutable delegated Kotlin property
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin draft delegated read-write top-level property usage search
+    When the person opens the reference Java source through Quick Open and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Find Usages navigates current drafts and saved source and rejects a changed draft for a read-write top-level property declaration
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-delegated-member-navigation
+  Scenario Outline: Navigate from a Kotlin draft to a mutable delegated class property
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin delegated read-write property draft definition
+    When the person opens the reference Java source through Quick Open and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 follows a property from compound updates and rejects a renamed declaration
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-delegated-member-navigation
+  Scenario Outline: Find reads and updates of a mutable delegated Kotlin class property
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin draft delegated read-write property usage search
+    When the person opens the reference Java source through Quick Open and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Find Usages navigates current drafts and saved source and rejects a changed draft for a read-write property declaration
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-property-import-alias
+  Scenario Outline: Navigate to and find usages of an aliased Kotlin property
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin aliased delegated property draft definition
+    When the person opens the reference Java source through Quick Open and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin navigation follows the imported property and reveals its aliased reads and writes
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-delegated-property-navigation
+  Scenario Outline: Navigate to a delegated Kotlin property from a production draft
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin delegated property draft definition
+    When the person opens the reference Java source through Quick Open and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 opens a saved property, follows a moved property draft and rejects removal
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-delegated-property-navigation
+  Scenario Outline: Find usages of a delegated Kotlin property across production drafts and saved source
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin draft delegated property usage search
+    When the person opens the reference Java source through Quick Open and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Find Usages navigates current drafts and saved source and rejects a changed draft for a property declaration
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-property-definition
+  Scenario Outline: Navigate from a Kotlin production draft to a saved or drafted property
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin property draft definition
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 opens a saved property, follows a moved property draft and rejects removal
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-property-definition
+  Scenario Outline: Navigate from a Kotlin test draft to a saved or drafted property
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST property draft definition
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 opens a saved property, follows a moved property draft and rejects removal in TEST
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-member-property-definition
+  Scenario Outline: Navigate from a Kotlin production draft to a saved or drafted class property
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin member property draft definition
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 opens a saved class property, follows a moved property draft and rejects removal
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-member-property-definition
+  Scenario Outline: Navigate from a Kotlin test draft to a saved or drafted class property
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST member property draft definition
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 opens a saved class property, follows a moved property draft and rejects removal in TEST
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-constructor-property-definition
+  Scenario Outline: Navigate from a Kotlin production draft to a saved or drafted primary constructor property
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin constructor property draft definition
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 opens a saved constructor property, follows a moved property draft and rejects removal
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-constructor-property-definition
+  Scenario Outline: Navigate from a Kotlin test draft to a saved or drafted primary constructor property
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST constructor property draft definition
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 opens a saved constructor property, follows a moved property draft and rejects removal in TEST
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-mutable-property-definition
+  Scenario Outline: Navigate from a Kotlin production draft to a saved or drafted mutable class property
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin mutable property draft definition
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 opens a saved mutable property, follows a moved property draft and rejects removal
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-mutable-property-definition
+  Scenario Outline: Navigate from a Kotlin test draft to a saved or drafted mutable class property
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST mutable property draft definition
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 opens a saved mutable property, follows a moved property draft and rejects removal in TEST
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-mutable-constructor-property-definition
+  Scenario Outline: Navigate from a Kotlin production draft to a saved or drafted mutable primary constructor property
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin mutable constructor property draft definition
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 opens a saved mutable constructor property, follows a moved property draft and rejects removal
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-mutable-constructor-property-definition
+  Scenario Outline: Navigate from a Kotlin test draft to a saved or drafted mutable primary constructor property
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST mutable constructor property draft definition
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 opens a saved mutable constructor property, follows a moved property draft and rejects removal in TEST
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-mutable-top-level-property-definition
+  Scenario Outline: Navigate from a Kotlin production draft to a saved or drafted mutable top-level property
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin mutable top-level property draft definition
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 opens a saved mutable top-level property, follows a moved property draft and rejects removal
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-mutable-top-level-property-definition
+  Scenario Outline: Navigate from a Kotlin test draft to a saved or drafted mutable top-level property
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST mutable top-level property draft definition
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 opens a saved mutable top-level property, follows a moved property draft and rejects removal in TEST
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-read-write-property-definition
+  Scenario Outline: Navigate from a Kotlin production draft to a saved or drafted compound update of a class property
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin read-write property draft definition
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 follows a property from compound updates and rejects a renamed declaration
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-read-write-property-definition
+  Scenario Outline: Navigate from a Kotlin test draft to a saved or drafted compound update of a class property
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST read-write property draft definition
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 follows a property from compound updates and rejects a renamed declaration in TEST
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-read-write-constructor-property-definition
+  Scenario Outline: Navigate from a compound update in a Kotlin production draft to a primary constructor property
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin read-write constructor property draft definition
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 follows a constructor property from compound updates and rejects a renamed declaration
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-read-write-constructor-property-definition
+  Scenario Outline: Navigate from a compound update in a Kotlin test draft to a primary constructor property
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST read-write constructor property draft definition
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 follows a constructor property from compound updates and rejects a renamed declaration in TEST
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-read-write-top-level-property-definition
+  Scenario Outline: Navigate from a compound update in a Kotlin production draft to a top-level property
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin read-write top-level property draft definition
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 follows a top-level property from compound updates and rejects a renamed declaration
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-read-write-top-level-property-definition
+  Scenario Outline: Navigate from a compound update in a Kotlin test draft to a top-level property
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST read-write top-level property draft definition
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 follows a top-level property from compound updates and rejects a renamed declaration in TEST
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-type-definition
+  Scenario Outline: Open a Kotlin production class from a draft type use or constructor call
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin <fixture>
+    When the person opens the reference Java source through Quick Open and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 opens the exact class declaration from type and constructor uses in a draft
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                             | fixture                           |
+      | Maven module                        | type draft definition             |
+      | Gradle module (Kotlin in a library) | type draft definition             |
+      | Maven module                        | value class type draft definition |
+      | Gradle module (Kotlin in a library) | value class type draft definition |
+
+  @native-kotlin-draft-type-definition
+  Scenario Outline: Open a Kotlin test class from a draft before and after building production sources
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST type draft definition
+    When the person opens the reference Java source through Quick Open and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 opens the exact class declaration from type and constructor uses in a draft in TEST
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-java-definition
+  Scenario Outline: Open the exact saved Java method from an unsaved Kotlin call
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin Java definition from draft
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 opens the saved Java method from a draft and protects a modified Java destination
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-java-overlay-definition
+  Scenario Outline: Open the Java declaration in the current editor buffer from Kotlin
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin Java definition from draft
+    When the person opens the reference Java source through Quick Open and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 follows the Java declaration as it moves in its draft
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-java-overlay-usages
+  Scenario Outline: Find Java and Kotlin calls to a Java method from Kotlin
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin Java definition from draft
+    When the person opens the reference Java source through Quick Open and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Find Usages opens the Java draft call and retires it after an edit
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-java-draft-java-method-usages
+  Scenario Outline: Find Java and Kotlin calls from a Java method declaration
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin Java definition from draft
+    When the person opens the reference Java source through Quick Open and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Find JVM usages at the Java declaration follows Kotlin draft calls
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-java-saved-java-method-usages
+  Scenario Outline: Find Java and Kotlin calls from a saved Java declaration
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin Java definition from draft
+    When the person opens the reference Java source through Quick Open and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Find JVM usages at the Java declaration includes saved Kotlin calls
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-control-click-definition
+  Scenario: Open the Java declaration at a modified click in a Kotlin draft
+    Given the Java Run GUI has a mixed Java and Kotlin Maven module and a capable daemon for Kotlin Java definition from draft
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Control-click opens the Java definition at the clicked token in the unsaved buffer
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+  @native-kotlin-draft-test-to-main-java-definition
+  Scenario Outline: Open a saved Java production method from a Kotlin test draft
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST Java definition from draft
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 opens the saved Java method from a draft and protects a modified Java destination in TEST
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-to-saved-upstream-java-definition
+  Scenario Outline: Open an exact <method> overload in a <dependency> Java dependency from Kotlin
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin <dependency> upstream Java definition from draft
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin F12 opens the exact saved upstream Java overload and protects a modified destination
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            | dependency | method   |
+      | Maven module                       | direct     | static   |
+      | Gradle module (Kotlin in a library) | direct     | static   |
+      | Maven module                       | transitive | instance |
+      | Gradle module (Kotlin in a library) | transitive | instance |
+
+  @native-jvm-downstream-java-method-usages
+  Scenario Outline: Find the callers of a Java overload in dependent production modules
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin transitive upstream Java definition from draft
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Find Usages follows the selected Java overload across the production dependency graph
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-java-dependency-diagnostics
+  Scenario Outline: Check Kotlin diagnostics with saved Java production dependencies
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin transitive upstream Java definition from draft
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin diagnostics resolve saved Java dependencies and clear the repaired draft marker
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-kotlin-dependency-diagnostics
+  Scenario Outline: Check Kotlin diagnostics with saved Kotlin production dependencies
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin transitive upstream Kotlin saved draft definition
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin diagnostics resolve saved Kotlin dependencies and clear the repaired draft marker
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-upstream-draft-diagnostics
+  Scenario Outline: Check an unchanged Kotlin consumer after editing a transitive dependency
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin transitive upstream Kotlin saved draft definition
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin diagnostics follow changes in the Kotlin dependency draft
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-upstream-java-draft-diagnostics
+  Scenario Outline: Check an unchanged Kotlin consumer after editing a Java dependency
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin direct upstream Java definition from draft
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin diagnostics follow changes in the Java dependency draft
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-import-call-shapes
+  Scenario Outline: Import extensions used with explicit type arguments and trailing lambdas
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin transitive upstream Kotlin saved draft definition
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Add Missing Import resolves calls with explicit type arguments and trailing lambdas
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-import-object-functions
+  Scenario Outline: Import a function of an object declared in a Kotlin library draft
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin transitive upstream Kotlin saved draft definition
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Add Missing Import resolves the applicable function of the Kotlin object
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-import-companion-functions
+  Scenario Outline: Import a companion function declared in a Kotlin library draft
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin transitive upstream Kotlin saved draft definition
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Add Missing Import resolves the applicable function of the Kotlin companion
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-import-extension-functions
+  Scenario Outline: Import an applicable extension for a safe call into a transitive library draft
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin transitive upstream Kotlin saved draft definition
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Add Missing Import resolves the extension overload on the nullable receiver
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-import-top-level-functions
+  Scenario Outline: Import an applicable top-level function from a transitive library draft
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin transitive upstream Kotlin saved draft definition
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Add Missing Import resolves the applicable top-level function from the library draft
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-import-reference-sites
+  Scenario Outline: Import types from parameter declarations and constructor calls
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin transitive upstream Kotlin saved draft definition
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Add Missing Import resolves both a parameter type and a constructor call from the library draft
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-workspace-dependency-import
+  Scenario Outline: Import a Kotlin type from a transitive library draft
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin transitive upstream Kotlin saved draft definition
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Add Missing Import follows the library draft and changes only the application buffer through an intermediate Kotlin module
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-workspace-dependency-java-import
+  Scenario Outline: Import a Java type from a transitive library draft into Kotlin
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin transitive upstream Java definition from draft
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Add Missing Import follows the library draft and changes only the application buffer through an intermediate Java module
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-import-java-static-functions
+  Scenario Outline: Import a static Java method from a transitive library draft into Kotlin
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin transitive upstream Java definition from draft
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Add Missing Import resolves the applicable Java static method
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-workspace-dependency-completion
+  Scenario Outline: Complete a Kotlin receiver member through an intermediate module
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin transitive upstream Kotlin saved draft definition
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin draft completion follows member changes through the intermediate module
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-upstream-call-assistance
+  Scenario Outline: Show the signature of a Kotlin call through an intermediate module
+    Given the Java Run GUI has a mixed Java and Kotlin <tool> module and a capable daemon for Kotlin transitive upstream Kotlin saved draft definition
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin hover and Signature Help follow the visible Kotlin dependency
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | tool   |
+      | Maven  |
+      | Gradle |
+
+  @native-kotlin-upstream-java-call-assistance
+  Scenario Outline: Show the signature of a Java dependency call from Kotlin
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin direct upstream Java definition from draft
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin hover and Signature Help follow the visible Java dependency
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-usages
+  Scenario Outline: Find Kotlin usages across production drafts and saved source
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin draft usage search
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Find Usages navigates current drafts and saved source and rejects a changed draft
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-test-draft-usages
+  Scenario Outline: Find Kotlin usages across test drafts and saved source
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST draft usage search
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Find Usages navigates current drafts and saved source and rejects a changed draft in TEST
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-member-usages
+  Scenario Outline: Find usages of the exact Kotlin member overload across production drafts and saved source
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin draft member usage search
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Find Usages navigates current drafts and saved source and rejects a changed draft for a member overload
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-companion-usages
+  Scenario Outline: Find usages of the exact Kotlin companion overload across production drafts and saved source
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin draft companion usage search
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Find Usages navigates current drafts and saved source and rejects a changed draft for a companion overload
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-jvm-static-companion-usages
+  Scenario Outline: Find usages of the exact Kotlin @JvmStatic companion overload across production drafts and saved source
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin draft @JvmStatic companion usage search
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Find Usages navigates current drafts and saved source and rejects a changed draft for a @JvmStatic companion overload
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-companion-usages
+  Scenario Outline: Find usages of the exact Kotlin companion overload across test drafts and saved source
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST draft companion usage search
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Find Usages navigates current drafts and saved source and rejects a changed draft in TEST for a companion overload
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-member-usages
+  Scenario Outline: Find usages of the exact Kotlin member overload across test drafts and saved source
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST draft member usage search
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Find Usages navigates current drafts and saved source and rejects a changed draft in TEST for a member overload
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-type-usages
+  Scenario Outline: Find usages of a Kotlin class across production drafts and saved source
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin <fixture>
+    When the person opens the reference Java source through Quick Open and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Find Usages navigates current drafts and saved source and rejects a changed draft for a type declaration
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                             | fixture                             |
+      | Maven module                        | draft type usage search             |
+      | Gradle module (Kotlin in a library) | draft type usage search             |
+      | Maven module                        | draft value class type usage search |
+      | Gradle module (Kotlin in a library) | draft value class type usage search |
+
+  @native-kotlin-draft-type-usages
+  Scenario Outline: Find usages of a Kotlin class across test drafts and saved source
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST draft type usage search
+    When the person opens the reference Java source through Quick Open and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Find Usages navigates current drafts and saved source and rejects a changed draft in TEST for a type declaration
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-property-usages
+  Scenario Outline: Find usages of a Kotlin top-level property across production drafts and saved source
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin draft property usage search
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Find Usages navigates current drafts and saved source and rejects a changed draft for a property declaration
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-property-usages
+  Scenario Outline: Find usages of a Kotlin top-level property across test drafts and saved source
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST draft property usage search
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Find Usages navigates current drafts and saved source and rejects a changed draft in TEST for a property declaration
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-member-property-usages
+  Scenario Outline: Find usages of a Kotlin class property across production drafts and saved source
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin draft member property usage search
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Find Usages navigates current drafts and saved source and rejects a changed draft for a member property declaration
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-member-property-usages
+  Scenario Outline: Find usages of a Kotlin class property across test drafts and saved source
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST draft member property usage search
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Find Usages navigates current drafts and saved source and rejects a changed draft in TEST for a member property declaration
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-constructor-property-usages
+  Scenario Outline: Find usages of a Kotlin primary constructor property across production drafts and saved source
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin draft constructor property usage search
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Find Usages navigates current drafts and saved source and rejects a changed draft for a constructor property declaration
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-constructor-property-usages
+  Scenario Outline: Find usages of a Kotlin primary constructor property across test drafts and saved source
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST draft constructor property usage search
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Find Usages navigates current drafts and saved source and rejects a changed draft in TEST for a constructor property declaration
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-mutable-property-usages
+  Scenario Outline: Find usages of a Kotlin mutable class property across production drafts and saved source
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin draft mutable property usage search
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Find Usages navigates current drafts and saved source and rejects a changed draft for a mutable property declaration
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-mutable-property-usages
+  Scenario Outline: Find usages of a Kotlin mutable class property across test drafts and saved source
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST draft mutable property usage search
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Find Usages navigates current drafts and saved source and rejects a changed draft in TEST for a mutable property declaration
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-mutable-constructor-property-usages
+  Scenario Outline: Find usages of a Kotlin mutable primary constructor property across production drafts and saved source
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin draft mutable constructor property usage search
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Find Usages navigates current drafts and saved source and rejects a changed draft for a mutable constructor property declaration
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-mutable-constructor-property-usages
+  Scenario Outline: Find usages of a Kotlin mutable primary constructor property across test drafts and saved source
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST draft mutable constructor property usage search
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Find Usages navigates current drafts and saved source and rejects a changed draft in TEST for a mutable constructor property declaration
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-read-write-property-usages
+  Scenario Outline: Find usages of a Kotlin compound update of a class property across production drafts and saved source
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin draft read-write property usage search
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Find Usages navigates current drafts and saved source and rejects a changed draft for a read-write property declaration
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-read-write-property-usages
+  Scenario Outline: Find usages of a Kotlin compound update of a class property across test drafts and saved source
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST draft read-write property usage search
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Find Usages navigates current drafts and saved source and rejects a changed draft in TEST for a read-write property declaration
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-read-write-constructor-property-usages
+  Scenario Outline: Find reads and compound updates of a primary constructor property in Kotlin production sources
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin draft read-write constructor property usage search
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Find Usages navigates current drafts and saved source and rejects a changed draft for a read-write constructor property declaration
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-read-write-constructor-property-usages
+  Scenario Outline: Find reads and compound updates of a primary constructor property in Kotlin test sources
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST draft read-write constructor property usage search
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Find Usages navigates current drafts and saved source and rejects a changed draft in TEST for a read-write constructor property declaration
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-read-write-top-level-property-usages
+  Scenario Outline: Find reads and compound updates of a top-level property in Kotlin production sources
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin draft read-write top-level property usage search
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Find Usages navigates current drafts and saved source and rejects a changed draft for a read-write top-level property declaration
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-read-write-top-level-property-usages
+  Scenario Outline: Find reads and compound updates of a top-level property in Kotlin test sources
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST draft read-write top-level property usage search
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Find Usages navigates current drafts and saved source and rejects a changed draft in TEST for a read-write top-level property declaration
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-multi-file-draft
+  Scenario Outline: Resolve and diagnose a Kotlin draft with another unsaved main source
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin multi-file draft
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin resolves declarations across unsaved buffers and refreshes diagnostics when a companion changes
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-multi-file-draft
+  Scenario Outline: Resolve Kotlin test drafts and refuse a mixed source-set overlay
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST multi-file draft
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin resolves declarations across unsaved buffers and refreshes diagnostics when a companion changes in TEST
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-multi-file-draft-actions
+  Scenario Outline: Use signature help and import a type declared in another unsaved Kotlin source
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin multi-file draft
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin shows signature help and offers an import from another draft
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-multi-file-draft-actions
+  Scenario Outline: Use signature help and import a type declared in another unsaved Kotlin test source
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST multi-file draft
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin shows signature help and offers an import from another draft in TEST
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-mixed-draft-diagnostics
+  Scenario Outline: Diagnose a Kotlin call after editing a Java buffer
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin draft diagnostics
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin diagnostics follow the Java draft while the Kotlin buffer stays clean
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-java-draft-import
+  Scenario Outline: Import a type from an unsaved Java source into Kotlin
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin draft diagnostics
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin offers the import from the Java draft and rejects two matching Java types
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-mixed-draft-call-assistance
+  Scenario Outline: Inspect a Kotlin call while editing its Java declaration
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin draft diagnostics
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Completion, Hover and Signature Help follow the Java draft
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-automatic-saved-diagnostics
+  Scenario Outline: Keep checked Kotlin problems across tabs and resume after a build configuration change
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin draft diagnostics
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Problems retains saved Kotlin diagnostics across tabs, checks the saved file on request and resumes after synchronization
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-diagnostics
+  Scenario Outline: Diagnose and correct an unsaved Kotlin source
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin draft diagnostics
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin diagnoses the unsaved buffer and clears the diagnostic after a correction
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-draft-diagnostics
+  Scenario Outline: Diagnose an unsaved Kotlin test with an isolated test classpath
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST draft diagnostics
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin diagnoses the unsaved buffer and clears the diagnostic after a correction in TEST
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-test-draft-outline
+  Scenario Outline: Open a Kotlin test declaration that uses a Java draft before and after compiling production sources
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST draft outline
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Go to Kotlin Symbol in File filters and opens the unsaved test declaration before and after compiling production sources
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-project-symbols
+  Scenario Outline: Open a saved Kotlin declaration from a project-wide search started in Java
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST draft diagnostics
+    And the isolated RefactorKit distribution is in the standard user installation
+    When the person opens and edits the Java source before the Kotlin symbol search
+    And the person explicitly saves the edited Java source before project synchronization
+    Then the IDE discovers RefactorKit from the standard user installation without provider overrides
+    When the person synchronizes the selected execution project with its full JDK
+    Then Search Everywhere and Go to Kotlin Symbol in Project open a saved Kotlin test declaration without compiling the project
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-parameter-hints
+  Scenario Outline: Show compiler-verified parameter names when scrolling a large Kotlin file
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST parameter hints
+    And the isolated RefactorKit distribution is in the standard user installation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin updates viewport hints for overloads and applies independent argument and type hint preferences
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-expression-type-definition
+  Scenario Outline: Open the inferred Kotlin type from saved and unsaved expressions
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin expression type definition
+    And the isolated RefactorKit distribution is in the standard user installation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    Then the IDE discovers RefactorKit from the standard user installation without provider overrides
+    When the person synchronizes the selected execution project with its full JDK
+    Then Go to Type Definition opens the inferred Kotlin type in saved and draft MAIN and TEST files
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-upstream-expression-type-definition
+  Scenario Outline: Open a saved Kotlin library type from an application expression
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin upstream expression type definition
+    And the isolated RefactorKit distribution is in the standard user installation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    Then the IDE discovers RefactorKit from the standard user installation without provider overrides
+    When the person synchronizes the selected execution project with its full JDK
+    Then Go to Type Definition opens the saved Kotlin library type from a saved caller and then from its draft
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                       |
+      | Maven module                  |
+      | Gradle module (single module) |
+
+  @native-kotlin-draft-upstream-expression-type-definition
+  Scenario Outline: Open a Kotlin library type changed only in an editor buffer
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin upstream expression type definition
+    And the isolated RefactorKit distribution is in the standard user installation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    Then the IDE discovers RefactorKit from the standard user installation without provider overrides
+    When the person synchronizes the selected execution project with its full JDK
+    Then Go to Type Definition follows a changed library type while the Kotlin caller stays unchanged
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                       |
+      | Maven module                  |
+      | Gradle module (single module) |
+
+  @native-kotlin-java-expression-type-definition
+  Scenario Outline: Open a saved Java type inferred in Kotlin
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin Java expression type definition
+    And the isolated RefactorKit distribution is in the standard user installation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    Then the IDE discovers RefactorKit from the standard user installation without provider overrides
+    When the person synchronizes the selected execution project with its full JDK
+    Then Go to Type Definition opens saved Java types from Kotlin MAIN and TEST and a captured Java type from Kotlin MAIN
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                       |
+      | Maven module                  |
+      | Gradle module (single module) |
+
+  @native-kotlin-upstream-java-expression-type-definition
+  Scenario Outline: Open a Java library type inferred in Kotlin
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin upstream Java expression type definition
+    And the isolated RefactorKit distribution is in the standard user installation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    Then the IDE discovers RefactorKit from the standard user installation without provider overrides
+    When the person synchronizes the selected execution project with its full JDK
+    Then Go to Type Definition opens the Java library class and record from Kotlin MAIN and TEST
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                       |
+      | Maven module                  |
+      | Gradle module (single module) |
+
+  @native-kotlin-test-java-draft-type-definition
+  Scenario Outline: Open a captured Java TEST type inferred in Kotlin
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST Java draft type definition
+    And the isolated RefactorKit distribution is in the standard user installation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    Then the IDE discovers RefactorKit from the standard user installation without provider overrides
+    When the person synchronizes the selected execution project with its full JDK
+    Then Go to Type Definition opens the captured Java TEST record from an unchanged Kotlin TEST caller
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                       |
+      | Maven module                  |
+      | Gradle module (single module) |
+
+  @native-kotlin-file-creation
+  Scenario Outline: Create Kotlin production and test declarations from the file explorer
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST draft diagnostics
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then the person creates and saves Kotlin sources in MAIN and TEST and compiles them in a project copy
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-test-change-parameter-type
+  Scenario Outline: Widen a Kotlin test parameter with an isolated test classpath
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST change parameter type
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Change Signature widens an Int parameter and verifies the arithmetic and Undo in TEST
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-test-remove-parameter
+  Scenario Outline: Remove an unused Kotlin test parameter with an isolated test classpath
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST remove parameter
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Change Signature removes an unused Int parameter and verifies the result before Undo in TEST
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-test-add-parameter
+  Scenario Outline: Append a Kotlin test parameter while preserving defaults in an isolated test classpath
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST add parameter
+    And the isolated RefactorKit distribution is in the standard user installation
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Change Signature adds an Int argument to existing calls and verifies the result before Undo in TEST
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
+
+  @native-kotlin-test-reorder-parameters
+  Scenario Outline: Move a Kotlin test parameter to the front with an isolated test classpath
+    Given the Java Run GUI has a mixed Java and Kotlin <project> and a capable daemon for Kotlin TEST reorder parameters
+    When the person opens the reference Java source and leaves an unsaved edit
+    And the person explicitly saves the edited Java source before project synchronization
+    And the person synchronizes the selected execution project with its full JDK
+    Then Kotlin Change Signature reads the declared order and verifies the reordered result before Undo in TEST
+    When the person restores the saved reference source and closes the project execution IDE
+    Then the IDE exits cleanly with all reference source and build inputs preserved
+
+    Examples:
+      | project                            |
+      | Maven module                       |
+      | Gradle module (Kotlin in a library) |
 
   @native-java-maven-mixed-jvm
   Scenario: Run and debug a Java application that calls Kotlin in the same Maven module
@@ -633,6 +5487,7 @@ Business Need: Develop Java modules using the selected SDK and effective project
     When the person restores the saved reference source and closes the project execution IDE
     Then the IDE exits cleanly with all reference source and build inputs preserved
 
+  @native-java-project-context-inspection
   Scenario: Inspect Maven source ownership, refuse obsolete evidence and present Gradle as partial
     Given the project context GUI has real Maven and Gradle reference projects and a capable daemon
     When the person opens the reference Java source and leaves an unsaved edit

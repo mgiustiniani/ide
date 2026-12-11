@@ -5,6 +5,38 @@ def ideMethodSource = null
 try {
     if (ideSourceAccessor != null) ideMethodSource = org.gradle.api.tasks.testing.TestDescriptor.classLoader.loadClass('org.gradle.api.tasks.testing.source.MethodSource')
 } catch (ClassNotFoundException ignored) { }
+if ((ideSourceAccessor == null || ideMethodSource == null) && gradle.parent == null && ideMethods.legacyJunit != null) {
+    // Older Gradle does not expose a test source. The JUnit Platform test worker can
+    // report the identity directly, using a distinct report directory for each task.
+    def listener = ideMethods.legacyJunit
+    def ready = false
+    try {
+        def compiler = javax.tools.ToolProvider.getSystemJavaCompiler()
+        if (compiler != null) {
+            def diagnostics = new ByteArrayOutputStream()
+            ready = compiler.run(null, diagnostics, diagnostics, '-source', '8', '-target', '8',
+                '-Xlint:-options', '-proc:none', '-implicit:none', '-sourcepath', listener.stubs,
+                '-d', listener.classes, listener.source) == 0
+        }
+    } catch (Exception ignored) { }
+      catch (LinkageError ignored) { }
+    if (ready) {
+        gradle.projectsEvaluated {
+            gradle.rootProject.allprojects.each { project ->
+                project.tasks.withType(org.gradle.api.tasks.testing.Test).configureEach { testTask ->
+                    if (!(testTask.options instanceof org.gradle.api.tasks.testing.junitplatform.JUnitPlatformOptions)) return
+                    if (testTask.systemProperties.keySet().any { key -> key.startsWith('ide.gradle.test.methods') }) return
+                    if (!testTask.reports.junitXml.required.get()) return
+                    testTask.classpath += project.files(listener.classes)
+                    testTask.systemProperty('ide.gradle.test.methods', listener.events)
+                    testTask.systemProperty('ide.gradle.test.methods.request', listener.request)
+                    testTask.systemProperty('ide.gradle.test.methods.report',
+                        testTask.reports.junitXml.outputLocation.get().asFile.absolutePath)
+                }
+            }
+        }
+    }
+}
 if (ideSourceAccessor != null && ideMethodSource != null && gradle.parent == null) {
     // A Gradle-owned service closes after its consuming tasks, including failed tasks.
     def ideLoader = new GroovyClassLoader(this.class.classLoader)
@@ -29,7 +61,7 @@ if (ideSourceAccessor != null && ideMethodSource != null && gradle.parent == nul
             private final Map<String, java.net.URLClassLoader> loaders = [:]
             private final Map<List<String>, Map<String, String>> declarations = [:]
             @groovy.transform.CompileStatic
-            private static Class<?> declaration(Class<?> type, String method) {
+            private static java.lang.reflect.Method declaration(Class<?> type, String method) {
                 List<Class<?>> pending = new ArrayList<Class<?>>()
                 Set<Class<?>> seen = new HashSet<Class<?>>()
                 pending.add(type)
@@ -53,7 +85,7 @@ if (ideSourceAccessor != null && ideMethodSource != null && gradle.parent == nul
                     if (parent != null) pending.add(parent)
                     for (Class<?> contract : current.getInterfaces()) pending.add(contract)
                 }
-                if (namedDeclarations == 1) return soleDeclaration.getDeclaringClass()
+                if (namedDeclarations == 1) return soleDeclaration
                 if (!publicOnly) return null
                 List<java.lang.reflect.Method> matches = new ArrayList<java.lang.reflect.Method>()
                 for (java.lang.reflect.Method candidate : type.getMethods()) {
@@ -63,7 +95,7 @@ if (ideSourceAccessor != null && ideMethodSource != null && gradle.parent == nul
                     }
                 }
                 if (matches.size() != 1) return null
-                return matches.get(0).getDeclaringClass()
+                return matches.get(0)
             }
             @groovy.transform.CompileStatic
             private static String supportedOwner(String owner) {
@@ -90,10 +122,14 @@ if (ideSourceAccessor != null && ideMethodSource != null && gradle.parent == nul
                 Class<?> type = Class.forName(runtimeClass, false, loader)
                 Map<String, String> result = new LinkedHashMap<String, String>()
                 result.put('testOrigin', codeSource(type))
-                Class<?> owner = declaration(type, method)
+                java.lang.reflect.Method declared = declaration(type, method)
+                Class<?> owner = declared == null ? null : declared.getDeclaringClass()
                 if (owner != null && supportedOwner(owner.getName()) != null) {
                     result.put('declaringClassName', owner.getName())
                     result.put('declaringOrigin', codeSource(owner))
+                    if (declared.getReturnType() == Void.TYPE && declared.getParameterCount() == 1) {
+                        result.put('parameterTypes', declared.getParameterTypes()[0].getName())
+                    }
                 }
                 return result
             }
@@ -184,11 +220,12 @@ if (ideSourceAccessor != null && ideMethodSource != null && gradle.parent == nul
                     output.withDataInputStream { stream ->
                         if (stream.readInt() != queries.size()) throw new IOException('Invalid inspection response')
                         queries.each { query ->
-                            def origin = stream.readUTF(), owner = stream.readUTF(), declaring = stream.readUTF()
+                            def origin = stream.readUTF(), owner = stream.readUTF(), declaring = stream.readUTF(), parameter = stream.readUTF()
                             def result = [:]
                             if (origin) result.testOrigin = origin
                             if (owner) result.declaringClassName = owner
                             if (owner && declaring) result.declaringOrigin = declaring
+                            if (owner && parameter) result.parameterTypes = parameter
                             found[query] = result
                         }
                         if (stream.read() != -1) throw new IOException('Trailing inspection response')
