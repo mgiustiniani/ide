@@ -76,7 +76,7 @@ describe("workspace terminal harness launch capability", () => {
       expect(port.start).not.toHaveBeenCalled();
       await launcher.start("local-agent", authorized);
       expect(port.start).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: "first", generation: 1,
-        trusted: true, cwd: ".", harness: "local-agent" }));
+        trusted: true, cwd: ".", harness: "local-agent" }), expect.any(AbortSignal));
       terminal.setContext({ workspaceId: "second", generation: 2 });
       await launcher.start("local-agent", authorized);
       expect(port.start).toHaveBeenCalledOnce();

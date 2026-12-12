@@ -8,7 +8,8 @@ import type {
 } from "@ide/contracts";
 export interface WorkspaceTerminalPort {
   capabilities(context: WorkspaceTerminalContext): Promise<WorkspaceTerminalCapabilities>;
-  start(request: WorkspaceTerminalStart): Promise<WorkspaceTerminalSnapshot>;
+  /** Cancel a pending launch when supported; the caller still rejects a late response. */
+  start(request: WorkspaceTerminalStart, signal?: AbortSignal): Promise<WorkspaceTerminalSnapshot>;
   read(request: WorkspaceTerminalSession): Promise<WorkspaceTerminalSnapshot>;
   write(
     request: WorkspaceTerminalSession & { dataBase64: string },

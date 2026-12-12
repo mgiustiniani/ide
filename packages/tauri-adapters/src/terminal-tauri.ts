@@ -94,6 +94,11 @@ function nativeSession(request: WorkspaceTerminalSession) {
 function sessionKey(session: WorkspaceTerminalSession): string {
   return JSON.stringify([session.workspaceId, session.generation, session.clientId, session.sessionId]);
 }
+function launchCancelled(): Error {
+  const error = new Error("Terminal launch canceled.");
+  error.name = "AbortError";
+  return error;
+}
 export class TauriTerminalAdapter implements WorkspaceTerminalPort {
   private readonly sessions = new Set<string>();
   async capabilities(request: WorkspaceTerminalContext): Promise<WorkspaceTerminalCapabilities> {
@@ -111,7 +116,8 @@ export class TauriTerminalAdapter implements WorkspaceTerminalPort {
       throw new Error("Invalid terminal capabilities.");
     return data as unknown as WorkspaceTerminalCapabilities;
   }
-  async start(request: WorkspaceTerminalStart) {
+  async start(request: WorkspaceTerminalStart, signal?: AbortSignal) {
+    if (signal?.aborted) throw launchCancelled();
     const { workspaceId, generation, clientId, ...settings } = request;
     const launchId = crypto.randomUUID();
     const recoveryId = crypto.randomUUID();
@@ -119,8 +125,12 @@ export class TauriTerminalAdapter implements WorkspaceTerminalPort {
     const session = { workspaceId, generation, clientId, sessionId: `terminal-launch-${launchId}`, cursor: 0 };
     if (this.sessions.has(sessionKey(session)))
       throw new Error("The terminal launch identity is already in use.");
+    let rejectCancellation!: (error: Error) => void;
+    const cancellation = new Promise<never>((_resolve, reject) => { rejectCancellation = reject; });
+    const onAbort = () => rejectCancellation(launchCancelled());
+    signal?.addEventListener("abort", onAbort, { once: true });
     try {
-      const response = await invokeTauri("start_workspace_terminal", {
+      const response = await Promise.race([invokeTauri("start_workspace_terminal", {
         request: {
           context: { workspaceId, generation, clientId },
           ...settings,
@@ -128,7 +138,8 @@ export class TauriTerminalAdapter implements WorkspaceTerminalPort {
           launchId,
           recoveryId,
         },
-      });
+      }), cancellation]);
+      if (signal?.aborted) throw launchCancelled();
       const started = snapshot(response, session);
       if (!started.reset && started.firstCursor !== 0)
         throw new Error("Terminal output arrived out of order.");
@@ -145,6 +156,8 @@ export class TauriTerminalAdapter implements WorkspaceTerminalPort {
         throw new Error("The terminal launch could not be canceled. Restart the IDE to retry cleanup.");
       }
       throw error;
+    } finally {
+      signal?.removeEventListener("abort", onAbort);
     }
   }
   async read(request: WorkspaceTerminalSession) {

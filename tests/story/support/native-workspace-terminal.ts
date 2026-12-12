@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { access, readFile, realpath, writeFile } from "node:fs/promises";
+import { access, chmod, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -48,6 +48,8 @@ export class NativeWorkspaceTerminalSession {
     reloadRevoked: false,
     nativeCloseExited: false,
     launchRecoveryIpcVerified: false,
+    trustWithdrawalDuringLaunch: false,
+    trustWithdrawalSpawnObserved: false,
     workbenchHarnessStarted: false,
     workbenchPiSessionPreserved: false,
   };
@@ -319,6 +321,41 @@ export class NativeWorkspaceTerminalSession {
     }));
     assert.equal(colors.terminal, colors.foreground);
     this.#proof.realJavaAndShellState = true;
+  }
+  async withdrawTrustDuringLaunch() {
+    const probe = this.file("trust-launch.sh");
+    await writeFile(probe, "#!/bin/sh\nprintf '%s' \"$$\" > trust-launch.pid\nexec /bin/bash -i\n", { flag: "wx" });
+    await chmod(probe, 0o700);
+    await this.panel().$('[aria-label="Terminal directory"]').setValue(".");
+    await this.panel().$('[aria-label="Terminal shell"]').setValue(probe);
+    await this.browser().execute(() => {
+      const panel = document.querySelector<HTMLElement>('[aria-label="Workspace terminal"]');
+      const trust = panel?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+      const start = [...(panel?.querySelectorAll<HTMLButtonElement>("button") ?? [])]
+        .find((button) => button.textContent?.trim() === "New terminal");
+      if (!trust?.checked || !start || start.disabled) throw new Error("Terminal launch is not ready.");
+      start.click();
+      trust.click();
+      if (trust.checked) throw new Error("Terminal trust was not withdrawn.");
+    });
+    await this.panel().$('input[type="checkbox"]').click();
+    await this.button("New terminal").waitForEnabled({ timeout: 15_000 });
+    await this.panel().$('[aria-label="Terminal shell"]').setValue("/bin/bash");
+  }
+  async trustWithdrawalResult() {
+    assert.equal((await this.panel().$$('[role="tab"]').getElements()).length, 1);
+    assert.equal(await this.panel().$('[role="alert"]').isExisting(), false);
+    assert.equal(await this.selectedPid(), this.#shell);
+    await this.alive(this.#shell);
+    try {
+      const pid = Number((await readFile(this.file("trust-launch.pid"), "utf8")).trim());
+      assert.ok(Number.isSafeInteger(pid) && pid > 1);
+      this.#proof.trustWithdrawalSpawnObserved = true;
+      await this.gone(pid);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    this.#proof.trustWithdrawalDuringLaunch = true;
   }
   async hideResize() {
     await this.browser().$('button[aria-label="Collapse bottom panel"]').click();

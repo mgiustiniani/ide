@@ -27,6 +27,7 @@ const actions: [string, (session: NativeWorkspaceTerminalSession) => Promise<voi
   ["the person trusts the workspace starts Codex from Commands and stops it", (s) => s.startAndStopCodex()],
   ["the person starts Codex from the AI Workbench after granting workspace trust", (s) => s.startAndStopCodexFromWorkbench()],
   ["the person starts a shell and compiles Java through the terminal keyboard", (s) => s.compile()],
+  ["the person withdraws and restores terminal trust during a pending launch", (s) => s.withdrawTrustDuringLaunch()],
   ["the person hides the terminal, returns and resizes its native window", (s) => s.hideResize()],
   [
     "the person interrupts a Java program that has run for more than ten seconds",
@@ -45,6 +46,7 @@ Then<StoryWorld>(
 );
 const assertions: [string, (session: NativeWorkspaceTerminalSession) => Promise<void>][] = [
   ["no shell starts before the person trusts workspace shell execution", (s) => s.untrusted()],
+  ["the pending launch is retired and the existing shell remains available", (s) => s.trustWithdrawalResult()],
   [
     "the real terminal output and saved files prove Java execution and retained shell state",
     (s) => s.javaResult(),

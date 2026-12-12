@@ -181,6 +181,7 @@ describe("interactive workspace terminal transport", () => {
     await controller.start("nested", "/bin/zsh");
     expect(port.start).toHaveBeenCalledWith(
       expect.objectContaining({ trusted: true, cwd: "nested", shell: "/bin/zsh" }),
+      expect.any(AbortSignal),
     );
     vi.mocked(port.read).mockImplementation(async (request) =>
       snapshot(request, {
@@ -277,6 +278,7 @@ describe("interactive workspace terminal transport", () => {
     const request = controller.start(".");
     const old = vi.mocked(port.start).mock.calls[0][0];
     controller.setContext({ workspaceId: "two", generation: 2 });
+    expect(vi.mocked(port.start).mock.calls[0][1]?.aborted).toBe(true);
     resolve(snapshot(old));
     await request;
     expect(port.close).toHaveBeenCalledWith(
@@ -284,6 +286,73 @@ describe("interactive workspace terminal transport", () => {
     );
     expect(controller.getState().trusted).toBe(false);
     expect(controller.getState().sessions).toHaveLength(0);
+  });
+  it("does not adopt a pending launch after trust is revoked and restored", async () => {
+    const { controller, port } = await running();
+    let resolve!: (value: WorkspaceTerminalSnapshot) => void;
+    vi.mocked(port.start).mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+    const pending = controller.start(".");
+    const request = vi.mocked(port.start).mock.calls[1]![0];
+    controller.trust(false);
+    controller.trust(true);
+    resolve(snapshot(request, { sessionId: "late-pty" }));
+    await pending;
+    expect(port.close).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "late-pty" }));
+    expect(port.close).not.toHaveBeenCalledWith(expect.objectContaining({ sessionId: "pty-1" }));
+    expect(controller.getState().sessions.map(({ snapshot }) => snapshot.sessionId)).toEqual(["pty-1"]);
+    expect(controller.getState().pending).toBe(false);
+  });
+  it("signals a pending launch on trust withdrawal without closing an existing session", async () => {
+    const { controller, port } = await running();
+    vi.mocked(port.start).mockImplementationOnce((_request, signal) => new Promise((_resolve, reject) => {
+      signal!.addEventListener("abort", () => reject(new DOMException("Canceled", "AbortError")), { once: true });
+    }));
+    const pending = controller.start(".");
+    controller.trust(false);
+    await pending;
+    expect(port.close).not.toHaveBeenCalled();
+    expect(controller.getState().sessions.map(({ snapshot }) => snapshot.sessionId)).toEqual(["pty-1"]);
+    expect(controller.getState()).toMatchObject({ trusted: false, pending: false, error: null });
+  });
+  it("keeps the launch pending until cancellation is acknowledged after trust returns", async () => {
+    const { controller, port } = await running();
+    let acknowledge!: () => void;
+    vi.mocked(port.start).mockImplementationOnce((_request, signal) => new Promise((_resolve, reject) => {
+      signal!.addEventListener("abort", () => { acknowledge = () => reject(new DOMException("Canceled", "AbortError")); }, { once: true });
+    }));
+    const pending = controller.start(".");
+    controller.trust(false);
+    controller.trust(true);
+    expect(controller.getState().pending).toBe(true);
+    acknowledge();
+    await pending;
+    expect(controller.getState()).toMatchObject({ trusted: true, pending: false, error: null });
+    expect(controller.getState().sessions).toHaveLength(1);
+  });
+  it("does not call the provider if trust is withdrawn while publishing the pending state", async () => {
+    const { controller, port } = await running();
+    const unsubscribe = controller.subscribe(() => {
+      if (controller.getState().pending && controller.getState().trusted) controller.trust(false);
+    });
+    await controller.start(".");
+    expect(port.start).toHaveBeenCalledOnce();
+    expect(controller.getState()).toMatchObject({ trusted: false, pending: false });
+    expect(controller.getState().sessions.map(({ snapshot }) => snapshot.sessionId)).toEqual(["pty-1"]);
+    unsubscribe();
+  });
+  it("reports failure to close a late launch when its provider ignores cancellation", async () => {
+    const { controller, port } = await running();
+    let resolve!: (value: WorkspaceTerminalSnapshot) => void;
+    vi.mocked(port.start).mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+    vi.mocked(port.close).mockRejectedValueOnce(new Error("Could not stop the late process."));
+    const pending = controller.start(".");
+    const request = vi.mocked(port.start).mock.calls[1]![0];
+    controller.trust(false);
+    resolve(snapshot(request, { sessionId: "late-pty" }));
+    await pending;
+    expect(controller.getState().error).toContain("Could not stop the late process");
+    expect(controller.getState().sessions.map(({ snapshot }) => snapshot.sessionId)).toEqual(["pty-1"]);
+    expect(controller.getState().pending).toBe(false);
   });
   it("keeps existing sessions visible and reports a failed launch cleanup", async () => {
     const { controller, port } = await running();

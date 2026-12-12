@@ -12,6 +12,8 @@ Business Need: Use an owned interactive shell for saved workspace files
     Then no shell starts before the person trusts workspace shell execution
     When the person starts a shell and compiles Java through the terminal keyboard
     Then the real terminal output and saved files prove Java execution and retained shell state
+    When the person withdraws and restores terminal trust during a pending launch
+    Then the pending launch is retired and the existing shell remains available
     When the person hides the terminal, returns and resizes its native window
     Then the same shell remains attached and its real PTY dimensions change
     When the person interrupts a Java program that has run for more than ten seconds

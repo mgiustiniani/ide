@@ -43,7 +43,7 @@ describe("AI Workbench terminal contributions", () => {
     fireEvent.click(screen.getByRole("button", { name: "Start Codex" }));
     await waitFor(() => expect(item.port.start).toHaveBeenCalledWith(expect.objectContaining({
       workspaceId: "one", generation: 1, cwd: ".", harness: "codex", trusted: true,
-    })));
+    }), expect.any(AbortSignal)));
     expect(screen.getByText("Pi workspace agent")).toBeTruthy();
   });
 
@@ -98,7 +98,7 @@ describe("AI Workbench terminal contributions", () => {
     fireEvent.click(screen.getByRole("button", { name: "Start Local agent" }));
     await waitFor(() => expect(item.port.start).toHaveBeenCalledWith(expect.objectContaining({
       harness: "local-agent", trusted: true,
-    })));
+    }), expect.any(AbortSignal)));
   });
 
   it("accepts a separate launch provider without requiring a workspace terminal controller", () => {

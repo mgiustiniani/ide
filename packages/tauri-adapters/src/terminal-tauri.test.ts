@@ -173,6 +173,54 @@ it("cancels the owned launch when the start invocation fails without a response"
   });
 });
 
+it("does not invoke native startup when cancellation precedes the request", async () => {
+  const abort = new AbortController();
+  abort.abort();
+  const start = { ...context, trusted: true, cwd: ".", cols: 80, rows: 24 };
+  await expect(new TauriTerminalAdapter().start(start, abort.signal)).rejects.toMatchObject({ name: "AbortError" });
+  expect(native).not.toHaveBeenCalled();
+});
+
+it("cancels a pending native launch and ignores its late response", async () => {
+  let finish!: (value: unknown) => void;
+  native.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
+    .mockResolvedValueOnce(undefined);
+  const abort = new AbortController();
+  const start = { ...context, trusted: true, cwd: ".", cols: 80, rows: 24 };
+  const pending = new TauriTerminalAdapter().start(start, abort.signal);
+  abort.abort();
+  await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  expect(native).toHaveBeenLastCalledWith("cancel_workspace_terminal_launch", {
+    request: { context, launchId: firstLaunch, recoveryId: firstRecovery },
+  });
+  finish({ ...result, sessionId: launchedId(firstLaunch) });
+  await Promise.resolve();
+  expect(native).toHaveBeenCalledTimes(2);
+});
+
+it("reports failed native cancellation without accepting a late response", async () => {
+  let finish!: (value: unknown) => void;
+  native.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
+    .mockRejectedValueOnce(new Error("process still running"));
+  const abort = new AbortController();
+  const start = { ...context, trusted: true, cwd: ".", cols: 80, rows: 24 };
+  const pending = new TauriTerminalAdapter().start(start, abort.signal);
+  abort.abort();
+  await expect(pending).rejects.toThrow("could not be canceled");
+  finish({ ...result, sessionId: launchedId(firstLaunch) });
+  await Promise.resolve();
+  expect(native).toHaveBeenCalledTimes(2);
+});
+
+it("does not cancel a successfully accepted launch on a later abort", async () => {
+  const abort = new AbortController();
+  const start = { ...context, trusted: true, cwd: ".", cols: 80, rows: 24 };
+  native.mockResolvedValueOnce({ ...result, sessionId: launchedId(firstLaunch) });
+  await new TauriTerminalAdapter().start(start, abort.signal);
+  abort.abort();
+  expect(native).toHaveBeenCalledTimes(1);
+});
+
 it("does not start when launch and recovery identities are equal", async () => {
   vi.mocked(crypto.randomUUID).mockReset().mockReturnValue(firstLaunch);
   const start = { ...context, trusted: true, cwd: ".", cols: 80, rows: 24 };

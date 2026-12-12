@@ -87,6 +87,7 @@ export class WorkspaceTerminalController {
   private listeners = new Set<() => void>();
   private timer: ReturnType<typeof setTimeout> | undefined;
   private polling = false;
+  private launchAbort: AbortController | null = null;
   private view: WorkspaceTerminalView = {
     capabilities: null,
     trusted: false,
@@ -142,6 +143,7 @@ export class WorkspaceTerminalController {
     )
       return;
     const previous = [...this.records.values()];
+    this.launchAbort?.abort();
     this.context = context;
     this.harnessLaunchRevision++;
     const epoch = ++this.epoch;
@@ -180,6 +182,7 @@ export class WorkspaceTerminalController {
       });
   }
   trust(trusted: boolean) {
+    if (!trusted && this.view.trusted) this.launchAbort?.abort();
     this.publish({ trusted });
   }
   select(id: string) {
@@ -208,8 +211,14 @@ export class WorkspaceTerminalController {
       });
       return;
     }
+    const abort = new AbortController();
+    this.launchAbort = abort;
     this.publish({ pending: true, error: null });
     try {
+      if (abort.signal.aborted || !this.current(epoch)) {
+        if (this.current(epoch)) this.publish({ pending: false });
+        return;
+      }
       const snapshot = await this.port.start({
         ...context,
         trusted: true,
@@ -217,7 +226,12 @@ export class WorkspaceTerminalController {
         ...program,
         cols: 80,
         rows: 24,
-      });
+      }, abort.signal);
+      if (abort.signal.aborted && this.current(epoch)) {
+        await this.port.close({ ...context, sessionId: snapshot.sessionId, cursor: 0 });
+        if (this.current(epoch)) this.publish({ pending: false, error: null });
+        return;
+      }
       if (!this.current(epoch)) {
         void this.port
           .close({ ...context, sessionId: snapshot.sessionId, cursor: 0 })
@@ -241,7 +255,10 @@ export class WorkspaceTerminalController {
       this.publish({ pending: false, activeSessionId: snapshot.sessionId });
       this.schedule();
     } catch (error) {
-      if (this.current(epoch)) this.publish({ pending: false, error: message(error) });
+      if (this.current(epoch)) this.publish({ pending: false,
+        error: abort.signal.aborted && isAbortError(error) ? null : message(error) });
+    } finally {
+      if (this.launchAbort === abort) this.launchAbort = null;
     }
   }
   private accept(record: RecordState, snapshot: WorkspaceTerminalSnapshot) {
@@ -419,4 +436,7 @@ export class WorkspaceTerminalController {
 }
 function message(error: unknown) {
   return error instanceof Error ? error.message : "The terminal operation failed.";
+}
+function isAbortError(error: unknown) {
+  return typeof error === "object" && error !== null && "name" in error && error.name === "AbortError";
 }
