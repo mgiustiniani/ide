@@ -1396,6 +1396,23 @@ export class NativeJavaLanguageIntelligenceSession {
     await pasteNativeText(this.#app!, find, text);
     await this.browser().keys(["Escape"]);
     await this.browser().keys(["ArrowRight"]);
+    const source = await this.surface().renderedText({ file });
+    let cursor = "";
+    try {
+      await this.browser().waitUntil(async () => {
+        cursor = (await this.browser().$('[data-testid="editor-cursor-position"]')
+          .getAttribute("aria-label")) ?? "";
+        const position = /^Line (\d+), column (\d+)/u.exec(cursor);
+        if (!position) return false;
+        const line = source.split("\n")[Number(position[1]) - 1];
+        return line?.slice(0, Number(position[2]) - 1).endsWith(text) ?? false;
+      }, { timeout: 5_000, interval: 50 });
+    } catch (error) {
+      throw new Error(
+        `The Java cursor did not reach the end of ${JSON.stringify(text)} (last position: ${cursor})`,
+        { cause: error },
+      );
+    }
   }
 
   private async placeCaretAt(file: string, lineNumber: number, token: string, lineMarker: string) {
