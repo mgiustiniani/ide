@@ -9,6 +9,47 @@ const SAVED_TARGET: &str =
     "package example;\r\nclass Target { static int score(int a, int b) { return a + b; } }\r\n";
 const DRAFT_TARGET: &str = "package example;\r\nclass Target { static int score(int count, String text) { return count + text.length(); } }\r\n";
 
+struct TestRuntime {
+    home: Option<std::ffi::OsString>,
+    daemon: Option<std::ffi::OsString>,
+}
+
+impl TestRuntime {
+    fn select(root: &Path) -> Self {
+        let daemon = std::env::var_os("IDE_REAL_REFACTORKIT_DAEMON")
+            .expect("Select the verified RefactorKit daemon");
+        let expected = Path::new(&daemon)
+            .canonicalize()
+            .expect("Open the selected daemon");
+        let previous = Self {
+            home: std::env::var_os("IDE_HOME"),
+            daemon: std::env::var_os("IDE_REFACTORKIT_DAEMON"),
+        };
+        std::env::set_var("IDE_HOME", root.join("isolated-ide-home"));
+        std::env::set_var("IDE_REFACTORKIT_DAEMON", daemon);
+        assert_eq!(
+            super::super::super::transport::discover_daemon(),
+            Some(expected),
+            "Run this qualification in a fresh test process with --test-threads=1"
+        );
+        previous
+    }
+}
+
+impl Drop for TestRuntime {
+    fn drop(&mut self) {
+        for (name, value) in [
+            ("IDE_HOME", &self.home),
+            ("IDE_REFACTORKIT_DAEMON", &self.daemon),
+        ] {
+            match value {
+                Some(value) => std::env::set_var(name, value),
+                None => std::env::remove_var(name),
+            }
+        }
+    }
+}
+
 #[test]
 #[ignore = "requires a verified RefactorKit archive, Maven and JDK 21"]
 fn real_java_signature_help_correlates_captured_buffers() {
@@ -23,6 +64,7 @@ fn real_gradle_java_signature_help_correlates_captured_buffers() {
 
 fn qualify_signature_help(gradle: bool) {
     let fixture = Fixture::new();
+    let _runtime = TestRuntime::select(&fixture.root);
     fs::create_dir_all(fixture.root.join(CALLER).parent().unwrap()).unwrap();
     fs::write(fixture.root.join(CALLER), SAVED_CALL).unwrap();
     fs::write(fixture.root.join(TARGET), SAVED_TARGET).unwrap();
