@@ -581,6 +581,13 @@ function documentSyncError(
   return new TauriAdapterError(command, message);
 }
 
+function supersededStatus(previous: LanguageServiceStatus | undefined, next: LanguageServiceStatus): boolean {
+  return Boolean(previous && (
+    next.generation < previous.generation ||
+    (next.generation === previous.generation && previous.state === "failed" && next.state !== "failed")
+  ));
+}
+
 export class TauriLanguageSessionAdapter implements LanguageSessionPort, DocumentSyncPort {
   private readonly subscriptions = new Map<number, Subscription>();
   private readonly statuses = new Map<string, LanguageServiceStatus>();
@@ -765,6 +772,7 @@ export class TauriLanguageSessionAdapter implements LanguageSessionPort, Documen
         throw invalid(command, "Eclipse formatter profile was not applied", response);
       }
       const previous = this.statuses.get(workspaceId);
+      if (previous && supersededStatus(previous, normalized.status)) return previous;
       this.statuses.set(workspaceId, normalized.status);
       if (
         (previous && previous.generation !== normalized.status.generation) ||
@@ -1127,6 +1135,7 @@ export class TauriLanguageSessionAdapter implements LanguageSessionPort, Documen
         generation: nativeEvent.generation,
         checkedAt: new Date().toISOString(),
       };
+      if (supersededStatus(cached, status)) return undefined;
       status.capabilities = normalizeCapabilities(
         POLL_COMMAND,
         nativeEvent.payload,

@@ -630,6 +630,84 @@ describe("TauriLanguageSessionAdapter polling", () => {
   });
   afterEach(() => vi.useRealTimers());
 
+  it("does not revive a failed session from an older queued status event", async () => {
+    const adapter = new TauriLanguageSessionAdapter({ pollIntervalMs: 50 });
+    invokeMock.mockResolvedValueOnce(nativeStatus({ lifecycle: "failed", detail: "writer failed" }));
+    await adapter.getStatus({ workspaceId: "workspace-1" });
+    invokeMock.mockResolvedValueOnce({ events: [
+      { sequence: 1, generation: 7, kind: "status", payload: { lifecycle: "starting" } },
+      { sequence: 2, generation: 7, kind: "status",
+        payload: { lifecycle: "initialized", capabilities: nativeCapabilities } },
+    ], latestSequence: 2, droppedBeforeSequence: null });
+    const listener = vi.fn();
+    const unsubscribe = adapter.subscribe("workspace-1", listener);
+    await firstPoll();
+    expect(listener).not.toHaveBeenCalled();
+    await expect(adapter.didOpen({ document: { workspaceId: "workspace-1", path: "Main.java",
+      uri: "file:///workspace/project/Main.java", languageId: "java", version: 1, text: "class Main {}" } }))
+      .rejects.toThrow("initialized session");
+    unsubscribe();
+  });
+
+  it("does not revive a failed session from an in-flight status response", async () => {
+    const adapter = new TauriLanguageSessionAdapter({ pollIntervalMs: 50 });
+    invokeMock.mockResolvedValueOnce(nativeStatus());
+    await adapter.getStatus({ workspaceId: "workspace-1" });
+    let resolveStatus!: (status: unknown) => void;
+    invokeMock.mockImplementationOnce(() => new Promise((resolve) => { resolveStatus = resolve; }));
+    const oldStatus = adapter.getStatus({ workspaceId: "workspace-1" });
+    invokeMock.mockResolvedValueOnce({ events: [{ sequence: 1, generation: 7, kind: "status",
+      payload: { lifecycle: "failed", detail: "writer failed" } }],
+      latestSequence: 1, droppedBeforeSequence: null });
+    const unsubscribe = adapter.subscribe("workspace-1", vi.fn());
+    await firstPoll();
+    resolveStatus(nativeStatus());
+    expect((await oldStatus).state).toBe("failed");
+    await expect(adapter.didOpen({ document: { workspaceId: "workspace-1", path: "Main.java",
+      uri: "file:///workspace/project/Main.java", languageId: "java", version: 1, text: "class Main {}" } }))
+      .rejects.toThrow("initialized session");
+    unsubscribe();
+  });
+
+  it("keeps a newer session when an older status response arrives late", async () => {
+    const adapter = new TauriLanguageSessionAdapter();
+    let resolveOld!: (status: unknown) => void;
+    invokeMock.mockImplementationOnce(() => new Promise((resolve) => { resolveOld = resolve; }))
+      .mockResolvedValueOnce(nativeStatus({ generation: 8 }));
+    const oldStatus = adapter.getStatus({ workspaceId: "workspace-1" });
+    expect((await adapter.getStatus({ workspaceId: "workspace-1" })).generation).toBe(8);
+    resolveOld(nativeStatus());
+    expect((await oldStatus).generation).toBe(8);
+    invokeMock.mockResolvedValueOnce(undefined);
+    await adapter.didOpen({ document: { workspaceId: "workspace-1", path: "Main.java",
+      uri: "file:///workspace/project/Main.java", languageId: "java", version: 1, text: "class Main {}" } });
+    expect(invokeMock).toHaveBeenLastCalledWith("open_java_language_document", expect.objectContaining({
+      document: expect.objectContaining({ generation: 8 }),
+    }));
+  });
+
+  it("accepts a new generation after a native failure", async () => {
+    const adapter = new TauriLanguageSessionAdapter({ pollIntervalMs: 50 });
+    invokeMock.mockResolvedValueOnce(nativeStatus({ lifecycle: "failed", detail: "writer failed" }));
+    await adapter.getStatus({ workspaceId: "workspace-1" });
+    invokeMock.mockResolvedValueOnce({ events: [{ sequence: 1, generation: 8, kind: "status",
+      payload: { lifecycle: "initialized", capabilities: nativeCapabilities } }],
+      latestSequence: 1, droppedBeforeSequence: null });
+    const listener = vi.fn();
+    const unsubscribe = adapter.subscribe("workspace-1", listener);
+    await firstPoll();
+    expect(listener).toHaveBeenCalledWith(expect.objectContaining({ type: "status", status: expect.objectContaining({
+      state: "ready", generation: 8,
+    }) }));
+    invokeMock.mockResolvedValueOnce(undefined);
+    await adapter.didOpen({ document: { workspaceId: "workspace-1", path: "Main.java",
+      uri: "file:///workspace/project/Main.java", languageId: "java", version: 1, text: "class Main {}" } });
+    expect(invokeMock).toHaveBeenLastCalledWith("open_java_language_document", expect.objectContaining({
+      document: expect.objectContaining({ generation: 8 }),
+    }));
+    unsubscribe();
+  });
+
   it("reports a native synchronization failure and refuses further document opens", async () => {
     const adapter = new TauriLanguageSessionAdapter({ pollIntervalMs: 50 });
     invokeMock.mockResolvedValueOnce(nativeStatus());
