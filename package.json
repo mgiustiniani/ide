@@ -69,6 +69,7 @@
     "test:story:req-pi-workspace-agent-001:native": "node scripts/run-native-desktop-story.mjs --profile piWorkspaceAgentNativeGui",
     "test:story:req-pi-workspace-agent-001:appimage": "node scripts/run-native-appimage-java-story.mjs --profile piWorkspaceAgentAppImageNativeGui",
     "test:story:req-pi-workspace-agent-001:real-appimage": "node scripts/run-native-appimage-java-story.mjs --profile piRealAgentAppImageNativeGui",
+    "test:integration:pi-rpc-presentation": "node --import tsx scripts/verify-pi-rpc-presentation.mjs",
     "test:story:req-pi-workspace-agent-001:lie-appimage": "node scripts/run-native-appimage-java-story.mjs --profile piSyntheticLieAppImageNativeGui",
     "test:story:req-ide-java-database-001:workbench-appimage": "node scripts/run-native-appimage-java-story.mjs --profile javaDatabaseWorkbenchAppImageNativeGui",
     "test:story:local-key-browser:appimage": "node scripts/run-native-appimage-java-story.mjs --profile localKeyBrowserAppImageNativeGui",
