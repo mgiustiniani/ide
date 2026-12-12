@@ -1,6 +1,7 @@
 import type {
   AgentTerminalAttachment,
   AgentTerminalOutputEvent,
+  AgentTerminalProcessAuthority,
   AgentTerminalStatusEvent,
   AttachAgentTerminalRequest,
   DetachAgentTerminalRequest,
@@ -17,7 +18,7 @@ export interface AgentTerminalPort<Version extends number = number> {
   write(workspaceId: string, data: Uint8Array, processGeneration: number, attachmentGeneration: number): Promise<void>;
   resize(request: ResizeAgentTerminalRequest): Promise<void>;
   start(workspaceId: string, cols: number, rows: number): Promise<AgentTerminalAttachment<Version>>;
-  stop(workspaceId: string, confirmed: true): Promise<AgentTerminalAttachment<Version>>;
+  stop(authority: AgentTerminalProcessAuthority, confirmed: true): Promise<AgentTerminalAttachment<Version>>;
   snapshot(workspaceId: string): Promise<AgentTerminalAttachment<Version>>;
   subscribeOutput(listener: (event: AgentTerminalOutputEvent<Version>) => void): Promise<AgentTerminalUnsubscribe>;
   subscribeStatus(listener: (event: AgentTerminalStatusEvent<Version>) => void): Promise<AgentTerminalUnsubscribe>;

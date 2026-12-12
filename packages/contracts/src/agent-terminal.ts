@@ -1,5 +1,12 @@
 export type AgentTerminalProcessState = "starting" | "running" | "exited" | "stopped" | "failed";
 
+/** The process and view association presented when a lifecycle action was requested. */
+export interface AgentTerminalProcessAuthority {
+  workspaceId: string;
+  processGeneration: number;
+  attachmentGeneration: number;
+}
+
 export interface AgentTerminalSessionSnapshot {
   workspaceId: string;
   workspaceName: string;

@@ -2,6 +2,7 @@ import type {
   AgentTerminalAttachment,
   AgentTerminalDetachedBinding,
   AgentTerminalOutputEvent,
+  AgentTerminalProcessAuthority,
   AgentTerminalSessionSnapshot,
   AgentTerminalSessionSummary,
   WorkspaceInfo,
@@ -471,12 +472,19 @@ export function useAgentTerminal<Version extends number>({
     }
   }, [applyAttachment, captureAttachment, port, onReady, requestResize, setError, terminalFeed, workspace]);
 
-  const stop = useCallback(async (): Promise<void> => {
+  const stop = useCallback(async (expected: AgentTerminalProcessAuthority): Promise<void> => {
     if (!mountedRef.current || !workspace || activeFeedRef.current !== terminalFeed) return;
+    const authority = resizeAuthorityRef.current;
+    if (!authority || expected.workspaceId !== workspace.id ||
+        authority.processGeneration !== expected.processGeneration ||
+        authority.attachmentGeneration !== expected.attachmentGeneration) {
+      setError("The Pi session changed. Review it before stopping.");
+      return;
+    }
     setError(null);
     const current = captureAttachment();
     try {
-      const next = await port.stop(workspace.id, true);
+      const next = await port.stop(expected, true);
       if (current()) applyAttachment(next);
     } catch (stopFailure) {
       if (current()) setError(terminalFailureMessage(stopFailure));

@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type {
   AttachPiWorkspaceAgentRequest,
+  AgentTerminalProcessAuthority,
   DetachPiWorkspaceAgentRequest,
   PiWorkspaceAgentAccessories,
   PiWorkspaceAgentAttachment,
@@ -52,8 +53,9 @@ class FakePiWorkspaceAgentPort implements PiWorkspaceAgentPort {
     current.processGeneration += 1;
     return this.attachment(current);
   });
-  readonly stop = vi.fn(async (workspaceId: string, confirmed: true) => {
+  readonly stop = vi.fn(async (authority: AgentTerminalProcessAuthority, confirmed: true) => {
     expect(confirmed).toBe(true);
+    const workspaceId = authority.workspaceId;
     const current = this.ensureSession(workspaceId, workspaceId);
     current.processState = "stopped";
     delete current.processId;
@@ -64,7 +66,7 @@ class FakePiWorkspaceAgentPort implements PiWorkspaceAgentPort {
   );
   readonly accessories = vi.fn(
     async (workspaceId: string): Promise<PiWorkspaceAgentAccessories> => ({
-      protocolVersion: 2,
+      protocolVersion: 3,
       workspaceId,
       changes: [],
       resources: [],
@@ -72,12 +74,12 @@ class FakePiWorkspaceAgentPort implements PiWorkspaceAgentPort {
     }),
   );
   readonly openDetached = vi.fn(async (workspaceId: string) => ({
-    protocolVersion: 2 as const,
+    protocolVersion: 3 as const,
     workspaceId,
     workspaceName: this.ensureSession(workspaceId, workspaceId).workspaceName,
   }));
   readonly getDetachedBinding = vi.fn(async () => ({
-    protocolVersion: 2 as const,
+    protocolVersion: 3 as const,
     workspaceId: "workspace-a",
     workspaceName: "Workspace A",
   }));
@@ -95,7 +97,7 @@ class FakePiWorkspaceAgentPort implements PiWorkspaceAgentPort {
   emitOutput(workspaceId: string, text: string, sequence: number): void {
     const session = this.ensureSession(workspaceId, workspaceId);
     const event: PiWorkspaceAgentOutputEvent = {
-      protocolVersion: 2,
+      protocolVersion: 3,
       workspaceId,
       processGeneration: session.processGeneration,
       sequence,
@@ -106,7 +108,7 @@ class FakePiWorkspaceAgentPort implements PiWorkspaceAgentPort {
 
   emitStatus(session: PiWorkspaceAgentSessionSnapshot): void {
     const event: PiWorkspaceAgentStatusEvent = {
-      protocolVersion: 2,
+      protocolVersion: 3,
       session,
     };
     for (const listener of this.statusListeners) listener(event);
@@ -150,7 +152,7 @@ class FakePiWorkspaceAgentPort implements PiWorkspaceAgentPort {
 
   private attachment(current: PiWorkspaceAgentSessionSnapshot): PiWorkspaceAgentAttachment {
     return {
-      protocolVersion: 2,
+      protocolVersion: 3,
       session: { ...current },
       attachmentGeneration: 1,
       transcriptBase64: encode(this.transcripts.get(current.workspaceId) ?? ""),
@@ -313,7 +315,7 @@ describe("usePiWorkspaceAgentController", () => {
     await act(async () => {
       old.write("obsolete");
       old.resize(120, 40);
-      await Promise.all([old.start(), old.stop(), old.refresh(), old.openDetached()]);
+      await Promise.all([old.start(), old.stop({ workspaceId: "workspace-a", processGeneration: 1, attachmentGeneration: 1 }), old.refresh(), old.openDetached()]);
     });
     expect(port.write).not.toHaveBeenCalled();
     expect(port.resize).not.toHaveBeenCalled();
@@ -611,8 +613,17 @@ describe("usePiWorkspaceAgentController", () => {
     expect(port.openDetached).toHaveBeenCalledWith("workspace-a");
     expect(port.stop).not.toHaveBeenCalled();
 
-    await act(async () => result.current.stop());
-    expect(port.stop).toHaveBeenCalledExactlyOnceWith("workspace-a", true);
+    await act(async () => result.current.stop({ workspaceId: "workspace-a", processGeneration: 1, attachmentGeneration: 1 }));
+    expect(port.stop).toHaveBeenCalledExactlyOnceWith({ workspaceId: "workspace-a", processGeneration: 1, attachmentGeneration: 1 }, true);
     expect(result.current.session?.processState).toBe("stopped");
+  });
+
+  it("refuses an older stop confirmation after a process generation changes", async () => {
+    const { result } = renderHook(() => usePiWorkspaceAgentController({ port, workspace: WORKSPACE_A, viewKind: "docked" }));
+    await waitFor(() => expect(result.current.session?.processState).toBe("running"));
+    act(() => port.emitStatus({ ...result.current.session!, processGeneration: 3 }));
+    await act(async () => result.current.stop({ workspaceId: "workspace-a", processGeneration: 1, attachmentGeneration: 1 }));
+    expect(port.stop).not.toHaveBeenCalled();
+    expect(result.current.error).toContain("session changed");
   });
 });

@@ -705,7 +705,7 @@ vi.mock("@ide/tauri-adapters", () => {
   testHarness.aiAgentAdapter = aiAgentAdapter;
 
   const piAttachment = (session: any) => ({
-    protocolVersion: 2,
+    protocolVersion: 3,
     session,
     attachmentGeneration: 1,
     transcriptBase64: "",
@@ -757,8 +757,8 @@ vi.mock("@ide/tauri-adapters", () => {
       });
       return Promise.resolve(piAttachment(session));
     }),
-    stop: vi.fn((workspaceId: string) => {
-      const session = ensurePiSession(workspaceId);
+    stop: vi.fn((authority: { workspaceId: string }) => {
+      const session = ensurePiSession(authority.workspaceId);
       Object.assign(session, { processState: "stopped", processId: undefined });
       return Promise.resolve(piAttachment(session));
     }),
@@ -767,7 +767,7 @@ vi.mock("@ide/tauri-adapters", () => {
     ),
     accessories: vi.fn((workspaceId: string) =>
       Promise.resolve({
-        protocolVersion: 2,
+        protocolVersion: 3,
         workspaceId,
         changes: [{ path: "src/main.tsx", status: "modified" }],
         resources: Array.from({ length: 7 }, (_, index) => ({
@@ -781,13 +781,13 @@ vi.mock("@ide/tauri-adapters", () => {
     openDetached: vi.fn((workspaceId: string) => {
       const session = ensurePiSession(workspaceId);
       return Promise.resolve({
-        protocolVersion: 2,
+        protocolVersion: 3,
         workspaceId,
         workspaceName: session.workspaceName,
       });
     }),
     getDetachedBinding: vi.fn().mockResolvedValue({
-      protocolVersion: 2,
+      protocolVersion: 3,
       workspaceId: "workspace-one",
       workspaceName: "Workspace One",
     }),
@@ -1386,7 +1386,11 @@ vi.mock("@ide/ui", async () => ({
           Restart Pi
         </button>
       ) : (
-        <button type="button" onClick={() => void props.onStop()}>
+        <button type="button" onClick={() => void props.onStop({
+          workspaceId: props.workspaceId,
+          processGeneration: props.attachment.session.processGeneration,
+          attachmentGeneration: props.attachment.attachmentGeneration,
+        })}>
           Stop Pi
         </button>
       )}

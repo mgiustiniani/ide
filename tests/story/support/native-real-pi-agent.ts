@@ -38,7 +38,7 @@ export class NativeRealPiAgent {
   private syntheticLie?: NativeSyntheticLie;
   private proof = { piVersion: "", actualPi: false, inputRetained: false, workspacePreserved: false,
     processStopped: false, cleanExit: false, lieSyntheticRoundTrip: false, lieSyntheticStopped: false,
-    staleInputRefused: false, currentInputAccepted: false };
+    staleInputRefused: false, staleStopRefused: false, staleDialogRefused: false, currentInputAccepted: false };
 
   private application(): NativeDesktopApplication {
     assert.ok(this.app);
@@ -224,13 +224,35 @@ export class NativeRealPiAgent {
       const next = await snapshot();
       return next.session.processState === "running" && next.session.processGeneration > old.session.processGeneration;
     }, { timeout: 30_000, timeoutMsg: "The new Pi process did not start." });
+    let current = await snapshot();
+    await browser.$("button=Stop Pi").waitForEnabled({ timeout: 10_000 });
+    await browser.$("button=Stop Pi").click();
+    await dialog.waitForDisplayed({ timeout: 5_000 });
+    await browser.execute(async (workspaceId, authority) => {
+      const { invoke } = (window as unknown as { __TAURI_INTERNALS__: {
+        invoke(command: string, args: Record<string, unknown>): Promise<unknown>;
+      } }).__TAURI_INTERNALS__;
+      await invoke("stop_pi_workspace_agent", { workspaceId, confirmed: true,
+        expectedProcessGeneration: authority.session.processGeneration,
+        expectedAttachmentGeneration: authority.attachmentGeneration });
+      await invoke("start_pi_workspace_agent", { workspaceId, cols: 80, rows: 24 });
+    }, WORKSPACE, current);
+    await browser.waitUntil(async () => {
+      const next = await snapshot();
+      return next.session.processState === "running" && next.session.processGeneration > current.session.processGeneration;
+    }, { timeout: 30_000, timeoutMsg: "Pi did not restart while confirmation was open." });
+    await browser.waitUntil(async () => (await dialog.getText()).includes("The Pi session changed."),
+      { timeout: 10_000, timeoutMsg: "The stale confirmation did not become unavailable." });
+    assert.equal(await dialog.$("button=Stop Pi").isEnabled(), false);
+    await dialog.$("button=Cancel").click();
+    this.proof.staleDialogRefused = true;
+    current = await snapshot();
     const owner = await this.application().ownedIdentity();
     const child = await ownedApplicationDescendant(owner.pid, this.executable);
     assert.ok(child, "The restarted Pi process was not owned by the IDE.");
     this.pid = child.pid;
     const stat = await readFile(`/proc/${this.pid}/stat`, "utf8");
     this.startTime = stat.slice(stat.lastIndexOf(")") + 2).trim().split(/\s+/)[19] ?? "";
-    const current = await snapshot();
     const refused = await browser.execute(async (workspaceId, generation, attachmentGeneration) => {
       try {
         const { invoke } = (window as unknown as { __TAURI_INTERNALS__: {
@@ -244,6 +266,20 @@ export class NativeRealPiAgent {
       } catch (error) { return String(error).includes("Pi process changed"); }
     }, WORKSPACE, old.session.processGeneration, current.attachmentGeneration);
     assert.equal(refused, true, "Input from the previous process was accepted.");
+    const stopRefused = await browser.execute(async (workspaceId, generation, attachmentGeneration) => {
+      try {
+        const { invoke } = (window as unknown as { __TAURI_INTERNALS__: {
+          invoke(command: string, args: Record<string, unknown>): Promise<unknown>;
+        } }).__TAURI_INTERNALS__;
+        await invoke("stop_pi_workspace_agent", {
+          workspaceId, confirmed: true, expectedProcessGeneration: generation,
+          expectedAttachmentGeneration: attachmentGeneration,
+        });
+        return false;
+      } catch (error) { return String(error).includes("Pi process changed"); }
+    }, WORKSPACE, old.session.processGeneration, current.attachmentGeneration);
+    assert.equal(stopRefused, true, "Stop from the previous process was accepted.");
+    this.proof.staleStopRefused = true;
     this.proof.staleInputRefused = true;
     const host = browser.$('[data-pi-native-terminal="true"]');
     await browser.waitUntil(async () => {

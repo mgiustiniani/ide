@@ -1091,6 +1091,18 @@ export class NativePiWorkspaceAgentStorySession implements PiWorkspaceAgentStory
       } catch (error) { return String(error).includes("attachment changed"); }
     }, old);
     assert.equal(refused, true, "Input from the previous attachment was not refused.");
+    const stopRefused = await this.browser().execute(async (authority) => {
+      const { invoke } = (window as unknown as { __TAURI_INTERNALS__: {
+        invoke(command: string, args: Record<string, unknown>): Promise<unknown>;
+      } }).__TAURI_INTERNALS__;
+      try {
+        await invoke("stop_pi_workspace_agent", { workspaceId: "workspace-a", confirmed: true,
+          expectedProcessGeneration: authority.processGeneration,
+          expectedAttachmentGeneration: authority.attachmentGeneration });
+        return false;
+      } catch (error) { return String(error).includes("attachment changed"); }
+    }, old);
+    assert.equal(stopRefused, true, "Stop from the previous attachment was not refused.");
     await this.browser().execute(async (authority) => {
       const { invoke } = (window as unknown as { __TAURI_INTERNALS__: {
         invoke(command: string, args: Record<string, unknown>): Promise<unknown>;

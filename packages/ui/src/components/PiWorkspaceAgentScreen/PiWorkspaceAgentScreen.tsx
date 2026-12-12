@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import type {
+  AgentTerminalProcessAuthority,
   PiWorkspaceAgentAccessories,
   PiWorkspaceAgentAttachment,
   PiWorkspaceAgentProcessState,
@@ -27,7 +28,7 @@ export interface PiWorkspaceAgentScreenProps {
   onRefresh(): void | Promise<void>;
   onRefreshAccessories(): void | Promise<void>;
   onStart(): void | Promise<void>;
-  onStop(): void | Promise<void>;
+  onStop(authority: AgentTerminalProcessAuthority): void | Promise<void>;
   onDetach?(): void | Promise<void>;
   onOpenChangedFile?(path: string): void | Promise<void>;
   reviews?: ReadonlyMap<string, DiffReviewOutcome>;
@@ -77,9 +78,13 @@ export function PiWorkspaceAgentScreen({
   onOpenRange,
 }: PiWorkspaceAgentScreenProps): JSX.Element {
   const [activeTab, setActiveTab] = useState<PiWorkspaceAgentTab>("pi");
-  const [confirmStop, setConfirmStop] = useState(false);
+  const [confirmStop, setConfirmStop] = useState<AgentTerminalProcessAuthority | null>(null);
   const session = attachment?.session ?? null;
   const isRunning = session?.processState === "running";
+  const stopIsCurrent = Boolean(confirmStop && isRunning && session && attachment &&
+    confirmStop.workspaceId === workspaceId && session.workspaceId === workspaceId &&
+    confirmStop.processGeneration === session.processGeneration &&
+    confirmStop.attachmentGeneration === attachment.attachmentGeneration);
   const canStart = session ? ["stopped", "exited", "failed"].includes(session.processState) : false;
   const sessions = useMemo(
     () =>
@@ -132,7 +137,11 @@ export function PiWorkspaceAgentScreen({
                 variant="ghost"
                 size="sm"
                 className="text-red-200"
-                onClick={() => setConfirmStop(true)}
+                onClick={() => {
+                  if (session && attachment) setConfirmStop({ workspaceId,
+                    processGeneration: session.processGeneration,
+                    attachmentGeneration: attachment.attachmentGeneration });
+                }}
               >
                 Stop Pi
               </Button>
@@ -283,17 +292,22 @@ export function PiWorkspaceAgentScreen({
               This terminates the live Pi process for this workspace. Closing or detaching the Agent
               view never does this.
             </p>
+            {!stopIsCurrent ? <p role="alert" className="mt-2 text-xs text-amber-200">
+              The Pi session changed. Cancel and review it before stopping.
+            </p> : null}
             <div className="mt-3 flex justify-end gap-2">
-              <Button type="button" variant="ghost" size="sm" onClick={() => setConfirmStop(false)}>
+              <Button type="button" variant="ghost" size="sm" onClick={() => setConfirmStop(null)}>
                 Cancel
               </Button>
               <Button
                 type="button"
                 variant="danger"
                 size="sm"
+                disabled={!stopIsCurrent}
                 onClick={() => {
-                  setConfirmStop(false);
-                  void onStop();
+                  if (!stopIsCurrent || !confirmStop) return;
+                  setConfirmStop(null);
+                  void onStop(confirmStop);
                 }}
               >
                 Stop Pi

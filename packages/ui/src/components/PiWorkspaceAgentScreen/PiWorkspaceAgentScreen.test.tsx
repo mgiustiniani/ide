@@ -34,7 +34,7 @@ function attachment(state: "running" | "stopped" = "running"): PiWorkspaceAgentA
     attachedViewCount: 1,
   } as const;
   return {
-    protocolVersion: 2,
+    protocolVersion: 3,
     session,
     attachmentGeneration: 1,
     transcriptBase64: "",
@@ -79,7 +79,7 @@ function attachment(state: "running" | "stopped" = "running"): PiWorkspaceAgentA
 
 function accessories(): PiWorkspaceAgentAccessories {
   return {
-    protocolVersion: 2,
+    protocolVersion: 3,
     workspaceId: "workspace-a",
     changes: [{ path: "src/App.tsx", status: "modified" }],
     resources: [
@@ -187,7 +187,27 @@ describe("PiWorkspaceAgentScreen", () => {
       }),
     );
     expect(input.onStop).toHaveBeenCalledOnce();
+    expect(input.onStop).toHaveBeenCalledWith({ workspaceId: "workspace-a", processGeneration: 1, attachmentGeneration: 1 });
   });
+
+  it.each(["process", "attachment", "workspace"] as const)(
+    "does not confirm a stop after the %s changes",
+    (changed) => {
+      const input = props();
+      const view = render(<PiWorkspaceAgentScreen {...input} />);
+      fireEvent.click(screen.getByRole("button", { name: "Stop Pi" }));
+      const workspaceId = changed === "workspace" ? "workspace-b" : "workspace-a";
+      const next = { ...input.attachment,
+        attachmentGeneration: input.attachment.attachmentGeneration + (changed === "attachment" ? 1 : 0),
+        session: { ...input.attachment.session, workspaceId,
+          processGeneration: input.attachment.session.processGeneration + (changed === "process" ? 1 : 0) } };
+      view.rerender(<PiWorkspaceAgentScreen {...input} workspaceId={workspaceId} attachment={next} />);
+      const dialog = screen.getByRole("dialog");
+      expect(within(dialog).getByText("The Pi session changed. Cancel and review it before stopping.")).toBeDefined();
+      expect((within(dialog).getByRole("button", { name: "Stop Pi" }) as HTMLButtonElement).disabled).toBe(true);
+      expect(input.onStop).not.toHaveBeenCalled();
+    },
+  );
 
   it("detaches through a view-only action and explains that closing does not stop Pi", () => {
     const input = props();
