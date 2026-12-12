@@ -11,11 +11,11 @@ import type { EditorViewModel, JavaNavigationPort } from "@ide/web-core";
 import type { JavaEditorNavigation } from "@ide/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isJvmProjectBuildInput } from "../jvmProjectBuildInputs";
-import { matchesJvmDraftBases, matchesKotlinSavedSource, type KotlinSavedSourceLoader } from "../kotlin-structure/kotlinSavedSource";
+import { matchesJvmDraftBases, matchesSavedSource, type SavedSourceLoader } from "../editor/savedSource";
 
 interface Dependencies {
   port: JavaNavigationPort;
-  loadSaved: KotlinSavedSourceLoader;
+  loadSaved: SavedSourceLoader;
   workspaceId: string | null;
   generation: number;
   getContext(): { workspaceId: string | null; generation: number; isSwitching: boolean };
@@ -470,7 +470,7 @@ export function useJavaNavigationController(dependencies: Dependencies) {
       if (review.verifySavedBases || savedKotlinTarget) {
         const [basesMatch, targetMatches] = await Promise.all([
           review.verifySavedBases?.() ?? true,
-          !savedKotlinTarget || matchesKotlinSavedSource(latest.current.loadSaved, target.path, target.text),
+          !savedKotlinTarget || matchesSavedSource(latest.current.loadSaved, target.path, target.text),
         ]);
         if (approved.current.get(requestId) !== review || !review.analysisIsCurrent() || !contextMatches(review.request))
           return false;

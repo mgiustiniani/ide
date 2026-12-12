@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
-import { matchesJvmDraftBases, matchesKotlinSavedSource } from "../apps/desktop/src/features/kotlin-structure/kotlinSavedSource";
+import { matchesJvmDraftBases, matchesSavedSource } from "../apps/desktop/src/features/editor/savedSource";
 
 const root = await mkdtemp(join(tmpdir(), "ide-base-benchmark-"));
 try {
@@ -16,10 +16,10 @@ try {
   const single = process.argv.includes("--single");
   const previous = async () => {
     if (single) return (await Promise.all(documents.map(({ path, savedBase }) =>
-      matchesKotlinSavedSource(load, path, savedBase)))).every(Boolean);
+      matchesSavedSource(load, path, savedBase)))).every(Boolean);
     for (let index = 0; index < documents.length; index += 2) {
       const matches = await Promise.all(documents.slice(index, index + 2).map(({ path, savedBase }) =>
-        matchesKotlinSavedSource(load, path, savedBase)));
+        matchesSavedSource(load, path, savedBase)));
       if (!matches.every(Boolean)) return false;
     }
     return true;

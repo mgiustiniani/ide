@@ -11,7 +11,7 @@ import { EditorOpenCoordinator } from "@ide/web-core/editor-open-coordinator";
 import type { EditorPort } from "@ide/web-core/ports";
 import { useJavaNavigationController } from "./useJavaNavigationController";
 import { createKotlinReadQueue } from "../kotlin-structure/kotlinReadQueue";
-import { matchesJvmDraftBases } from "../kotlin-structure/kotlinSavedSource";
+import { matchesJvmDraftBases } from "../editor/savedSource";
 import { jvmBuildInputsChanged, jvmProjectBuildInputMatcher } from "../jvmProjectBuildInputs";
 import { javaProjectContextResponse } from "../../../../../tests/story/fixtures/java-project-context-response";
 import type { JavaEffectiveProjectContext, JavaProjectContextSettings } from "@ide/contracts";

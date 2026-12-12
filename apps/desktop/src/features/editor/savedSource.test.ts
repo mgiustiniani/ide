@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { matchesJvmDraftBases } from "./kotlinSavedSource";
+import { matchesJvmDraftBases } from "./savedSource";
 
 describe("saved JVM draft bases", () => {
   it("checks more open files than the native read capacity without losing authority", async () => {

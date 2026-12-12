@@ -3,7 +3,7 @@ import type { KotlinDraftDiagnosticsResult } from "@ide/contracts";
 import { expect, it, vi } from "vitest";
 import { useKotlinDiagnostics } from "./useKotlinDiagnostics";
 import { kotlinBuildDraftMessage } from "./kotlinDraftOverlay";
-import { matchesJvmDraftBases } from "./kotlinSavedSource";
+import { matchesJvmDraftBases } from "../editor/savedSource";
 
 it("cancels a queued companion check when Kotlin diagnostics is closed", async () => {
   let release!: () => void;

@@ -104,7 +104,8 @@ import { KotlinSearchResultLink, kotlinUsageFilters, kotlinUsageHighlights, matc
   type KotlinSearchLocation, type KotlinSearchResults, type KotlinUsageFilter } from "./features/kotlin-structure/KotlinSearchResultLink";
 import { useKotlinUsageNavigation } from "./features/kotlin-structure/useKotlinUsageNavigation";
 import { gradleKotlinProjectDefinition, gradleKotlinProjectUsages } from "./features/kotlin-structure/gradleKotlinBuildScript";
-import { kotlinSavedContentSha256, matchesJvmDraftBases, matchesKotlinSavedDigest, matchesKotlinSavedSource } from "./features/kotlin-structure/kotlinSavedSource";
+import { matchesJvmDraftBases, matchesSavedSource } from "./features/editor/savedSource";
+import { kotlinSavedContentSha256, matchesKotlinSavedDigest } from "./features/kotlin-structure/kotlinSavedSource";
 import { KotlinCompilerSettingsPanel } from "./features/kotlin-structure/KotlinCompilerSettingsPanel";
 import { RefactorKitRuntimeSettings } from "./features/refactorkit/RefactorKitRuntimeSettings";
 import { kotlinBuildDraftMessage, kotlinDraftOverlayDocuments, noKotlinDraftCompanions, readWhileKotlinEditorCurrent, sameKotlinDraftCompanions, type KotlinDraftBuffer } from "./features/kotlin-structure/kotlinDraftOverlay";
@@ -469,7 +470,7 @@ const kotlinCompanionBaseChanged = "A saved file used by this Kotlin draft chang
 const kotlinEditSourceChanged = "The saved Kotlin source changed or could not be read. Review the file on disk before trying this edit again.";
 const loadSavedKotlinSource = (path: string) => editorAdapter.readPreviewContent(path);
 const matchesSavedNavigationFile = (path: string, text: string) =>
-  matchesKotlinSavedSource(loadSavedKotlinSource, path, text);
+  matchesSavedSource(loadSavedKotlinSource, path, text);
 const hasKotlinProjectDraft = (prefix: string, suffix: ".kt" | ".java") =>
   editorStore.getState().tabs.some(tab =>
     tab.isDirty && tab.filePath.startsWith(prefix) && tab.filePath.endsWith(suffix));

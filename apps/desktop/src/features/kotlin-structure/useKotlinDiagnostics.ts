@@ -5,7 +5,7 @@ import type {
 import { KotlinCompilerSettingsRequiredError, KotlinProjectJdkRequiredError, KotlinScriptToolchainRequiredError } from "@ide/contracts";
 import { kotlinDraftOverlayDocuments, noKotlinDraftCompanions, sameKotlinDraftCompanions, type KotlinDraftBuffer } from "./kotlinDraftOverlay";
 import type { KotlinStructureDocument } from "./KotlinStructurePanel";
-import { matchesJvmDraftBases, matchesKotlinSavedSource, type KotlinSavedSourceLoader } from "./kotlinSavedSource";
+import { matchesJvmDraftBases, matchesSavedSource, type SavedSourceLoader } from "../editor/savedSource";
 
 interface DiagnosticDocument extends KotlinStructureDocument {
   version: number;
@@ -30,7 +30,7 @@ interface Options {
   getProjectContextRevision?(): number;
   getCurrentDocument(path?: string): DiagnosticDocument | null;
   isWorkspaceCurrent(allowMetadataRefresh?: boolean): boolean;
-  loadSaved: KotlinSavedSourceLoader;
+  loadSaved: SavedSourceLoader;
   read(request: KotlinStructureRequest, isCurrent: () => boolean, signal: AbortSignal, automatic: boolean): Promise<KotlinDiagnosticsResult | null>;
   readDraft(
     request: KotlinStructureRequest,
@@ -207,7 +207,7 @@ export function useKotlinDiagnostics({
           result = response;
         } else {
           if (automatic || previousCheck?.current()) {
-            const matches = await matchesKotlinSavedSource(latest.current.loadSaved, path, text);
+            const matches = await matchesSavedSource(latest.current.loadSaved, path, text);
             if (!current()) return;
             if (!matches) throw new Error(savedSourceChanged);
           }

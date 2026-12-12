@@ -63,4 +63,16 @@ fi
 echo "  OK   packages/ui, packages/web-core, apps/web"
 
 echo ""
+echo "=== Checking saved-source boundary ==="
+if rg -n 'kotlin-structure/kotlinSavedSource' "$ROOT/apps/desktop/src/features/java"; then
+  echo "  ERROR: Java saved-source checks must use the shared editor boundary"
+  exit 1
+fi
+if rg -n 'from ["\x27].*(java|kotlin)' "$ROOT/apps/desktop/src/features/editor/savedSource.ts"; then
+  echo "  ERROR: shared saved-source checks must not depend on a language feature"
+  exit 1
+fi
+echo "  OK   shared editor saved-source checks"
+
+echo ""
 echo "=== Boundaries OK ==="

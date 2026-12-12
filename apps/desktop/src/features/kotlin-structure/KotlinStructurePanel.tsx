@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KotlinDraftOverlayDocument, KotlinStructureRequest, KotlinStructureResult, LanguageRange } from "@ide/contracts";
 import { KotlinCompilerSettingsRequiredError, KotlinProjectJdkRequiredError, KotlinScriptToolchainRequiredError } from "@ide/contracts";
 import { kotlinDraftOverlayDocuments, noKotlinDraftCompanions, sameKotlinDraftCompanions, type KotlinDraftBuffer } from "./kotlinDraftOverlay";
-import { matchesJvmDraftBases, type KotlinSavedSourceLoader } from "./kotlinSavedSource";
+import { matchesJvmDraftBases, type SavedSourceLoader } from "../editor/savedSource";
 
 export interface KotlinStructureDocument {
   path: string;
@@ -31,7 +31,7 @@ interface Props {
   getCurrentDocument(): KotlinStructureDocument | null;
   getProjectContextRevision?(): number;
   isWorkspaceCurrent(): boolean;
-  loadSaved: KotlinSavedSourceLoader;
+  loadSaved: SavedSourceLoader;
   openCompilerSettings?(): void;
   openJavaProject?(): void;
   read(request: KotlinStructureRequest, isCurrent: () => boolean, signal: AbortSignal): Promise<KotlinStructureResult | null>;
