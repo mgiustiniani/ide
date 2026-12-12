@@ -146,6 +146,7 @@ export class PiWorkspaceAgentStorySession implements PiWorkspaceAgentStoryDriver
           "test",
           "--manifest-path",
           "apps/desktop/src-tauri/Cargo.toml",
+          "--lib",
           "commands::pi_workspace_agent::tests::workspace_a_b_a_sessions_are_isolated_and_detach_does_not_stop_them",
           "--",
           "--exact",

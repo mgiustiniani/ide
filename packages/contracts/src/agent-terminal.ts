@@ -92,8 +92,7 @@ export interface DetachAgentTerminalRequest {
   attachmentGeneration: number;
 }
 
-export interface ResizeAgentTerminalRequest {
-  workspaceId: string;
+export interface ResizeAgentTerminalRequest extends AgentTerminalProcessAuthority {
   cols: number;
   rows: number;
 }

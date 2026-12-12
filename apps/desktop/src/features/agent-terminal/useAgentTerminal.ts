@@ -167,7 +167,8 @@ export function useAgentTerminal<Version extends number>({
       }
 
       void port
-        .resize({ workspaceId: authority.workspaceId, cols, rows })
+        .resize({ workspaceId: authority.workspaceId, cols, rows,
+          processGeneration: authority.processGeneration, attachmentGeneration: authority.attachmentGeneration })
         .catch((resizeFailure) => {
           if (
             mountedRef.current && resizeAuthorityRef.current === authority &&

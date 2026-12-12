@@ -35,7 +35,7 @@ const DOCKED_VIEW_ID: &str = "docked:main";
 const DETACHED_VIEW_ID: &str = "detached:pi-agent";
 const AUTHORIZATION_ERROR: &str =
     "Pi Agent command is not authorized for this renderer and workspace";
-const PROTOCOL_VERSION: u8 = 5;
+const PROTOCOL_VERSION: u8 = 6;
 const TRANSCRIPT_CAP_BYTES: usize = 1024 * 1024;
 const ACTIVITY_CAP: usize = 200;
 const START_SHUTDOWN_WAIT: Duration = Duration::from_secs(5);
@@ -1365,6 +1365,8 @@ impl PiWorkspaceAgentState {
         &self,
         renderer: RendererIdentity,
         workspace_id: &str,
+        expected_process_generation: u64,
+        expected_attachment_generation: u64,
         cols: u16,
         rows: u16,
     ) -> Result<(), String> {
@@ -1374,14 +1376,13 @@ impl PiWorkspaceAgentState {
             .runtime
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if self.start_lifecycle.is_closing() {
-            return Err("Pi is shutting down".to_string());
-        }
-        if !runtime.attached_views.contains(renderer.view_id())
-            || !self.renderer_workspace_is_authorized(renderer, &session)
-        {
-            return Err(AUTHORIZATION_ERROR.to_string());
-        }
+        self.require_process_authority(
+            &session,
+            &runtime,
+            renderer,
+            expected_process_generation,
+            expected_attachment_generation,
+        )?;
         let Some(master) = runtime.master.as_ref() else {
             return Ok(());
         };
@@ -1883,11 +1884,20 @@ pub fn resize_pi_workspace_agent<R: Runtime>(
     workspace_id: String,
     cols: u16,
     rows: u16,
+    expected_process_generation: u64,
+    expected_attachment_generation: u64,
     state: State<'_, PiWorkspaceAgentState>,
     webview: Webview<R>,
 ) -> Result<(), String> {
     let renderer = RendererIdentity::from_window_label(webview.label())?;
-    state.resize(renderer, &workspace_id, cols, rows)
+    state.resize(
+        renderer,
+        &workspace_id,
+        expected_process_generation,
+        expected_attachment_generation,
+        cols,
+        rows,
+    )
 }
 
 #[tauri::command]
@@ -2866,6 +2876,77 @@ mod tests {
     }
 
     #[test]
+    fn stale_resize_cannot_change_the_current_pty() {
+        let fixture = TestDirectory::new("resize-stale-generation");
+        let root = fixture.0.join("workspace");
+        fs::create_dir_all(&root).unwrap();
+        let (state, _) = test_state("workspace-a", &root);
+        let app = authority_app(state.clone());
+        let main = WebviewWindowBuilder::new(&app, MAIN_WINDOW_LABEL, Default::default())
+            .build()
+            .unwrap();
+        let session = insert_test_session(&state, "workspace-a", &root);
+        let pair = native_pty_system().openpty(pty_size(80, 24)).unwrap();
+        let other_root = fixture.0.join("other");
+        fs::create_dir_all(&other_root).unwrap();
+        let other = insert_test_session(&state, "workspace-b", &other_root);
+        other.runtime.lock().unwrap().master = Some(
+            native_pty_system()
+                .openpty(pty_size(70, 20))
+                .unwrap()
+                .master,
+        );
+        {
+            let mut runtime = session.runtime.lock().unwrap();
+            runtime.process_state = PiProcessState::Running;
+            runtime.process_generation = 3;
+            runtime.main_attachment_generation = 2;
+            runtime.attached_views.insert(DOCKED_VIEW_ID.to_string());
+            runtime.master = Some(pair.master);
+        }
+        for (process, attachment) in [(2, 2), (3, 1)] {
+            let stale = invoke_from(
+                &main,
+                "resize_pi_workspace_agent",
+                serde_json::json!({
+                    "workspaceId": "workspace-a", "cols": 100, "rows": 30,
+                    "expectedProcessGeneration": process, "expectedAttachmentGeneration": attachment
+                }),
+            );
+            assert!(stale.is_err(), "a stale resize was accepted");
+            let runtime = session.runtime.lock().unwrap();
+            let size = runtime.master.as_ref().unwrap().get_size().unwrap();
+            assert_eq!((size.cols, size.rows), (80, 24));
+        }
+        assert!(
+            invoke_from(
+                &main,
+                "resize_pi_workspace_agent",
+                serde_json::json!({
+                    "workspaceId": "workspace-a", "cols": 100, "rows": 30
+                })
+            )
+            .is_err(),
+            "a version 5 resize must be refused"
+        );
+        invoke_from(
+            &main,
+            "resize_pi_workspace_agent",
+            serde_json::json!({
+                "workspaceId": "workspace-a", "cols": 110, "rows": 35,
+                "expectedProcessGeneration": 3, "expectedAttachmentGeneration": 2
+            }),
+        )
+        .unwrap();
+        let runtime = session.runtime.lock().unwrap();
+        let size = runtime.master.as_ref().unwrap().get_size().unwrap();
+        assert_eq!((size.cols, size.rows), (110, 35));
+        let other_runtime = other.runtime.lock().unwrap();
+        let other_size = other_runtime.master.as_ref().unwrap().get_size().unwrap();
+        assert_eq!((other_size.cols, other_size.rows), (70, 20));
+    }
+
+    #[test]
     fn stale_detach_does_not_remove_a_newer_attachment() {
         let fixture = TestDirectory::new("detach-stale-generation");
         let root = fixture.0.join("workspace");
@@ -3770,7 +3851,14 @@ mod tests {
             1,
             b"input",
         );
-        let resize = state.resize(RendererIdentity::DockedMain, "workspace-a", 80, 24);
+        let resize = state.resize(
+            RendererIdentity::DockedMain,
+            "workspace-a",
+            generation,
+            1,
+            80,
+            24,
+        );
         let (finished_tx, finished_rx) = mpsc::channel();
         let (attempt_tx, attempt_rx) = mpsc::channel();
         let second_state = state.clone();
@@ -4291,6 +4379,14 @@ mod tests {
                 "expectedProcessGeneration": old_generation, "expectedAttachmentGeneration": 1
             }),
         );
+        let old_attachment_resize = invoke_from(
+            &main,
+            "resize_pi_workspace_agent",
+            serde_json::json!({
+                "workspaceId": "workspace-a", "cols": 110, "rows": 35,
+                "expectedProcessGeneration": old_generation, "expectedAttachmentGeneration": 1
+            }),
+        );
         let current_attachment = invoke_from(
             &main,
             "write_pi_workspace_agent",
@@ -4350,6 +4446,31 @@ mod tests {
                 "expectedProcessGeneration": old_generation, "expectedAttachmentGeneration": 2
             }),
         );
+        let stale_resize = invoke_from(
+            &main,
+            "resize_pi_workspace_agent",
+            serde_json::json!({
+                "workspaceId": "workspace-a", "cols": 110, "rows": 35,
+                "expectedProcessGeneration": old_generation, "expectedAttachmentGeneration": 2
+            }),
+        );
+        let current_resize = invoke_from(
+            &main,
+            "resize_pi_workspace_agent",
+            serde_json::json!({
+                "workspaceId": "workspace-a", "cols": 95, "rows": 33,
+                "expectedProcessGeneration": current_generation, "expectedAttachmentGeneration": 2
+            }),
+        );
+        let current_size = session
+            .runtime
+            .lock()
+            .unwrap()
+            .master
+            .as_ref()
+            .unwrap()
+            .get_size()
+            .unwrap();
         let current = invoke_from(
             &main,
             "write_pi_workspace_agent",
@@ -4411,11 +4532,15 @@ mod tests {
         assert!(current_generation > old_generation);
         assert!(old_attachment.is_err());
         assert!(old_attachment_stop.is_err());
+        assert!(old_attachment_resize.is_err());
         assert!(current_attachment.is_ok());
         assert!(continuity.contains("RECEIVED:CURRENT-ATTACHMENT"));
         assert!(!continuity.contains("STALE-ATTACHMENT"));
         assert!(stale.is_err());
         assert!(stale_stop.is_err());
+        assert!(stale_resize.is_err());
+        assert!(current_resize.is_ok());
+        assert_eq!((current_size.cols, current_size.rows), (95, 33));
         assert!(stale_detach.is_err());
         assert!(detached.is_ok());
         assert!(reattached.is_ok());
@@ -4628,7 +4753,8 @@ mod tests {
         assert_denied(invoke_from(
             &main,
             "resize_pi_workspace_agent",
-            serde_json::json!({ "workspaceId": "workspace-b", "cols": 90, "rows": 30 }),
+            serde_json::json!({ "workspaceId": "workspace-b", "cols": 90, "rows": 30,
+                "expectedProcessGeneration": 1, "expectedAttachmentGeneration": 1 }),
         ));
         assert_denied(invoke_from(
             &main,

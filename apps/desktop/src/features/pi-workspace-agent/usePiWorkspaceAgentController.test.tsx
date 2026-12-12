@@ -68,7 +68,7 @@ class FakePiWorkspaceAgentPort implements PiWorkspaceAgentPort {
   );
   readonly accessories = vi.fn(
     async (workspaceId: string): Promise<PiWorkspaceAgentAccessories> => ({
-      protocolVersion: 5,
+      protocolVersion: 6,
       workspaceId,
       changes: [],
       resources: [],
@@ -76,12 +76,12 @@ class FakePiWorkspaceAgentPort implements PiWorkspaceAgentPort {
     }),
   );
   readonly openDetached = vi.fn(async (workspaceId: string) => ({
-    protocolVersion: 5 as const,
+    protocolVersion: 6 as const,
     workspaceId,
     workspaceName: this.ensureSession(workspaceId, workspaceId).workspaceName,
   }));
   readonly getDetachedBinding = vi.fn(async () => ({
-    protocolVersion: 5 as const,
+    protocolVersion: 6 as const,
     workspaceId: "workspace-a",
     workspaceName: "Workspace A",
   }));
@@ -99,7 +99,7 @@ class FakePiWorkspaceAgentPort implements PiWorkspaceAgentPort {
   emitOutput(workspaceId: string, text: string, sequence: number): void {
     const session = this.ensureSession(workspaceId, workspaceId);
     const event: PiWorkspaceAgentOutputEvent = {
-      protocolVersion: 5,
+      protocolVersion: 6,
       workspaceId,
       processGeneration: session.processGeneration,
       sequence,
@@ -110,7 +110,7 @@ class FakePiWorkspaceAgentPort implements PiWorkspaceAgentPort {
 
   emitStatus(session: PiWorkspaceAgentSessionSnapshot): void {
     const event: PiWorkspaceAgentStatusEvent = {
-      protocolVersion: 5,
+      protocolVersion: 6,
       session,
     };
     for (const listener of this.statusListeners) listener(event);
@@ -154,7 +154,7 @@ class FakePiWorkspaceAgentPort implements PiWorkspaceAgentPort {
 
   private attachment(current: PiWorkspaceAgentSessionSnapshot): PiWorkspaceAgentAttachment {
     return {
-      protocolVersion: 5,
+      protocolVersion: 6,
       session: { ...current },
       attachmentGeneration: 1,
       transcriptBase64: encode(this.transcripts.get(current.workspaceId) ?? ""),
@@ -358,6 +358,21 @@ describe("usePiWorkspaceAgentController", () => {
     unmount();
     await waitFor(() => expect(port.detach).toHaveBeenCalledOnce());
     expect(port.stop).not.toHaveBeenCalled();
+  });
+
+  it("sends resize with the current process and attachment authority", async () => {
+    const { result } = renderHook(() =>
+      usePiWorkspaceAgentController({ port, workspace: WORKSPACE_A, viewKind: "docked" }),
+    );
+    await waitFor(() => expect(result.current.session?.workspaceId).toBe("workspace-a"));
+    act(() => result.current.resize(120, 40));
+    expect(port.resize).toHaveBeenCalledWith({ workspaceId: "workspace-a", cols: 120, rows: 40,
+      processGeneration: 1, attachmentGeneration: 1 });
+    const restarted = { ...port.sessions.get("workspace-a")!, processGeneration: 2 };
+    act(() => port.emitStatus(restarted));
+    act(() => result.current.resize(100, 30));
+    expect(port.resize).toHaveBeenLastCalledWith({ workspaceId: "workspace-a", cols: 100, rows: 30,
+      processGeneration: 2, attachmentGeneration: 1 });
   });
 
   it("does not apply an obsolete resize to a later workspace attachment", async () => {

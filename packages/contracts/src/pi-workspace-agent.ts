@@ -15,7 +15,7 @@ import type {
 // These closed JSON shapes describe PTY transport and read-only accessory data.
 // They intentionally contain no Pi chat message, tool call, model, or history shape.
 
-export const PI_WORKSPACE_AGENT_PROTOCOL_VERSION = 5 as const;
+export const PI_WORKSPACE_AGENT_PROTOCOL_VERSION = 6 as const;
 export const PI_WORKSPACE_AGENT_TRANSCRIPT_CAP_BYTES = 1_048_576 as const;
 
 export type PiWorkspaceAgentProcessState = AgentTerminalProcessState;

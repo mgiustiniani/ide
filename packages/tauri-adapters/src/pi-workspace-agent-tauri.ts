@@ -402,7 +402,11 @@ export class TauriPiWorkspaceAgentAdapter implements PiWorkspaceAgentPort {
   }
 
   async resize(request: ResizePiWorkspaceAgentRequest): Promise<void> {
-    await invokeTauri<void>(PI_WORKSPACE_AGENT_COMMANDS.resize, { ...request });
+    await invokeTauri<void>(PI_WORKSPACE_AGENT_COMMANDS.resize, {
+      workspaceId: request.workspaceId, cols: request.cols, rows: request.rows,
+      expectedProcessGeneration: request.processGeneration,
+      expectedAttachmentGeneration: request.attachmentGeneration,
+    });
   }
 
   async start(
