@@ -104,6 +104,7 @@ export class NativeJavaDatabaseSession {
     resultExportCancelled: false,
     resultExportOverwriteRefused: false,
     resultExportDidNotExecuteSql: false,
+    partialExportRequiresNewAcknowledgment: false,
     cleanExit: false,
     workspaceUnchanged: false,
     workspace: "",
@@ -323,6 +324,39 @@ export class NativeJavaDatabaseSession {
     );
     assert.equal(await browser.$('[aria-label="SQL statement"]').getValue(), capturedSql);
     this.#proof.resultExportDidNotExecuteSql = true;
+  }
+
+  async replacePartialResult(): Promise<void> {
+    const browser = this.#application!.browser();
+    const checkbox = () => browser.$('label*=Export only these 200 captured rows').$('input[type="checkbox"]');
+    const exportButton = () => browser.$("button=Export captured result as…");
+    await this.runSql(browser, "SELECT X FROM SYSTEM_RANGE(1, 201)");
+    await checkbox().scrollIntoView();
+    await checkbox().waitForDisplayed({ timeout: 10_000 });
+    assert.equal(await checkbox().isSelected(), false);
+    assert.equal(await exportButton().isEnabled(), false);
+    await checkbox().click();
+    assert.equal(await checkbox().isSelected(), true);
+    await exportButton().waitForEnabled({ timeout: 5_000 });
+    await this.runSql(browser, "SELECT X FROM SYSTEM_RANGE(201, 401)");
+    await checkbox().scrollIntoView();
+    await checkbox().waitForDisplayed({ timeout: 10_000 });
+    assert.equal(await checkbox().isSelected(), false);
+    assert.equal(await exportButton().isEnabled(), false);
+    await checkbox().click();
+    await browser.$('[aria-label="Result export format"]').selectByAttribute("value", "json");
+    const destination = path.join(this.#lease!.paths.root, "result-exports", "partial.json");
+    await exportButton().click();
+    await this.#application!.chooseSqlResultExport(destination);
+    await browser.waitUntil(async () =>
+      (await browser.$('[aria-label="SQL result export status"]').getText()).includes("partial result"),
+    { timeout: 10_000, interval: 100 });
+    const exported = JSON.parse(await readFile(destination, "utf8"));
+    assert.equal(exported.rowsTruncated, true);
+    assert.equal(exported.rowCount, 200);
+    assert.deepEqual(exported.rows[0], ["201"]);
+    assert.deepEqual(exported.rows[199], ["400"]);
+    this.#proof.partialExportRequiresNewAcknowledgment = true;
   }
 
   async useSchemaSuggestions(): Promise<void> {

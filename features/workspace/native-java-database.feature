@@ -11,6 +11,8 @@ Feature: Inspect and query a Java database
     Then the database connection is explicit and the workspace remains unchanged
     When the person creates a table, inserts a row, refreshes the schema, and selects the row
     Then the IDE shows the updated table and returned row
+    When the person replaces an acknowledged partial SQL result with another partial result
+    Then exporting the replacement requires a fresh acknowledgment
     When the person closes the database IDE window
     Then the database IDE exits cleanly and the workspace remains unchanged
 

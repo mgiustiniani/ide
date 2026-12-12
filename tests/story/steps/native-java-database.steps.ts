@@ -70,6 +70,20 @@ Then<StoryWorld>("the IDE shows the updated table and returned row", async funct
 });
 
 When<StoryWorld>(
+  "the person replaces an acknowledged partial SQL result with another partial result",
+  { timeout: 60_000 },
+  async function () {
+    const value = session(this);
+    try { await value.replacePartialResult(); }
+    catch (error) { value.setFailure(error); await value.captureFailure(); throw error; }
+  },
+);
+Then<StoryWorld>("exporting the replacement requires a fresh acknowledgment", function () {
+  if (!session(this).evidence().partialExportRequiresNewAcknowledgment)
+    throw new Error("The replacement partial result did not require a new acknowledgment");
+});
+
+When<StoryWorld>(
   "the person runs typed bound SQL queries and recovers from an incorrect parameter count",
   { timeout: 90_000 },
   async function () {
