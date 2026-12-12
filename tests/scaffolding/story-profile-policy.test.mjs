@@ -53,6 +53,8 @@ test("disk comparison and Java responsiveness retain their real formatting scena
     `node scripts/run-native-appimage-java-story.mjs --profile ${race}`);
   assert.equal(manifest.scripts["test:story:req-ide-editor-disk-comparison-001:format-race:appimage:wayland"],
     `node scripts/run-native-appimage-java-story.mjs --wayland --profile ${race}`);
+  assert.equal(manifest.scripts["test:story:req-ide-editor-disk-comparison-001:format-race:appimage:wayland:clipboard"],
+    "bash scripts/run-native-wayland-clipboard-story.sh");
   assert.equal(manifest.scripts["test:story:java-format-responsiveness:appimage"],
     `node scripts/run-native-appimage-java-story.mjs --profile ${responsiveness}`);
   for (const profile of [race, responsiveness]) {

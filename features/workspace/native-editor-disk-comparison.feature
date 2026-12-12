@@ -6,6 +6,7 @@ Business Need: Resolve editor and disk differences without hidden writes or lost
   Saving while a comparison is open makes that review obsolete; a later external disk revision is protected even after explicit adoption of the inspected snapshot.
   The asynchronous-adoption scenario changes the source from an external writer while the real recovery checkpoint is pending, then verifies that Save refuses the newer disk revision until it is freshly inspected.
   The formatting race uses the real JDT LS response while a recovery checkpoint is held; its exact UTF-16 edits are checked against the buffer after refusal.
+  A focused Wayland run also verifies the complete copied buffer using test input sent through the compositor.
   Other sources of in-buffer edits during confirmation, automatic watching, three-way merge, other OSes and installers remain separate qualification work.
 
   Scenario: Cancel inspection, refuse a saved-baseline stale review and preserve later external writes

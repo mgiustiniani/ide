@@ -10,6 +10,7 @@ import { DISK_COMPARISON_REQUIREMENT } from "./native-editor-disk-comparison.js"
 import { applyFormattingEdits, type FormattingEdit } from "./native-java-format-edits.js";
 import { NativeEditorSurface } from "./native-editor-surface.js";
 import { readNativeCopiedText } from "./native-text-input.js";
+import { assertWaylandCompositorCopy } from "./native-wayland-compositor-copy.js";
 import { NativeScenarioEnvironmentLease } from "./native-scenario-environment.js";
 
 export const JAVA_CODE_ACTIONS_NATIVE_REQUIREMENT = "REQ-IDE-JAVA-CODE-ACTIONS-NATIVE-001";
@@ -156,6 +157,7 @@ export class NativeJavaCodeActionsSession {
     comparisonCheckpointPending: false,
     obsoleteDiskReviewRefused: false,
     comparisonCompanionPreserved: false,
+    waylandCompositorClipboardVerified: false,
     codeActionsCapability: false,
     inlayHintsCapability: false,
     inlayHintPresented: false,
@@ -493,6 +495,14 @@ export class NativeJavaCodeActionsSession {
     const wayland = process.env.IDE_STORY_NATIVE_GUI_DISPLAY_BACKEND === "wayland";
     assert.ok(this.#expectedComparisonFormatting);
     if (wayland) await this.surface().assertBuffer(SOURCE_PATH, this.#expectedComparisonFormatting, "viewports");
+    if (process.env.IDE_STORY_REQUIRE_WAYLAND_COMPOSITOR_COPY === "1") {
+      assert.ok(wayland && process.env.IDE_STORY_NATIVE_WAYLAND_KEYBOARD_PATH,
+        "The requested Wayland compositor clipboard check is unavailable.");
+    }
+    if (wayland && process.env.IDE_STORY_NATIVE_WAYLAND_KEYBOARD_PATH) {
+      await assertWaylandCompositorCopy(this.app(), this.#expectedComparisonFormatting);
+      this.#proof.waylandCompositorClipboardVerified = true;
+    }
     const formatted = wayland ? this.#expectedComparisonFormatting : await readNativeCopiedText(this.app());
     assert.equal(formatted, this.#expectedComparisonFormatting);
     assert.ok(formatted.includes("Uncommitted formatting race"));
