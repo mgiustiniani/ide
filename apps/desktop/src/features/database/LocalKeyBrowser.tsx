@@ -55,7 +55,7 @@ export function LocalKeyBrowser(props: Props): JSX.Element {
   const patternChanged = active && view.hasPage && pattern !== view.appliedPattern;
   return <section aria-label="Local key browser" className="flex h-full min-h-0 flex-col gap-3 overflow-auto p-3 text-sm">
     <h3 className="font-semibold">Local key browser</h3>
-    <p>Browse a standalone Valkey server on 127.0.0.1. This read-only connection does not support authentication, TLS or remote hosts.</p>
+    <p>Browse a standalone Redis or Valkey server on 127.0.0.1. This read-only connection does not support authentication, TLS or remote hosts.</p>
     <label>Port <input aria-label="Local key-value port" className={`w-24 ${inputClass}`} type="text" inputMode="numeric" value={port}
       disabled={view.status !== "disconnected" || view.cleanupPending} onChange={(event) => setPort(event.target.value)} /></label>
     <label><input type="checkbox" checked={active && view.trusted} disabled={!active}

@@ -1,7 +1,7 @@
 import type { DatabaseProviderDescriptor } from "@ide/contracts";
 
-/** Local standalone Valkey key browsing; no mutation or credential capability. */
+/** Local standalone Redis and Valkey key browsing without mutation or credentials. */
 export const localKeyValueProvider: DatabaseProviderDescriptor = {
-  id: "local-key-value", label: "Valkey (local)", paradigms: ["key-value"],
+  id: "local-key-value", label: "Redis / Valkey (local)", paradigms: ["key-value"],
   capabilities: ["connection", "key-exploration", "key-pattern-filter", "key-inspection"],
 };

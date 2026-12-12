@@ -27,3 +27,12 @@ test("the local key browser scenario is available on Wayland without clipboard t
   assert.ok(scenarios[0].tags.includes("@local-valkey-key-browser"));
   assert.deepEqual(scenarios[0].unmatchedSteps, []);
 });
+
+test("the Redis browser profile selects only its isolated provider scenario", () => {
+  const profile = "localRedisBrowserAppImageNativeGui";
+  const scenarios = discoverNativeDesktopSelection(profile).scenarios;
+  assert.equal(waylandAppImageProfiles.get(profile), false);
+  assert.equal(scenarios.length, 1);
+  assert.ok(scenarios[0].tags.includes("@local-redis-key-browser"));
+  assert.deepEqual(scenarios[0].unmatchedSteps, []);
+});

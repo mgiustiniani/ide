@@ -2794,6 +2794,11 @@ const localKeyBrowserAppImageNativeGui = {
   tags: "@REQ-IDE-DATABASE-KEY-VALUE-001 and @local-valkey-key-browser and @desktop and @native-gui and not @web",
   worldParameters: targets.desktopTauriAppImageWebdriver,
 };
+const localRedisBrowserAppImageNativeGui = {
+  ...common,
+  tags: "@REQ-IDE-DATABASE-KEY-VALUE-001 and @local-redis-key-browser and @desktop and @native-gui and not @web",
+  worldParameters: targets.desktopTauriAppImageWebdriver,
+};
 const javaDatabaseTransactionAppImageNativeGui = {
   ...common,
   tags: "@REQ-IDE-JAVA-DATABASE-001 and @database-workbench-transaction and @desktop and @native-gui and not @web",
@@ -3789,6 +3794,7 @@ export {
   javaDatabaseNativeGui,
   javaDatabaseWorkbenchAppImageNativeGui,
   localKeyBrowserAppImageNativeGui,
+  localRedisBrowserAppImageNativeGui,
   javaDatabaseTransactionAppImageNativeGui,
   javaDatabasePlansNativeGui,
   javaProjectModelPackageMoveNativeGui,

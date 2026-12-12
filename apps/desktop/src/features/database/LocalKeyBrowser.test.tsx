@@ -13,6 +13,7 @@ it("requires consent, displays binary keys, and retires the connection on worksp
     close: vi.fn(async () => {}),
   };
   const view = render(<LocalKeyBrowser port={port} workspaceId="first" generation={1} workspaceSwitching={false} />);
+  expect(screen.getByText(/standalone Redis or Valkey server/).textContent).toContain("does not support authentication, TLS or remote hosts");
   expect((screen.getByRole("button", { name: "Connect" }) as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(screen.getByLabelText("Trust this local read-only connection"));
   fireEvent.click(screen.getByRole("button", { name: "Connect" }));

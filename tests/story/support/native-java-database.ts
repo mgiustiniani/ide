@@ -16,7 +16,7 @@ import { pasteNativeText } from "./native-text-input.js";
 import { NativeDesktopApplication } from "./native-desktop-application.js";
 import { NativeScenarioEnvironmentLease } from "./native-scenario-environment.js";
 import { nativeArtifactEvidence } from "./native-artifact-evidence.js";
-import { NativeValkeyFixture } from "./native-valkey-fixture.js";
+import { NativeKeyValueFixture } from "./native-key-value-fixture.js";
 
 export const JAVA_DATABASE_REQUIREMENT = "REQ-IDE-JAVA-DATABASE-001";
 export const KEY_VALUE_DATABASE_REQUIREMENT = "REQ-IDE-DATABASE-KEY-VALUE-001";
@@ -58,7 +58,7 @@ export class NativeJavaDatabaseSession {
   #primaryId = "";
   #secondaryId = "";
   #secondaryPath = "";
-  #valkey?: NativeValkeyFixture;
+  #keyValue?: NativeKeyValueFixture;
   readonly #proof = {
     nativeGui: true,
     ...nativeArtifactEvidence(),
@@ -109,6 +109,7 @@ export class NativeJavaDatabaseSession {
     resultExportDidNotExecuteSql: false,
     partialExportRequiresNewAcknowledgment: false,
     localKeysBrowsed: false,
+    localKeyServer: "",
     cleanExit: false,
     workspaceUnchanged: false,
     workspace: "",
@@ -220,11 +221,12 @@ export class NativeJavaDatabaseSession {
     assert.equal(this.#proof.emptySchemaShown, true);
   }
 
-  async browseLocalKeys(): Promise<void> {
+  async browseLocalKeys(kind: "Valkey" | "Redis"): Promise<void> {
     assert.ok(this.#lease);
-    this.#valkey = new NativeValkeyFixture();
-    await this.#valkey.start(this.#lease.paths.root);
-    await this.#valkey.waitForClientCount(1);
+    this.#keyValue = new NativeKeyValueFixture(kind);
+    await this.#keyValue.start(this.#lease.paths.root);
+    this.#proof.localKeyServer = `${kind} ${this.#keyValue.version}`;
+    await this.#keyValue.waitForClientCount(1);
     this.#application = new NativeDesktopApplication();
     await this.#application.launch();
     await this.#application.waitForFileExplorer();
@@ -233,19 +235,21 @@ export class NativeJavaDatabaseSession {
     await browser.$("button=Database").click();
     const selector = browser.$('[aria-label="Database provider"]');
     await selector.waitForDisplayed({ timeout: 5_000 });
+    assert.ok((await selector.$('option[value="local-key-value"]').getText()).includes(kind));
     await selector.selectByAttribute("value", "local-key-value");
     await browser.$('[aria-label="Local key browser"]').waitForDisplayed({ timeout: 5_000 });
+    assert.ok((await browser.$('[aria-label="Local key browser"]').getText()).includes("Redis or Valkey"));
     const connect = browser.$("button=Connect");
     assert.equal(await connect.isEnabled(), false);
     const port = browser.$('[aria-label="Local key-value port"]');
     await port.clearValue();
-    await port.setValue(String(this.#valkey.port));
-    await this.#valkey.waitForClientCount(1);
+    await port.setValue(String(this.#keyValue.port));
+    await this.#keyValue.waitForClientCount(1);
     await browser.$('[aria-label="Local key browser"] input[type="checkbox"]').click();
     await connect.click();
     const browse = browser.$("button=Browse keys");
     await browse.waitForEnabled({ timeout: 10_000 });
-    await this.#valkey.waitForClientCount(2);
+    await this.#keyValue.waitForClientCount(2);
     await browse.click();
     await browser.$("li=hello").waitForDisplayed({ timeout: 10_000 });
     await browser.$("li=hex: 00ff78").waitForDisplayed({ timeout: 10_000 });
@@ -289,7 +293,7 @@ export class NativeJavaDatabaseSession {
     await browser.waitUntil(() => hasDetails("temporary"), { timeout: 5_000 });
     const ttlMatch = (await details.getText()).match(/(\d+) ms remaining when expiry was read/);
     assert.ok(ttlMatch && Number(ttlMatch[1]) > 0 && Number(ttlMatch[1]) <= 60_000);
-    await this.#valkey.removeGone();
+    await this.#keyValue.removeGone();
     await browser.$("button=gone").click();
     await browser.waitUntil(() => hasDetails("Key was missing when read."), { timeout: 5_000 });
     await selector.selectByAttribute("value", "jdbc");
@@ -298,13 +302,13 @@ export class NativeJavaDatabaseSession {
     await browser.$("li=hello").waitForDisplayed({ timeout: 5_000 });
     await browser.$("button=Disconnect").click();
     await browser.waitUntil(async () => !(await browser.$("li=hello").isExisting()), { timeout: 5_000 });
-    await this.#valkey.waitForClientCount(1);
+    await this.#keyValue.waitForClientCount(1);
     await browser.$('[aria-label="Local key browser"] input[type="checkbox"]').click();
     assert.equal(await connect.isEnabled(), false);
     await browser.$('[aria-label="Local key browser"] input[type="checkbox"]').click();
     await connect.click();
     await browse.waitForEnabled({ timeout: 10_000 });
-    await this.#valkey.waitForClientCount(2);
+    await this.#keyValue.waitForClientCount(2);
     await browse.click();
     await browser.$("button=hello").waitForDisplayed({ timeout: 10_000 });
     await browser.$("button=hello").click();
@@ -312,7 +316,7 @@ export class NativeJavaDatabaseSession {
     const secondary = browser.$('button[role="option"][title^="database-secondary"]');
     await secondary.click();
     await browser.waitUntil(async () => (await secondary.getAttribute("aria-selected")) === "true", { timeout: 15_000 });
-    await this.#valkey.waitForClientCount(1);
+    await this.#keyValue.waitForClientCount(1);
     await browser.$('button=Database').click();
     await browser.$('[aria-label="Database provider"]').selectByAttribute("value", "local-key-value");
     assert.equal(await browser.$('[aria-label="Key details"]').isExisting(), false);
@@ -322,14 +326,14 @@ export class NativeJavaDatabaseSession {
     const newPort = browser.$('[aria-label="Local key-value port"]');
     await newPort.waitForEnabled({ timeout: 5_000 });
     await newPort.clearValue();
-    await newPort.setValue(String(this.#valkey.port));
+    await newPort.setValue(String(this.#keyValue.port));
     const newTrust = browser.$('[aria-label="Local key browser"] input[type="checkbox"]');
     await newTrust.waitForEnabled({ timeout: 5_000 });
     await newTrust.click();
     await browser.$("button=Connect").click();
     await browser.$("button=Browse keys").waitForEnabled({ timeout: 10_000 });
-    await this.#valkey.waitForClientCount(2);
-    await this.#valkey.assertUnchanged();
+    await this.#keyValue.waitForClientCount(2);
+    await this.#keyValue.assertUnchanged();
     this.#proof.localKeysBrowsed = true;
   }
 
@@ -903,7 +907,7 @@ export class NativeJavaDatabaseSession {
   async closeNormally(): Promise<void> {
     assert.ok(this.#application && this.#lease && this.#workspaceSnapshot !== undefined);
     await this.#application.closeNativeWindow();
-    if (this.#valkey) await this.#valkey.waitForClientCount(1);
+    if (this.#keyValue) await this.#keyValue.waitForClientCount(1);
     this.#proof.cleanExit = true;
     assert.equal(await snapshotWorkspace(this.#lease.paths.workspace), this.#workspaceSnapshot);
     this.#proof.workspaceUnchanged = true;
@@ -929,7 +933,7 @@ export class NativeJavaDatabaseSession {
     } catch (error) {
       cleanupError ??= error;
     }
-    try { await this.#valkey?.stop(); } catch (error) { cleanupError ??= error; }
+    try { await this.#keyValue?.stop(); } catch (error) { cleanupError ??= error; }
     const evidencePath = this.#lease?.runnerArtifactPath;
     try {
       await this.#lease?.dispose();

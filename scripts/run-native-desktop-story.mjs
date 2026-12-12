@@ -641,6 +641,7 @@ const supportedProfiles = new Set([
   "javaDatabaseNativeGui",
   "javaDatabaseWorkbenchAppImageNativeGui",
   "localKeyBrowserAppImageNativeGui",
+  "localRedisBrowserAppImageNativeGui",
   "javaDatabaseTransactionAppImageNativeGui",
   "javaDatabasePlansNativeGui",
   "javaProjectModelPackageMoveNativeGui",
@@ -737,6 +738,7 @@ const waylandClipboardPrerequisites = [
 export const waylandAppImageProfiles = new Map([
   ["javaDatabaseTransactionAppImageNativeGui", false],
   ["localKeyBrowserAppImageNativeGui", false],
+  ["localRedisBrowserAppImageNativeGui", false],
   ["kotlinJvmScaffoldNativeGui", true],
   ["kotlinJvmScaffoldRunNativeGui", true],
   ["kotlinJvmScaffoldRunAppImageNativeGui", true],

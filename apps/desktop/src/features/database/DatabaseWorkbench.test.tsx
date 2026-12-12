@@ -12,6 +12,8 @@ describe("database workbench contributions", () => {
   it("discovers key-pattern filtering without advertising database edits", () => {
     const catalog = new DatabaseProviderCatalog([localKeyValueProvider]);
     expect(catalog.supporting("key-value", "key-pattern-filter")).toEqual([expect.objectContaining({ id: "local-key-value" })]);
+    expect(catalog.providers[0].label).toContain("Redis");
+    expect(catalog.providers[0].label).toContain("Valkey");
     expect(catalog.supporting("key-value", "data-editing")).toEqual([]);
   });
 

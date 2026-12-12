@@ -40,6 +40,7 @@ const executionTimeouts = new Map([
   ["piSyntheticLieAppImageNativeGui", 180_000],
   ["javaDatabaseWorkbenchAppImageNativeGui", 420_000],
   ["localKeyBrowserAppImageNativeGui", 180_000],
+  ["localRedisBrowserAppImageNativeGui", 180_000],
   ["javaDatabaseTransactionAppImageNativeGui", 420_000],
   ["workspaceTerminalAppImageNativeGui", 360_000],
   ["editorDiskComparisonFormatRaceAppImageNativeGui", 300_000],

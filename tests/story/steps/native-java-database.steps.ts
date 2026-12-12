@@ -11,9 +11,10 @@ function session(world: StoryWorld): NativeJavaDatabaseSession {
   return value;
 }
 
-When<StoryWorld>("the person browses, filters and inspects a dedicated local Valkey database", { timeout: 60_000 }, async function () {
+When<StoryWorld>("the person browses, filters and inspects a dedicated local {word} database", { timeout: 60_000 }, async function (kind: string) {
+  if (kind !== "Valkey" && kind !== "Redis") throw new Error("Unsupported key-value fixture");
   const value = session(this);
-  try { await value.browseLocalKeys(); }
+  try { await value.browseLocalKeys(kind); }
   catch (error) { value.setFailure(error); await value.captureFailure(); throw error; }
 });
 

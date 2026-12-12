@@ -8,13 +8,17 @@ const binaryKey = Buffer.from([0, 255, 120]);
 const bomKey = Buffer.from([0xef, 0xbb, 0xbf, 0x61]);
 
 /** A server owned by one native scenario, with persistence and remote access disabled. */
-export class NativeValkeyFixture {
+export class NativeKeyValueFixture {
   private child?: ChildProcess;
   port = 0;
+  version = "";
+
+  constructor(private readonly kind: "Valkey" | "Redis") {}
 
   async start(directory: string): Promise<void> {
-    const executable = process.env.IDE_STORY_VALKEY_SERVER_PATH;
-    assert.ok(executable && path.isAbsolute(executable), "Set IDE_STORY_VALKEY_SERVER_PATH to a Valkey server executable");
+    const variable = this.kind === "Valkey" ? "IDE_STORY_VALKEY_SERVER_PATH" : "IDE_STORY_REDIS_SERVER_PATH";
+    const executable = process.env[variable];
+    assert.ok(executable && path.isAbsolute(executable), `Set ${variable} to a ${this.kind} server executable`);
     this.port = await freePort();
     this.child = spawn(executable, ["--bind", "127.0.0.1", "--port", String(this.port),
       "--save", "", "--appendonly", "no", "--protected-mode", "yes"], { cwd: directory, stdio: "ignore" });
@@ -23,18 +27,24 @@ export class NativeValkeyFixture {
     let started = false;
     for (let count = 0; count < 100; count++) {
       if (launchError) throw launchError;
-      if (this.child.exitCode !== null) throw new Error("Valkey fixture exited during startup");
+      if (this.child.exitCode !== null) throw new Error(`${this.kind} fixture exited during startup`);
       try { started = (await this.command([Buffer.from("PING")])).equals(Buffer.from("+PONG\r\n")); }
       catch { /* Wait for the owned server to listen. */ }
       if (started) break;
       await delay(50);
     }
-    assert.ok(started, "Valkey fixture did not start");
-    assert.ok(this.child.pid, "Valkey fixture has no process identity");
+    assert.ok(started, `${this.kind} fixture did not start`);
+    assert.ok(this.child.pid, `${this.kind} fixture has no process identity`);
     const info = await this.command([Buffer.from("INFO"), Buffer.from("server")]);
     assert.ok(info.toString().includes(`\r\nprocess_id:${this.child.pid}\r\n`),
-      "The local port is not owned by the scenario's Valkey process");
-    assert.equal(this.child.exitCode, null, "Valkey fixture exited before initialization");
+      `The local port is not owned by the scenario's ${this.kind} process`);
+    const server = info.toString();
+    const versionField = this.kind === "Valkey" ? "valkey_version" : "redis_version";
+    const version = server.match(new RegExp(`\\r\\n${versionField}:([^\\r\\n]+)\\r\\n`, "u"));
+    assert.ok(version, `The fixture did not identify itself as ${this.kind}`);
+    if (this.kind === "Redis") assert.ok(!server.includes("\r\nvalkey_version:"), "The fixture is Valkey, not Redis");
+    this.version = version[1];
+    assert.equal(this.child.exitCode, null, `${this.kind} fixture exited before initialization`);
     assert.equal((await this.command([Buffer.from("SET"), Buffer.from("hello"), Buffer.from("value")])).toString(), "+OK\r\n");
     assert.equal((await this.command([Buffer.from("SET"), Buffer.from("literal?name"), Buffer.from("literal-value")])).toString(), "+OK\r\n");
     assert.equal((await this.command([Buffer.from("SET"), binaryKey, binaryKey])).toString(), "+OK\r\n");
@@ -56,7 +66,7 @@ export class NativeValkeyFixture {
       if (body.split("\n").filter(Boolean).length === expected) return;
       await delay(20);
     }
-    throw new Error(`The isolated Valkey server did not reach ${expected} clients`);
+    throw new Error(`The isolated ${this.kind} server did not reach ${expected} clients`);
   }
 
   async assertUnchanged(): Promise<void> {
@@ -77,7 +87,7 @@ export class NativeValkeyFixture {
     if (!exited) {
       child.kill("SIGKILL");
       await Promise.race([new Promise<void>((resolve) => child.once("exit", () => resolve())), delay(3_000)]);
-      throw new Error("Valkey fixture did not stop normally");
+      throw new Error(`${this.kind} fixture did not stop normally`);
     }
   }
 
@@ -87,7 +97,7 @@ export class NativeValkeyFixture {
     return new Promise((resolve, reject) => {
       const socket = createConnection({ host: "127.0.0.1", port: this.port });
       const chunks: Buffer[] = [];
-      socket.setTimeout(1_000, () => socket.destroy(new Error("Valkey fixture timed out")));
+      socket.setTimeout(1_000, () => socket.destroy(new Error(`${this.kind} fixture timed out`)));
       socket.on("error", reject);
       socket.on("connect", () => socket.write(payload));
       socket.on("data", (chunk) => {
