@@ -161,6 +161,8 @@ import { useAiAgentController } from "./features/ai-agent/useAiAgentController";
 import { AgentWorkbench } from "./features/agent-workbench/AgentWorkbench";
 import { WorkspaceTerminalHarnessLauncher } from "@ide/web-core/terminal/WorkspaceTerminalHarnessLauncher";
 import { PiWorkspaceAgentActivity } from "./features/pi-workspace-agent/PiWorkspaceAgentActivity";
+import { useDetachedAgentNavigation } from "./features/pi-workspace-agent/useDetachedAgentNavigation";
+import { TauriDetachedAgentNavigationAdapter } from "@ide/tauri-adapters/detached-agent-navigation-tauri";
 import { createDesktopChangesReview } from "./composition/createDesktopChangesReview";
 import {
   REFACTOR_KIT_IMPORT_UNAVAILABLE,
@@ -301,6 +303,7 @@ const xcom2SetupEventSources: Xcom2SetupEventSources = {
 const fileTreeViewModel = new FileTreeViewModel(fileTreeStore.getState, fileTreeAdapter);
 const editorViewModel = new EditorViewModel(editorStore.getState, editorAdapter);
 const javaExecutionAdapter = new TauriJavaExecutionAdapter();
+const detachedAgentNavigationAdapter = new TauriDetachedAgentNavigationAdapter();
 const javaNavigationAdapter = new TauriJavaNavigationAdapter();
 const javaEditorDiagnosticsAdapter = new TauriJavaEditorDiagnosticsAdapter();
 const javaDependencySourceAdapter = new TauriJavaDependencySourceAdapter();
@@ -1535,6 +1538,24 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     },
   });
   documentNavigationRef.current = documentNavigation;
+  useDetachedAgentNavigation({
+    port: detachedAgentNavigationAdapter,
+    workspaceId: workspace.currentWorkspaceId,
+    generation: workspace.generation,
+    ready: !workspace.isLoading && !workspace.switchingWorkspaceId,
+    getContext: getWorkspaceContext,
+    switchWorkspace: handleSwitchWorkspace,
+    validateRange: async (request) => {
+      if (workspaceInfo?.id !== request.workspaceId) return false;
+      return (await new TauriEditorOpenRangeAdapter(workspaceInfo.rootPath).openRange({
+        path: request.path, startLine: request.startLine, endLine: request.endLine,
+      })).kind === "ok";
+    },
+    navigate: (request, current, signal, beforeReveal) => documentNavigation.navigateToLocation(request.path, {
+      kind: "range", range: { start: { line: request.startLine - 1, character: 0 },
+        end: { line: request.endLine, character: 0 } },
+    }, current, signal, undefined, beforeReveal),
+  });
   const readJavaStructureDocument = useCallback(() => {
     if (libraryDocument) return null;
     const state = editorStore.getState();

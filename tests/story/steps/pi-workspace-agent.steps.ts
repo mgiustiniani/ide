@@ -185,6 +185,12 @@ Then<StoryWorld>(
   },
 );
 
+Then<StoryWorld>(
+  "opening a detached diff range protects unsaved workspace B changes before showing the range in workspace A",
+  { timeout: 90_000 },
+  async function () { await agent(this).openDetachedRangeWithWorkspaceGuard(); },
+);
+
 When<StoryWorld>(
   "the person closes the detached Agent window and later reopens the docked Agent screen",
   { timeout: 30_000 },

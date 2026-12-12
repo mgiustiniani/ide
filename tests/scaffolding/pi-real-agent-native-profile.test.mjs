@@ -16,7 +16,7 @@ test("the real Pi and deterministic PTY profiles select only their own authored 
   assert.deepEqual(lie[0].unmatchedSteps, []);
   assert.ok(lie[0].tags.includes("@native-synthetic-lie"));
   assert.equal(fixture.length, 1);
-  assert.equal(fixture[0].authoredStepCount, 34);
+  assert.equal(fixture[0].authoredStepCount, 36);
   assert.deepEqual(fixture[0].unmatchedSteps, []);
   assert.ok(!fixture[0].tags.includes("@native-real-pi"));
 });

@@ -382,6 +382,7 @@ interface NativePiEvidence {
     readonly diskAndIndexPreserved: true;
     readonly undoRedoTracksSavedText: true;
   };
+  detachedNavigation?: { dirtySwitchBlocked: true; switchAndRevealMs: number };
   rawTransport?: {
     readonly keyboard: true;
     readonly paste: true;
@@ -777,7 +778,12 @@ export class NativePiWorkspaceAgentStorySession implements PiWorkspaceAgentStory
     markers.push(marker);
     this.#markers.set(workspaceId, markers);
     const text = await this.#terminalText();
-    if (text.length > 0) assert.ok(this.#logicalTerminalText(text).includes(marker));
+    if (text.length > 0) {
+      await this.browser().waitUntil(
+        async () => this.#logicalTerminalText(await this.#terminalText()).includes(marker),
+        { timeout: UI_TIMEOUT_MS, interval: 50, timeoutMsg: "Pi terminal did not render the interaction" },
+      );
+    }
     await this.#capture(`interaction-${workspaceId}`);
   }
 
@@ -1222,8 +1228,52 @@ export class NativePiWorkspaceAgentStorySession implements PiWorkspaceAgentStory
       fixture.content,
     );
     assert.deepEqual(await readFile(path.join(fixture.root, ".git/index")), indexBefore);
+  }
+
+  async openDetachedRangeWithWorkspaceGuard(): Promise<void> {
+    const detached = this.detachedWindowHandle();
+    const a = this.workspace("workspace-a"), b = this.workspace("workspace-b");
     await this.#switchToMainWindow();
-    await this.switchTo("workspace-a");
+    await this.#clickActivity("Files");
+    await (await this.#fileItem(b.fileName)).click();
+    const surface = new NativeEditorSurface(this);
+    await surface.focus(b.fileName);
+    await this.browser().keys(["Control", "End"]);
+    await this.browser().keys("// detached navigation draft");
+    const tab = await this.browser().$(`[role="tab"][data-path="${b.fileName}"]`);
+    await tab.$('[aria-label="Unsaved changes"]').waitForExist({ timeout: UI_TIMEOUT_MS });
+    await this.browser().switchToWindow(detached);
+    const review = await (await this.#agentScreen("workspace-a")).$(`[aria-label="Read-only diff for ${a.fileName}"]`);
+    const button = await review.$('button[aria-label^="Open range "]');
+    const label = await button.getAttribute("aria-label");
+    const line = Number(label?.match(/:(\d+)-\d+$/u)?.[1]);
+    assert.ok(line > 0);
+    await button.click();
+    await this.browser().waitUntil(async () => (await this.#domText(await this.browser().$("body"))).includes("Save modified files"), {
+      timeout: UI_TIMEOUT_MS, interval: 50, timeoutMsg: "detached view did not explain the blocked switch",
+    });
+    await this.#switchToMainWindow();
+    await this.#waitForWorkspace("workspace-b");
+    assert.match(await surface.renderedText({ file: b.fileName }), /detached navigation draft/u);
+    assert.equal(await readFile(path.join(b.root, b.fileName), "utf8"), b.content);
+    await surface.focus(b.fileName);
+    for (let count = 0; count < 32; count += 1) {
+      await this.browser().keys(["Control", "z"]);
+      if (await surface.renderedText({ file: b.fileName }) === b.content) break;
+    }
+    await surface.assertBuffer(b.fileName, b.content);
+    await surface.assertDirty(b.fileName, false);
+    await this.browser().switchToWindow(detached);
+    const started = performance.now();
+    await button.click();
+    await this.#switchToMainWindow();
+    await this.#waitForWorkspace("workspace-a");
+    const opened = await this.browser().$(`[role="tab"][data-path="${a.fileName}"]`);
+    await this.browser().waitUntil(async () => (await opened.getAttribute("aria-selected")) === "true", { timeout: UI_TIMEOUT_MS });
+    const cursor = await this.browser().$('[data-testid="editor-cursor-position"]');
+    await this.browser().waitUntil(async () => (await cursor.getText()).trim() === `Ln ${line}, Col 1`, { timeout: UI_TIMEOUT_MS });
+    this.#evidence.detachedNavigation = { dirtySwitchBlocked: true, switchAndRevealMs: performance.now() - started };
+    assert.equal(await readFile(path.join(a.root, a.fileName), "utf8"), a.content);
     await this.browser().switchToWindow(detached);
   }
 

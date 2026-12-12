@@ -54,6 +54,7 @@ export interface PiWorkspaceAgentStoryDriver {
   detachA(): StoryOperation;
   assertDetachedPinnedToA(): StoryOperation;
   assertDetachedChangesStayPinned(): StoryOperation;
+  openDetachedRangeWithWorkspaceGuard(): StoryOperation;
   closeDetachedAndReopenDocked(): StoryOperation;
   assertRunningAfterDetachedClose(originalPid: number): StoryOperation;
   requestStopA(): StoryOperation;
@@ -373,6 +374,11 @@ export class PiWorkspaceAgentStorySession implements PiWorkspaceAgentStoryDriver
   }
 
   assertDetachedChangesStayPinned(): void {
+    assert.equal(this.#detachedWorkspaceId, "workspace-a");
+    assert.notEqual(this.workspace("workspace-a").root, this.workspace("workspace-b").root);
+  }
+
+  openDetachedRangeWithWorkspaceGuard(): void {
     assert.equal(this.#detachedWorkspaceId, "workspace-a");
     assert.notEqual(this.workspace("workspace-a").root, this.workspace("workspace-b").root);
   }

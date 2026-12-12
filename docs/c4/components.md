@@ -56,6 +56,9 @@ flowchart TB
         App --> AgentWorkbench[Agent workbench and discovered terminal harnesses]
         AgentWorkbench --> Terminal
         AgentWorkbench --> PiView[Existing Pi workspace agent view]
+        PiView --> DetachedRange[Detached range navigation coordinator]
+        DetachedRange --> Ports
+        DetachedRange --> Controllers
         Terminal --> RawTerminal[Raw xterm renderer]
         Terminal --> Ports
         Controllers --> ProjectContext[Java project context and source ownership view]

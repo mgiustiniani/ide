@@ -54,6 +54,60 @@ describe("useDocumentNavigationController", () => {
     expect(canReveal).toHaveBeenLastCalledWith(true);
     expect(result.current.editorRevealRequest).toBeNull();
   });
+
+  it("revalidates asynchronous authority before revealing an opened file", async () => {
+    let resolve!: (value: boolean) => void;
+    const beforeReveal = vi.fn(() => new Promise<boolean>((done) => { resolve = done; }));
+    const openFileProgrammatically = vi.fn(async () => true);
+    const { result } = renderHook(() =>
+      useDocumentNavigationController({ displayedFilePath: null, openFileProgrammatically }),
+    );
+    let navigation!: Promise<boolean>;
+    act(() => { navigation = result.current.navigateToLocation("Main.java", { kind: "range", range },
+      () => true, undefined, undefined, beforeReveal); });
+    await act(async () => { await Promise.resolve(); });
+    expect(beforeReveal).toHaveBeenCalledOnce();
+    expect(result.current.editorRevealRequest).toBeNull();
+    await act(async () => resolve(false));
+    expect(await navigation).toBe(false);
+    expect(result.current.editorRevealRequest).toBeNull();
+  });
+
+  it("withholds the reveal if the workspace changes during final revalidation", async () => {
+    let current = true;
+    let resolve!: (value: boolean) => void;
+    const beforeReveal = () => new Promise<boolean>((done) => { resolve = done; });
+    const { result } = renderHook(() => useDocumentNavigationController({
+      displayedFilePath: null, openFileProgrammatically: vi.fn(async () => true),
+    }));
+    let navigation!: Promise<boolean>;
+    act(() => { navigation = result.current.navigateToLocation("Main.java", { kind: "range", range },
+      () => current, undefined, undefined, beforeReveal); });
+    await act(async () => { await Promise.resolve(); });
+    current = false;
+    await act(async () => resolve(true));
+    expect(await navigation).toBe(false);
+    expect(result.current.editorRevealRequest).toBeNull();
+  });
+
+  it("passes current authority to a file open that has a final revalidation", async () => {
+    let current = true;
+    let resume!: () => void;
+    const beforeReveal = vi.fn(async () => true);
+    const openFileProgrammatically: UseDocumentNavigationControllerDependencies["openFileProgrammatically"] =
+      (_node, _reject, _signal, _expected, canOpen) => new Promise((resolve) => {
+        resume = () => resolve(canOpen?.() ?? true);
+      });
+    const { result } = renderHook(() => useDocumentNavigationController({ displayedFilePath: null, openFileProgrammatically }));
+    let navigation!: Promise<boolean>;
+    act(() => { navigation = result.current.navigateToLocation("Main.java", { kind: "range", range },
+      () => current, undefined, undefined, beforeReveal); });
+    current = false;
+    await act(async () => resume());
+    expect(await navigation).toBe(false);
+    expect(beforeReveal).not.toHaveBeenCalled();
+    expect(result.current.editorRevealRequest).toBeNull();
+  });
   it("derives supported previews and keeps closed state scoped to each document", () => {
     const openFileProgrammatically = vi.fn(async () => true);
     const initial: UseDocumentNavigationControllerDependencies = {

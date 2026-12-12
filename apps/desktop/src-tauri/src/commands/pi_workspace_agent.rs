@@ -24,6 +24,9 @@ use super::ai_agent::{
 };
 use super::workspace_registry::current_workspace_binding_at;
 
+pub mod detached_navigation;
+pub use detached_navigation::DetachedPiNavigationState;
+
 pub const PI_WORKSPACE_AGENT_OUTPUT_EVENT: &str = "pi-workspace-agent-output";
 pub const PI_WORKSPACE_AGENT_STATUS_EVENT: &str = "pi-workspace-agent-status";
 const MAIN_WINDOW_LABEL: &str = "main";
@@ -1039,6 +1042,7 @@ impl PiWorkspaceAgentState {
     }
 }
 
+#[derive(Clone)]
 struct DetachedReviewAuthority {
     workspace_id: String,
     session: Arc<WorkspaceSession>,

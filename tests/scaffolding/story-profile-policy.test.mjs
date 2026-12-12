@@ -1922,8 +1922,8 @@ test("focused Pi workspace Agent profiles stay exact and status-independent afte
   assert.ok(nativeSelected[0].tags.has("@native-gui"));
   assert.ok(nativeSelected[0].tags.has("@tauri-harness"));
   assert.equal(nativeSelected[0].tags.has("@web"), false);
-  assertAuthoredSelection("piWorkspaceAgentNativeGui", 1, 34, nativeSelected);
-  assertAuthoredSelection("piWorkspaceAgentTauriHarness", 1, 34, harnessSelected);
+  assertAuthoredSelection("piWorkspaceAgentNativeGui", 1, 36, nativeSelected);
+  assertAuthoredSelection("piWorkspaceAgentTauriHarness", 1, 36, harnessSelected);
   assert.equal(cucumberProfiles.piWorkspaceAgentTauriHarness.tags, "@REQ-PI-WORKSPACE-AGENT-001 and not @native-real-pi");
   assert.equal(
     cucumberProfiles.piWorkspaceAgentNativeGui.tags,
@@ -2284,7 +2284,7 @@ test("declared routes and partial versus non-implemented inventory stay exact", 
   );
   assertAuthoredSelection("implementedWeb", 7, 37, web);
   assertAuthoredSelection("implementedDesktopTauriHarness", 15, 362, harness);
-  assertAuthoredSelection("implementedDesktopTauriWebdriver", 16, 297, nativeGui);
+  assertAuthoredSelection("implementedDesktopTauriWebdriver", 16, 299, nativeGui);
   assertAuthoredSelection("idePackagingTauriHarness", 1, 13, packaging);
   assertAuthoredSelection("javaOpenSignatureInspectionAppImageNativeGui", 2, 10,
     selection("javaOpenSignatureInspectionAppImageNativeGui"));

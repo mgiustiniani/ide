@@ -24,6 +24,7 @@ pub fn run() {
         .manage(commands::editor_recovery::EditorRecoveryState::default())
         .manage(commands::editor_disk::EditorDiskInspectionState::default())
         .manage(commands::pi_workspace_agent::PiWorkspaceAgentState::default())
+        .manage(commands::pi_workspace_agent::DetachedPiNavigationState::default())
         .manage(commands::refactorkit_daemon::RefactorKitDaemonState::default())
         .manage(commands::refactorkit_lsp::RefactorKitLspState::default())
         .manage(commands::refactorkit_daemon::SavedSnapshotSemanticState::default())
@@ -127,6 +128,10 @@ pub fn run() {
             commands::pi_workspace_agent::open_pi_workspace_agent_window,
             commands::pi_workspace_agent::get_pi_workspace_agent_detached_binding,
             commands::pi_workspace_agent::review_detached_pi_changes,
+            commands::pi_workspace_agent::detached_navigation::request_detached_pi_navigation,
+            commands::pi_workspace_agent::detached_navigation::claim_detached_pi_navigation,
+            commands::pi_workspace_agent::detached_navigation::validate_detached_pi_navigation,
+            commands::pi_workspace_agent::detached_navigation::complete_detached_pi_navigation,
             commands::refactorkit::get_refactorkit_status,
             commands::refactorkit::runtime::read_refactorkit_runtime_preference,
             commands::refactorkit::runtime::save_refactorkit_runtime_preference,
@@ -316,6 +321,7 @@ pub fn run() {
         }
         if matches!(event, tauri::RunEvent::Exit) {
             native_lifecycle_trace("exit-begin");
+            app_handle.state::<commands::pi_workspace_agent::DetachedPiNavigationState>().shutdown();
             commands::refactorkit_daemon::kotlin_structure::shutdown();
             app_handle
                 .state::<commands::java_language::JavaLanguageServiceState>()

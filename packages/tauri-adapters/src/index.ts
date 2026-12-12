@@ -51,6 +51,7 @@ export {
 } from "./pi-workspace-agent-tauri";
 export { TauriWorkspaceAdapter } from "./workspace-tauri";
 export { TauriClipboardAdapter, TauriClipboardReadError } from "./clipboard-tauri";
+export { TauriDetachedAgentNavigationAdapter } from "./detached-agent-navigation-tauri";
 export {
   TauriWorkspaceChangesAdapter,
   TauriReadOnlyDiffAdapter,

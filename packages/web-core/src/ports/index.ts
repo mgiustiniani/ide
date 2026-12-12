@@ -11,6 +11,7 @@ export type { WorkspacePort } from "./workspace-port";
 export type { AiAgentPort, PiRpcAgentPort } from "./ai-agent-port";
 export type { AgentTerminalPort, AgentTerminalUnsubscribe } from "./agent-terminal-port";
 export type { AgentHarnessLaunchPort, AgentHarnessLaunchSnapshot } from "./agent-harness-launch-port";
+export type { DetachedAgentNavigationPort, DetachedAgentNavigationRequest, DetachedAgentNavigationResult, DetachedAgentRange } from "./detached-agent-navigation-port";
 export type { PiWorkspaceAgentPort, PiWorkspaceAgentUnsubscribe } from "./pi-workspace-agent-port";
 export type { ClipboardPort } from "./clipboard-port";
 export type { RefactorKitPort } from "./refactorkit-port";

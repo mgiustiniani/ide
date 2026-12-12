@@ -2098,7 +2098,7 @@ test("native runner profiles select promoted and focused native scenarios", () =
   assert.equal(piWorkspaceAgentSelection.hasScenarios, true);
   assert.equal(piWorkspaceAgentSelection.includesNativeJavaImport, false);
   assert.equal(piWorkspaceAgentSelection.scenarios.length, 1);
-  assertAuthoredSelection("piWorkspaceAgentNativeGui", 1, 34, piWorkspaceAgentSelection.scenarios);
+  assertAuthoredSelection("piWorkspaceAgentNativeGui", 1, 36, piWorkspaceAgentSelection.scenarios);
   assert.ok(piWorkspaceAgentSelection.scenarios[0].tags.includes("@REQ-PI-WORKSPACE-AGENT-001"));
   assert.ok(piWorkspaceAgentSelection.scenarios[0].tags.includes("@implemented-and-validated"));
   assert.equal(
@@ -2178,7 +2178,7 @@ test("implemented desktop discovery selects the exact harness and native require
   assert.equal(selection.hasScenarios, true);
   assert.equal(selection.includesNativeJavaImport, true);
   assert.equal(selection.scenarios.length, 16);
-  assertAuthoredSelection("implementedDesktopTauriWebdriver", 16, 297, selection.scenarios);
+  assertAuthoredSelection("implementedDesktopTauriWebdriver", 16, 299, selection.scenarios);
   assert.deepEqual(
     selection.scenarios.flatMap(({ tags }) => tags.filter((tag) => tag.startsWith("@REQ-"))).sort(),
     [
