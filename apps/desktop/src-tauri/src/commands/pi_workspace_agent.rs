@@ -22,7 +22,7 @@ use crate::workspace::workspace_root;
 use super::ai_agent::{
     find_pi_executable, list_pi_agent_commands_at, pi_rpc_session_id_for_workspace_id,
 };
-use super::workspace_registry::current_workspace_binding_at;
+use super::workspace_registry::{active_workspace_generation, current_workspace_binding_at};
 
 pub mod detached_navigation;
 pub use detached_navigation::DetachedPiNavigationState;
@@ -62,6 +62,7 @@ struct ExpectedStart {
     process_generation: u64,
     attachment_generation: u64,
     process_state: PiProcessState,
+    workspace_activation: Option<u64>,
 }
 
 /// Owns a spawned process until the session adopts it.
@@ -120,10 +121,13 @@ fn retire_failed_start(mut child: PendingPiChild, failure: String) -> String {
     }
 }
 
-fn record_cleanup_failure(runtime: &mut SessionRuntime, failure: &str) {
-    if failure.contains("Cannot terminate unadopted Pi process")
+fn is_cleanup_failure(failure: &str) -> bool {
+    failure.contains("Cannot terminate unadopted Pi process")
         || failure.contains("Cannot reap unadopted Pi process")
-    {
+}
+
+fn record_cleanup_failure(runtime: &mut SessionRuntime, failure: &str) {
+    if is_cleanup_failure(failure) {
         push_activity(runtime, "cleanup-failed", failure.to_string(), None);
     }
 }
@@ -345,6 +349,7 @@ struct PiCurrentWorkspaceBinding {
     workspace_id: String,
     workspace_name: String,
     canonical_root: PathBuf,
+    activation_generation: u64,
 }
 
 type CurrentWorkspaceBindingResolver =
@@ -453,9 +458,16 @@ impl WorkspaceSession {
 }
 
 fn resolve_current_workspace_binding() -> Result<PiCurrentWorkspaceBinding, String> {
+    let activation_generation = active_workspace_generation();
+    if activation_generation == u64::MAX {
+        return Err("Workspace activation generation is exhausted".to_string());
+    }
     let root = workspace_root()?;
     let registry_path = workspace_registry_path()?;
     let binding = current_workspace_binding_at(&root, &registry_path)?;
+    if active_workspace_generation() != activation_generation {
+        return Err(AUTHORIZATION_ERROR.to_string());
+    }
     let workspace_name = binding
         .canonical_root
         .file_name()
@@ -465,6 +477,7 @@ fn resolve_current_workspace_binding() -> Result<PiCurrentWorkspaceBinding, Stri
         workspace_id: binding.workspace_id,
         workspace_name,
         canonical_root: binding.canonical_root,
+        activation_generation,
     })
 }
 
@@ -684,7 +697,31 @@ impl PiWorkspaceAgentState {
             .entry(workspace_id.to_string())
             .or_insert_with(|| session.clone())
             .clone();
-        if inserted.root != binding.canonical_root || self.current_binding()? != binding {
+        if inserted.root != binding.canonical_root
+            || !self
+                .current_binding()
+                .is_ok_and(|current| current == binding)
+        {
+            let mut sessions = self
+                .sessions
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            // The map and these two local handles must be the only owners; another attach
+            // may already be using the same session even if it has no view yet.
+            if Arc::ptr_eq(&inserted, &session)
+                && sessions
+                    .get(workspace_id)
+                    .is_some_and(|current| Arc::ptr_eq(current, &inserted))
+                && Arc::strong_count(&inserted) == 3
+            {
+                let runtime = inserted
+                    .runtime
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if runtime.process_generation == 0 && runtime.attached_views.is_empty() {
+                    sessions.remove(workspace_id);
+                }
+            }
             return Err(AUTHORIZATION_ERROR.to_string());
         }
         Ok(inserted)
@@ -700,6 +737,13 @@ impl PiWorkspaceAgentState {
         emitter: EventEmitter,
     ) -> Result<PiWorkspaceAgentAttachment, String> {
         validate_size(cols, rows)?;
+        let workspace_activation = match renderer {
+            RendererIdentity::DockedMain => Some(
+                self.main_binding_for_workspace(workspace_id)?
+                    .activation_generation,
+            ),
+            RendererIdentity::DetachedPiAgent => None,
+        };
         let session = match renderer {
             RendererIdentity::DockedMain => self.ensure_main_session(workspace_id)?,
             RendererIdentity::DetachedPiAgent => {
@@ -707,23 +751,16 @@ impl PiWorkspaceAgentState {
             }
         };
 
-        let should_start = {
-            let runtime = session
-                .runtime
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            runtime.process_generation == 0
-        };
-        if should_start {
-            let program = find_pi_executable()?;
-            self.start_session_with_program(&session, &program, cols, rows, emitter.clone())?;
-        }
-
-        {
+        let (attachment_generation, should_start) = {
             let mut runtime = session
                 .runtime
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if !self.renderer_workspace_is_authorized(renderer, &session)
+                || !self.workspace_activation_is_current(workspace_activation)
+            {
+                return Err(AUTHORIZATION_ERROR.to_string());
+            }
             if let Some(master) = runtime.master.as_ref() {
                 master
                     .resize(pty_size(cols, rows))
@@ -736,6 +773,7 @@ impl PiWorkspaceAgentState {
             *attachment_generation = attachment_generation
                 .checked_add(1)
                 .ok_or_else(|| "Pi attachment generation is exhausted".to_string())?;
+            let attachment_generation = *attachment_generation;
             runtime
                 .attached_views
                 .insert(renderer.view_id().to_string());
@@ -748,10 +786,121 @@ impl PiWorkspaceAgentState {
                 ),
                 Some(renderer.view_id().to_string()),
             );
+            (attachment_generation, runtime.process_generation == 0)
+        };
+        if should_start {
+            let expected = ExpectedStart {
+                renderer,
+                process_generation: 0,
+                attachment_generation,
+                process_state: PiProcessState::Stopped,
+                workspace_activation,
+            };
+            let result = find_pi_executable().and_then(|program| {
+                self.start_session_with_authority(
+                    &session,
+                    &program,
+                    cols,
+                    rows,
+                    Some(expected),
+                    emitter.clone(),
+                )
+            });
+            if let Err(error) = result {
+                let runtime = session
+                    .runtime
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let current_generation = match renderer {
+                    RendererIdentity::DockedMain => runtime.main_attachment_generation,
+                    RendererIdentity::DetachedPiAgent => runtime.detached_attachment_generation,
+                };
+                let other_start = current_generation == attachment_generation
+                    && runtime.attached_views.contains(renderer.view_id())
+                    && self.renderer_workspace_is_authorized(renderer, &session)
+                    && self.workspace_activation_is_current(workspace_activation)
+                    && !is_cleanup_failure(&error)
+                    && matches!(
+                        runtime.process_state,
+                        PiProcessState::Starting | PiProcessState::Running
+                    );
+                drop(runtime);
+                if !other_start {
+                    if self.retire_attachment(&session, renderer, attachment_generation) {
+                        self.emit_status(&session, &emitter);
+                    }
+                    return Err(error);
+                }
+            }
         }
         self.emit_status(&session, &emitter);
-        let session = self.authorize_session(renderer, workspace_id, true)?;
-        Ok(self.attachment_snapshot(&session, renderer))
+        let result = self
+            .authorize_session(renderer, workspace_id, true)
+            .and_then(|session| {
+                let snapshot = self.attachment_snapshot(&session, renderer);
+                if snapshot.attachment_generation != attachment_generation {
+                    return Err(
+                        "Pi terminal attachment changed; review the current terminal.".to_string(),
+                    );
+                }
+                self.authorize_session(renderer, workspace_id, true)?;
+                if !self.attachment_is_current(&session, renderer, attachment_generation) {
+                    return Err(
+                        "Pi terminal attachment changed; review the current terminal.".to_string(),
+                    );
+                }
+                if !self.workspace_activation_is_current(workspace_activation) {
+                    return Err(AUTHORIZATION_ERROR.to_string());
+                }
+                Ok(snapshot)
+            });
+        if result.is_err() && self.retire_attachment(&session, renderer, attachment_generation) {
+            self.emit_status(&session, &emitter);
+        }
+        result
+    }
+
+    fn workspace_activation_is_current(&self, activation: Option<u64>) -> bool {
+        activation.is_none_or(|expected| {
+            self.current_binding()
+                .is_ok_and(|binding| binding.activation_generation == expected)
+        })
+    }
+
+    fn attachment_is_current(
+        &self,
+        session: &WorkspaceSession,
+        renderer: RendererIdentity,
+        generation: u64,
+    ) -> bool {
+        let runtime = session
+            .runtime
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let current = match renderer {
+            RendererIdentity::DockedMain => runtime.main_attachment_generation,
+            RendererIdentity::DetachedPiAgent => runtime.detached_attachment_generation,
+        };
+        current == generation
+            && runtime.attached_views.contains(renderer.view_id())
+            && self.renderer_workspace_is_authorized(renderer, session)
+    }
+
+    fn retire_attachment(
+        &self,
+        session: &WorkspaceSession,
+        renderer: RendererIdentity,
+        generation: u64,
+    ) -> bool {
+        let mut runtime = session
+            .runtime
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let current = match renderer {
+            RendererIdentity::DockedMain => runtime.main_attachment_generation,
+            RendererIdentity::DetachedPiAgent => runtime.detached_attachment_generation,
+        };
+        current == generation && runtime.attached_views.remove(renderer.view_id())
     }
 
     fn attachment_snapshot(
@@ -812,6 +961,7 @@ impl PiWorkspaceAgentState {
         Ok(self.attachment_snapshot(&session, renderer))
     }
 
+    #[cfg(test)]
     fn start_session_with_program(
         &self,
         session: &Arc<WorkspaceSession>,
@@ -845,6 +995,9 @@ impl PiWorkspaceAgentState {
                     expected.process_generation,
                     expected.attachment_generation,
                 )?;
+                if !self.workspace_activation_is_current(expected.workspace_activation) {
+                    return Err(AUTHORIZATION_ERROR.to_string());
+                }
                 if runtime.process_state != expected.process_state
                     || !matches!(
                         expected.process_state,
@@ -961,13 +1114,22 @@ impl PiWorkspaceAgentState {
             return Err(failure);
         }
         if let Some(expected) = expected {
-            if let Err(error) = self.require_process_authority(
-                session,
-                &runtime,
-                expected.renderer,
-                generation,
-                expected.attachment_generation,
-            ) {
+            let authority = self
+                .require_process_authority(
+                    session,
+                    &runtime,
+                    expected.renderer,
+                    generation,
+                    expected.attachment_generation,
+                )
+                .and_then(|_| {
+                    if self.workspace_activation_is_current(expected.workspace_activation) {
+                        Ok(())
+                    } else {
+                        Err(AUTHORIZATION_ERROR.to_string())
+                    }
+                });
+            if let Err(error) = authority {
                 runtime.process_generation = runtime.process_generation.saturating_add(1);
                 runtime.last_error = Some(error.clone());
                 push_activity(&mut runtime, "start-cancelled", error.clone(), None);
@@ -1584,6 +1746,7 @@ pub fn start_pi_workspace_agent<R: Runtime>(
             process_generation: expected_process_generation,
             attachment_generation: expected_attachment_generation,
             process_state: expected_process_state,
+            workspace_activation: None,
         },
         EventEmitter::from_app(webview.app_handle().clone()),
     )
@@ -2035,6 +2198,7 @@ mod tests {
             workspace_id: workspace_id.to_string(),
             workspace_name: workspace_id.to_string(),
             canonical_root: root.to_path_buf(),
+            activation_generation: 0,
         }));
         let current = binding.clone();
         (
@@ -2053,12 +2217,15 @@ mod tests {
     }
 
     fn set_current(binding: &MutableBinding, workspace_id: &str, root: &Path) {
-        *binding
+        let mut current = binding
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = PiCurrentWorkspaceBinding {
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let activation_generation = current.activation_generation + 1;
+        *current = PiCurrentWorkspaceBinding {
             workspace_id: workspace_id.to_string(),
             canonical_root: root.to_path_buf(),
             workspace_name: workspace_id.to_string(),
+            activation_generation,
         };
     }
 
@@ -2503,6 +2670,377 @@ mod tests {
         assert_eq!(session.snapshot().process_state, PiProcessState::Stopped);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn attach_that_loses_workspace_authority_does_not_leave_a_view_attached() {
+        let fixture = TestDirectory::new("attach-stale-workspace");
+        let root_a = fixture.0.join("a");
+        let root_b = fixture.0.join("b");
+        fs::create_dir_all(&root_a).unwrap();
+        fs::create_dir_all(&root_b).unwrap();
+        let (state, binding) = test_state("workspace-a", &root_a);
+        let session = insert_test_session(&state, "workspace-a", &root_a);
+        mark_running(&session);
+        let current = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        {
+            let mut runtime = session.runtime.lock().unwrap();
+            runtime.process_id = Some(current.id());
+            runtime.child = Some(Box::new(current));
+        }
+        let emitter =
+            EventEmitter::new(move |_, _, _| set_current(&binding, "workspace-b", &root_b));
+        let result = state.attach(
+            RendererIdentity::DockedMain,
+            "workspace-a",
+            "A",
+            80,
+            24,
+            emitter,
+        );
+        let mut current = session.runtime.lock().unwrap().child.take().unwrap();
+        let current_alive = current.try_wait().unwrap().is_none();
+        current.kill().unwrap();
+        current.wait().unwrap();
+        assert!(result.is_err());
+        assert!(current_alive, "the already-running process was terminated");
+        assert!(
+            !session
+                .runtime
+                .lock()
+                .unwrap()
+                .attached_views
+                .contains(DOCKED_VIEW_ID),
+            "a refused attach left a view attached"
+        );
+        assert_eq!(session.snapshot().process_state, PiProcessState::Running);
+    }
+
+    #[test]
+    fn stale_attach_cleanup_preserves_a_newer_attachment() {
+        let fixture = TestDirectory::new("attach-cleanup-generation");
+        let root = fixture.0.join("workspace");
+        fs::create_dir_all(&root).unwrap();
+        let (state, _) = test_state("workspace-a", &root);
+        let session = insert_test_session(&state, "workspace-a", &root);
+        {
+            let mut runtime = session.runtime.lock().unwrap();
+            runtime.main_attachment_generation = 2;
+            runtime.attached_views.insert(DOCKED_VIEW_ID.to_string());
+        }
+        state.retire_attachment(&session, RendererIdentity::DockedMain, 1);
+        assert!(session
+            .runtime
+            .lock()
+            .unwrap()
+            .attached_views
+            .contains(DOCKED_VIEW_ID));
+        state.retire_attachment(&session, RendererIdentity::DockedMain, 2);
+        assert!(!session
+            .runtime
+            .lock()
+            .unwrap()
+            .attached_views
+            .contains(DOCKED_VIEW_ID));
+    }
+
+    #[test]
+    fn stale_initial_binding_does_not_leave_an_unattached_session() {
+        use std::sync::atomic::AtomicUsize;
+        let fixture = TestDirectory::new("attach-stale-session");
+        let root_a = fixture.0.join("a");
+        let root_b = fixture.0.join("b");
+        fs::create_dir_all(&root_a).unwrap();
+        fs::create_dir_all(&root_b).unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let resolver_calls = calls.clone();
+        let state = PiWorkspaceAgentState {
+            sessions: Arc::new(Mutex::new(BTreeMap::new())),
+            detached_workspace_id: Arc::new(Mutex::new(None)),
+            current_workspace_binding: Arc::new(move || {
+                let stale = resolver_calls.fetch_add(1, Ordering::SeqCst) >= 3;
+                Ok(PiCurrentWorkspaceBinding {
+                    workspace_id: if stale { "workspace-b" } else { "workspace-a" }.to_string(),
+                    workspace_name: if stale { "B" } else { "A" }.to_string(),
+                    canonical_root: if stale {
+                        root_b.clone()
+                    } else {
+                        root_a.clone()
+                    },
+                    activation_generation: if stale { 1 } else { 0 },
+                })
+            }),
+        };
+        let result = state.attach(
+            RendererIdentity::DockedMain,
+            "workspace-a",
+            "A",
+            80,
+            24,
+            EventEmitter::new(|_, _, _| {}),
+        );
+        assert!(result.is_err());
+        assert!(
+            !state.sessions.lock().unwrap().contains_key("workspace-a"),
+            "a failed initial attach left an unused session"
+        );
+    }
+
+    #[test]
+    fn stale_initial_binding_preserves_a_session_another_attach_has_acquired() {
+        use std::sync::atomic::AtomicUsize;
+        let fixture = TestDirectory::new("attach-session-in-use");
+        let root_a = fixture.0.join("a");
+        let root_b = fixture.0.join("b");
+        fs::create_dir_all(&root_a).unwrap();
+        fs::create_dir_all(&root_b).unwrap();
+        let sessions: Arc<Mutex<BTreeMap<String, Arc<WorkspaceSession>>>> = Arc::default();
+        let other_owner: Arc<Mutex<Option<Arc<WorkspaceSession>>>> = Arc::default();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let resolver_sessions = sessions.clone();
+        let resolver_owner = other_owner.clone();
+        let state = PiWorkspaceAgentState {
+            sessions,
+            detached_workspace_id: Arc::new(Mutex::new(None)),
+            current_workspace_binding: Arc::new(move || {
+                let stale = calls.fetch_add(1, Ordering::SeqCst) >= 3;
+                if stale {
+                    *resolver_owner.lock().unwrap() = resolver_sessions
+                        .lock()
+                        .unwrap()
+                        .get("workspace-a")
+                        .cloned();
+                }
+                Ok(PiCurrentWorkspaceBinding {
+                    workspace_id: if stale { "workspace-b" } else { "workspace-a" }.to_string(),
+                    workspace_name: if stale { "B" } else { "A" }.to_string(),
+                    canonical_root: if stale {
+                        root_b.clone()
+                    } else {
+                        root_a.clone()
+                    },
+                    activation_generation: if stale { 1 } else { 0 },
+                })
+            }),
+        };
+        let result = state.attach(
+            RendererIdentity::DockedMain,
+            "workspace-a",
+            "A",
+            80,
+            24,
+            EventEmitter::new(|_, _, _| {}),
+        );
+        assert!(result.is_err());
+        let owner = other_owner.lock().unwrap().clone().unwrap();
+        assert!(Arc::ptr_eq(
+            &owner,
+            state.sessions.lock().unwrap().get("workspace-a").unwrap()
+        ));
+    }
+
+    #[test]
+    fn stale_initial_binding_cannot_remove_a_replacement_session() {
+        use std::sync::atomic::AtomicUsize;
+        let fixture = TestDirectory::new("attach-session-replaced");
+        let root_a = fixture.0.join("a");
+        let root_b = fixture.0.join("b");
+        fs::create_dir_all(&root_a).unwrap();
+        fs::create_dir_all(&root_b).unwrap();
+        let sessions: Arc<Mutex<BTreeMap<String, Arc<WorkspaceSession>>>> = Arc::default();
+        let previous: Arc<Mutex<Option<Arc<WorkspaceSession>>>> = Arc::default();
+        let replacement = Arc::new(WorkspaceSession::new(
+            "workspace-a".to_string(),
+            "A".to_string(),
+            root_a.clone(),
+        ));
+        let resolver_sessions = sessions.clone();
+        let resolver_previous = previous.clone();
+        let resolver_replacement = replacement.clone();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let state = PiWorkspaceAgentState {
+            sessions,
+            detached_workspace_id: Arc::new(Mutex::new(None)),
+            current_workspace_binding: Arc::new(move || {
+                let stale = calls.fetch_add(1, Ordering::SeqCst) >= 3;
+                if stale {
+                    *resolver_previous.lock().unwrap() = resolver_sessions
+                        .lock()
+                        .unwrap()
+                        .insert("workspace-a".to_string(), resolver_replacement.clone());
+                }
+                Ok(PiCurrentWorkspaceBinding {
+                    workspace_id: if stale { "workspace-b" } else { "workspace-a" }.to_string(),
+                    workspace_name: if stale { "B" } else { "A" }.to_string(),
+                    canonical_root: if stale {
+                        root_b.clone()
+                    } else {
+                        root_a.clone()
+                    },
+                    activation_generation: if stale { 1 } else { 0 },
+                })
+            }),
+        };
+        let result = state.attach(
+            RendererIdentity::DockedMain,
+            "workspace-a",
+            "A",
+            80,
+            24,
+            EventEmitter::new(|_, _, _| {}),
+        );
+        assert!(result.is_err());
+        assert!(previous.lock().unwrap().is_some());
+        assert!(Arc::ptr_eq(
+            &replacement,
+            state.sessions.lock().unwrap().get("workspace-a").unwrap()
+        ));
+    }
+
+    #[test]
+    fn initial_attach_cleans_up_if_workspace_changes_during_start() {
+        let fixture = TestDirectory::new("attach-bootstrap-stale");
+        let root_a = fixture.0.join("a");
+        let root_b = fixture.0.join("b");
+        fs::create_dir_all(&root_a).unwrap();
+        fs::create_dir_all(&root_b).unwrap();
+        for return_to_a in [false, true] {
+            let (state, binding) = test_state("workspace-a", &root_a);
+            let event_root_a = root_a.clone();
+            let event_root_b = root_b.clone();
+            let emitter = EventEmitter::new(move |_, _, event| {
+                if event["session"]["processState"] == "starting" {
+                    set_current(&binding, "workspace-b", &event_root_b);
+                    if return_to_a {
+                        set_current(&binding, "workspace-a", &event_root_a);
+                    }
+                }
+            });
+            let result = state.attach(
+                RendererIdentity::DockedMain,
+                "workspace-a",
+                "A",
+                80,
+                24,
+                emitter,
+            );
+            let session = state.session("workspace-a").unwrap();
+            let runtime = session.runtime.lock().unwrap();
+            assert_eq!(result.unwrap_err(), AUTHORIZATION_ERROR);
+            assert_eq!(runtime.process_state, PiProcessState::Failed);
+            assert!(runtime.child.is_none());
+            assert!(!runtime.attached_views.contains(DOCKED_VIEW_ID));
+            assert!(runtime
+                .activities
+                .iter()
+                .any(|entry| entry.event_type == "start-cancelled"));
+        }
+    }
+
+    #[test]
+    fn detached_initial_attach_is_not_retired_by_main_workspace_switch() {
+        let fixture = TestDirectory::new("detached-bootstrap");
+        let root_a = fixture.0.join("a");
+        let root_b = fixture.0.join("b");
+        fs::create_dir_all(&root_a).unwrap();
+        fs::create_dir_all(&root_b).unwrap();
+        let (state, binding) = test_state("workspace-a", &root_a);
+        let session = insert_test_session(&state, "workspace-a", &root_a);
+        *state.detached_workspace_id.lock().unwrap() = Some("workspace-a".to_string());
+        let emitter = EventEmitter::new(move |_, _, event| {
+            if event["session"]["processState"] == "starting" {
+                set_current(&binding, "workspace-b", &root_b);
+            }
+        });
+        let result = state.attach(
+            RendererIdentity::DetachedPiAgent,
+            "workspace-a",
+            "A",
+            80,
+            24,
+            emitter.clone(),
+        );
+        let running = session.snapshot();
+        let stopped = state.stop(
+            RendererIdentity::DetachedPiAgent,
+            "workspace-a",
+            true,
+            running.process_generation,
+            1,
+            emitter,
+        );
+        assert!(result.is_ok());
+        assert_eq!(running.process_state, PiProcessState::Running);
+        assert!(stopped.is_ok());
+    }
+
+    #[test]
+    fn simultaneous_initial_views_share_one_bootstrap() {
+        use std::sync::mpsc;
+        let fixture = TestDirectory::new("attach-concurrent-bootstrap");
+        let root = fixture.0.join("workspace");
+        fs::create_dir_all(&root).unwrap();
+        let (state, _) = test_state("workspace-a", &root);
+        insert_test_session(&state, "workspace-a", &root);
+        *state.detached_workspace_id.lock().unwrap() = Some("workspace-a".to_string());
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let release_rx = Arc::new(Mutex::new(release_rx));
+        let emitter = EventEmitter::new(move |_, _, event| {
+            if event["session"]["processState"] == "starting" {
+                started_tx.send(()).unwrap();
+                release_rx
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(5))
+                    .unwrap();
+            }
+        });
+        let first_state = state.clone();
+        let first = thread::spawn(move || {
+            first_state.attach(
+                RendererIdentity::DockedMain,
+                "workspace-a",
+                "A",
+                80,
+                24,
+                emitter,
+            )
+        });
+        started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let (attempt_tx, attempt_rx) = mpsc::channel();
+        let second_state = state.clone();
+        let second = thread::spawn(move || {
+            attempt_tx.send(()).unwrap();
+            second_state.attach(
+                RendererIdentity::DetachedPiAgent,
+                "workspace-a",
+                "A",
+                80,
+                24,
+                EventEmitter::new(|_, _, _| {}),
+            )
+        });
+        attempt_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        release_tx.send(()).unwrap();
+        let first = first.join().unwrap();
+        let second = second.join().unwrap();
+        let session = state.session("workspace-a").unwrap();
+        let running = session.snapshot();
+        let stopped = state.stop(
+            RendererIdentity::DockedMain,
+            "workspace-a",
+            true,
+            running.process_generation,
+            1,
+            EventEmitter::new(|_, _, _| {}),
+        );
+        assert!(first.is_ok());
+        assert!(second.is_ok());
+        assert_eq!(running.process_generation, 1);
+        assert_eq!(running.attached_view_count, 2);
+        assert!(stopped.is_ok());
+    }
+
     #[test]
     fn terminal_start_rejects_stale_process_and_attachment() {
         let fixture = TestDirectory::new("start-generation");
@@ -2693,6 +3231,7 @@ mod tests {
                 process_generation: 4,
                 attachment_generation: 1,
                 process_state: PiProcessState::Stopped,
+                workspace_activation: None,
             };
             let result = state.adopt_started_process(
                 &session,
@@ -2764,6 +3303,7 @@ mod tests {
             process_generation: u64::MAX - 1,
             attachment_generation: 1,
             process_state: PiProcessState::Stopped,
+            workspace_activation: None,
         };
         let result = state.adopt_started_process(
             &session,
@@ -2854,6 +3394,7 @@ mod tests {
             process_generation: 4,
             attachment_generation: 1,
             process_state: PiProcessState::Stopped,
+            workspace_activation: None,
         };
         let failure = state
             .adopt_started_process(

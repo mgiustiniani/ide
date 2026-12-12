@@ -7,6 +7,7 @@ Business Need: Workspace-bound native Pi Agent continuity
   A Stop confirmation belongs to the process and attachment shown when it opened; a later session requires a fresh confirmation.
   Restart belongs to the stopped process and attachment selected by the person.
   A process that can no longer be adopted after a restart is terminated by its own handle; a cleanup failure is reported.
+  An initial attachment that loses its workspace authority is withdrawn without detaching a newer view or stopping an existing Pi session.
   Changes, Activity, Resources, and Sessions are read-only accessory views; they never mirror Pi messages or act as chat, tool, model, trust, command, extension, compaction, or history authority.
   A docked or detached renderer is only an attachment. Closing either view must not stop Pi; termination requires the separate confirmed Stop Pi action.
 

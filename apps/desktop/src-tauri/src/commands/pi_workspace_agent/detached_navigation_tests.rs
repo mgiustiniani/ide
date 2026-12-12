@@ -23,6 +23,7 @@ impl Fixture {
             workspace_id: "a".into(),
             workspace_name: "A".into(),
             canonical_root: root.clone(),
+            activation_generation: 0,
         }));
         let current = binding.clone();
         let session = Arc::new(WorkspaceSession::new("a".into(), "A".into(), root.clone()));
