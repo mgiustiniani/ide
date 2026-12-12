@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
-import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Button } from "@ide/ui";
-import type { AgentHarnessLaunchPort } from "@ide/web-core/ports";
+import type { AgentHarnessLaunchPort, AgentHarnessLaunchSnapshot } from "@ide/web-core/ports";
 
 interface AgentWorkbenchProps {
   launcher: AgentHarnessLaunchPort;
@@ -13,12 +13,33 @@ interface AgentWorkbenchProps {
   children: ReactNode;
 }
 
+function sameAuthority(expected: AgentHarnessLaunchSnapshot, current: AgentHarnessLaunchSnapshot): boolean {
+  return expected.workspaceId === current.workspaceId && expected.generation === current.generation &&
+    expected.availability === current.availability && expected.authorized === current.authorized &&
+    expected.harnesses.length === current.harnesses.length &&
+    expected.harnesses.every((item, index) => item.id === current.harnesses[index]?.id &&
+      item.label === current.harnesses[index]?.label);
+}
+
 /** Presents discovered terminal harnesses alongside the existing workspace agent. */
 export function AgentWorkbench({ launcher, workspaceId, generation, enabled, isWorkspaceCurrent, openTerminal, children }: AgentWorkbenchProps) {
-  const state = useSyncExternalStore(launcher.subscribe, launcher.getSnapshot);
   const [failedLaunch, setFailedLaunch] = useState<{ launcher: AgentHarnessLaunchPort; workspaceId: string; generation: number; attempt: number } | null>(null);
   const launchAttempt = useRef(0);
-  useLayoutEffect(() => () => { launchAttempt.current += 1; }, [launcher, workspaceId, generation, enabled]);
+  const launchAuthority = useRef<{ launcher: AgentHarnessLaunchPort; snapshot: AgentHarnessLaunchSnapshot; attempt: number } | null>(null);
+  const subscribe = useCallback((listener: () => void) => launcher.subscribe(() => {
+    const active = launchAuthority.current;
+    if (active?.launcher === launcher && !sameAuthority(active.snapshot, launcher.getSnapshot())) {
+      launchAuthority.current = null;
+      launchAttempt.current += 1;
+      setFailedLaunch(null);
+    }
+    listener();
+  }), [launcher]);
+  const state = useSyncExternalStore(subscribe, launcher.getSnapshot);
+  useLayoutEffect(() => () => {
+    launchAttempt.current += 1;
+    launchAuthority.current = null;
+  }, [launcher, workspaceId, generation, enabled]);
   const current = () => {
     return enabled && isWorkspaceCurrent() && !!workspaceId && launcher.getSnapshot() === state &&
       state.workspaceId === workspaceId && state.generation === generation;
@@ -26,8 +47,14 @@ export function AgentWorkbench({ launcher, workspaceId, generation, enabled, isW
   const ready = current() && state.availability !== "checking";
   const harnesses = ready && state.availability === "available" ? state.harnesses : [];
   const reportFailure = (attempt: number) => {
-    if (launchAttempt.current === attempt && workspaceId && isWorkspaceCurrent())
+    const active = launchAuthority.current;
+    if (active?.attempt === attempt && active.launcher === launcher &&
+      launchAttempt.current === attempt && sameAuthority(active.snapshot, launcher.getSnapshot()) &&
+      workspaceId && isWorkspaceCurrent()) {
       setFailedLaunch({ launcher, workspaceId, generation, attempt });
+    } else if (active?.attempt === attempt) {
+      launchAuthority.current = null;
+    }
   };
   const failedHere = failedLaunch?.launcher === launcher && failedLaunch.workspaceId === workspaceId &&
     failedLaunch.generation === generation && failedLaunch.attempt === launchAttempt.current;
@@ -48,7 +75,12 @@ export function AgentWorkbench({ launcher, workspaceId, generation, enabled, isW
                     const attempt = ++launchAttempt.current;
                     openTerminal();
                     if (authorized && current()) {
-                      try { void Promise.resolve(launcher.start(harness.id, state)).catch(() => reportFailure(attempt)); }
+                      // Busy and error may change as part of this launch; trust and discovery must not.
+                      launchAuthority.current = { launcher, snapshot: state, attempt };
+                      const finish = () => {
+                        if (launchAuthority.current?.attempt === attempt) launchAuthority.current = null;
+                      };
+                      try { void Promise.resolve(launcher.start(harness.id, state)).then(finish, () => reportFailure(attempt)); }
                       catch { reportFailure(attempt); }
                     }
                   }}>

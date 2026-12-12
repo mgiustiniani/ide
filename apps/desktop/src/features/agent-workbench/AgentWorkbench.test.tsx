@@ -29,6 +29,27 @@ function setup(harnesses = [{ id: "codex", label: "Codex" }]) {
   return { controller, port, openTerminal, isWorkspaceCurrent, view };
 }
 
+function independentHarness() {
+  const original: AgentHarnessLaunchSnapshot = { workspaceId: "one", generation: 1,
+    availability: "available", authorized: true, busy: false, atCapacity: false, error: null,
+    harnesses: [{ id: "other", label: "Other agent" }] };
+  let current = original;
+  let reject!: (reason: Error) => void;
+  const listeners = new Set<() => void>();
+  const launcher: AgentHarnessLaunchPort = {
+    subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    getSnapshot: () => current,
+    start: () => new Promise((_resolve, fail) => { reject = fail; }),
+  };
+  render(<AgentWorkbench launcher={launcher} workspaceId="one" generation={1} enabled
+    isWorkspaceCurrent={() => true} openTerminal={() => undefined}>Agent</AgentWorkbench>);
+  return {
+    original,
+    update: (next: AgentHarnessLaunchSnapshot) => { current = next; listeners.forEach((listener) => listener()); },
+    reject: () => reject(new Error("launch failure")),
+  };
+}
+
 describe("AI Workbench terminal contributions", () => {
   let controller: WorkspaceTerminalController | undefined;
   afterEach(() => { cleanup(); controller?.dispose(); controller = undefined; });
@@ -181,6 +202,25 @@ describe("AI Workbench terminal contributions", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("keeps a newer failure when an earlier launch completes", async () => {
+    const snapshot: AgentHarnessLaunchSnapshot = { workspaceId: "one", generation: 1,
+      availability: "available", authorized: true, busy: false, atCapacity: false, error: null,
+      harnesses: [{ id: "other", label: "Other agent" }] };
+    let resolveOld!: () => void;
+    const launcher: AgentHarnessLaunchPort = {
+      subscribe: () => () => undefined, getSnapshot: () => snapshot,
+      start: vi.fn().mockImplementationOnce(() => new Promise<void>((resolve) => { resolveOld = resolve; }))
+        .mockRejectedValue(new Error("new failure")),
+    };
+    render(<AgentWorkbench launcher={launcher} workspaceId="one" generation={1} enabled
+      isWorkspaceCurrent={() => true} openTerminal={() => undefined}>Agent</AgentWorkbench>);
+    fireEvent.click(screen.getByRole("button", { name: "Start Other agent" }));
+    fireEvent.click(screen.getByRole("button", { name: "Start Other agent" }));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    await act(async () => { resolveOld(); });
+    expect(screen.getByRole("alert")).toBeTruthy();
+  });
+
   it("does not revive a pending launch failure after the workbench is disabled and enabled", async () => {
     const snapshot: AgentHarnessLaunchSnapshot = { workspaceId: "one", generation: 1,
       availability: "available", authorized: true, busy: false, atCapacity: false, error: null,
@@ -218,6 +258,51 @@ describe("AI Workbench terminal contributions", () => {
     view.rerender(workbench("one", 1));
     await act(async () => { reject(new Error("obsolete failure")); });
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("retires an in-flight failure if trust is revoked and restored", async () => {
+    const item = independentHarness();
+    fireEvent.click(screen.getByRole("button", { name: "Start Other agent" }));
+    act(() => {
+      item.update({ ...item.original, authorized: false });
+      item.update(item.original);
+    });
+    await act(async () => { item.reject(); });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("retires a displayed failure when the discovered agents change and return", async () => {
+    const item = independentHarness();
+    fireEvent.click(screen.getByRole("button", { name: "Start Other agent" }));
+    await act(async () => { item.reject(); });
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    act(() => {
+      item.update({ ...item.original, harnesses: [{ id: "new", label: "New agent" }] });
+      item.update(item.original);
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("retires an in-flight failure when provider availability changes and returns", async () => {
+    const item = independentHarness();
+    fireEvent.click(screen.getByRole("button", { name: "Start Other agent" }));
+    act(() => {
+      item.update({ ...item.original, availability: "unavailable" });
+      item.update(item.original);
+    });
+    await act(async () => { item.reject(); });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("reports a current failure after normal busy state changes", async () => {
+    const item = independentHarness();
+    fireEvent.click(screen.getByRole("button", { name: "Start Other agent" }));
+    act(() => {
+      item.update({ ...item.original, busy: true, error: "Provider is starting" });
+      item.update(item.original);
+    });
+    await act(async () => { item.reject(); });
+    expect(screen.getByRole("alert").textContent).toContain("Could not start this agent.");
   });
 
   it("does not revive an old provider error after switching providers and returning", async () => {
