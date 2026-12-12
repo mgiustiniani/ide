@@ -50,6 +50,17 @@ The generated Maven and Gradle starter projects include the Maven Wrapper 3.3.4 
 
 The applicable license texts are distributed by the crate and are available from its source repository.
 
+# Optional MongoDB Metadata Worker
+
+## mongodb 3.9.1
+
+- Purpose: read database names from a local MongoDB server in an isolated metadata worker.
+- Source: <https://github.com/mongodb/mongo-rust-driver>
+- License: Apache-2.0.
+- Configuration: the worker is an optional build target; default driver features are disabled, with BSON compatibility and Rustls enabled. It is not yet exposed by the workbench.
+
+The applicable license text is distributed by the crate and is available from its source repository.
+
 # Java Class-File Name Decoding
 
 ## cesu8 1.1.0

@@ -81,6 +81,15 @@ jobs:
       - name: Compile the desktop application
         run: pnpm --filter @ide/desktop tauri build --no-bundle --ci --target ${{ matrix.target }} -- --locked
 
+      - name: Test the optional MongoDB metadata worker
+        run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --target ${{ matrix.target }} --features mongodb-metadata --bin ide-mongodb-metadata-worker
+
+      - name: Verify MongoDB worker request boundaries
+        if: runner.os == 'Linux'
+        run: |
+          cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --target ${{ matrix.target }} --features mongodb-metadata --bin ide-mongodb-metadata-worker
+          IDE_STORY_MONGODB_WORKER_PATH="$GITHUB_WORKSPACE/apps/desktop/src-tauri/target/${{ matrix.target }}/debug/ide-mongodb-metadata-worker" node --import tsx ./node_modules/@cucumber/cucumber/bin/cucumber.js --config cucumber.js --tags '@mongodb-worker-input or @mongodb-worker-stalled'
+
       - name: Upload the executable
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:

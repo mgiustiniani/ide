@@ -169,6 +169,11 @@ Declared tags are not proof of native GUI, external provider, packaging, or oper
 |1
 |`@partial`
 
+|`REQ-IDE-DATABASE-MONGODB-001`
+|link:../../features/workspace/mongodb-metadata-worker.feature[`features/workspace/mongodb-metadata-worker.feature`]
+|2
+|`@partial`
+
 |`REQ-IDE-JAVA-DATABASE-001`
 |link:../../features/workspace/native-java-database.feature[`features/workspace/native-java-database.feature`]
 |5

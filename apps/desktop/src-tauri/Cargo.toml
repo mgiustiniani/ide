@@ -7,6 +7,14 @@ edition = "2021"
 rust-version = "1.89"
 default-run = "ide-desktop"
 
+[features]
+mongodb-metadata = ["dep:mongodb", "dep:tokio"]
+
+[[bin]]
+name = "ide-mongodb-metadata-worker"
+path = "src/bin/mongodb_metadata_worker.rs"
+required-features = ["mongodb-metadata"]
+
 [lib]
 name = "ide_desktop"
 crate-type = ["lib", "cdylib", "staticlib"]
@@ -36,6 +44,8 @@ sha2 = "0.10"
 tauri-plugin-dialog = "2"
 uuid = { version = "1", features = ["v5"] }
 reqwest = { version = "0.13", default-features = false, features = ["http2", "rustls", "stream", "system-proxy"] }
+mongodb = { version = "=3.9.1", default-features = false, features = ["compat-3-0-0", "rustls-tls"], optional = true }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "net"], optional = true }
 
 [dev-dependencies]
 tauri = { version = "2", features = ["test"] }
