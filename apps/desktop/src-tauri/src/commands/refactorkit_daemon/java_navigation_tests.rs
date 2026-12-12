@@ -2,6 +2,9 @@ use super::*;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[path = "java_reference_completeness_real_tests.rs"]
+mod reference_completeness_real_tests;
+
 const MAIN: &str = "package example;\npublic class Main { public int run() { String marker = \"😀\"; return new Helper().sum(1); } }\n";
 const HELPER: &str = "package example;\npublic class Helper extends BaseHelper { public int sum(int value) { return value + 1; } public String sum(String value) { return value; } }\n";
 const BASE: &str = "package example;\npublic class BaseHelper {}\n";
@@ -2480,6 +2483,13 @@ fn legacy_empty_java_references_do_not_claim_completeness_without_discovery() {
     nonempty["returned"] = json!(1);
     nonempty["references"] = json!([{}]);
     assert!(qualify(&request, &nonempty, false));
+    let mut truncated = raw.clone();
+    truncated["total"] = json!(1);
+    truncated["truncated"] = json!(true);
+    assert!(qualify(&request, &truncated, false));
+    let mut refused = raw.clone();
+    refused["status"] = json!("refused");
+    assert!(qualify(&request, &refused, false));
     request.kind = "definition".into();
     assert!(qualify(&request, &raw, false));
 }
