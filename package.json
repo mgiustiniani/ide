@@ -153,6 +153,7 @@
     "test:story:req-ide-java-project-context-native-001:spring-boot-gradle-starter:appimage": "node scripts/run-native-appimage-java-story.mjs --profile javaSpringBootGradleStarterAppImageNativeGui",
     "test:story:req-ide-java-project-context-native-001:spring-boot-gradle-starter:appimage:wayland": "node scripts/run-native-appimage-java-story.mjs --wayland --profile javaSpringBootGradleStarterAppImageNativeGui",
     "test:story:req-ide-java-project-context-native-001:scaffold-java26": "node scripts/run-native-desktop-story.mjs --profile java26ScaffoldNativeGui",
+    "test:story:req-ide-java-project-context-native-001:scaffold-java26:appimage": "node scripts/run-native-appimage-java-story.mjs --profile java26ScaffoldAppImageNativeGui",
     "test:story:req-ide-java-project-context-native-001:scaffold-java26-build": "node scripts/run-native-desktop-story.mjs --profile java26ScaffoldBuildNativeGui",
     "test:story:req-ide-java-project-context-native-001:scaffold-java26-wrappers:appimage": "node scripts/run-native-appimage-java-story.mjs --profile java26ScaffoldWrapperBuildAppImageNativeGui",
     "test:story:req-ide-java-project-context-native-001:scaffold-java27-wrappers:appimage": "node scripts/run-native-appimage-java-story.mjs --profile java27ScaffoldWrapperBuildAppImageNativeGui",

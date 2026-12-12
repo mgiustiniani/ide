@@ -456,6 +456,7 @@ const executionTimeouts = new Map([
   ["java26EditorDiagnosticsAppImageNativeGui", 540_000],
   ["javaEditorDiagnosticsAppImageNativeGui", 540_000],
   ["java26ScaffoldWrapperBuildAppImageNativeGui", 1_320_000],
+  ["java26ScaffoldAppImageNativeGui", 300_000],
   ["java27ScaffoldWrapperBuildAppImageNativeGui", 1_510_000],
   ["java27ProjectContextAppImageNativeGui", 720_000],
   ["javaFailsafeReactorAppImageNativeGui", 300_000],

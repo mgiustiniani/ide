@@ -1876,6 +1876,7 @@ test("native runner profiles select promoted and focused native scenarios", () =
     ["javaOrganizeImportsNativeGui", 1],
     ["javaProjectScaffoldNativeGui", 2],
     ["java26ScaffoldNativeGui", 1],
+    ["java26ScaffoldAppImageNativeGui", 1],
     ["java26ProjectContextNativeGui", 2],
     ["java26MavenContextNativeGui", 1],
     ["java26GradleContextNativeGui", 1],
@@ -1902,7 +1903,7 @@ test("native runner profiles select promoted and focused native scenarios", () =
 
   const databaseSelection = repositorySelection("javaDatabaseNativeGui");
   assert.equal(databaseSelection.scenarios.length, 5);
-  assertAuthoredSelection("javaDatabaseNativeGui", 5, 37, databaseSelection.scenarios);
+  assertAuthoredSelection("javaDatabaseNativeGui", 5, 39, databaseSelection.scenarios);
   assert.ok(databaseSelection.scenarios[0].tags.includes("@REQ-IDE-JAVA-DATABASE-001"));
   assert.ok(databaseSelection.scenarios[0].tags.includes("@partial"));
 
@@ -1975,6 +1976,7 @@ test("native runner profiles select promoted and focused native scenarios", () =
     ["javaSpringBootStarterAppImageNativeGui", "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001", 1, 6],
     ["javaSpringBootGradleStarterAppImageNativeGui", "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001", 2, 12],
     ["java26ScaffoldNativeGui", "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001", 1, 6],
+    ["java26ScaffoldAppImageNativeGui", "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001", 1, 6],
     ["javaProjectTextSearchNativeGui", "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001", 1, 9],
     ["javaEntryPointsNativeGui", "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001", 3, 32],
     ["javaDeclaredProjectNativeGui", "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001", 3, 26],

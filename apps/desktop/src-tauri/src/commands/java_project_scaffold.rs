@@ -136,13 +136,19 @@ fn valid_request_id(value: &str) -> Result<String, String> {
 }
 
 fn create_project_at(root: &Path, request: &CreateRequest) -> Result<PathBuf, String> {
-    create_project_after_reservation(root, request, |_| Ok(()))
+    create_project_with_observer(root, request, |_, _| Ok(()))
 }
 
-fn create_project_after_reservation(
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CreationPhase {
+    Reserved,
+    Written,
+}
+
+fn create_project_with_observer(
     root: &Path,
     request: &CreateRequest,
-    after_reservation: impl FnOnce(&Path) -> Result<(), String>,
+    mut observe: impl FnMut(&Path, CreationPhase) -> Result<(), String>,
 ) -> Result<PathBuf, String> {
     validate_artifact_id(&request.artifact_id)?;
     validate_group_id(&request.group_id)?;
@@ -165,12 +171,27 @@ fn create_project_after_reservation(
         }
     })?;
 
-    let result = after_reservation(&target)
-        .and_then(|()| write_project_contents(&target, request))
-        .and_then(|()| write_wrapper_files(&target, request));
+    let result = (|| {
+        #[cfg(unix)]
+        let identity = filesystem::remember_directory(&target)
+            .map_err(|error| format!("Cannot verify the project directory: {error}"))?;
+        observe(&target, CreationPhase::Reserved)?;
+        #[cfg(unix)]
+        identity
+            .verify(&target)
+            .map_err(|error| format!("Cannot verify the project directory: {error}"))?;
+        write_project_contents(&target, request)?;
+        write_wrapper_files(&target, request)?;
+        observe(&target, CreationPhase::Written)?;
+        #[cfg(unix)]
+        identity
+            .verify(&target)
+            .map_err(|error| format!("Cannot verify the project directory: {error}"))?;
+        Ok::<(), String>(())
+    })();
     if let Err(error) = result {
         return Err(format!(
-            "{error} The incomplete project '{}' was preserved; inspect it before removing or retrying.",
+            "{error} No automatic cleanup was attempted; inspect the workspace, including '{}', before retrying.",
             target.display()
         ));
     }
@@ -952,12 +973,15 @@ mod tests {
     fn preserves_concurrent_files_when_creation_fails() {
         let (root, request) = fixture();
         let target = root.join(&request.artifact_id);
-        let result = create_project_after_reservation(&root, &request, |target| {
+        let result = create_project_with_observer(&root, &request, |target, phase| {
+            if phase != CreationPhase::Reserved {
+                return Ok(());
+            }
             fs::write(target.join("README.md"), b"concurrent readme").unwrap();
             fs::write(target.join("foreign.txt"), b"concurrent file").unwrap();
             Ok(())
         });
-        assert!(result.unwrap_err().contains("incomplete project"));
+        assert!(result.unwrap_err().contains("No automatic cleanup"));
         assert_eq!(
             fs::read(target.join("README.md")).unwrap(),
             b"concurrent readme"
@@ -966,6 +990,55 @@ mod tests {
             fs::read(target.join("foreign.txt")).unwrap(),
             b"concurrent file"
         );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_project_directory_replaced_after_reservation() {
+        let (root, request) = fixture();
+        let moved = root.join("moved-project");
+        let result = create_project_with_observer(&root, &request, |target, phase| {
+            if phase != CreationPhase::Reserved {
+                return Ok(());
+            }
+            fs::rename(target, &moved).unwrap();
+            fs::create_dir(target).unwrap();
+            fs::write(target.join("keep.txt"), b"foreign").unwrap();
+            Ok(())
+        });
+        assert!(result.is_err());
+        assert_eq!(
+            fs::read(root.join(&request.artifact_id).join("keep.txt")).unwrap(),
+            b"foreign"
+        );
+        assert_eq!(
+            fs::read_dir(root.join(&request.artifact_id)).unwrap().count(),
+            1
+        );
+        assert_eq!(fs::read_dir(&moved).unwrap().count(), 0);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_project_directory_replaced_after_writing() {
+        let (root, request) = fixture();
+        let moved = root.join("moved-project");
+        let result = create_project_with_observer(&root, &request, |target, phase| {
+            if phase == CreationPhase::Written {
+                fs::rename(target, &moved).unwrap();
+                fs::create_dir(target).unwrap();
+                fs::write(target.join("keep.txt"), b"foreign").unwrap();
+            }
+            Ok(())
+        });
+        assert!(result.is_err());
+        assert_eq!(
+            fs::read(root.join(&request.artifact_id).join("keep.txt")).unwrap(),
+            b"foreign"
+        );
+        assert!(moved.join("pom.xml").is_file());
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -985,8 +1058,10 @@ mod tests {
                 request.java_release = 21;
                 let outside = root.join("outside");
                 fs::create_dir(&outside).unwrap();
-                let result = create_project_after_reservation(&root, &request, |target| {
-                    symlink(&outside, target.join("src")).unwrap();
+                let result = create_project_with_observer(&root, &request, |target, phase| {
+                    if phase == CreationPhase::Reserved {
+                        symlink(&outside, target.join("src")).unwrap();
+                    }
                     Ok(())
                 });
                 assert!(result.is_err());
@@ -1009,8 +1084,10 @@ mod tests {
                 BuildSystem::Maven => ".mvn",
                 BuildSystem::Gradle => "gradle",
             };
-            let result = create_project_after_reservation(&root, &request, |target| {
-                symlink(&outside, target.join(wrapper)).unwrap();
+            let result = create_project_with_observer(&root, &request, |target, phase| {
+                if phase == CreationPhase::Reserved {
+                    symlink(&outside, target.join(wrapper)).unwrap();
+                }
                 Ok(())
             });
             assert!(result.is_err());

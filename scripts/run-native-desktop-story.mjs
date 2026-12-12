@@ -145,6 +145,7 @@ const supportedProfiles = new Set([
   "javaSpringBootStarterAppImageNativeGui",
   "javaSpringBootGradleStarterAppImageNativeGui",
   "java26ScaffoldNativeGui",
+  "java26ScaffoldAppImageNativeGui",
   "java26ScaffoldBuildNativeGui",
   "java26ScaffoldWrapperBuildAppImageNativeGui",
   "java27ScaffoldWrapperBuildAppImageNativeGui",
@@ -1817,6 +1818,7 @@ export async function runNativeDesktopStory(
           profile === "javaNamedModuleSourceCreationNativeGui" ||
           profile === "javaProjectScaffoldNativeGui" ||
           profile === "java26ScaffoldNativeGui" ||
+          profile === "java26ScaffoldAppImageNativeGui" ||
           profile === "java26ScaffoldBuildNativeGui" ||
           profile === "javaBuildToolsNativeGui" ||
           profile === "javaProjectTestTemplatesGradleNativeGui" ||

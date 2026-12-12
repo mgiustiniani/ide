@@ -565,6 +565,10 @@ const java26ScaffoldNativeGui = {
   tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-java26-scaffold and @desktop and @native-gui and not @web",
   worldParameters: targets.desktopTauriWebdriver,
 };
+const java26ScaffoldAppImageNativeGui = {
+  ...java26ScaffoldNativeGui,
+  worldParameters: targets.desktopTauriAppImageWebdriver,
+};
 const java26ScaffoldBuildNativeGui = {
   ...common,
   tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-java26-scaffold-build and @desktop and @native-gui and not @web",
@@ -3274,6 +3278,7 @@ export {
   javaSpringBootStarterAppImageNativeGui,
   javaSpringBootGradleStarterAppImageNativeGui,
   java26ScaffoldNativeGui,
+  java26ScaffoldAppImageNativeGui,
   java26ScaffoldBuildNativeGui,
   java26ScaffoldWrapperBuildAppImageNativeGui,
   java27ScaffoldWrapperBuildAppImageNativeGui,

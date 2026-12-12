@@ -33,6 +33,18 @@ function requirementIds(selected) {
   return [...selected.tags].filter((tag) => tag.startsWith("@REQ-")).sort();
 }
 
+test("Java 26 scaffold AppImage uses the existing wizard scenario and packaged evidence", async () => {
+  const profile = "java26ScaffoldAppImageNativeGui";
+  const manifest = JSON.parse(await readFile("package.json", "utf8"));
+  assert.equal(
+    manifest.scripts["test:story:req-ide-java-project-context-native-001:scaffold-java26:appimage"],
+    `node scripts/run-native-appimage-java-story.mjs --profile ${profile}`,
+  );
+  assert.equal(cucumberProfiles[profile].worldParameters.evidence.packagedApplication, true);
+  assert.equal(cucumberProfiles[profile].worldParameters.evidence.artifactKind, "appimage");
+  assertAuthoredSelection(profile, 1, 6);
+});
+
 test("profiles keep default and focused routing while declaring exact aggregate evidence", () => {
   assert.deepEqual(cucumberProfiles.default.worldParameters, {
     target: { name: "unselected", driver: "unselected" },
@@ -1309,7 +1321,7 @@ test("core Java language-intelligence GUI profile runs without the separate Java
     selected.map(({ name }) => name),
     ["AC-007 - Java diagnostics and intelligence reach the native editor"],
   );
-  assertAuthoredSelection(profile, 1, 25, selected);
+  assertAuthoredSelection(profile, 1, 27, selected);
   assert.ok(selected[0].tags.has(requirement));
   assert.ok(selected[0].tags.has(scope));
   assert.ok(selected[0].tags.has("@partial"));
@@ -1693,7 +1705,7 @@ test("AppImage Java profile declares packaged evidence for intelligence and temp
       "AC-008 - Java typing templates expand in the native editor",
     ],
   );
-  assertAuthoredSelection(profile, 2, 36, selected);
+  assertAuthoredSelection(profile, 2, 38, selected);
   assert.ok(selected[0].tags.has(requirement));
   assert.ok(selected[0].tags.has(scope));
   assert.ok(selected[0].tags.has("@partial"));
@@ -2243,6 +2255,7 @@ test("declared routes and partial versus non-implemented inventory stay exact", 
     (counts, id) => counts.set(id, (counts.get(id) ?? 0) + 1), new Map(),
   );
   assert.deepEqual(Object.fromEntries(partialRequirements), {
+    "@REQ-IDE-DATABASE-KEY-VALUE-001": 1,
     "@REQ-IDE-EDITOR-CLOSE-GUARDS-001": 2,
     "@REQ-IDE-EDITOR-DISK-COMPARISON-001": 3,
     "@REQ-IDE-EDITOR-EXTERNAL-CHANGES-001": 1,
@@ -2273,10 +2286,10 @@ test("declared routes and partial versus non-implemented inventory stay exact", 
     "@REQ-IDE-REFACTORKIT-ENGINE-INTEGRATION-001",
     "@REQ-IDE-REFACTORKIT-JAVA-REFACTORING-001",
   ]);
-  assert.equal(declared.length, 1246);
+  assert.equal(declared.length, 1247);
   assert.equal(validated.length, 24);
   assert.equal(harnessOnly.length, 15);
-  assert.equal(partial.length, 1196);
+  assert.equal(partial.length, 1197);
   assert.equal(notImplemented.length, 11);
   assert.equal(web.length, 7);
   assert.equal(harness.length, 15);

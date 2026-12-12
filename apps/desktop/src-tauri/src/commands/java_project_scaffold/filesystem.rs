@@ -9,6 +9,7 @@ mod unix {
     use std::ffi::{CString, OsStr};
     use std::os::fd::{AsRawFd, FromRawFd};
     use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::MetadataExt;
     use std::path::Component;
 
     fn name(value: &OsStr) -> io::Result<CString> {
@@ -64,6 +65,23 @@ mod unix {
         Ok((directories(directory)?, leaf))
     }
 
+    pub(in super::super) struct DirectoryIdentity(File);
+
+    impl DirectoryIdentity {
+        pub(in super::super) fn verify(&self, path: &Path) -> io::Result<()> {
+            let reserved = self.0.metadata()?;
+            let current = directories(path)?.metadata()?;
+            if reserved.dev() != current.dev() || reserved.ino() != current.ino() {
+                return Err(io::Error::other("the reserved project directory changed"));
+            }
+            Ok(())
+        }
+    }
+
+    pub(in super::super) fn remember_directory(path: &Path) -> io::Result<DirectoryIdentity> {
+        Ok(DirectoryIdentity(directories(path)?))
+    }
+
     pub(in super::super) fn create_directories(root: &Path, path: &Path) -> io::Result<()> {
         let relative = path
             .strip_prefix(root)
@@ -110,6 +128,9 @@ mod unix {
 
 #[cfg(unix)]
 pub(super) use unix::{create_directories, create_directory, create_file};
+
+#[cfg(unix)]
+pub(super) use unix::remember_directory;
 
 #[cfg(not(unix))]
 mod portable {
