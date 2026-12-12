@@ -13,26 +13,44 @@ const MAX_ACTIVE: usize = 2;
 #[derive(Default)]
 pub(super) struct Registry {
     next: u64,
-    closed: bool,
-    active: HashMap<u64, Arc<AtomicBool>>,
-    retired: HashMap<u64, Child>,
+    active: HashMap<u64, Entry>,
+}
+
+struct Entry {
+    owner: Arc<AtomicBool>,
+    shutdown: Arc<AtomicBool>,
+    retired: Option<Child>,
 }
 
 impl Registry {
-    pub(super) fn pending(&self) -> usize {
+    pub(super) fn pending(&self, owner: &Arc<AtomicBool>) -> usize {
+        self.active
+            .values()
+            .filter(|entry| Arc::ptr_eq(&entry.owner, owner))
+            .count()
+    }
+    pub(super) fn pending_total(&self) -> usize {
         self.active.len()
     }
-    pub(super) fn shutdown(&mut self) -> usize {
-        self.closed = true;
-        for token in self.active.values() {
-            token.store(true, Ordering::Release);
+    pub(super) fn shutdown(&mut self, owner: &Arc<AtomicBool>) -> usize {
+        owner.store(true, Ordering::Release);
+        for entry in self
+            .active
+            .values()
+            .filter(|entry| Arc::ptr_eq(&entry.owner, owner))
+        {
+            entry.shutdown.store(true, Ordering::Release);
         }
-        self.retry_cleanup()
+        self.retry_cleanup();
+        self.pending(owner)
     }
 
     pub(super) fn retry_cleanup(&mut self) -> usize {
         let mut reaped = Vec::new();
-        for (id, child) in &mut self.retired {
+        for (id, entry) in &mut self.active {
+            let Some(child) = entry.retired.as_mut() else {
+                continue;
+            };
             match child.try_wait() {
                 Ok(Some(_)) => reaped.push(*id),
                 Ok(None) => {
@@ -42,7 +60,6 @@ impl Registry {
             }
         }
         for id in reaped {
-            self.retired.remove(&id);
             self.active.remove(&id);
         }
         self.active.len()
@@ -63,7 +80,7 @@ impl<'a> Permit<'a> {
     ) -> Result<Self, Failure> {
         let mut registry = owner.registry.lock().unwrap_or_else(|e| e.into_inner());
         registry.retry_cleanup();
-        if registry.closed {
+        if owner.closed.load(Ordering::Acquire) {
             return Err(Failure::Shutdown);
         }
         if token.load(Ordering::Acquire) {
@@ -75,7 +92,14 @@ impl<'a> Permit<'a> {
         let id = registry.next.checked_add(1).ok_or(Failure::Busy)?;
         registry.next = id;
         let shutdown = Arc::new(AtomicBool::new(false));
-        registry.active.insert(id, Arc::clone(&shutdown));
+        registry.active.insert(
+            id,
+            Entry {
+                owner: Arc::clone(&owner.closed),
+                shutdown: Arc::clone(&shutdown),
+                retired: None,
+            },
+        );
         Ok(Self {
             owner,
             id,
@@ -94,7 +118,11 @@ impl<'a> Permit<'a> {
             .registry
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        registry.retired.insert(self.id, child);
+        registry
+            .active
+            .get_mut(&self.id)
+            .expect("admitted worker exists")
+            .retired = Some(child);
         self.retained = true;
     }
 }

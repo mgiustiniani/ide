@@ -5,7 +5,7 @@ mod registry;
 use registry::Registry;
 use std::{
     path::Path,
-    sync::{atomic::AtomicBool, Arc, Mutex},
+    sync::{atomic::AtomicBool, Arc, Mutex, OnceLock},
     time::Duration,
 };
 
@@ -21,12 +21,31 @@ pub enum Failure {
     CleanupPending,
 }
 
-#[derive(Default)]
 pub struct MetadataSupervisor {
-    registry: Mutex<Registry>,
+    registry: Arc<Mutex<Registry>>,
+    closed: Arc<AtomicBool>,
+}
+
+impl Default for MetadataSupervisor {
+    fn default() -> Self {
+        static REGISTRY: OnceLock<Arc<Mutex<Registry>>> = OnceLock::new();
+        Self::with_registry(Arc::clone(REGISTRY.get_or_init(Default::default)))
+    }
 }
 
 impl MetadataSupervisor {
+    fn with_registry(registry: Arc<Mutex<Registry>>) -> Self {
+        Self {
+            registry,
+            closed: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    #[cfg(test)]
+    fn isolated() -> Self {
+        Self::with_registry(Arc::new(Mutex::new(Registry::default())))
+    }
+
     pub fn list(
         &self,
         worker: &Path,
@@ -50,10 +69,10 @@ impl MetadataSupervisor {
         self.registry
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .shutdown()
+            .shutdown(&self.closed)
     }
 
-    /// Retry retirement of workers whose termination was not confirmed.
+    /// Retry retained workers and return the total active count across supervisors.
     pub fn retry_cleanup(&self) -> usize {
         self.registry
             .lock()
@@ -61,12 +80,20 @@ impl MetadataSupervisor {
             .retry_cleanup()
     }
 
-    /// Count active or not-yet-reaped workers.
+    /// Count active or not-yet-reaped workers belonging to this supervisor.
     pub fn pending(&self) -> usize {
         self.registry
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .pending()
+            .pending(&self.closed)
+    }
+
+    /// Count all active or not-yet-reaped workers sharing the process limit.
+    pub fn pending_total(&self) -> usize {
+        self.registry
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pending_total()
     }
 }
 
