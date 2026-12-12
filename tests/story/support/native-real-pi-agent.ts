@@ -38,7 +38,8 @@ export class NativeRealPiAgent {
   private syntheticLie?: NativeSyntheticLie;
   private proof = { piVersion: "", actualPi: false, inputRetained: false, workspacePreserved: false,
     processStopped: false, cleanExit: false, lieSyntheticRoundTrip: false, lieSyntheticStopped: false,
-    staleInputRefused: false, staleStopRefused: false, staleDialogRefused: false, currentInputAccepted: false };
+    staleStartRefused: false, staleInputRefused: false, staleStopRefused: false,
+    staleDialogRefused: false, currentInputAccepted: false };
 
   private application(): NativeDesktopApplication {
     assert.ok(this.app);
@@ -219,6 +220,19 @@ export class NativeRealPiAgent {
     await dialog.waitForDisplayed({ timeout: 5_000 });
     await dialog.$("button=Stop Pi").click();
     await browser.waitUntil(async () => !(await this.currentProcess()), { timeout: 15_000 });
+    const staleStart = await browser.execute(async (workspaceId, previous) => {
+      try {
+        const { invoke } = (window as unknown as { __TAURI_INTERNALS__: {
+          invoke(command: string, args: Record<string, unknown>): Promise<unknown>;
+        } }).__TAURI_INTERNALS__;
+        await invoke("start_pi_workspace_agent", { workspaceId, cols: 80, rows: 24,
+          expectedProcessGeneration: previous.session.processGeneration,
+          expectedAttachmentGeneration: previous.attachmentGeneration, expectedProcessState: "stopped" });
+        return false;
+      } catch (error) { return String(error).includes("Pi process changed"); }
+    }, WORKSPACE, old);
+    assert.equal(staleStart, true, "Start from the previous process was accepted.");
+    this.proof.staleStartRefused = true;
     await browser.$("button=Restart Pi").click();
     await browser.waitUntil(async () => {
       const next = await snapshot();
@@ -230,12 +244,15 @@ export class NativeRealPiAgent {
     await dialog.waitForDisplayed({ timeout: 5_000 });
     await browser.execute(async (workspaceId, authority) => {
       const { invoke } = (window as unknown as { __TAURI_INTERNALS__: {
-        invoke(command: string, args: Record<string, unknown>): Promise<unknown>;
+        invoke(command: string, args: Record<string, unknown>): Promise<{ session: { processGeneration: number; processState: string }; attachmentGeneration: number }>;
       } }).__TAURI_INTERNALS__;
-      await invoke("stop_pi_workspace_agent", { workspaceId, confirmed: true,
+      const stopped = await invoke("stop_pi_workspace_agent", { workspaceId, confirmed: true,
         expectedProcessGeneration: authority.session.processGeneration,
         expectedAttachmentGeneration: authority.attachmentGeneration });
-      await invoke("start_pi_workspace_agent", { workspaceId, cols: 80, rows: 24 });
+      await invoke("start_pi_workspace_agent", { workspaceId, cols: 80, rows: 24,
+        expectedProcessGeneration: stopped.session.processGeneration,
+        expectedAttachmentGeneration: stopped.attachmentGeneration,
+        expectedProcessState: stopped.session.processState });
     }, WORKSPACE, current);
     await browser.waitUntil(async () => {
       const next = await snapshot();

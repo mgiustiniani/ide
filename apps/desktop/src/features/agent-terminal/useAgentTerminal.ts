@@ -453,12 +453,22 @@ export function useAgentTerminal<Version extends number>({
 
   const start = useCallback(async (): Promise<void> => {
     if (!mountedRef.current || !workspace || activeFeedRef.current !== terminalFeed) return;
+    const authority = resizeAuthorityRef.current;
+    const session = view.attachment?.session;
+    if (!authority || !session || session.workspaceId !== workspace.id ||
+        session.processGeneration !== authority.processGeneration ||
+        (session.processState !== "stopped" && session.processState !== "exited" && session.processState !== "failed")) {
+      setError("The Pi session changed. Review it before starting.");
+      return;
+    }
     setError(null);
     const size = terminalSizeRef.current;
     const sizeRevision = terminalSizeRevisionRef.current;
     const current = captureAttachment();
     try {
-      const next = await port.start(workspace.id, size.cols, size.rows);
+      const next = await port.start({ workspaceId: workspace.id,
+        processGeneration: authority.processGeneration, attachmentGeneration: authority.attachmentGeneration,
+        processState: session.processState }, size.cols, size.rows);
       if (!current()) return;
       applyAttachment(next);
       if (terminalSizeRevisionRef.current !== sizeRevision) {
@@ -470,7 +480,7 @@ export function useAgentTerminal<Version extends number>({
     } catch (startFailure) {
       if (current()) setError(terminalFailureMessage(startFailure));
     }
-  }, [applyAttachment, captureAttachment, port, onReady, requestResize, setError, terminalFeed, workspace]);
+  }, [applyAttachment, captureAttachment, port, onReady, requestResize, setError, terminalFeed, view.attachment, workspace]);
 
   const stop = useCallback(async (expected: AgentTerminalProcessAuthority): Promise<void> => {
     if (!mountedRef.current || !workspace || activeFeedRef.current !== terminalFeed) return;

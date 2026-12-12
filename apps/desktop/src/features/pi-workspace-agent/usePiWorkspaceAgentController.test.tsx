@@ -2,6 +2,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import type {
   AttachPiWorkspaceAgentRequest,
   AgentTerminalProcessAuthority,
+  AgentTerminalStartAuthority,
   DetachPiWorkspaceAgentRequest,
   PiWorkspaceAgentAccessories,
   PiWorkspaceAgentAttachment,
@@ -47,7 +48,8 @@ class FakePiWorkspaceAgentPort implements PiWorkspaceAgentPort {
   readonly detach = vi.fn(async (_request: DetachPiWorkspaceAgentRequest) => undefined);
   readonly write = vi.fn(async (_workspaceId: string, _data: Uint8Array, _generation: number, _attachment: number) => undefined);
   readonly resize = vi.fn(async (_request: ResizePiWorkspaceAgentRequest) => undefined);
-  readonly start = vi.fn(async (workspaceId: string) => {
+  readonly start = vi.fn(async (authority: AgentTerminalStartAuthority) => {
+    const workspaceId = authority.workspaceId;
     const current = this.ensureSession(workspaceId, workspaceId);
     current.processState = "running";
     current.processGeneration += 1;
@@ -66,7 +68,7 @@ class FakePiWorkspaceAgentPort implements PiWorkspaceAgentPort {
   );
   readonly accessories = vi.fn(
     async (workspaceId: string): Promise<PiWorkspaceAgentAccessories> => ({
-      protocolVersion: 3,
+      protocolVersion: 4,
       workspaceId,
       changes: [],
       resources: [],
@@ -74,12 +76,12 @@ class FakePiWorkspaceAgentPort implements PiWorkspaceAgentPort {
     }),
   );
   readonly openDetached = vi.fn(async (workspaceId: string) => ({
-    protocolVersion: 3 as const,
+    protocolVersion: 4 as const,
     workspaceId,
     workspaceName: this.ensureSession(workspaceId, workspaceId).workspaceName,
   }));
   readonly getDetachedBinding = vi.fn(async () => ({
-    protocolVersion: 3 as const,
+    protocolVersion: 4 as const,
     workspaceId: "workspace-a",
     workspaceName: "Workspace A",
   }));
@@ -97,7 +99,7 @@ class FakePiWorkspaceAgentPort implements PiWorkspaceAgentPort {
   emitOutput(workspaceId: string, text: string, sequence: number): void {
     const session = this.ensureSession(workspaceId, workspaceId);
     const event: PiWorkspaceAgentOutputEvent = {
-      protocolVersion: 3,
+      protocolVersion: 4,
       workspaceId,
       processGeneration: session.processGeneration,
       sequence,
@@ -108,7 +110,7 @@ class FakePiWorkspaceAgentPort implements PiWorkspaceAgentPort {
 
   emitStatus(session: PiWorkspaceAgentSessionSnapshot): void {
     const event: PiWorkspaceAgentStatusEvent = {
-      protocolVersion: 3,
+      protocolVersion: 4,
       session,
     };
     for (const listener of this.statusListeners) listener(event);
@@ -152,7 +154,7 @@ class FakePiWorkspaceAgentPort implements PiWorkspaceAgentPort {
 
   private attachment(current: PiWorkspaceAgentSessionSnapshot): PiWorkspaceAgentAttachment {
     return {
-      protocolVersion: 3,
+      protocolVersion: 4,
       session: { ...current },
       attachmentGeneration: 1,
       transcriptBase64: encode(this.transcripts.get(current.workspaceId) ?? ""),
@@ -323,6 +325,22 @@ describe("usePiWorkspaceAgentController", () => {
     expect(port.stop).not.toHaveBeenCalled();
     expect(port.snapshot).not.toHaveBeenCalled();
     expect(port.openDetached).not.toHaveBeenCalled();
+  });
+
+  it("starts only from the displayed stopped session and sends its authority", async () => {
+    const { result } = renderHook(() =>
+      usePiWorkspaceAgentController({ port, workspace: WORKSPACE_A, viewKind: "docked" }),
+    );
+    await waitFor(() => expect(result.current.session?.processState).toBe("running"));
+    const stopped = { ...port.sessions.get("workspace-a")!, processState: "stopped" as const, processGeneration: 2 };
+    port.sessions.set("workspace-a", stopped);
+    act(() => port.emitStatus(stopped));
+    await waitFor(() => expect(result.current.session?.processState).toBe("stopped"));
+    await act(async () => { await result.current.start(); });
+    expect(port.start).toHaveBeenCalledWith({ workspaceId: "workspace-a", processGeneration: 2,
+      attachmentGeneration: 1, processState: "stopped" }, expect.any(Number), expect.any(Number));
+    await act(async () => { await result.current.start(); });
+    expect(port.start).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the active attachment usable through StrictMode's effect replay", async () => {

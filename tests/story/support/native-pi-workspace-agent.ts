@@ -1452,6 +1452,22 @@ export class NativePiWorkspaceAgentStorySession implements PiWorkspaceAgentStory
 
   async restartA(): Promise<void> {
     await this.#clickAgentTab("Pi");
+    const previous = this.#firstInputAuthority;
+    assert.ok(previous);
+    const current = await this.#inputAuthority("workspace-a");
+    const stale = await this.browser().execute(async (authority) => {
+      const { invoke } = (window as unknown as { __TAURI_INTERNALS__: {
+        invoke(command: string, args: Record<string, unknown>): Promise<unknown>;
+      } }).__TAURI_INTERNALS__;
+      try {
+        await invoke("start_pi_workspace_agent", { workspaceId: "workspace-a", cols: 80, rows: 24,
+          expectedProcessGeneration: authority.processGeneration,
+          expectedAttachmentGeneration: authority.attachmentGeneration, expectedProcessState: "stopped" });
+        return false;
+      } catch (error) { return String(error).includes("attachment changed"); }
+    }, { processGeneration: current.processGeneration, attachmentGeneration: previous.attachmentGeneration });
+    assert.equal(stale, true, "Start from the previous attachment was not refused.");
+    assert.equal((await this.#interactiveStarts("workspace-a")).length, 1);
     const button = await this.#button("Restart Pi");
     await button.click();
     await this.#waitForAgent("workspace-a", "Running");

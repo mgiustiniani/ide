@@ -63,7 +63,7 @@ function attachment(
   sessions: PiWorkspaceAgentSessionSummary[] = [],
 ): PiWorkspaceAgentAttachment {
   return {
-    protocolVersion: 3,
+    protocolVersion: 4,
     session: session(workspaceId),
     attachmentGeneration: 1,
     transcriptBase64: "G1szMW1QaVxu",
@@ -137,7 +137,7 @@ describe("TauriPiWorkspaceAgentAdapter", () => {
 
     mocks.eventListeners.get(PI_WORKSPACE_AGENT_EVENTS.output)?.({
       payload: {
-        protocolVersion: 3,
+        protocolVersion: 4,
         workspaceId: "workspace-a",
         processGeneration: 4,
         sequence: 9,
@@ -145,7 +145,7 @@ describe("TauriPiWorkspaceAgentAdapter", () => {
       },
     });
     mocks.eventListeners.get(PI_WORKSPACE_AGENT_EVENTS.status)?.({
-      payload: { protocolVersion: 3, session: session("workspace-a") },
+      payload: { protocolVersion: 4, session: session("workspace-a") },
     });
 
     expect(output).toHaveBeenCalledWith(
@@ -160,7 +160,7 @@ describe("TauriPiWorkspaceAgentAdapter", () => {
   });
 
   it("rejects malformed protocol responses instead of inventing a session", async () => {
-    mocks.invoke.mockResolvedValueOnce({ ...attachment(), protocolVersion: 2 });
+    mocks.invoke.mockResolvedValueOnce({ ...attachment(), protocolVersion: 3 });
     const adapter = new TauriPiWorkspaceAgentAdapter();
 
     await expect(
@@ -210,7 +210,7 @@ describe("TauriPiWorkspaceAgentAdapter", () => {
 
   it("keeps packages with no slash command in accessory resources", async () => {
     mocks.invoke.mockResolvedValueOnce({
-      protocolVersion: 3,
+      protocolVersion: 4,
       workspaceId: "workspace-a",
       changes: [{ path: "src/App.tsx", status: "modified" }],
       resources: [
@@ -255,5 +255,16 @@ describe("TauriPiWorkspaceAgentAdapter", () => {
       [PI_WORKSPACE_AGENT_COMMANDS.stop, { workspaceId: "workspace-a", confirmed: true,
         expectedProcessGeneration: 7, expectedAttachmentGeneration: 4 }],
     ]);
+  });
+
+  it("binds a restart to the stopped process and attachment seen by the user", async () => {
+    mocks.invoke.mockResolvedValueOnce(attachment());
+    const adapter = new TauriPiWorkspaceAgentAdapter();
+    await adapter.start({ workspaceId: "workspace-a", processGeneration: 7,
+      attachmentGeneration: 4, processState: "stopped" }, 80, 24);
+    expect(mocks.invoke).toHaveBeenCalledWith(PI_WORKSPACE_AGENT_COMMANDS.start, {
+      workspaceId: "workspace-a", expectedProcessGeneration: 7,
+      expectedAttachmentGeneration: 4, expectedProcessState: "stopped", cols: 80, rows: 24,
+    });
   });
 });

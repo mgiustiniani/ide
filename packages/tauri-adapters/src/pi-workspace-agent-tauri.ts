@@ -2,6 +2,7 @@ import { listen, type Event as TauriEvent } from "@tauri-apps/api/event";
 import {
   PI_WORKSPACE_AGENT_PROTOCOL_VERSION,
   type AgentTerminalProcessAuthority,
+  type AgentTerminalStartAuthority,
   type AttachPiWorkspaceAgentRequest,
   type DetachPiWorkspaceAgentRequest,
   type PiWorkspaceAgentAccessories,
@@ -402,12 +403,17 @@ export class TauriPiWorkspaceAgentAdapter implements PiWorkspaceAgentPort {
   }
 
   async start(
-    workspaceId: string,
+    authority: AgentTerminalStartAuthority,
     cols: number,
     rows: number,
   ): Promise<PiWorkspaceAgentAttachment> {
     const command = PI_WORKSPACE_AGENT_COMMANDS.start;
-    return normalizeAttachment(command, await invokeTauri(command, { workspaceId, cols, rows }));
+    return normalizeAttachment(command, await invokeTauri(command, {
+      workspaceId: authority.workspaceId, cols, rows,
+      expectedProcessGeneration: authority.processGeneration,
+      expectedAttachmentGeneration: authority.attachmentGeneration,
+      expectedProcessState: authority.processState,
+    }));
   }
 
   async stop(authority: AgentTerminalProcessAuthority, confirmed: true): Promise<PiWorkspaceAgentAttachment> {

@@ -7,6 +7,10 @@ export interface AgentTerminalProcessAuthority {
   attachmentGeneration: number;
 }
 
+export interface AgentTerminalStartAuthority extends AgentTerminalProcessAuthority {
+  processState: Extract<AgentTerminalProcessState, "exited" | "stopped" | "failed">;
+}
+
 export interface AgentTerminalSessionSnapshot {
   workspaceId: string;
   workspaceName: string;
