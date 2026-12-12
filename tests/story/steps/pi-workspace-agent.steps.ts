@@ -177,6 +177,14 @@ Then<StoryWorld>(
   },
 );
 
+Then<StoryWorld>(
+  "its Changes view reviews workspace A even when the main window selects workspace B",
+  { timeout: 60_000 },
+  async function () {
+    await agent(this).assertDetachedChangesStayPinned();
+  },
+);
+
 When<StoryWorld>(
   "the person closes the detached Agent window and later reopens the docked Agent screen",
   { timeout: 30_000 },

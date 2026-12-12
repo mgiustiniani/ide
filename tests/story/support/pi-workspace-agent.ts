@@ -53,6 +53,7 @@ export interface PiWorkspaceAgentStoryDriver {
   assertExistingEditorOpenedAFile(): StoryOperation;
   detachA(): StoryOperation;
   assertDetachedPinnedToA(): StoryOperation;
+  assertDetachedChangesStayPinned(): StoryOperation;
   closeDetachedAndReopenDocked(): StoryOperation;
   assertRunningAfterDetachedClose(originalPid: number): StoryOperation;
   requestStopA(): StoryOperation;
@@ -369,6 +370,11 @@ export class PiWorkspaceAgentStorySession implements PiWorkspaceAgentStoryDriver
     assert.match(backend, /DETACHED_WINDOW_LABEL:\s*&str\s*=\s*"pi-agent"/u);
     assert.match(backend, /detached_workspace_id/u);
     assert.match(this.source("apps/desktop/src-tauri/capabilities/default.json"), /"pi-agent"/u);
+  }
+
+  assertDetachedChangesStayPinned(): void {
+    assert.equal(this.#detachedWorkspaceId, "workspace-a");
+    assert.notEqual(this.workspace("workspace-a").root, this.workspace("workspace-b").root);
   }
 
   closeDetachedAndReopenDocked(): void {

@@ -55,7 +55,7 @@ pub async fn git_diff_hunks(
 fn unavailable(reason: impl Into<String>) -> Value {
     json!({"kind":"unavailable", "reason": reason.into()})
 }
-fn diff_in_root(root: &Path, file_path: &str) -> Result<Value, String> {
+pub(super) fn diff_in_root(root: &Path, file_path: &str) -> Result<Value, String> {
     let deadline = Instant::now() + process::TIMEOUT;
     let paths = match modified_paths(root, deadline) {
         Ok(paths) => paths,

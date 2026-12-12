@@ -31,6 +31,7 @@ Business Need: Workspace-bound native Pi Agent continuity
     Then the existing editor authority opens that file without a second file or workspace model
     When the person detaches the Agent screen
     Then one larger Agent window is pinned to workspace A and attaches to the same Pi process and session
+    And its Changes view reviews workspace A even when the main window selects workspace B
     When the person closes the detached Agent window and later reopens the docked Agent screen
     Then workspace A Pi is still running and its bounded transcript is available for reattachment
     When the person requests Stop Pi for workspace A

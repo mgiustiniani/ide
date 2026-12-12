@@ -51,8 +51,10 @@ export class TauriWorkspaceChangesAdapter implements WorkspaceChangesPort {
   constructor(private readonly workspacePath?: string) {}
   /** Implements WorkspaceChangesPort.listModifiedFiles(). */
   async listModifiedFiles(): Promise<readonly string[]> {
-    return invokeTauri<string[]>(GIT_DIFF_REVIEW_COMMANDS.listModifiedFiles,
-      this.workspacePath === undefined ? undefined : { workspacePath: this.workspacePath });
+    return invokeTauri<string[]>(
+      GIT_DIFF_REVIEW_COMMANDS.listModifiedFiles,
+      this.workspacePath === undefined ? undefined : { workspacePath: this.workspacePath },
+    );
   }
 }
 
@@ -75,7 +77,29 @@ export class TauriReadOnlyDiffAdapter implements ReadOnlyDiffPort {
         ...(this.workspacePath === undefined ? {} : { workspacePath: this.workspacePath }),
       });
     } catch {
-      return { kind: "unavailable", reason: "Git changes are unavailable for this workspace. Refresh and try again." };
+      return {
+        kind: "unavailable",
+        reason: "Git changes are unavailable for this workspace. Refresh and try again.",
+      };
+    }
+  }
+}
+
+/** Review the workspace pinned to the authorized detached Pi renderer. */
+export class TauriDetachedPiDiffAdapter implements ReadOnlyDiffPort {
+  constructor(private readonly workspaceId: string) {}
+
+  async produceDiff(filePath: string): Promise<DiffReviewOutcome> {
+    try {
+      return await invokeTauri<DiffReviewOutcome>("review_detached_pi_changes", {
+        workspaceId: this.workspaceId,
+        filePath,
+      });
+    } catch {
+      return {
+        kind: "unavailable",
+        reason: "Git changes are unavailable for this workspace. Refresh and try again.",
+      };
     }
   }
 }
@@ -148,15 +172,12 @@ export class TauriEditorOpenRangeAdapter implements EditorOpenRangePort {
   constructor(private readonly workspacePath?: string) {}
   /** Implements EditorOpenRangePort.openRange(). */
   async openRange(range: DiffRange): Promise<RangeOpenOutcome> {
-    const native = await invokeTauri<NativeOpenRangeResponse>(
-      GIT_DIFF_REVIEW_COMMANDS.openRange,
-      {
-        ...(this.workspacePath === undefined ? {} : { workspacePath: this.workspacePath }),
-        path: range.path,
-        startLine: range.startLine,
-        endLine: range.endLine,
-      },
-    );
+    const native = await invokeTauri<NativeOpenRangeResponse>(GIT_DIFF_REVIEW_COMMANDS.openRange, {
+      ...(this.workspacePath === undefined ? {} : { workspacePath: this.workspacePath }),
+      path: range.path,
+      startLine: range.startLine,
+      endLine: range.endLine,
+    });
 
     // Success: the native command returned the range it validated.
     // Wrap it as the ok outcome; the input `range` is never the opened range.

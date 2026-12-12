@@ -1181,6 +1181,52 @@ export class NativePiWorkspaceAgentStorySession implements PiWorkspaceAgentStory
     await this.#capture("detached-pinned-workspace-a");
   }
 
+  async assertDetachedChangesStayPinned(): Promise<void> {
+    const detached = this.detachedWindowHandle();
+    const fixture = this.workspace("workspace-a");
+    const indexBefore = await readFile(path.join(fixture.root, ".git/index"));
+    const assertReview = async (extra?: string) => {
+      const screen = await this.#agentScreen("workspace-a");
+      const tab = await screen.$('[role="tab"]=Changes');
+      if ((await tab.getAttribute("aria-selected")) !== "true") await tab.click();
+      const review = await screen.$(`[aria-label="Read-only diff for ${fixture.fileName}"]`);
+      await review.waitForDisplayed({ timeout: UI_TIMEOUT_MS, interval: 50 });
+      if (extra) {
+        await this.browser().waitUntil(async () => (await this.#domText(review)).includes(extra), {
+          timeout: UI_TIMEOUT_MS,
+          interval: 50,
+          timeoutMsg: "detached review did not refresh workspace A",
+        });
+      }
+      const patch = await this.#domText(review);
+      assert.match(patch, /workspace-a-baseline/u);
+      assert.match(patch, /workspace-a-modified/u);
+      assert.doesNotMatch(patch, /workspace-b-modified/u);
+    };
+    await assertReview();
+    await this.#switchToMainWindow();
+    await this.switchTo("workspace-b");
+    await this.browser().switchToWindow(detached);
+    const fixturePath = path.join(fixture.root, fixture.fileName);
+    try {
+      await writeFile(fixturePath, `${fixture.content}\n// detached-refresh-a\n`);
+      await (
+        await this.browser().$('button[aria-label="Refresh Agent accessory metadata"]')
+      ).click();
+      await assertReview("detached-refresh-a");
+    } finally {
+      await writeFile(fixturePath, fixture.content);
+    }
+    assert.equal(
+      await readFile(path.join(fixture.root, fixture.fileName), "utf8"),
+      fixture.content,
+    );
+    assert.deepEqual(await readFile(path.join(fixture.root, ".git/index")), indexBefore);
+    await this.#switchToMainWindow();
+    await this.switchTo("workspace-a");
+    await this.browser().switchToWindow(detached);
+  }
+
   async closeDetachedAndReopenDocked(): Promise<void> {
     const detached = this.detachedWindowHandle();
     assert.equal(await this.browser().getWindowHandle(), detached);

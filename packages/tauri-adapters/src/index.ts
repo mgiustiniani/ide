@@ -54,6 +54,7 @@ export { TauriClipboardAdapter, TauriClipboardReadError } from "./clipboard-taur
 export {
   TauriWorkspaceChangesAdapter,
   TauriReadOnlyDiffAdapter,
+  TauriDetachedPiDiffAdapter,
   TauriEditorOpenRangeAdapter,
   GIT_DIFF_REVIEW_COMMANDS,
 } from "./git-diff-review-tauri";

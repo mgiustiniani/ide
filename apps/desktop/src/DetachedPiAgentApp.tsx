@@ -4,7 +4,7 @@ import type { PiWorkspaceAgentPort } from "@ide/web-core/ports";
 import { useEffect, useMemo, useState } from "react";
 
 import { PiWorkspaceAgentActivity } from "./features/pi-workspace-agent/PiWorkspaceAgentActivity";
-import { createDesktopChangesReview } from "./composition/createDesktopChangesReview";
+import { createDetachedPiChangesReview } from "./composition/createDesktopChangesReview";
 
 export interface DetachedPiAgentAppProps {
   port?: PiWorkspaceAgentPort;
@@ -18,6 +18,10 @@ export function DetachedPiAgentApp({ port }: DetachedPiAgentAppProps): JSX.Eleme
   );
   const [binding, setBinding] = useState<PiWorkspaceAgentDetachedBinding | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const createChangesReview = useMemo(
+    () => createDetachedPiChangesReview(binding?.workspaceId ?? ""),
+    [binding?.workspaceId],
+  );
 
   useEffect(() => {
     let disposed = false;
@@ -62,7 +66,7 @@ export function DetachedPiAgentApp({ port }: DetachedPiAgentAppProps): JSX.Eleme
         <PiWorkspaceAgentActivity
           port={resolvedPort}
           workspace={workspace}
-          createChangesReview={createDesktopChangesReview}
+          createChangesReview={createChangesReview}
           detached
         />
       ) : (

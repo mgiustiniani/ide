@@ -126,6 +126,7 @@ pub fn run() {
             commands::pi_workspace_agent::get_pi_workspace_agent_accessories,
             commands::pi_workspace_agent::open_pi_workspace_agent_window,
             commands::pi_workspace_agent::get_pi_workspace_agent_detached_binding,
+            commands::pi_workspace_agent::review_detached_pi_changes,
             commands::refactorkit::get_refactorkit_status,
             commands::refactorkit::runtime::read_refactorkit_runtime_preference,
             commands::refactorkit::runtime::save_refactorkit_runtime_preference,

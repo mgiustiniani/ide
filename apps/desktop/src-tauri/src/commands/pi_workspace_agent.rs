@@ -942,6 +942,24 @@ impl PiWorkspaceAgentState {
         Ok(accessories)
     }
 
+    fn detached_changes_review(
+        &self,
+        renderer: RendererIdentity,
+        workspace_id: &str,
+        review: impl FnOnce(&Path) -> Result<Value, String>,
+    ) -> Result<Value, String> {
+        if renderer != RendererIdentity::DetachedPiAgent {
+            return Err(AUTHORIZATION_ERROR.to_string());
+        }
+        let session = self.authorize_session(renderer, workspace_id, true)?;
+        let result = review(&session.root)?;
+        let current = self.authorize_session(renderer, workspace_id, true)?;
+        if !Arc::ptr_eq(&session, &current) {
+            return Err(AUTHORIZATION_ERROR.to_string());
+        }
+        Ok(result)
+    }
+
     pub(crate) fn shutdown_all(&self) {
         let sessions: Vec<Arc<WorkspaceSession>> = self
             .sessions
@@ -1314,6 +1332,23 @@ pub fn get_pi_workspace_agent_detached_binding<R: Runtime>(
         return Err(AUTHORIZATION_ERROR.to_string());
     }
     Ok(detached_binding(&session))
+}
+
+#[tauri::command]
+pub async fn review_detached_pi_changes<R: Runtime>(
+    workspace_id: String,
+    file_path: String,
+    state: State<'_, PiWorkspaceAgentState>,
+    webview: Webview<R>,
+) -> Result<Value, String> {
+    let renderer = RendererIdentity::from_window_label(webview.label())?;
+    let state = state.inner().clone();
+    super::blocking::run(move || {
+        state.detached_changes_review(renderer, &workspace_id, |root| {
+            super::git_diff_review::diff_in_root(root, &file_path)
+        })
+    })
+    .await
 }
 
 fn detached_binding(session: &WorkspaceSession) -> PiWorkspaceAgentDetachedBinding {
@@ -1695,6 +1730,7 @@ mod tests {
                 get_pi_workspace_agent_accessories,
                 open_pi_workspace_agent_window,
                 get_pi_workspace_agent_detached_binding,
+                review_detached_pi_changes,
             ])
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
             .unwrap()
@@ -1734,6 +1770,129 @@ mod tests {
     fn assert_denied(result: Result<Value, Value>) {
         let error = result.expect_err("command unexpectedly succeeded");
         assert_eq!(error.as_str(), Some(AUTHORIZATION_ERROR), "{error}");
+    }
+
+    #[test]
+    fn detached_git_review_rechecks_its_pinned_attached_session() {
+        let fixture = TestDirectory::new("detached-review-authority");
+        let root_a = fixture.0.join("a");
+        let root_b = fixture.0.join("b");
+        fs::create_dir_all(&root_a).unwrap();
+        fs::create_dir_all(&root_b).unwrap();
+        let (state, binding) = test_state("workspace-a", &root_a);
+        let a = insert_test_session(&state, "workspace-a", &root_a);
+        let b = insert_test_session(&state, "workspace-b", &root_b);
+        a.runtime
+            .lock()
+            .unwrap()
+            .attached_views
+            .insert(DETACHED_VIEW_ID.into());
+        b.runtime
+            .lock()
+            .unwrap()
+            .attached_views
+            .insert(DETACHED_VIEW_ID.into());
+        *state.detached_workspace_id.lock().unwrap() = Some("workspace-a".into());
+        set_current(&binding, "workspace-b", &root_b);
+        let review = |root: &Path| Ok(serde_json::json!({"root": root}));
+        assert_eq!(
+            state
+                .detached_changes_review(RendererIdentity::DetachedPiAgent, "workspace-a", review)
+                .unwrap()["root"],
+            root_a.to_str().unwrap()
+        );
+        assert!(state
+            .detached_changes_review(RendererIdentity::DockedMain, "workspace-a", review)
+            .is_err());
+        assert!(state
+            .detached_changes_review(RendererIdentity::DetachedPiAgent, "workspace-b", review)
+            .is_err());
+        a.runtime
+            .lock()
+            .unwrap()
+            .attached_views
+            .remove(DETACHED_VIEW_ID);
+        assert!(state
+            .detached_changes_review(RendererIdentity::DetachedPiAgent, "workspace-a", |_| {
+                panic!("a detached renderer must attach before accessing a review")
+            })
+            .is_err());
+        a.runtime
+            .lock()
+            .unwrap()
+            .attached_views
+            .insert(DETACHED_VIEW_ID.into());
+        let detached_during_read =
+            state.detached_changes_review(RendererIdentity::DetachedPiAgent, "workspace-a", |_| {
+                a.runtime
+                    .lock()
+                    .unwrap()
+                    .attached_views
+                    .remove(DETACHED_VIEW_ID);
+                Ok(serde_json::json!({"secret": "a"}))
+            });
+        assert!(detached_during_read.is_err());
+        a.runtime
+            .lock()
+            .unwrap()
+            .attached_views
+            .insert(DETACHED_VIEW_ID.into());
+        let changed_pin =
+            state.detached_changes_review(RendererIdentity::DetachedPiAgent, "workspace-a", |_| {
+                *state.detached_workspace_id.lock().unwrap() = Some("workspace-b".into());
+                Ok(serde_json::json!({"secret": "a"}))
+            });
+        assert!(changed_pin.is_err());
+        *state.detached_workspace_id.lock().unwrap() = Some("workspace-a".into());
+        let changed_session =
+            state.detached_changes_review(RendererIdentity::DetachedPiAgent, "workspace-a", |_| {
+                insert_test_session(&state, "workspace-a", &root_a)
+                    .runtime
+                    .lock()
+                    .unwrap()
+                    .attached_views
+                    .insert(DETACHED_VIEW_ID.into());
+                Ok(serde_json::json!({"secret": "a"}))
+            });
+        assert!(changed_session.is_err());
+    }
+
+    #[test]
+    fn detached_git_review_uses_the_pinned_repository() {
+        let fixture = TestDirectory::new("detached-review-git");
+        let root = fixture.0.join("repo");
+        fs::create_dir_all(&root).unwrap();
+        let repo = Repository::init(&root).unwrap();
+        fs::write(root.join("file.txt"), "baseline\n").unwrap();
+        let mut index = repo.index().unwrap();
+        index.add_path(Path::new("file.txt")).unwrap();
+        index.write().unwrap();
+        let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+        let author = git2::Signature::now("Test", "test@example.invalid").unwrap();
+        repo.commit(Some("HEAD"), &author, &author, "baseline", &tree, &[])
+            .unwrap();
+        fs::write(root.join("file.txt"), "modified\n").unwrap();
+        let (state, _) = test_state("workspace-a", &root);
+        let session = insert_test_session(&state, "workspace-a", &root);
+        session
+            .runtime
+            .lock()
+            .unwrap()
+            .attached_views
+            .insert(DETACHED_VIEW_ID.into());
+        *state.detached_workspace_id.lock().unwrap() = Some("workspace-a".into());
+        let result = state
+            .detached_changes_review(RendererIdentity::DetachedPiAgent, "workspace-a", |root| {
+                super::super::git_diff_review::diff_in_root(root, "file.txt")
+            })
+            .unwrap();
+        assert_eq!(result["kind"], "ok");
+        assert!(result.to_string().contains("baseline"));
+        assert!(result.to_string().contains("modified"));
+        assert_eq!(
+            fs::read_to_string(root.join("file.txt")).unwrap(),
+            "modified\n"
+        );
     }
 
     struct RecordingWriter(Arc<Mutex<Vec<u8>>>);
@@ -1801,6 +1960,21 @@ mod tests {
         assert_denied(invoke_snapshot_from(&main, "workspace-b"));
         assert_denied(invoke_snapshot_from(&detached, "workspace-b"));
         assert_denied(invoke_snapshot_from(&unrelated, "workspace-a"));
+
+        let review = |window: &tauri::WebviewWindow<tauri::test::MockRuntime>, id: &str| {
+            invoke_from(
+                window,
+                "review_detached_pi_changes",
+                serde_json::json!({"workspaceId": id, "filePath": "file.txt"}),
+            )
+        };
+        assert_denied(review(&main, "workspace-a"));
+        assert_denied(review(&detached, "workspace-b"));
+        assert_denied(review(&unrelated, "workspace-a"));
+        assert_eq!(
+            review(&detached, "workspace-a").unwrap()["kind"],
+            "unavailable"
+        );
 
         *state.detached_workspace_id.lock().unwrap() = Some("workspace-b".to_string());
         assert!(invoke_snapshot_from(&detached, "workspace-b").is_ok());
