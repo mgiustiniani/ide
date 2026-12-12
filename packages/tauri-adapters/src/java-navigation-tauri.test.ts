@@ -321,6 +321,10 @@ describe("saved-source Java navigation adapter", () => {
     expect(
       normalizeJavaNavigation({ ...value, complete: false, warningCount: 2 }, references),
     ).toMatchObject({ complete: false, warningCount: 2 });
+    expect(normalizeJavaNavigation({ ...value, locations: [], sourceFiles: [], total: 0,
+      returned: 0, truncated: false, complete: false }, references)).toMatchObject({
+      complete: false, locations: [], total: 0,
+    });
     expect(() => normalizeJavaNavigation({ ...value, truncated: false }, references)).toThrow();
   });
 

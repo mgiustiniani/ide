@@ -2414,6 +2414,41 @@ fn reference_limits_preserve_semantic_completeness_separately_from_truncation() 
 }
 
 #[test]
+fn ordinary_java_references_preserve_partial_coverage_for_saved_and_overlay() {
+    let fixture = Fixture::new();
+    let mut request = fixture.request("references");
+    let mut raw = definition_raw(&request);
+    raw.as_object_mut().unwrap().remove("locations");
+    raw["references"] = json!([]);
+    raw["total"] = json!(0);
+    raw["returned"] = json!(0);
+    raw["truncated"] = json!(false);
+    raw["complete"] = json!(false);
+    raw["completeness"] = json!("partial");
+    raw["warningCount"] = json!(0);
+    let normalize_result = |raw: Value, request: &JavaNavigationRequest| normalize(
+        raw, request, &fixture.root, &"a".repeat(64), 1,
+        &digest(MAIN.as_bytes()), "0.8.0",
+    );
+    let saved = normalize_result(raw.clone(), &request).unwrap();
+    assert_eq!(saved["complete"], false);
+    assert_eq!(saved["locations"], json!([]));
+    let mut contradictory = raw.clone();
+    contradictory["complete"] = json!(true);
+    assert!(normalize_result(contradictory, &request).is_err());
+
+    request.editor_overlay = Some(EditorOverlay { documents: vec![request.document.clone()] });
+    raw["providerSnapshotHash"] = json!("e".repeat(64));
+    raw["sourceAuthority"] = json!({"kind":"immutable-editor-overlay",
+        "baseSnapshotHash":"a".repeat(64),"overlayHash":"f".repeat(64),
+        "documents":[{"path":request.document.path,"version":request.document.version,
+            "contentSha256":digest(request.document.text.as_bytes())}]});
+    assert_eq!(normalize_result(raw.clone(), &request).unwrap()["complete"], false);
+    raw["sourceAuthority"]["documents"][0]["version"] = json!(999);
+    assert!(normalize_result(raw, &request).is_err());
+}
+
+#[test]
 fn named_kotlin_references_check_both_language_tokens_and_exact_digests() {
     let fixture = Fixture::new();
     let mut request = fixture.request("references");
@@ -2751,6 +2786,35 @@ fn source_symlinks_outside_the_workspace_are_refused() {
     )
     .unwrap();
     assert!(source(&fixture.root, "Escaped.java").is_err());
+}
+
+#[test]
+#[ignore = "requires IDE_REAL_REFACTORKIT_DAEMON with the qualified Java references completeness fix"]
+fn packaged_java_local_references_remain_partial_in_the_ide() {
+    let _env = super::super::daemon_env_test_lock();
+    let engine = std::env::var_os("IDE_REAL_REFACTORKIT_DAEMON").unwrap();
+    let previous = std::env::var_os("IDE_REFACTORKIT_DAEMON");
+    struct Restore(Option<std::ffi::OsString>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            if let Some(value) = &self.0 {
+                std::env::set_var("IDE_REFACTORKIT_DAEMON", value);
+            } else {
+                std::env::remove_var("IDE_REFACTORKIT_DAEMON");
+            }
+        }
+    }
+    let _restore = Restore(previous);
+    std::env::set_var("IDE_REFACTORKIT_DAEMON", engine);
+    let fixture = Fixture::new();
+    let mut request = fixture.request("references");
+    let line = MAIN.lines().nth(1).unwrap();
+    request.position.character = line[..line.find("marker").unwrap()].encode_utf16().count() as u64;
+    let result = query_owned(fixture.binding.clone(), request, fixture.state.0.clone(), fixture.state.1.clone()).unwrap();
+    assert_eq!(result["status"], "ready", "{result}");
+    assert_eq!(result["complete"], false);
+    assert_eq!(result["locations"], json!([]));
+    assert_eq!(fs::read_to_string(fixture.root.join(MAIN_PATH)).unwrap(), MAIN);
 }
 
 #[test]

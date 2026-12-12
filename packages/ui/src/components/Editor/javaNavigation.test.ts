@@ -1165,6 +1165,61 @@ describe("Monaco Java binding navigation", () => {
     h.registration.dispose();
   });
 
+  it("uses correlated JDT LS references when RefactorKit returns an empty partial result", async () => {
+    const h = harness(false, false, false, false, true);
+    vi.mocked(h.navigation.query).mockImplementationOnce(async (request) => ({
+      ...ready(request), locations: [], sourceFiles: [], total: 0, returned: 0, complete: false,
+    }));
+    const locations = (await h.references(false)) as Monaco.languages.Location[];
+    expect(locations).toHaveLength(2);
+    expect(h.semantics?.references).toHaveBeenCalledOnce();
+    expect(h.navigationStatus).toHaveBeenLastCalledWith(
+      "RefactorKit could not fully analyze references; showing JDT LS results.",
+    );
+    h.registration.dispose();
+  });
+
+  it("does not claim no references when an empty partial result has no JDT LS fallback", async () => {
+    const h = harness();
+    vi.mocked(h.navigation.query).mockImplementationOnce(async (request) => ({
+      ...ready(request), locations: [], sourceFiles: [], total: 0, returned: 0, complete: false,
+    }));
+    expect(await h.references(false)).toEqual([]);
+    expect(h.navigationStatus).toHaveBeenLastCalledWith("RefactorKit returned an incomplete set of references.");
+    h.registration.dispose();
+  });
+
+  it("does not replace a complete empty reference result with JDT LS", async () => {
+    const h = harness(false, false, false, false, true);
+    vi.mocked(h.navigation.query).mockImplementationOnce(async (request) => ({
+      ...ready(request), locations: [], sourceFiles: [], total: 0, returned: 0, complete: true,
+    }));
+    expect(await h.references(false)).toEqual([]);
+    expect(h.semantics?.references).not.toHaveBeenCalled();
+    h.registration.dispose();
+  });
+
+  it("discards a late JDT LS fallback after the source buffer changes", async () => {
+    const h = harness(false, false, false, false, true);
+    vi.mocked(h.navigation.query).mockImplementationOnce(async (request) => ({
+      ...ready(request), locations: [], sourceFiles: [], total: 0, returned: 0, complete: false,
+    }));
+    const original = vi.mocked(h.semantics!.references!).getMockImplementation()!;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    vi.mocked(h.semantics!.references!).mockImplementationOnce(async (request) => {
+      await gate;
+      return original(request);
+    });
+    const pending = h.references(false);
+    await vi.waitFor(() => expect(h.semantics?.references).toHaveBeenCalledOnce());
+    h.changeVersion();
+    release();
+    expect(await pending).toBeNull();
+    expect(h.createModel).not.toHaveBeenCalled();
+    h.registration.dispose();
+  });
+
   it("reports when JDT LS marks the fallback reference set as partial", async () => {
     const h = harness(false, false, false, false, true);
     vi.mocked(h.navigation.query).mockImplementationOnce(async (request) => ({

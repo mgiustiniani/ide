@@ -15,7 +15,7 @@ const BASE_PATH = "project/core/src/main/java/example/BaseHelper.java";
 const GREETING_PATH = "project/core/src/main/java/example/Greeting.java";
 const GREETING_IMPL_PATH = "project/app/src/main/java/example/GreetingImpl.java";
 const MAIN =
-  'package example;\npublic class Main { public int run() { String marker = "😀"; String greeting = new GreetingImpl().greet(); return new Helper().sum(1); } }';
+  'package example;\npublic class Main { public int run() { String marker = "😀"; marker.length(); String greeting = new GreetingImpl().greet(); return new Helper().sum(1); } }';
 const DIRTY_MAIN = MAIN.replace("sum(1)", 'sum("overlay")');
 const HELPER =
   "package example;\npublic class Helper extends BaseHelper { public int sum(int value) { return value + 1; } public String sum(String value) { return value; } }";
@@ -949,6 +949,16 @@ export class NativeJavaCursorNavigationSession {
     await this.surface().assertBuffer(MAIN_PATH, MAIN);
     await this.assertCursorAt(MAIN_PATH, MAIN, MAIN.indexOf("sum(1)"));
     this.#proof.exactUtf16ReferenceReveal = true;
+    await this.positionToken("marker =", "java-local-reference-position");
+    await this.browser().keys(["Shift", "F12"]);
+    await this.browser().waitUntil(async () => this.browser().execute(() => {
+      const widget = document.querySelector<HTMLElement>(".reference-zone-widget");
+      return widget?.querySelector(".meta")?.textContent === "References (2)" &&
+        document.body.textContent?.includes("RefactorKit could not fully analyze references; showing JDT LS results.") === true;
+    }), { timeout: 20_000, interval: 50, timeoutMsg: "local references did not use the disclosed JDT LS fallback" });
+    await this.browser().keys("Escape");
+    await this.browser().$(".reference-zone-widget").waitForExist({ reverse: true, timeout: 10_000 });
+    assert.equal(await readFile(this.file(MAIN_PATH), "utf8"), MAIN);
   }
   async typeHierarchy() {
     await this.browser().execute(() =>

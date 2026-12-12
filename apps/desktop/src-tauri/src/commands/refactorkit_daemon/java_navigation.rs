@@ -1151,7 +1151,7 @@ fn normalize(
         || raw["backend"] != BACKEND
         || raw["evidence"] != "compiler"
         || !matches!(raw["completeness"].as_str(), Some("semantic" | "partial"))
-        || (matches!(request.kind.as_str(), "definition" | "references")
+        || (request.kind == "definition"
             && !cross_language_references
             && raw["completeness"] != "semantic")
         || sha256(raw.get("provenanceHash")).is_none()
@@ -1633,6 +1633,8 @@ fn normalize(
                 || request.kind == "implementations"
                     && complete != (raw["completeness"] == "semantic")
                 || request.kind == "callHierarchy" && (complete || raw["completeness"] != "partial")
+                || request.kind == "references" && !cross_language_references
+                    && raw["completeness"] == "partial" && complete
             {
                 return Err("Java hierarchy completeness disagrees with its evidence.".into());
             }

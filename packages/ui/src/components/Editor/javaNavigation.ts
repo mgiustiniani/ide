@@ -739,6 +739,20 @@ export function registerJavaNavigationProviders({
       }
       if (result.status !== "ready") return null;
       if (kind === "references") {
+        if (!result.complete && result.locations.length === 0) {
+          const fallback = await tryJdtReferences(candidate, point, version, includeDeclaration, token);
+          if (!requestIsCurrent()) return null;
+          if (fallback.locations) {
+            onNavigationStatus?.(
+              `RefactorKit could not fully analyze references; showing JDT LS results.${fallback.reason ? ` ${fallback.reason}` : ""}`,
+            );
+            return fallback.locations;
+          }
+          onNavigationStatus?.(
+            `RefactorKit returned an incomplete set of references.${fallback.reason ? ` ${fallback.reason}` : ""}`,
+          );
+          return [];
+        }
         onNavigationStatus?.(
           !result.complete
             ? "RefactorKit returned a partial set of references."

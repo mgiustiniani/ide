@@ -98,7 +98,7 @@ const assertions: readonly [string, (value: NativeJavaCursorNavigationSession) =
       (s) => s.assertReferences(),
     ],
     [
-      "the editor reveals the exact UTF-16 call position without replacing saved source",
+      "the editor reveals the exact UTF-16 call position and uses JDT LS for an incomplete local-reference result without replacing saved source",
       (s) => s.assertReference(),
     ],
     ["the type hierarchy shows and opens its workspace superclass", (s) => s.assertTypeHierarchy()],
