@@ -12,6 +12,7 @@ type Notice = { status: "loading" } | JavaSignatureQueryResult;
 type Cursor = { line: number; column: number };
 interface Dependencies {
   enabled: boolean;
+  runtimeIdentity: string;
   port: {
     querySignatureHelp(query: JavaSignatureQuery): Promise<JavaSignatureQueryResult>;
     cancel(requestId: string): Promise<void>;
@@ -28,6 +29,7 @@ interface Dependencies {
 }
 interface Inspection {
   request: JavaSignatureQuery;
+  runtimeIdentity: string;
   cursor: Cursor;
   revision: number;
   verifyBuffers(): void;
@@ -59,7 +61,7 @@ function capture(d: Dependencies): Inspection {
       position: { line: cursor.line - 1, character: cursor.column - 1 },
       editorOverlay: { documents: documents.map(({ path, text, version }) => ({ path, text, version })) },
     },
-    revision: d.getProjectRevision(), cursor, verifyBuffers: buffers.verify,
+    runtimeIdentity: d.runtimeIdentity, revision: d.getProjectRevision(), cursor, verifyBuffers: buffers.verify,
     buildInputsCurrent: d.captureBuildInputs(),
     cancel: () => { void d.port.cancel(requestId).catch(() => undefined); },
   };
@@ -69,7 +71,7 @@ function isCurrent(d: Dependencies, inspection: Inspection): boolean {
   const { workspaceId, generation, isSwitching } = d.getWorkspace();
   const { request, revision, cursor } = inspection;
   const currentCursor = d.editor.cursorPosition(request.document.path);
-  if (!d.enabled || isSwitching || workspaceId !== request.workspaceId ||
+  if (!d.enabled || d.runtimeIdentity !== inspection.runtimeIdentity || isSwitching || workspaceId !== request.workspaceId ||
       generation !== request.generation || d.getActivePath() !== request.document.path ||
       currentCursor?.line !== cursor.line || currentCursor.column !== cursor.column ||
       revision !== d.getProjectRevision() || d.projectBlock() || !inspection.buildInputsCurrent())

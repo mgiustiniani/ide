@@ -5,7 +5,7 @@ import { javaProjectContextResponse } from "../../../../../tests/story/fixtures/
 import { useJavaSignatureInspection } from "./useJavaSignatureInspection";
 
 function setup() {
-  const view = { line: 2, column: 8, workspaceId: "one", generation: 1, revision: 1, buffersCurrent: true };
+  const view = { line: 2, column: 8, workspaceId: "one", generation: 1, revision: 1, buffersCurrent: true, runtime: "first" };
   const path = "Main.java";
   const settings = { projectPath: "", sdkHome: "/jdk", mavenRepository: "", activeMavenProfiles: [], inactiveMavenProfiles: [] };
   const context = javaProjectContextResponse({ ...settings, workspaceId: "one", generation: 1, requestId: "ctx" }).context;
@@ -16,8 +16,9 @@ function setup() {
       new Promise<JavaSignatureQueryResult>(resolve => { respond = resolve; })),
     cancel: vi.fn(async () => {}),
   };
+  const retireContext = vi.fn();
   const hook = renderHook(() => useJavaSignatureInspection({
-    enabled: true, port, getActivePath: () => path,
+    enabled: true, port, runtimeIdentity: view.runtime, getActivePath: () => path,
     editor: {
       cursorPosition: () => ({ line: view.line, column: view.column }),
       captureEditorBuffers: () => ({
@@ -29,13 +30,13 @@ function setup() {
     getWorkspace: () => ({ workspaceId: view.workspaceId, generation: view.generation, isSwitching: false }),
     getProject: () => ({ settings, context }), getProjectRevision: () => view.revision,
     projectBlock: () => undefined, captureBuildInputs: () => () => true,
-    subscribeEditor: listener => { changed = listener; return () => {}; }, retireContext: vi.fn(),
+    subscribeEditor: listener => { changed = listener; return () => {}; }, retireContext,
   }));
   act(() => { void hook.result.current.inspect(); });
-  const reply = async () => {
-    await act(async () => respond({ status: "ready", label: "int count()", activeParameter: null }));
+  const reply = async (result: JavaSignatureQueryResult = { status: "ready", label: "int count()", activeParameter: null }) => {
+    await act(async () => respond(result));
   };
-  return { ...hook, view, port, reply, changed: () => act(changed) };
+  return { ...hook, view, port, reply, retireContext, changed: () => act(changed) };
 }
 
 it("presents a resolved signature for the exact captured editor position", async () => {
@@ -58,3 +59,37 @@ it.each(["column", "workspaceId", "revision", "buffersCurrent"] as const)(
     expect(h.port.cancel).toHaveBeenCalledTimes(1);
   },
 );
+
+it("cancels a pending signature when the RefactorKit runtime changes", async () => {
+  const h = setup();
+  h.view.runtime = "second";
+  h.rerender();
+  await h.reply();
+  expect(h.result.current.notice).toBeNull();
+  expect(h.port.cancel).toHaveBeenCalledTimes(1);
+});
+
+it("withdraws a displayed signature when the RefactorKit runtime changes", async () => {
+  const h = setup();
+  await h.reply();
+  h.view.runtime = "second";
+  h.rerender();
+  expect(h.result.current.notice).toBeNull();
+});
+
+it("does not retire the current project for a refusal from the previous runtime", async () => {
+  const h = setup();
+  h.view.runtime = "second";
+  h.rerender();
+  await h.reply({ status: "unavailable", message: "Old context", projectContextRetired: true });
+  expect(h.retireContext).not.toHaveBeenCalled();
+  expect(h.result.current.notice).toBeNull();
+});
+
+it("keeps a signature during an equivalent runtime refresh", async () => {
+  const h = setup();
+  h.rerender();
+  await h.reply();
+  expect(h.result.current.notice?.status).toBe("ready");
+  expect(h.port.cancel).not.toHaveBeenCalled();
+});

@@ -3804,6 +3804,11 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
   const supportsJavaSignatureInspection = javaPositionFeatures?.javaImmutableEditorOverlaySignatureHelp === true;
   const javaSignatureInspection = useJavaSignatureInspection({
     enabled: supportsJavaSignatureInspection && !libraryDocument && activeLanguage === "java",
+    runtimeIdentity: JSON.stringify([
+      refactorKitStatus.status?.available, refactorKitStatus.status?.path, refactorKitStatus.status?.version,
+      refactorKitStatus.capabilities?.provider, refactorKitStatus.capabilities?.providerVersion,
+      refactorKitStatus.capabilities?.apiVersion,
+    ]),
     port: javaNavigationAdapter,
     editor: editorViewModel,
     getActivePath: () => editorStore.getState().activeFilePath,
