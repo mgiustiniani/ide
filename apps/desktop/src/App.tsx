@@ -161,6 +161,7 @@ import { useAiAgentController } from "./features/ai-agent/useAiAgentController";
 import { AgentWorkbench } from "./features/agent-workbench/AgentWorkbench";
 import { WorkspaceTerminalHarnessLauncher } from "@ide/web-core/terminal/WorkspaceTerminalHarnessLauncher";
 import { PiWorkspaceAgentActivity } from "./features/pi-workspace-agent/PiWorkspaceAgentActivity";
+import { createDesktopChangesReview } from "./composition/createDesktopChangesReview";
 import {
   REFACTOR_KIT_IMPORT_UNAVAILABLE,
   useRefactorKitImportController,
@@ -5879,6 +5880,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
           >
             <PiWorkspaceAgentActivity
               port={piWorkspaceAgentAdapter}
+              createChangesReview={createDesktopChangesReview}
               workspace={workspaceInfo}
               workspaceGeneration={javaWorkspaceGeneration}
               onOpenWorkspaceFile={async (node) => {

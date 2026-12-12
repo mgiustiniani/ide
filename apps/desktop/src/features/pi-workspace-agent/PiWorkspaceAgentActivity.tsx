@@ -1,12 +1,6 @@
 import type { FileNode, WorkspaceInfo } from "@ide/contracts";
 import type { PiWorkspaceAgentPort } from "@ide/web-core/ports";
 import { PiWorkspaceAgentScreen } from "@ide/ui";
-import {
-  TauriEditorOpenRangeAdapter,
-  TauriReadOnlyDiffAdapter,
-  TauriWorkspaceChangesAdapter,
-} from "@ide/tauri-adapters";
-import { ChangesReviewService } from "@ide/web-core";
 import type { DiffReviewOutcome } from "@ide/web-core/ports";
 import { useEffect, useMemo, useState } from "react";
 
@@ -14,6 +8,9 @@ import { usePiWorkspaceAgentController } from "./usePiWorkspaceAgentController";
 
 export interface PiWorkspaceAgentActivityProps {
   port: PiWorkspaceAgentPort;
+  createChangesReview: (rootPath: string | undefined) => {
+    produceReview(path: string): Promise<DiffReviewOutcome>;
+  };
   workspace: WorkspaceInfo | null;
   workspaceGeneration?: number;
   detached?: boolean;
@@ -33,6 +30,7 @@ function fileNode(path: string): FileNode {
 
 export function PiWorkspaceAgentActivity({
   port,
+  createChangesReview,
   workspace,
   workspaceGeneration = 0,
   detached = false,
@@ -53,20 +51,16 @@ export function PiWorkspaceAgentActivity({
     }),
     [workspace?.id, workspace?.rootPath, workspaceGeneration],
   );
-  const service = useMemo(
-    () =>
-      new ChangesReviewService(
-        new TauriWorkspaceChangesAdapter(scope.rootPath),
-        new TauriReadOnlyDiffAdapter(scope.rootPath),
-        new TauriEditorOpenRangeAdapter(scope.rootPath),
-      ),
-    [scope],
-  );
+  const service = useMemo(() => createChangesReview(scope.rootPath), [createChangesReview, scope]);
   const [reviewState, setReviewState] = useState<{
     scope: typeof scope;
+    service: typeof service;
     reviews: ReadonlyMap<string, DiffReviewOutcome>;
   }>();
-  const reviews = reviewState?.scope === scope ? reviewState.reviews : undefined;
+  const reviews =
+    reviewState?.scope === scope && reviewState.service === service
+      ? reviewState.reviews
+      : undefined;
 
   // Fetch a read-only hunk-level diff review for each changed path whenever
   // the accessory changes list changes. Skip any outcome that is neither ok
@@ -104,7 +98,7 @@ export function PiWorkspaceAgentActivity({
         next.set(change.path, outcome);
       }
       if (!disposed) {
-        setReviewState({ scope, reviews: next });
+        setReviewState({ scope, service, reviews: next });
       }
     })();
     return () => {

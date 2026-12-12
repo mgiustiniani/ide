@@ -4,6 +4,7 @@ import type { PiWorkspaceAgentPort } from "@ide/web-core/ports";
 import { useEffect, useMemo, useState } from "react";
 
 import { PiWorkspaceAgentActivity } from "./features/pi-workspace-agent/PiWorkspaceAgentActivity";
+import { createDesktopChangesReview } from "./composition/createDesktopChangesReview";
 
 export interface DetachedPiAgentAppProps {
   port?: PiWorkspaceAgentPort;
@@ -58,7 +59,12 @@ export function DetachedPiAgentApp({ port }: DetachedPiAgentAppProps): JSX.Eleme
           </div>
         </div>
       ) : workspace ? (
-        <PiWorkspaceAgentActivity port={resolvedPort} workspace={workspace} detached />
+        <PiWorkspaceAgentActivity
+          port={resolvedPort}
+          workspace={workspace}
+          createChangesReview={createDesktopChangesReview}
+          detached
+        />
       ) : (
         <div
           className="flex h-full items-center justify-center text-sm text-[var(--text-secondary)]"

@@ -92,6 +92,12 @@ export default tseslint.config(
     },
   },
   {
+    files: ["apps/desktop/src/features/pi-workspace-agent/PiWorkspaceAgentActivity.tsx"],
+    rules: {
+      "no-restricted-imports": ["error", nativeIpcImports],
+    },
+  },
+  {
     files: ["apps/desktop/src/features/agent-terminal/**/*.{ts,tsx}", "packages/ui/src/components/AgentTerminal/**/*.{ts,tsx}"],
     ignores: typeScriptFixtureFiles,
     rules: {
