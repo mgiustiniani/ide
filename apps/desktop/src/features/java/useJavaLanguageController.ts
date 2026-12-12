@@ -345,6 +345,7 @@ export function useJavaLanguageController(
 
   const mountedRef = useRef(true);
   const statusRequestRef = useRef(0);
+  const statusRevisionRef = useRef(0);
   const lifecycleRequestRef = useRef(0);
   const workspaceGenerationRef = useRef(dependencies.workspaceGeneration);
   const workspaceIdRef = useRef<string | null>(null);
@@ -554,6 +555,7 @@ export function useJavaLanguageController(
         workspaceSymbolCancellationIdRef.current === cancellationId &&
         statusRef.current?.workspaceId === workspace.id &&
         statusRef.current?.generation === status.generation &&
+        READY_SESSION_STATES.has(statusRef.current.state) &&
         statusRef.current.projectJdkHome === dependenciesRef.current.projectJdkHome &&
         (statusRef.current.serverJdkHome ?? "") === (dependenciesRef.current.serverJdkHome ?? "") &&
         statusRef.current?.gradleImportEnabled === dependenciesRef.current.gradleImportEnabled &&
@@ -807,12 +809,13 @@ export function useJavaLanguageController(
         current?.workspaceId === workspaceId &&
         (next.generation !== current.generation ||
           (next.state !== current.state &&
-            (next.state === "stopped" || next.state === "unavailable")))
+            (next.state === "stopped" || next.state === "unavailable" || next.state === "failed")))
       ) {
         // Repeated reports of the stopped generation must not cancel its pending startup.
         invalidateDocuments();
       }
       statusRef.current = next;
+      statusRevisionRef.current += 1;
       if (mountedRef.current) {
         setStatus(next);
         setError(next.lastError ?? null);
@@ -829,6 +832,9 @@ export function useJavaLanguageController(
       if (!targetWorkspaceId) return;
 
       const requestId = ++statusRequestRef.current;
+      const observedStatusRevision = statusRevisionRef.current;
+      const observedGeneration = statusRef.current?.workspaceId === targetWorkspaceId
+        ? statusRef.current.generation : -1;
       if (mountedRef.current) {
         setRefreshing(true);
         setError(null);
@@ -838,12 +844,20 @@ export function useJavaLanguageController(
           workspaceId: targetWorkspaceId,
         });
         if (statusRequestRef.current !== requestId) return;
+        const current = statusRef.current;
+        if (statusRevisionRef.current !== observedStatusRevision &&
+          current?.workspaceId === targetWorkspaceId && current.state === "failed" &&
+          next.generation <= current.generation && READY_SESSION_STATES.has(next.state)) return;
         applyStatus(next, targetWorkspaceId, targetGeneration);
       } catch (loadError) {
+        const current = statusRef.current;
         if (
           statusRequestRef.current !== requestId ||
           workspaceIdRef.current !== targetWorkspaceId ||
-          workspaceGenerationRef.current !== targetGeneration
+          workspaceGenerationRef.current !== targetGeneration ||
+          (statusRevisionRef.current !== observedStatusRevision &&
+            current?.workspaceId === targetWorkspaceId &&
+            (current.generation > observedGeneration || current.state === "failed"))
         ) {
           return;
         }
@@ -853,11 +867,7 @@ export function useJavaLanguageController(
           statusRef.current?.workspaceId === targetWorkspaceId ? statusRef.current.generation : 0,
           message,
         );
-        statusRef.current = failed;
-        if (mountedRef.current) {
-          setStatus(failed);
-          setError(message);
-        }
+        if (!applyStatus(failed, targetWorkspaceId, targetGeneration)) return;
         console.error("[App] Failed to load language service status:", loadError);
       } finally {
         if (
@@ -1300,6 +1310,8 @@ export function useJavaLanguageController(
       const profileSignature = mavenProfileSignature(activeMavenProfiles, inactiveMavenProfiles);
       const current = statusRef.current;
       if ((action === "stop" || action === "restart") && !current) return;
+      statusRequestRef.current += 1;
+      if (mountedRef.current) setRefreshing(false);
 
       if (current?.workspaceId === workspaceId) {
         const transitional: LanguageServiceStatus = {
@@ -1419,10 +1431,10 @@ export function useJavaLanguageController(
             lastError: message,
             checkedAt: new Date().toISOString(),
           };
-          statusRef.current = failed;
-          if (mountedRef.current) setStatus(failed);
+          if (!applyStatus(failed, workspaceId, workspaceGeneration)) return;
+        } else if (mountedRef.current) {
+          setError(message);
         }
-        if (mountedRef.current) setError(message);
         console.error(`[App] Language service ${action} failed:`, lifecycleError);
       }
     },
@@ -1494,6 +1506,7 @@ export function useJavaLanguageController(
       return Boolean(
         current &&
         current.open &&
+        statusRef.current && READY_SESSION_STATES.has(statusRef.current.state) &&
         !(closing && closing.workspaceId === request.workspaceId &&
           closing.workspaceGeneration === workspaceGenerationRef.current && closing.syncEpoch === syncEpochRef.current) &&
         statusRef.current?.projectJdkHome === dependenciesRef.current.projectJdkHome &&

@@ -1493,6 +1493,193 @@ describe("useJavaLanguageController", () => {
     await expect(reopened.definitions!(freshRequest)).resolves.toMatchObject({ ok: true });
   });
 
+  it("rejects an in-flight definition when the Java session fails in the same generation", async () => {
+    const initial = readyStatus();
+    const harness = createHarness({ ...initial, capabilities: { ...initial.capabilities, definition: true } });
+    const source = "class Main { int value; }";
+    harness.setReady("src/Main.java", source);
+    const response = deferred<JavaDefinitionsResponse>();
+    vi.mocked(harness.javaIntelligence.definitions!).mockReturnValueOnce(response.promise);
+    const controller = renderController(harness);
+    await attachAndLoad(controller);
+    await act(() => controller.result.current.activate("src/Main.java", source));
+    const semantics = controller.result.current.javaSemantics!;
+    const request = { ...semantics.context!, position: { line: 0, character: 17 },
+      requestId: "definition-failed-session", cancellationId: "definition-failed-session-cancel" };
+    let pending!: Promise<JavaDefinitionsResponse>;
+    act(() => { pending = semantics.definitions!(request); });
+    await waitFor(() => expect(harness.javaIntelligence.definitions).toHaveBeenCalledOnce());
+    let outcome!: JavaDefinitionsResponse;
+    await act(async () => {
+      harness.emit({ type: "status", status: { ...initial, state: "failed", lastError: "Synchronization failed" } });
+      response.resolve({ ok: true, requestId: request.requestId, result: {
+        workspaceId: workspace.id, generation: 3, document: request.document, provider: "jdt-ls",
+        providerVersion: "1.62.0", locations: [], isTruncated: false,
+      } });
+      outcome = await pending;
+    });
+    expect(outcome).toMatchObject({ ok: false, error: { kind: "stale-version" } });
+    expect(controller.result.current.javaSemantics).toBeUndefined();
+    expect(controller.result.current.error).toBe("Synchronization failed");
+  });
+
+  it.each(["status loading", "service start"] as const)("does not revive an old definition after %s fails and recovers", async (operation) => {
+    const initial = readyStatus();
+    const harness = createHarness({ ...initial, capabilities: { ...initial.capabilities, definition: true } });
+    const source = "class Main { int value; }";
+    harness.setReady("src/Main.java", source);
+    const response = deferred<JavaDefinitionsResponse>();
+    vi.mocked(harness.javaIntelligence.definitions!).mockReturnValueOnce(response.promise);
+    const controller = renderController(harness);
+    await attachAndLoad(controller);
+    await act(() => controller.result.current.activate("src/Main.java", source));
+    const semantics = controller.result.current.javaSemantics!;
+    const request = { ...semantics.context!, position: { line: 0, character: 17 },
+      requestId: "definition-status-recovery", cancellationId: "definition-status-recovery-cancel" };
+    let pending!: Promise<JavaDefinitionsResponse>;
+    act(() => { pending = semantics.definitions!(request); });
+    await waitFor(() => expect(harness.javaIntelligence.definitions).toHaveBeenCalledOnce());
+    if (operation === "status loading")
+      vi.mocked(harness.languageSession.getStatus).mockRejectedValueOnce(new Error("Status unavailable"));
+    else vi.mocked(harness.languageSession.start).mockRejectedValueOnce(new Error("Start unavailable"));
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await act(() => operation === "status loading" ? controller.result.current.load() : controller.result.current.start());
+    expect(controller.result.current.status?.state).toBe("failed");
+    let outcome!: JavaDefinitionsResponse;
+    await act(async () => {
+      harness.emit({ type: "status", status: initial });
+      response.resolve({ ok: true, requestId: request.requestId, result: {
+        workspaceId: workspace.id, generation: 3, document: request.document, provider: "jdt-ls",
+        providerVersion: "1.62.0", locations: [], isTruncated: false,
+      } });
+      outcome = await pending;
+    });
+    consoleError.mockRestore();
+    expect(outcome).toMatchObject({ ok: false, error: { kind: "stale-version" } });
+  });
+
+  it("does not replace a failed session event with an older ready status response", async () => {
+    const initial = readyStatus();
+    const harness = createHarness(initial);
+    harness.setReady("src/Main.java", "class Main {}");
+    const controller = renderController(harness);
+    await attachAndLoad(controller);
+    await act(() => controller.result.current.activate("src/Main.java", "class Main {}"));
+    const statusReply = deferred<LanguageServiceStatus>();
+    vi.mocked(harness.languageSession.getStatus).mockReturnValueOnce(statusReply.promise);
+    let loading!: Promise<void>;
+    await act(async () => { loading = controller.result.current.load(); });
+    await act(async () => {
+      harness.emit({ type: "status", status: { ...initial, state: "failed", lastError: "Synchronization failed" } });
+      statusReply.resolve(initial);
+      await loading;
+    });
+    expect(controller.result.current.status?.state).toBe("failed");
+    expect(controller.result.current.error).toBe("Synchronization failed");
+    expect(controller.result.current.javaSemantics).toBeUndefined();
+    expect(controller.result.current.refreshing).toBe(false);
+  });
+
+  it("allows a fresh status request to recover after a failure", async () => {
+    const initial = readyStatus();
+    const harness = createHarness(initial);
+    harness.setReady("src/Main.java", "class Main {}");
+    const controller = renderController(harness);
+    await attachAndLoad(controller);
+    await act(() => controller.result.current.activate("src/Main.java", "class Main {}"));
+    act(() => harness.emit({ type: "status", status: { ...initial, state: "failed", lastError: "Status unavailable" } }));
+    await act(() => controller.result.current.load());
+    expect(controller.result.current.status?.state).toBe("ready");
+    await act(() => controller.result.current.activate("src/Main.java", "class Main {}"));
+    expect(controller.result.current.javaSemantics?.context?.document.path).toBe("src/Main.java");
+  });
+
+  it("accepts a newer session from a status request after an earlier failure event", async () => {
+    const initial = readyStatus();
+    const harness = createHarness(initial);
+    harness.setReady("src/Main.java", "class Main {}");
+    const controller = renderController(harness);
+    await attachAndLoad(controller);
+    const statusReply = deferred<LanguageServiceStatus>();
+    vi.mocked(harness.languageSession.getStatus).mockReturnValueOnce(statusReply.promise);
+    let loading!: Promise<void>;
+    await act(async () => { loading = controller.result.current.load(); });
+    await act(async () => {
+      harness.emit({ type: "status", status: { ...initial, state: "failed", lastError: "Synchronization failed" } });
+      statusReply.resolve(readyStatus(4));
+      await loading;
+    });
+    expect(controller.result.current.status).toMatchObject({ state: "ready", generation: 4 });
+    expect(controller.result.current.error).toBeNull();
+  });
+
+  it("does not replace a newer session with an older status request failure", async () => {
+    const harness = createHarness();
+    harness.setReady("src/Main.java", "class Main {}");
+    const controller = renderController(harness);
+    await attachAndLoad(controller);
+    let rejectStatus!: (reason: Error) => void;
+    const statusReply = new Promise<LanguageServiceStatus>((_resolve, reject) => { rejectStatus = reject; });
+    vi.mocked(harness.languageSession.getStatus).mockReturnValueOnce(statusReply);
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    let loading!: Promise<void>;
+    await act(async () => { loading = controller.result.current.load(); });
+    await act(async () => {
+      harness.emit({ type: "status", status: readyStatus(4) });
+      rejectStatus(new Error("Old request failed"));
+      await loading;
+    });
+    consoleError.mockRestore();
+    expect(controller.result.current.status).toMatchObject({ state: "ready", generation: 4 });
+    expect(controller.result.current.error).toBeNull();
+    expect(controller.result.current.refreshing).toBe(false);
+  });
+
+  it("preserves a session failure when an older status request also fails", async () => {
+    const initial = readyStatus();
+    const harness = createHarness(initial);
+    harness.setReady("src/Main.java", "class Main {}");
+    const controller = renderController(harness);
+    await attachAndLoad(controller);
+    let rejectStatus!: (reason: Error) => void;
+    const statusReply = new Promise<LanguageServiceStatus>((_resolve, reject) => { rejectStatus = reject; });
+    vi.mocked(harness.languageSession.getStatus).mockReturnValueOnce(statusReply);
+    let loading!: Promise<void>;
+    await act(async () => { loading = controller.result.current.load(); });
+    await act(async () => {
+      harness.emit({ type: "status", status: { ...initial, state: "failed", lastError: "Synchronization failed" } });
+      rejectStatus(new Error("Old request failed"));
+      await loading;
+    });
+    expect(controller.result.current.status?.state).toBe("failed");
+    expect(controller.result.current.error).toBe("Synchronization failed");
+    expect(controller.result.current.refreshing).toBe(false);
+  });
+
+  it("does not publish an older ready status while the service starts", async () => {
+    const initial = readyStatus();
+    const harness = createHarness(initial);
+    harness.setReady("src/Main.java", "class Main {}");
+    const controller = renderController(harness);
+    await attachAndLoad(controller);
+    const statusReply = deferred<LanguageServiceStatus>();
+    const startReply = deferred<LanguageServiceStatus>();
+    vi.mocked(harness.languageSession.getStatus).mockReturnValueOnce(statusReply.promise);
+    vi.mocked(harness.languageSession.start).mockReturnValueOnce(startReply.promise);
+    let loading!: Promise<void>;
+    let starting!: Promise<void>;
+    await act(async () => {
+      loading = controller.result.current.load();
+      starting = controller.result.current.start();
+    });
+    expect(controller.result.current.status?.state).toBe("starting");
+    await act(async () => { statusReply.resolve(initial); await loading; });
+    expect(controller.result.current.status?.state).toBe("starting");
+    expect(controller.result.current.refreshing).toBe(false);
+    await act(async () => { startReply.resolve(readyStatus(4)); await starting; });
+    expect(controller.result.current.status).toMatchObject({ state: "ready", generation: 4 });
+  });
+
   it("refuses a definition when the active editor buffer is replaced before JDT LS is notified", async () => {
     const initial = readyStatus();
     const harness = createHarness({ ...initial, capabilities: { ...initial.capabilities, definition: true } });
@@ -1686,6 +1873,31 @@ describe("useJavaLanguageController", () => {
       await closing;
     });
     expect(outcome).toMatchObject({ ok: false, error: { kind: "stale-version" } });
+  });
+
+  it("rejects workspace symbols when the Java session fails in the same generation", async () => {
+    const initial = readyStatus();
+    const harness = createHarness(initial);
+    const source = "class Main {}";
+    harness.setReady("src/Main.java", source);
+    const response = deferred<JavaWorkspaceSymbolsResponse>();
+    vi.mocked(harness.javaIntelligence.workspaceSymbols).mockReturnValueOnce(response.promise);
+    const controller = renderController(harness);
+    await attachAndLoad(controller);
+    await act(() => controller.result.current.activate("src/Main.java", source));
+    let pending!: Promise<JavaWorkspaceSymbolsResponse>;
+    act(() => { pending = controller.result.current.searchWorkspaceSymbols("Main"); });
+    await waitFor(() => expect(harness.javaIntelligence.workspaceSymbols).toHaveBeenCalledOnce());
+    const request = vi.mocked(harness.javaIntelligence.workspaceSymbols).mock.calls[0]![0];
+    let outcome!: JavaWorkspaceSymbolsResponse;
+    await act(async () => {
+      harness.emit({ type: "status", status: { ...initial, state: "failed", lastError: "Synchronization failed" } });
+      response.resolve({ ok: true, requestId: request.requestId, result: { workspaceId: workspace.id,
+        generation: 3, provider: "jdt-ls", providerVersion: "1.61.0", symbols: [], isTruncated: false } });
+      outcome = await pending;
+    });
+    expect(outcome).toMatchObject({ ok: false, error: { kind: "stale-version" } });
+    expect(harness.javaIntelligence.cancel).toHaveBeenCalledWith(request.cancellationId);
   });
 
   it("refuses workspace symbols when another file opens and closes during the request", async () => {

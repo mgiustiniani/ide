@@ -630,6 +630,26 @@ describe("TauriLanguageSessionAdapter polling", () => {
   });
   afterEach(() => vi.useRealTimers());
 
+  it("reports a native synchronization failure and refuses further document opens", async () => {
+    const adapter = new TauriLanguageSessionAdapter({ pollIntervalMs: 50 });
+    invokeMock.mockResolvedValueOnce(nativeStatus());
+    await adapter.getStatus({ workspaceId: "workspace-1" });
+    const detail = "Java document synchronization failed. Restart the Java language service.";
+    invokeMock.mockResolvedValueOnce({ events: [{ sequence: 1, generation: 7, kind: "status",
+      payload: { lifecycle: "failed", detail } }], latestSequence: 1, droppedBeforeSequence: null });
+    const listener = vi.fn();
+    const unsubscribe = adapter.subscribe("workspace-1", listener);
+    await firstPoll();
+    expect(listener).toHaveBeenCalledWith(expect.objectContaining({ type: "status", status: expect.objectContaining({
+      state: "failed", lastError: detail, capabilities: expect.objectContaining({ documentSync: false, hover: false }),
+    }) }));
+    await expect(adapter.didOpen({ document: { workspaceId: "workspace-1", path: "Main.java",
+      uri: "file:///workspace/project/Main.java", languageId: "java", version: 1, text: "class Main {}" } }))
+      .rejects.toThrow("initialized session");
+    expect(invokeMock).toHaveBeenCalledTimes(2);
+    unsubscribe();
+  });
+
   it("uses one shared bounded loop, a monotonic cursor, and stops after the final unsubscribe", async () => {
     invokeMock
       .mockResolvedValueOnce({

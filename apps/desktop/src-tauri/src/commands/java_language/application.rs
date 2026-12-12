@@ -25,6 +25,9 @@ use super::semantic::*;
 use super::support::lock;
 use super::toolchain::*;
 
+mod notification;
+use notification::NotificationOwner;
+
 const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(30);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 const EXIT_TIMEOUT: Duration = Duration::from_secs(2);
@@ -572,7 +575,7 @@ impl JavaLanguageServiceState {
             session.generation,
             &document,
         )?;
-        write_message_timeout(&session.writer, message, DOCUMENT_WRITE_TIMEOUT)
+        NotificationOwner::new(session, &manager.events).send(message, DOCUMENT_WRITE_TIMEOUT)
     }
 
     fn synchronize(
@@ -975,7 +978,7 @@ fn sync_document(
     {
         return Ok(());
     }
-    write_message_timeout(&session.writer, message, DOCUMENT_WRITE_TIMEOUT)?;
+    NotificationOwner::new(session, &manager.events).send(message, DOCUMENT_WRITE_TIMEOUT)?;
     if action == SyncAction::Validate {
         return Ok(());
     }
@@ -4067,7 +4070,7 @@ fn dispatch_messages(
                 }
                 let mut unexpected = true;
                 if let Ok(mut info) = context.runtime.lock() {
-                    unexpected = info.lifecycle != "stopping";
+                    unexpected = !matches!(info.lifecycle.as_str(), "stopping" | "failed");
                     if unexpected {
                         info.lifecycle = "failed".to_string();
                         info.detail = Some(detail.clone());
