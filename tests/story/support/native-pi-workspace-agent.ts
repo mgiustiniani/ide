@@ -1280,6 +1280,26 @@ export class NativePiWorkspaceAgentStorySession implements PiWorkspaceAgentStory
   async closeDetachedAndReopenDocked(): Promise<void> {
     const detached = this.detachedWindowHandle();
     assert.equal(await this.browser().getWindowHandle(), detached);
+    await this.browser().refresh();
+    await this.assertDetachedPinnedToA();
+    const screen = await this.#agentScreen("workspace-a");
+    await (await screen.$('[role="tab"]=Changes')).click();
+    const review = await screen.$(`[aria-label="Read-only diff for ${this.workspace("workspace-a").fileName}"]`);
+    await review.waitForDisplayed({ timeout: UI_TIMEOUT_MS, interval: 50 });
+    const open = await review.$('button[aria-label^="Open range "]');
+    const line = Number((await open.getAttribute("aria-label"))?.match(/:(\d+)-\d+$/u)?.[1]);
+    assert.ok(line > 0);
+    await this.#switchToMainWindow();
+    await new NativeEditorSurface(this).focus(this.workspace("workspace-a").fileName);
+    await this.browser().keys(["Control", "Home"]);
+    await this.browser().keys("ArrowRight");
+    const cursor = await this.browser().$('[data-testid="editor-cursor-position"]');
+    await this.browser().waitUntil(async () => (await cursor.getText()).trim() !== `Ln ${line}, Col 1`, { timeout: UI_TIMEOUT_MS });
+    await this.browser().switchToWindow(detached);
+    await open.click();
+    await this.#switchToMainWindow();
+    await this.browser().waitUntil(async () => (await cursor.getText()).trim() === `Ln ${line}, Col 1`, { timeout: UI_TIMEOUT_MS });
+    await this.browser().switchToWindow(detached);
     await bounded(this.browser().closeWindow(), 5_000, "detached Tauri window close");
     await this.browser().waitUntil(
       async () => (await this.browser().getWindowHandles()).length === 1,

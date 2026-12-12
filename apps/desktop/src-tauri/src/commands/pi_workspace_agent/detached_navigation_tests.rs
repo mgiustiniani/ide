@@ -1,4 +1,4 @@
-use super::super::{PiCurrentWorkspaceBinding, WorkspaceSession, DETACHED_VIEW_ID};
+use super::super::{PiCurrentWorkspaceBinding, WorkspaceSession, DETACHED_VIEW_ID, DOCKED_VIEW_ID};
 use super::*;
 use std::fs;
 
@@ -222,4 +222,75 @@ fn missing_detached_window_releases_the_waiting_request() {
         .unwrap();
     let (id, _) = f.enqueue();
     assert!(require_detached_window(app.handle(), &f.requests, id).is_ok());
+}
+
+#[test]
+fn retiring_detached_renderer_releases_requests_without_stopping_pi() {
+    let f = Fixture::new();
+    {
+        let mut runtime = f.session.runtime.lock().unwrap();
+        runtime.attached_views.insert(DOCKED_VIEW_ID.into());
+        runtime.process_generation = 7;
+    }
+    let old =
+        f.pi.detached_review_authority(RendererIdentity::DetachedPiAgent, "a")
+            .unwrap();
+    let (claimed, first) = f.enqueue();
+    f.requests
+        .claim(&f.pi, RendererIdentity::DockedMain, claimed)
+        .unwrap();
+    let (unclaimed, second) = f.enqueue();
+    let app = tauri::test::mock_builder()
+        .manage(f.pi.clone())
+        .manage(f.requests.clone())
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .unwrap();
+
+    retire_detached_renderer(app.handle());
+
+    assert_eq!(first.try_recv().unwrap(), "unavailable");
+    assert_eq!(second.try_recv().unwrap(), "unavailable");
+    assert!(f
+        .requests
+        .validate(&f.pi, RendererIdentity::DockedMain, claimed)
+        .is_err());
+    assert!(f
+        .requests
+        .claim(&f.pi, RendererIdentity::DockedMain, unclaimed)
+        .is_err());
+    {
+        let mut runtime = f.session.runtime.lock().unwrap();
+        assert_eq!(runtime.process_generation, 7);
+        assert!(runtime.attached_views.contains(DOCKED_VIEW_ID));
+        assert!(!runtime.attached_views.contains(DETACHED_VIEW_ID));
+        runtime.detached_attachment_generation += 1;
+        runtime.attached_views.insert(DETACHED_VIEW_ID.into());
+    }
+    assert!(f.pi.require_detached_review_authority(&old).is_err());
+    let (id, _) = f.enqueue();
+    assert!(f
+        .requests
+        .claim(&f.pi, RendererIdentity::DockedMain, id)
+        .is_ok());
+}
+
+#[test]
+fn retiring_stale_requests_preserves_a_new_attachment() {
+    let f = Fixture::new();
+    let (_, old_result) = f.enqueue();
+    f.session
+        .runtime
+        .lock()
+        .unwrap()
+        .detached_attachment_generation += 1;
+    let (fresh, fresh_result) = f.enqueue();
+
+    f.requests.retire_stale(&f.pi);
+
+    assert_eq!(old_result.try_recv().unwrap(), "unavailable");
+    assert!(fresh_result.try_recv().is_err());
+    assert!(f
+        .requests
+        .claim(&f.pi, RendererIdentity::DockedMain, fresh)
+        .is_ok());
 }

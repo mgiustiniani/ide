@@ -40,8 +40,14 @@ pub fn run() {
                 webview.state::<commands::java_language::JavaLanguageServiceState>()
                     .main_document_changed();
             }
+            if webview.label() == "pi-agent" && payload.event() == tauri::webview::PageLoadEvent::Started {
+                commands::pi_workspace_agent::detached_navigation::retire_detached_renderer(webview.app_handle());
+            }
         })
         .on_window_event(|window, event| {
+            if window.label() == "pi-agent" && matches!(event, tauri::WindowEvent::Destroyed) {
+                commands::pi_workspace_agent::detached_navigation::retire_detached_renderer(window.app_handle());
+            }
             if window.label() == "main" {
                 match event {
                     tauri::WindowEvent::CloseRequested { api, .. } => {

@@ -42,6 +42,21 @@ pub struct DetachedPiNavigationState {
 }
 
 impl DetachedPiNavigationState {
+    fn retire_stale(&self, pi: &PiWorkspaceAgentState) {
+        let mut pending = self.pending.lock().unwrap_or_else(|p| p.into_inner());
+        pending.retain(|_, item| {
+            if pi
+                .require_detached_review_authority(&item.authority)
+                .is_ok()
+            {
+                true
+            } else {
+                let _ = item.result.send("unavailable");
+                false
+            }
+        });
+    }
+
     pub(crate) fn shutdown(&self) {
         let mut guard = self.pending.lock().unwrap_or_else(|p| p.into_inner());
         self.closed.store(true, Ordering::SeqCst);
@@ -226,6 +241,12 @@ impl DetachedPiNavigationState {
             let _ = item.result.send("unavailable");
         }
     }
+}
+
+pub(crate) fn retire_detached_renderer<R: Runtime>(app: &AppHandle<R>) {
+    let pi = app.state::<PiWorkspaceAgentState>();
+    pi.retire_detached_renderer(&super::EventEmitter::from_app(app.clone()));
+    app.state::<DetachedPiNavigationState>().retire_stale(&pi);
 }
 
 fn parse_request_id(id: &str) -> Result<u64, String> {

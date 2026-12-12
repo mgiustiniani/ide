@@ -192,8 +192,8 @@ Then<StoryWorld>(
 );
 
 When<StoryWorld>(
-  "the person closes the detached Agent window and later reopens the docked Agent screen",
-  { timeout: 30_000 },
+  "the person reloads and closes the detached Agent window and later reopens the docked Agent screen",
+  { timeout: 60_000 },
   async function () {
     await agent(this).closeDetachedAndReopenDocked();
   },

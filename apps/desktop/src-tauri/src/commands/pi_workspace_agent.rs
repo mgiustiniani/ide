@@ -415,6 +415,27 @@ impl PiWorkspaceAgentState {
             .clone()
     }
 
+    fn retire_detached_renderer(&self, emitter: &EventEmitter) {
+        let sessions: Vec<_> = self
+            .sessions
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .values()
+            .cloned()
+            .collect();
+        for session in sessions {
+            let removed = session
+                .runtime
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .attached_views
+                .remove(DETACHED_VIEW_ID);
+            if removed {
+                self.emit_status(&session, emitter);
+            }
+        }
+    }
+
     fn session_has_attachment(session: &WorkspaceSession, renderer: RendererIdentity) -> bool {
         session
             .runtime

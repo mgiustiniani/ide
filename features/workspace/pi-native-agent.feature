@@ -33,7 +33,7 @@ Business Need: Workspace-bound native Pi Agent continuity
     Then one larger Agent window is pinned to workspace A and attaches to the same Pi process and session
     And its Changes view reviews workspace A even when the main window selects workspace B
     And opening a detached diff range protects unsaved workspace B changes before showing the range in workspace A
-    When the person closes the detached Agent window and later reopens the docked Agent screen
+    When the person reloads and closes the detached Agent window and later reopens the docked Agent screen
     Then workspace A Pi is still running and its bounded transcript is available for reattachment
     When the person requests Stop Pi for workspace A
     Then a separate confirmation names workspace A and warns that the live process will terminate
