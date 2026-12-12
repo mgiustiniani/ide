@@ -147,7 +147,7 @@ export function KotlinStructurePanel(props: Props) {
       if (draft) {
         const [saved, companionsMatch] = await Promise.all([
           latest.current.loadSaved(source.path),
-          matchesJvmDraftBases(latest.current.loadSaved, companions),
+          matchesJvmDraftBases(latest.current.loadSaved, companions, currentRead),
         ]);
         if (!currentRead()) return;
         if (saved.filePath !== source.path || saved.content !== savedBase || !companionsMatch)
@@ -170,7 +170,7 @@ export function KotlinStructurePanel(props: Props) {
         throw new Error("RefactorKit returned Kotlin declarations for a different buffer version.");
       if (result.requestId !== requestId || result.path !== source.path)
         throw new Error("RefactorKit returned Kotlin declarations for a different request.");
-      const matches = await matchesJvmDraftBases(latest.current.loadSaved, [{ path: source.path, savedBase: savedText }, ...companions]);
+      const matches = await matchesJvmDraftBases(latest.current.loadSaved, [{ path: source.path, savedBase: savedText }, ...companions], currentRead);
       if (!currentRead()) return;
       if (!matches) throw new Error(savedSourceChanged);
       setState({ scope, result: { outline: result, savedText, isCurrent: currentRead } });
@@ -188,7 +188,7 @@ export function KotlinStructurePanel(props: Props) {
     const signal = props.beginReveal();
     const canReveal = () => !signal.aborted && result.isCurrent();
     const path = result.outline.path;
-    const matches = await matchesJvmDraftBases(latest.current.loadSaved, [{ path, savedBase: result.savedText }, ...companions]);
+    const matches = await matchesJvmDraftBases(latest.current.loadSaved, [{ path, savedBase: result.savedText }, ...companions], canReveal);
     if (!canReveal()) return;
     if (!matches) {
       latestRead.current?.abort();

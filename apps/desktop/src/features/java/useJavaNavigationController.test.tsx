@@ -11,6 +11,7 @@ import { EditorOpenCoordinator } from "@ide/web-core/editor-open-coordinator";
 import type { EditorPort } from "@ide/web-core/ports";
 import { useJavaNavigationController } from "./useJavaNavigationController";
 import { createKotlinReadQueue } from "../kotlin-structure/kotlinReadQueue";
+import { matchesJvmDraftBases } from "../kotlin-structure/kotlinSavedSource";
 import { jvmBuildInputsChanged, jvmProjectBuildInputMatcher } from "../jvmProjectBuildInputs";
 import { javaProjectContextResponse } from "../../../../../tests/story/fixtures/java-project-context-response";
 import type { JavaEffectiveProjectContext, JavaProjectContextSettings } from "@ide/contracts";
@@ -199,6 +200,38 @@ async function harness(
 }
 
 describe("Java navigation editor authority", () => {
+  it.each(["canceled", "edited"] as const)("skips a queued saved-base read when Java navigation is %s", async (reason) => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const blocker = matchesJvmDraftBases(async (path) => {
+      await gate;
+      return { filePath: path, content: "saved" };
+    }, [{ path: "hold-1", savedBase: "saved" }, { path: "hold-2", savedBase: "saved" }]);
+    const h = await harness(() => ({ settings: projectSettings, context: effectiveProject() }));
+    const loadSaved = vi.fn(h.props.loadSaved);
+    h.props.loadSaved = loadSaved;
+    h.hook.rerender(h.props);
+    const draft = `// draft\n${source}`;
+    h.editor.updateContent("Main.java", draft);
+    let pending!: Promise<JavaNavigationResult>;
+    act(() => {
+      pending = h.hook.result.current.navigation!.query({ ...request, document: { ...request.document, text: draft } });
+      if (reason === "canceled") h.hook.result.current.navigation!.cancel(request.requestId);
+      else h.editor.updateContent("Main.java", `${draft}\n// newer`);
+    });
+    let response!: JavaNavigationResult;
+    await act(async () => {
+      release();
+      await blocker;
+      response = await pending;
+    });
+    expect(response).toMatchObject({ status: "refused" });
+    if (reason === "edited") expect(response).toMatchObject({ message: expect.stringMatching(/Editor buffers changed/) });
+    expect(loadSaved).not.toHaveBeenCalled();
+    expect(h.port.query).not.toHaveBeenCalled();
+    expect(h.disk.get("Main.java")).toBe(source);
+  });
+
   it.each(["definition", "references"] as const)("refuses Java %s while a project build file has a draft", async kind => {
     const h = await harness(() => ({ settings: projectSettings, context: effectiveProject() }));
     h.disk.set("build.gradle.kts", "plugins {}");

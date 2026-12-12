@@ -137,7 +137,7 @@ export function useKotlinDiagnostics({
     if (!entry || !isResultCurrent(result)) return null;
     const matches = await matchesJvmDraftBases(latest.current.loadSaved, [
       { path: result.path, savedBase: entry.savedText }, ...entry.companions,
-    ]);
+    ], () => isResultCurrent(result));
     if (!isResultCurrent(result)) return null;
     if (!matches) {
       removeChecked(result.path, result);
@@ -191,7 +191,7 @@ export function useKotlinDiagnostics({
         if (draft || savedCheckMode === "overlay" || (automatic && savedCheckMode === "automatic-overlay")) {
           const [saved, companionsMatch] = await Promise.all([
             latest.current.loadSaved(path),
-            matchesJvmDraftBases(latest.current.loadSaved, companions),
+            matchesJvmDraftBases(latest.current.loadSaved, companions, current),
           ]);
           if (!current()) return;
           if (saved.filePath !== path || saved.content !== savedBase || !companionsMatch) throw new Error(savedSourceChanged);
@@ -219,7 +219,7 @@ export function useKotlinDiagnostics({
         if (result.requestId !== requestId || result.path !== path) {
           throw new Error("RefactorKit returned Kotlin diagnostics for a different request.");
         }
-        const matches = await matchesJvmDraftBases(latest.current.loadSaved, [{ path, savedBase: savedText }, ...companions]);
+        const matches = await matchesJvmDraftBases(latest.current.loadSaved, [{ path, savedBase: savedText }, ...companions], current);
         if (!current()) return;
         if (!matches) throw new Error(savedSourceChanged);
         const count = result.diagnostics.length;

@@ -252,7 +252,13 @@ export function useJavaNavigationController(dependencies: Dependencies) {
                 const bases = documents.map(({ path, text, isDirty, isNew }) => ({
                   path, savedBase: isNew ? undefined : isDirty ? lastSavedContents[path] : text,
                 }));
-                verifySavedBases = () => matchesJvmDraftBases(latest.current.loadSaved, bases);
+                const basesAreCurrent = () => {
+                  if (epoch !== lifecycle.current || !analysisIsCurrent() || !contextMatches(request) ||
+                      (pending.current.get(request.requestId) !== identity &&
+                        approved.current.get(request.requestId)?.analysisIsCurrent !== analysisIsCurrent)) return false;
+                  try { capture.verify(); return true; } catch { return false; }
+                };
+                verifySavedBases = () => matchesJvmDraftBases(latest.current.loadSaved, bases, basesAreCurrent);
               }
             }
             verifyBuffers = capture.verify;
@@ -274,12 +280,12 @@ export function useJavaNavigationController(dependencies: Dependencies) {
         if (verifySavedBases) {
           const matches = await verifySavedBases();
           if (!current()) return refuse("The Java navigation request is no longer current.");
-          if (!matches) return refuse(savedOverlayChanged);
           try {
             verifyBuffers();
           } catch {
             return refuse("Editor buffers changed during Java navigation; retry from the current cursor.");
           }
+          if (!matches) return refuse(savedOverlayChanged);
         }
         let result: JavaNavigationResult;
         const portStarted = performance.now();
@@ -354,16 +360,17 @@ export function useJavaNavigationController(dependencies: Dependencies) {
         }
         if (unanalysedKotlinDrafts && result.locations.some(location => location.path.endsWith(".kt")))
           return refuse("The selected provider cannot verify the Kotlin definition with unsaved Kotlin edits.");
+        let savedBasesMatch = true;
         if (verifySavedBases) {
-          const matches = await verifySavedBases();
+          savedBasesMatch = await verifySavedBases();
           if (!current()) return refuse("The Java navigation request is no longer current.");
-          if (!matches) return refuse(savedOverlayChanged);
         }
         try {
           verifyBuffers();
         } catch {
             return refuse("Editor buffers changed during Java navigation; retry from the current cursor.");
         }
+        if (!savedBasesMatch) return refuse(savedOverlayChanged);
         if (
           request.projectContext &&
           (result.snapshotHash !== request.projectContext.snapshotHash ||
