@@ -89,6 +89,7 @@ export interface AttachAgentTerminalRequest {
 export interface DetachAgentTerminalRequest {
   workspaceId: string;
   viewId: string;
+  attachmentGeneration: number;
 }
 
 export interface ResizeAgentTerminalRequest {

@@ -386,7 +386,10 @@ export class TauriPiWorkspaceAgentAdapter implements PiWorkspaceAgentPort {
   }
 
   async detach(request: DetachPiWorkspaceAgentRequest): Promise<void> {
-    await invokeTauri<void>(PI_WORKSPACE_AGENT_COMMANDS.detach, { ...request });
+    await invokeTauri<void>(PI_WORKSPACE_AGENT_COMMANDS.detach, {
+      workspaceId: request.workspaceId, viewId: request.viewId,
+      expectedAttachmentGeneration: request.attachmentGeneration,
+    });
   }
 
   async write(workspaceId: string, data: Uint8Array, processGeneration: number, attachmentGeneration: number): Promise<void> {

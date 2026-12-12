@@ -11,6 +11,7 @@ Business Need: Workspace-bound native Pi Agent continuity
   Application exit refuses new starts and attachments, retires owned processes and reports when pending startup cleanup cannot finish within the wait.
   Changes, Activity, Resources, and Sessions are read-only accessory views; they never mirror Pi messages or act as chat, tool, model, trust, command, extension, compaction, or history authority.
   A docked or detached renderer is only an attachment. Closing either view must not stop Pi; termination requires the separate confirmed Stop Pi action.
+  A delayed detach belongs to its original view attachment and must not remove a later attachment to the same workspace.
 
   @REQ-PI-WORKSPACE-AGENT-001 @desktop @tauri-harness @native-gui @functional-requirement @non-functional-requirement @resilience @accessibility @implemented-and-validated
   Scenario: Keep two native Pi TUI sessions isolated while navigating, detaching, and restoring workspaces

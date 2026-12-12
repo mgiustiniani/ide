@@ -231,7 +231,7 @@ export function useAgentTerminal<Version extends number>({
     if (!workspace) return undefined;
 
     let disposed = false;
-    let attached = false;
+    let attachedGeneration: number | null = null;
     const subscriptions = new Set<AgentTerminalUnsubscribe>();
     let subscriptionsClosed = false;
     const capture = async (subscription: Promise<AgentTerminalUnsubscribe>) => {
@@ -337,10 +337,11 @@ export function useAgentTerminal<Version extends number>({
             rows: size.rows,
           });
           if (disposed || activeFeedRef.current !== terminalFeed || attachmentRequestRef.current !== requestId) {
-            await port.detach({ workspaceId: workspace.id, viewId: viewIdRef.current });
+            await port.detach({ workspaceId: workspace.id, viewId: viewIdRef.current,
+              attachmentGeneration: result.attachmentGeneration });
             return null;
           }
-          attached = true;
+          attachedGeneration = result.attachmentGeneration;
           return result;
         });
         if (!next || disposed || activeFeedRef.current !== terminalFeed || attachmentRequestRef.current !== requestId) return;
@@ -400,10 +401,12 @@ export function useAgentTerminal<Version extends number>({
         resizeAuthorityRef.current = null;
       }
       closeSubscriptions();
-      if (attached) {
-        attached = false;
+      if (attachedGeneration !== null) {
+        const generation = attachedGeneration;
+        attachedGeneration = null;
         void attachmentQueue
-          .run(port, workspace.id, viewIdRef.current, () => port.detach({ workspaceId: workspace.id, viewId: viewIdRef.current }))
+          .run(port, workspace.id, viewIdRef.current, () => port.detach({ workspaceId: workspace.id,
+            viewId: viewIdRef.current, attachmentGeneration: generation }))
           .catch(() => undefined);
       }
     };

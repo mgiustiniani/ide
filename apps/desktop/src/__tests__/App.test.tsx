@@ -705,7 +705,7 @@ vi.mock("@ide/tauri-adapters", () => {
   testHarness.aiAgentAdapter = aiAgentAdapter;
 
   const piAttachment = (session: any) => ({
-    protocolVersion: 4,
+    protocolVersion: 5,
     session,
     attachmentGeneration: 1,
     transcriptBase64: "",
@@ -768,7 +768,7 @@ vi.mock("@ide/tauri-adapters", () => {
     ),
     accessories: vi.fn((workspaceId: string) =>
       Promise.resolve({
-        protocolVersion: 4,
+        protocolVersion: 5,
         workspaceId,
         changes: [{ path: "src/main.tsx", status: "modified" }],
         resources: Array.from({ length: 7 }, (_, index) => ({
@@ -782,13 +782,13 @@ vi.mock("@ide/tauri-adapters", () => {
     openDetached: vi.fn((workspaceId: string) => {
       const session = ensurePiSession(workspaceId);
       return Promise.resolve({
-        protocolVersion: 4,
+        protocolVersion: 5,
         workspaceId,
         workspaceName: session.workspaceName,
       });
     }),
     getDetachedBinding: vi.fn().mockResolvedValue({
-      protocolVersion: 4,
+      protocolVersion: 5,
       workspaceId: "workspace-one",
       workspaceName: "Workspace One",
     }),

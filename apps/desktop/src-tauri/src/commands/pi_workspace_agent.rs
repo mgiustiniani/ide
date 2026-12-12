@@ -35,7 +35,7 @@ const DOCKED_VIEW_ID: &str = "docked:main";
 const DETACHED_VIEW_ID: &str = "detached:pi-agent";
 const AUTHORIZATION_ERROR: &str =
     "Pi Agent command is not authorized for this renderer and workspace";
-const PROTOCOL_VERSION: u8 = 4;
+const PROTOCOL_VERSION: u8 = 5;
 const TRANSCRIPT_CAP_BYTES: usize = 1024 * 1024;
 const ACTIVITY_CAP: usize = 200;
 const START_SHUTDOWN_WAIT: Duration = Duration::from_secs(5);
@@ -1394,6 +1394,7 @@ impl PiWorkspaceAgentState {
         &self,
         renderer: RendererIdentity,
         workspace_id: &str,
+        expected_attachment_generation: u64,
         emitter: EventEmitter,
     ) -> Result<(), String> {
         validate_workspace_id(workspace_id)?;
@@ -1410,6 +1411,15 @@ impl PiWorkspaceAgentState {
                 .runtime
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let current = match renderer {
+                RendererIdentity::DockedMain => runtime.main_attachment_generation,
+                RendererIdentity::DetachedPiAgent => runtime.detached_attachment_generation,
+            };
+            if current != expected_attachment_generation {
+                return Err(
+                    "Pi terminal attachment changed; review the current terminal.".to_string(),
+                );
+            }
             let removed = runtime.attached_views.remove(renderer.view_id());
             if removed {
                 push_activity(
@@ -1831,6 +1841,7 @@ pub fn attach_pi_workspace_agent<R: Runtime>(
 pub fn detach_pi_workspace_agent<R: Runtime>(
     workspace_id: String,
     view_id: String,
+    expected_attachment_generation: u64,
     state: State<'_, PiWorkspaceAgentState>,
     webview: Webview<R>,
 ) -> Result<(), String> {
@@ -1839,6 +1850,7 @@ pub fn detach_pi_workspace_agent<R: Runtime>(
     state.detach(
         renderer,
         &workspace_id,
+        expected_attachment_generation,
         EventEmitter::from_app(webview.app_handle().clone()),
     )
 }
@@ -2509,6 +2521,7 @@ mod tests {
                 state.detach(
                     RendererIdentity::DetachedPiAgent,
                     "workspace-a",
+                    0,
                     emitter.clone(),
                 )?;
                 state.attach(
@@ -2533,6 +2546,7 @@ mod tests {
             .detach(
                 RendererIdentity::DetachedPiAgent,
                 "workspace-a",
+                1,
                 emitter.clone(),
             )
             .unwrap();
@@ -2849,6 +2863,61 @@ mod tests {
         )
         .unwrap();
         assert_eq!(session.snapshot().process_state, PiProcessState::Stopped);
+    }
+
+    #[test]
+    fn stale_detach_does_not_remove_a_newer_attachment() {
+        let fixture = TestDirectory::new("detach-stale-generation");
+        let root = fixture.0.join("workspace");
+        fs::create_dir_all(&root).unwrap();
+        let (state, _) = test_state("workspace-a", &root);
+        let app = authority_app(state.clone());
+        let main = WebviewWindowBuilder::new(&app, MAIN_WINDOW_LABEL, Default::default())
+            .build()
+            .unwrap();
+        let session = insert_test_session(&state, "workspace-a", &root);
+        {
+            let mut runtime = session.runtime.lock().unwrap();
+            runtime.process_state = PiProcessState::Running;
+            runtime.process_generation = 3;
+            runtime.main_attachment_generation = 2;
+            runtime.attached_views.insert(DOCKED_VIEW_ID.to_string());
+            runtime.detached_attachment_generation = 4;
+            runtime.attached_views.insert(DETACHED_VIEW_ID.to_string());
+        }
+        let result = invoke_from(
+            &main,
+            "detach_pi_workspace_agent",
+            serde_json::json!({
+                "workspaceId": "workspace-a", "viewId": DOCKED_VIEW_ID, "expectedAttachmentGeneration": 1
+            }),
+        );
+        assert!(result.is_err(), "an old detach was accepted");
+        {
+            let mut runtime = session.runtime.lock().unwrap();
+            assert!(runtime.attached_views.contains(DOCKED_VIEW_ID));
+            assert!(runtime.attached_views.contains(DETACHED_VIEW_ID));
+            runtime.process_generation = 4;
+        }
+        assert_eq!(session.snapshot().process_state, PiProcessState::Running);
+        assert!(
+            invoke_from(
+                &main,
+                "detach_pi_workspace_agent",
+                serde_json::json!({
+                    "workspaceId": "workspace-a", "viewId": DOCKED_VIEW_ID
+                })
+            )
+            .is_err(),
+            "a version 4 detach must be refused"
+        );
+        invoke_from(&main, "detach_pi_workspace_agent", serde_json::json!({
+            "workspaceId": "workspace-a", "viewId": DOCKED_VIEW_ID, "expectedAttachmentGeneration": 2
+        })).unwrap();
+        let runtime = session.runtime.lock().unwrap();
+        assert!(!runtime.attached_views.contains(DOCKED_VIEW_ID));
+        assert!(runtime.attached_views.contains(DETACHED_VIEW_ID));
+        assert_eq!(runtime.process_state, PiProcessState::Running);
     }
 
     #[cfg(unix)]
@@ -4049,7 +4118,12 @@ mod tests {
             .unwrap();
         set_current(&binding, "workspace-b", &root_b);
         state
-            .detach(RendererIdentity::DockedMain, "workspace-a", emitter.clone())
+            .detach(
+                RendererIdentity::DockedMain,
+                "workspace-a",
+                1,
+                emitter.clone(),
+            )
             .unwrap();
         set_current(&binding, "workspace-a", &root_a);
         state
@@ -4112,6 +4186,7 @@ mod tests {
             .detach(
                 RendererIdentity::DetachedPiAgent,
                 "workspace-a",
+                old.attachment_generation,
                 emitter.clone(),
             )
             .unwrap();
@@ -4181,7 +4256,12 @@ mod tests {
         let old_generation = session.snapshot().process_generation;
         set_current(&binding, "workspace-b", &root_b);
         state
-            .detach(RendererIdentity::DockedMain, "workspace-a", emitter.clone())
+            .detach(
+                RendererIdentity::DockedMain,
+                "workspace-a",
+                1,
+                emitter.clone(),
+            )
             .unwrap();
         set_current(&binding, "workspace-a", &root_a);
         state
@@ -4298,12 +4378,34 @@ mod tests {
             }
             thread::sleep(Duration::from_millis(20));
         }
+        let stale_detach = invoke_from(
+            &main,
+            "detach_pi_workspace_agent",
+            serde_json::json!({
+                "workspaceId": "workspace-a", "viewId": DOCKED_VIEW_ID, "expectedAttachmentGeneration": 1
+            }),
+        );
+        let detached = invoke_from(
+            &main,
+            "detach_pi_workspace_agent",
+            serde_json::json!({
+                "workspaceId": "workspace-a", "viewId": DOCKED_VIEW_ID, "expectedAttachmentGeneration": 2
+            }),
+        );
+        let reattached = state.attach(
+            RendererIdentity::DockedMain,
+            "workspace-a",
+            "A",
+            80,
+            24,
+            emitter.clone(),
+        );
         let stopped = state.stop(
             RendererIdentity::DockedMain,
             "workspace-a",
             true,
             current_generation,
-            2,
+            3,
             emitter,
         );
         assert!(current_generation > old_generation);
@@ -4314,6 +4416,9 @@ mod tests {
         assert!(!continuity.contains("STALE-ATTACHMENT"));
         assert!(stale.is_err());
         assert!(stale_stop.is_err());
+        assert!(stale_detach.is_err());
+        assert!(detached.is_ok());
+        assert!(reattached.is_ok());
         assert!(current.is_ok());
         assert!(stopped.is_ok());
         assert!(transcript.contains("RECEIVED:CURRENT-CANARY"));
@@ -4677,7 +4782,8 @@ mod tests {
             "detach_pi_workspace_agent",
             serde_json::json!({
                 "workspaceId": "workspace-a",
-                "viewId": DETACHED_VIEW_ID
+                "viewId": DETACHED_VIEW_ID,
+                "expectedAttachmentGeneration": 0
             }),
         ));
         assert!(session_a
@@ -4690,7 +4796,7 @@ mod tests {
         assert!(invoke_from(
             &main,
             "detach_pi_workspace_agent",
-            serde_json::json!({ "workspaceId": "workspace-a", "viewId": DOCKED_VIEW_ID }),
+            serde_json::json!({ "workspaceId": "workspace-a", "viewId": DOCKED_VIEW_ID, "expectedAttachmentGeneration": 0 }),
         )
         .is_ok());
         {
@@ -4705,7 +4811,7 @@ mod tests {
         assert!(invoke_from(
             &detached,
             "detach_pi_workspace_agent",
-            serde_json::json!({ "workspaceId": "workspace-a", "viewId": DETACHED_VIEW_ID }),
+            serde_json::json!({ "workspaceId": "workspace-a", "viewId": DETACHED_VIEW_ID, "expectedAttachmentGeneration": 0 }),
         )
         .is_ok());
         assert!(session_a.runtime.lock().unwrap().attached_views.is_empty());
@@ -4784,7 +4890,7 @@ mod tests {
         assert!(invoke_from(
             &main,
             "detach_pi_workspace_agent",
-            serde_json::json!({ "workspaceId": "workspace-a", "viewId": DOCKED_VIEW_ID }),
+            serde_json::json!({ "workspaceId": "workspace-a", "viewId": DOCKED_VIEW_ID, "expectedAttachmentGeneration": 1 }),
         )
         .is_ok());
         assert_eq!(session_a.snapshot().process_state, PiProcessState::Running);
@@ -4799,7 +4905,7 @@ mod tests {
         assert!(invoke_from(
             &main,
             "detach_pi_workspace_agent",
-            serde_json::json!({ "workspaceId": "workspace-b", "viewId": DOCKED_VIEW_ID }),
+            serde_json::json!({ "workspaceId": "workspace-b", "viewId": DOCKED_VIEW_ID, "expectedAttachmentGeneration": 1 }),
         )
         .is_ok());
         assert_eq!(session_b.snapshot().process_state, PiProcessState::Running);
@@ -5018,7 +5124,12 @@ mod tests {
             "Stopping Pi requires explicit confirmation"
         );
         state
-            .detach(RendererIdentity::DockedMain, "workspace-a", emitter.clone())
+            .detach(
+                RendererIdentity::DockedMain,
+                "workspace-a",
+                0,
+                emitter.clone(),
+            )
             .unwrap();
         assert_eq!(session_a.snapshot().process_state, PiProcessState::Running);
         assert_eq!(

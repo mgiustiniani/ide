@@ -369,6 +369,7 @@ interface NativePiEvidence {
     sessionsRootless: boolean;
     workspaceSwitches: boolean;
     staleAttachmentRefused: boolean;
+    staleDetachRefused: boolean;
     editorOpened: boolean;
     detachedWindow: boolean;
     stopConfirmation: boolean;
@@ -528,6 +529,7 @@ export class NativePiWorkspaceAgentStorySession implements PiWorkspaceAgentStory
       sessionsRootless: false,
       workspaceSwitches: false,
       staleAttachmentRefused: false,
+      staleDetachRefused: false,
       editorOpened: false,
       detachedWindow: false,
       stopConfirmation: false,
@@ -1103,6 +1105,18 @@ export class NativePiWorkspaceAgentStorySession implements PiWorkspaceAgentStory
       } catch (error) { return String(error).includes("attachment changed"); }
     }, old);
     assert.equal(stopRefused, true, "Stop from the previous attachment was not refused.");
+    const detachRefused = await this.browser().execute(async (authority) => {
+      const { invoke } = (window as unknown as { __TAURI_INTERNALS__: {
+        invoke(command: string, args: Record<string, unknown>): Promise<unknown>;
+      } }).__TAURI_INTERNALS__;
+      try {
+        await invoke("detach_pi_workspace_agent", { workspaceId: "workspace-a", viewId: "docked:main",
+          expectedAttachmentGeneration: authority.attachmentGeneration });
+        return false;
+      } catch (error) { return String(error).includes("attachment changed"); }
+    }, old);
+    assert.equal(detachRefused, true, "Detach from the previous attachment was not refused.");
+    this.#evidence.ui.staleDetachRefused = true;
     await this.browser().execute(async (authority) => {
       const { invoke } = (window as unknown as { __TAURI_INTERNALS__: {
         invoke(command: string, args: Record<string, unknown>): Promise<unknown>;
