@@ -18,7 +18,7 @@ pub(super) fn list(
     port: u16,
     timeout: Duration,
     cancel: Arc<AtomicBool>,
-    mut permit: Permit<'_>,
+    permit: Permit<'_>,
 ) -> Result<Vec<String>, Failure> {
     if permit.cancelled(&cancel) {
         return Err(Failure::Cancelled);
@@ -41,21 +41,63 @@ pub(super) fn list(
             Ok(())
         });
     }
-    let mut child = command
+    let child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|_| Failure::Process)?;
-    let result = exchange(&mut child, port, deadline, &|| permit.cancelled(&cancel));
-    if !retire(&mut child) {
-        permit.retain(child);
+    let mut worker = OwnedWorker::new(child, permit);
+    let result = worker.exchange(port, deadline, &cancel);
+    if !worker.retire() {
         return Err(Failure::CleanupPending);
     }
-    if permit.cancelled(&cancel) && result.is_ok() {
+    if worker.permit.cancelled(&cancel) && result.is_ok() {
         return Err(Failure::Cancelled);
     }
     result
+}
+
+pub(super) struct OwnedWorker<'a> {
+    child: Option<Child>,
+    permit: Permit<'a>,
+}
+
+impl<'a> OwnedWorker<'a> {
+    pub(super) fn new(child: Child, permit: Permit<'a>) -> Self {
+        Self {
+            child: Some(child),
+            permit,
+        }
+    }
+
+    fn exchange(
+        &mut self,
+        port: u16,
+        deadline: Instant,
+        cancel: &AtomicBool,
+    ) -> Result<Vec<String>, Failure> {
+        let permit = &self.permit;
+        let child = self.child.as_mut().ok_or(Failure::Process)?;
+        exchange(child, port, deadline, &|| permit.cancelled(cancel))
+    }
+
+    fn retire(&mut self) -> bool {
+        let Some(mut child) = self.child.take() else {
+            return true;
+        };
+        if retire(&mut child) {
+            return true;
+        }
+        self.permit.retain(child);
+        false
+    }
+}
+
+impl Drop for OwnedWorker<'_> {
+    fn drop(&mut self) {
+        self.retire();
+    }
 }
 
 fn exchange(

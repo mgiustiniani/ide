@@ -135,3 +135,41 @@ fn retained_child_keeps_its_slot_until_cleanup_is_confirmed() {
     assert_eq!(supervisor.pending(), 0);
     assert!(!PathBuf::from(format!("/proc/{pid}")).exists());
 }
+
+#[test]
+fn unwinding_retires_only_the_owned_child() {
+    let supervisor = MetadataSupervisor::default();
+    let permit = registry::Permit::reserve(&supervisor, token()).unwrap();
+    let child = std::process::Command::new("/bin/sleep")
+        .arg("30")
+        .spawn()
+        .unwrap();
+    let pid = child.id() as libc::pid_t;
+    let mut other = std::process::Command::new("/bin/sleep")
+        .arg("30")
+        .spawn()
+        .unwrap();
+    let unwind = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _owned = process::OwnedWorker::new(child, permit);
+        panic!("controlled interruption after spawn");
+    }));
+    let mut status = 0;
+    let wait = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
+    let already_reaped =
+        wait == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ECHILD);
+    if wait == 0 {
+        unsafe {
+            libc::kill(pid, libc::SIGKILL);
+            libc::waitpid(pid, &mut status, 0);
+        }
+    }
+    let other_alive = other.try_wait().unwrap().is_none();
+    if other_alive {
+        other.kill().unwrap();
+    }
+    other.wait().unwrap();
+    assert!(unwind.is_err());
+    assert!(already_reaped, "owned child was not already reaped");
+    assert!(other_alive);
+    assert_eq!(supervisor.pending(), 0);
+}
