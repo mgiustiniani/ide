@@ -56,6 +56,8 @@ try {
   const javaSourceFileCreationNativeGui = discover("javaSourceFileCreationNativeGui");
   const desktopLayoutNativeGui = discover("desktopLayoutNativeGui");
   const piWorkspaceAgentNativeGui = discover("piWorkspaceAgentNativeGui");
+  const piRealAgentAppImageNativeGui = discover("piRealAgentAppImageNativeGui");
+  const piSyntheticLieAppImageNativeGui = discover("piSyntheticLieAppImageNativeGui");
   const xcom2MachineSettingsMissingSteamNativeGui = discover(
     "xcom2MachineSettingsMissingSteamNativeGui",
   );
@@ -92,6 +94,17 @@ try {
     },
   };
 
+  const desktopTauriAppImageWebdriverEvidence = {
+    target: { name: "desktop", driver: "tauri-webdriver" },
+    evidence: {
+      kind: "tauri-webdriver",
+      nativeGui: true,
+      e2e: true,
+      packagedApplication: true,
+      artifactKind: "appimage",
+    },
+  };
+
   const idePackagingTauriHarnessEvidence = {
     target: { name: "desktop", driver: "tauri" },
     evidence: {
@@ -120,6 +133,8 @@ try {
   assertWorldParameters("refactorKitJavaImportNativeGui", desktopTauriWebdriverEvidence, failures);
   assertWorldParameters("desktopLayoutNativeGui", desktopTauriWebdriverEvidence, failures);
   assertWorldParameters("piWorkspaceAgentNativeGui", desktopTauriWebdriverEvidence, failures);
+  assertWorldParameters("piRealAgentAppImageNativeGui", desktopTauriAppImageWebdriverEvidence, failures);
+  assertWorldParameters("piSyntheticLieAppImageNativeGui", desktopTauriAppImageWebdriverEvidence, failures);
   assertWorldParameters(
     "xcom2MachineSettingsMissingSteamNativeGui",
     desktopTauriWebdriverEvidence,
@@ -189,7 +204,20 @@ try {
   compareProfileSelection(
     "piWorkspaceAgentNativeGui",
     piWorkspaceAgentNativeGui,
-    declared.filter(({ tags }) => tags.has("@REQ-PI-WORKSPACE-AGENT-001")),
+    declared.filter(({ tags }) => tags.has("@REQ-PI-WORKSPACE-AGENT-001") && tags.has("@desktop") &&
+      tags.has("@native-gui") && !tags.has("@web") && !tags.has("@native-real-pi")),
+    failures,
+  );
+  compareProfileSelection(
+    "piRealAgentAppImageNativeGui",
+    piRealAgentAppImageNativeGui,
+    declared.filter(({ tags }) => tags.has("@REQ-PI-WORKSPACE-AGENT-001") && tags.has("@native-real-pi") && !tags.has("@native-synthetic-lie")),
+    failures,
+  );
+  compareProfileSelection(
+    "piSyntheticLieAppImageNativeGui",
+    piSyntheticLieAppImageNativeGui,
+    declared.filter(({ tags }) => tags.has("@REQ-PI-WORKSPACE-AGENT-001") && tags.has("@native-synthetic-lie")),
     failures,
   );
   compareProfileSelection(
