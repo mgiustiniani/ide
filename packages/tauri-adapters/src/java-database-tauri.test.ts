@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { JavaDatabaseConnectionInput } from "@ide/contracts";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   JAVA_DATABASE_EXECUTE_COMMAND,
   JAVA_DATABASE_INSPECT_COMMAND,
@@ -142,6 +142,65 @@ it("correlates persistent session ownership and requires the requested transacti
   await expect(adapter.closeSession({ ...scope, allowRollback: true })).resolves.toMatchObject({
     closed: true,
     rollbackConfirmed: true,
+  });
+});
+
+describe("unusable connection responses", () => {
+  beforeEach(() => vi.mocked(invoke).mockReset());
+  afterEach(() => vi.mocked(invoke).mockReset());
+
+  it("leaves a valid session open", async () => {
+    const session = { sessionId: "a".repeat(32), autoCommit: true, supportsTransactions: true,
+      ddlCausesCommit: false, statementsSinceBoundary: 0 };
+    vi.mocked(invoke).mockResolvedValueOnce({ workspaceId: request.workspaceId, generation: request.generation,
+      requestId: request.requestId, productName: "H2", productVersion: "2", tables: [],
+      truncated: false, elapsedMs: 1, session });
+    await expect(new TauriJavaDatabaseAdapter().connectSession(request)).resolves.toMatchObject({ session });
+    expect(invoke).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not claim cleanup after the host rejects startup", async () => {
+    vi.mocked(invoke).mockRejectedValueOnce(new Error("startup unavailable"));
+    await expect(new TauriJavaDatabaseAdapter().connectSession(request)).rejects.toThrow("startup unavailable");
+    expect(invoke).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops the owned opening when the desktop returns unusable session metadata", async () => {
+    const stop = { workspaceId: request.workspaceId, generation: request.generation,
+      requestId: request.requestId, connectionRequestId: request.requestId };
+    vi.mocked(invoke).mockResolvedValueOnce({ workspaceId: "another-workspace", session: { sessionId: "b".repeat(32) } })
+      .mockResolvedValueOnce({ ...stop, stopped: true, outcome: "unknown" });
+    await expect(new TauriJavaDatabaseAdapter().connectSession(request)).rejects.toThrow("Uncorrelated");
+    expect(invoke).toHaveBeenLastCalledWith("cancel_java_database_session", { request: stop });
+    const sent = vi.mocked(invoke).mock.lastCall?.[1] as { request: object };
+    expect(sent.request).not.toHaveProperty("password");
+    expect(sent.request).not.toHaveProperty("sessionId");
+  });
+
+  it("also stops the opening when only the returned session state is invalid", async () => {
+    const stop = { workspaceId: request.workspaceId, generation: request.generation,
+      requestId: request.requestId, connectionRequestId: request.requestId };
+    vi.mocked(invoke).mockResolvedValueOnce({ workspaceId: request.workspaceId, generation: request.generation,
+      requestId: request.requestId, productName: "H2", productVersion: "2", tables: [],
+      truncated: false, elapsedMs: 1, session: { sessionId: "bad" } })
+      .mockResolvedValueOnce({ ...stop, stopped: true, outcome: "unknown" });
+    await expect(new TauriJavaDatabaseAdapter().connectSession(request)).rejects.toThrow();
+    expect(invoke).toHaveBeenLastCalledWith("cancel_java_database_session", { request: stop });
+  });
+
+  it("reports when cleanup of an unusable session response is not confirmed", async () => {
+    vi.mocked(invoke).mockResolvedValueOnce(null).mockRejectedValueOnce(new Error("unavailable"));
+    await expect(new TauriJavaDatabaseAdapter().connectSession(request)).rejects.toThrow(
+      "The database connection could not be retired",
+    );
+    expect(invoke).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not accept an uncorrelated cleanup confirmation", async () => {
+    vi.mocked(invoke).mockResolvedValueOnce(null).mockResolvedValueOnce({ stopped: true, outcome: "unknown" });
+    await expect(new TauriJavaDatabaseAdapter().connectSession(request)).rejects.toThrow(
+      "The database connection could not be retired",
+    );
   });
 });
 

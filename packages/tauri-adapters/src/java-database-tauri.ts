@@ -277,8 +277,19 @@ export class TauriJavaDatabaseAdapter implements JavaDatabasePort {
   async connectSession(
     request: JavaDatabaseConnectionInput,
   ): Promise<JavaDatabaseSessionConnectionResult> {
-    const data = object(await invokeTauri("connect_java_database_session", { request }));
-    return { ...normalizeConnectionResult(data, request), session: normalizeSession(data.session) };
+    const response = await invokeTauri("connect_java_database_session", { request });
+    try {
+      const data = object(response);
+      return { ...normalizeConnectionResult(data, request), session: normalizeSession(data.session) };
+    } catch (error) {
+      try {
+        await this.cancelSession({ workspaceId: request.workspaceId, generation: request.generation,
+          requestId: request.requestId, connectionRequestId: request.requestId });
+      } catch {
+        throw new Error("The database connection could not be retired after an invalid response. Check the connection before retrying.");
+      }
+      throw error;
+    }
   }
 
   async inspectSession(

@@ -254,9 +254,13 @@ export class NativeJavaDatabaseSession {
     await mkdir(directory);
     const button = () => browser.$("button=Export captured result as…");
     const status = () => browser.$('[aria-label="SQL result export status"]');
+    const statusIncludes = async (text: string) => {
+      try { return await status().isExisting() && (await status().getText()).includes(text); }
+      catch { return false; }
+    };
     await button().click();
     await this.#application!.chooseSqlResultExport(null);
-    await browser.waitUntil(async () => (await status().getText()).includes("cancelled"), {
+    await browser.waitUntil(() => statusIncludes("cancelled"), {
       timeout: 5000,
     });
     assert.deepEqual(await readdir(directory), []);
@@ -265,7 +269,7 @@ export class NativeJavaDatabaseSession {
     await button().click();
     await this.#application!.chooseSqlResultExport(csv);
     await browser.waitUntil(
-      async () => (await status().getText()).includes("Exported 1 captured rows"),
+      () => statusIncludes("Exported 1 captured rows"),
       { timeout: 5000 },
     );
     assert.equal(
@@ -276,7 +280,7 @@ export class NativeJavaDatabaseSession {
     this.#proof.capturedResultCsvExported = true;
     await button().click();
     await this.#application!.chooseSqlResultExport(csv, true);
-    await browser.waitUntil(async () => (await status().getText()).includes("failed"), {
+    await browser.waitUntil(() => statusIncludes("failed"), {
       timeout: 5000,
     });
     assert.equal(
@@ -289,7 +293,7 @@ export class NativeJavaDatabaseSession {
     await button().click();
     await this.#application!.chooseSqlResultExport(jsonPath);
     await browser.waitUntil(
-      async () => (await status().getText()).includes("Exported 1 captured rows"),
+      () => statusIncludes("Exported 1 captured rows"),
       { timeout: 5000 },
     );
     const json = JSON.parse(await readFile(jsonPath, "utf8"));

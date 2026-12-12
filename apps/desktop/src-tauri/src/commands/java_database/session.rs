@@ -1450,6 +1450,47 @@ mod tests {
         value
     }
     #[test]
+    #[ignore = "requires IDE_DATABASE_TEST_JDK_HOME and IDE_STORY_JAVA_DATABASE_DRIVER_PATH (H2 2.4.240)"]
+    fn completed_opening_can_be_stopped_by_its_original_request_without_touching_another() {
+        let (_fixture, mut request, authorized) = context();
+        let state = JavaDatabaseSessionState::default();
+        let owner = authorized();
+        let (handle, scope, _) = open(&state, authorized(), request.clone());
+        sql(&state, &scope, "CREATE TABLE notes (name VARCHAR(40))").unwrap();
+        sql(&state, &scope, "INSERT INTO notes VALUES ('committed')").unwrap();
+        let cancel = |id: &str| Cancellation {
+            workspace_id: request.workspace_id.clone(),
+            generation: request.generation,
+            request_id: "stop-test".into(),
+            session_id: None,
+            connection_request_id: Some(id.into()),
+        };
+        state
+            .cancel_request(
+                &cancel("another-opening"),
+                &owner.binding,
+                owner.activation_generation,
+            )
+            .unwrap();
+        assert!(state.handle(&scope).is_ok());
+        state
+            .cancel_request(
+                &cancel(&request.request_id),
+                &owner.binding,
+                owner.activation_generation,
+            )
+            .unwrap();
+        assert!(handle.stopped.load(Ordering::Acquire));
+        assert!(state.handle(&scope).is_err());
+        request.request_id = "reconnect".into();
+        let (_, next, _) = open(&state, authorized(), request);
+        assert_eq!(
+            sql(&state, &next, "SELECT name FROM notes").unwrap().rows,
+            vec![vec![Some("committed".into())]]
+        );
+        close(&state, &next);
+    }
+    #[test]
     fn session_frames_are_bounded_and_require_complete_lines() {
         assert!(frame(&mut std::io::Cursor::new(vec![b'x'; MAX_BRIDGE_OUTPUT + 1])).is_err());
         assert!(frame(&mut std::io::Cursor::new(b"incomplete")).is_err());
