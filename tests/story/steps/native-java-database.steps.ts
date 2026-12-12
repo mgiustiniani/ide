@@ -26,6 +26,10 @@ Then<StoryWorld>("a refused connection is cleaned up before reconnecting", funct
   if (!session(this).evidence().failedKeyConnectionRecovered) throw new Error("Key connection recovery evidence is incomplete");
 });
 
+Then<StoryWorld>("identical-looking text, binary and empty keys remain distinguishable", function () {
+  if (!session(this).evidence().keyDisplayIdentityVerified) throw new Error("Key identity display evidence is incomplete");
+});
+
 Given<StoryWorld>(
   "the native Java database tool has an isolated workspace and H2 driver",
   { timeout: 15_000 },

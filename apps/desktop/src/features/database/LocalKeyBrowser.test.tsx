@@ -68,3 +68,29 @@ it("keeps the active key pattern separate from edits until a scan is restarted",
   expect(screen.queryByRole("button", { name: "hello" })).toBeNull();
   await waitFor(() => expect(port.close).toHaveBeenCalledOnce());
 });
+
+it("distinguishes text, binary and empty keys with identical displayed labels", async () => {
+  const literalHex = btoa("hex: 00ff78");
+  const literalEmpty = btoa("(empty key)");
+  const port: KeyValueDatabasePort = {
+    open: vi.fn(async ({ workspaceId, generation, sessionId, requestId }) => ({ workspaceId, generation, sessionId, requestId })),
+    scan: vi.fn(async (scope) => ({ ...scope, keysBase64: ["AP94", literalHex, "", literalEmpty], done: true })),
+    inspect: vi.fn(async (scope, keyBase64) => ({ ...scope, keyBase64, keyType: "string", expiry: { state: "persistent" }, valueStatus: "available", valueBase64: "" })),
+    close: vi.fn(async () => {}),
+  };
+  render(<LocalKeyBrowser port={port} workspaceId="first" generation={1} workspaceSwitching={false} />);
+  fireEvent.click(screen.getByLabelText("Trust this local read-only connection"));
+  fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+  await waitFor(() => expect((screen.getByRole("button", { name: "Browse keys" }) as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(screen.getByRole("button", { name: "Browse keys" }));
+  await waitFor(() => expect(screen.getAllByRole("button", { name: "hex: 00ff78" })).toHaveLength(2));
+  const binary = screen.getByRole("button", { name: "hex: 00ff78", description: "Binary key" });
+  const text = screen.getByRole("button", { name: "hex: 00ff78", description: "Text key" });
+  expect(screen.getByRole("button", { name: "(empty key)", description: "Empty key" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "(empty key)", description: "Text key" })).toBeTruthy();
+  fireEvent.click(binary);
+  await waitFor(() => expect(port.inspect).toHaveBeenLastCalledWith(expect.anything(), "AP94"));
+  await waitFor(() => expect((text as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(text);
+  await waitFor(() => expect(port.inspect).toHaveBeenLastCalledWith(expect.anything(), literalHex));
+});

@@ -8,6 +8,7 @@ Feature: Browse a local key-value database
     Given the native database workbench has an isolated workspace
     When the person browses, filters and inspects a dedicated local Valkey database
     Then a refused connection is cleaned up before reconnecting
+    And identical-looking text, binary and empty keys remain distinguishable
     And key inspection preserves data and closes connections on disconnect and workspace change
     When the person closes the database IDE window
     Then the database IDE exits cleanly and the workspace remains unchanged
@@ -17,6 +18,7 @@ Feature: Browse a local key-value database
     Given the native database workbench has an isolated workspace
     When the person browses, filters and inspects a dedicated local Redis database
     Then a refused connection is cleaned up before reconnecting
+    And identical-looking text, binary and empty keys remain distinguishable
     And key inspection preserves data and closes connections on disconnect and workspace change
     When the person closes the database IDE window
     Then the database IDE exits cleanly and the workspace remains unchanged

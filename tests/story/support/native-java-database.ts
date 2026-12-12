@@ -109,6 +109,7 @@ export class NativeJavaDatabaseSession {
     resultExportDidNotExecuteSql: false,
     partialExportRequiresNewAcknowledgment: false,
     localKeysBrowsed: false,
+    keyDisplayIdentityVerified: false,
     failedKeyConnectionRecovered: false,
     localKeyServer: "",
     cleanExit: false,
@@ -263,10 +264,10 @@ export class NativeJavaDatabaseSession {
     this.#proof.failedKeyConnectionRecovered = true;
     await this.#keyValue.waitForClientCount(2);
     await browse.click();
-    await browser.$("li=hello").waitForDisplayed({ timeout: 10_000 });
-    await browser.$("li=hex: 00ff78").waitForDisplayed({ timeout: 10_000 });
-    await browser.$("li=hex: efbbbf61").waitForDisplayed({ timeout: 10_000 });
-    await browser.$("li=(empty key)").waitForDisplayed({ timeout: 10_000 });
+    await browser.$("button=hello").waitForDisplayed({ timeout: 10_000 });
+    await browser.$("button=hex: 00ff78").waitForDisplayed({ timeout: 10_000 });
+    await browser.$("button=hex: efbbbf61").waitForDisplayed({ timeout: 10_000 });
+    await browser.$("button=(empty key)").waitForDisplayed({ timeout: 10_000 });
     assert.ok((await browser.$('[aria-label="Local key browser"]').getText()).includes("Keys can repeat"));
     const pattern = browser.$('[aria-label="Key pattern"]');
     for (const [glob, expected] of [["literal\\?*", "literal?name"], ["he?lo", "hello"]]) {
@@ -277,27 +278,53 @@ export class NativeJavaDatabaseSession {
       { timeout: 10_000, timeoutMsg: "The requested key pattern was not applied" });
       const keys = await browser.$$('[aria-label="Key page"] li');
       assert.equal(keys.length, 1);
-      assert.equal(await keys[0].getText(), expected);
+      assert.equal(await keys[0].$("button").getText(), expected);
     }
     await pattern.setValue("*");
     await browser.$("button=Restart scan").click();
-    await browser.$("li=hello").waitForDisplayed({ timeout: 10_000 });
-    await browser.$("li=hex: 00ff78").waitForDisplayed({ timeout: 10_000 });
+    await browser.$("button=hello").waitForDisplayed({ timeout: 10_000 });
+    await browser.$("button=hex: 00ff78").waitForDisplayed({ timeout: 10_000 });
     await browser.$("button=hello").click();
     const details = browser.$('[aria-label="Key details"]');
     const hasDetails = async (text: string) => (await details.isExisting()) && (await details.getText()).includes(text);
     await details.waitForDisplayed({ timeout: 5_000 });
     assert.ok((await details.getText()).includes("No expiration when expiry was read."));
     assert.equal(await details.$("pre").getText(), "value");
-    await browser.$("button=hex: 00ff78").click();
+    const describedKey = async (label: string, description: string) => {
+      for (const button of await browser.$$(`button=${label}`)) {
+        const id = await button.getAttribute("aria-describedby");
+        if (!id) continue;
+        const observed = await browser.execute((value: string) => {
+          const element = document.getElementById(value);
+          if (!element) return null;
+          const style = getComputedStyle(element);
+          const bounds = element.getBoundingClientRect();
+          return { text: element.textContent, visible: style.display !== "none" && style.visibility !== "hidden" && bounds.width > 0 && bounds.height > 0 };
+        }, id);
+        if (observed?.text === description && observed.visible) return button;
+      }
+      throw new Error(`Key ${label} lacks the ${description} description`);
+    };
+    const binary = await describedKey("hex: 00ff78", "Binary key");
+    const textHex = await describedKey("hex: 00ff78", "Text key");
+    const empty = await describedKey("(empty key)", "Empty key");
+    const textEmpty = await describedKey("(empty key)", "Text key");
+    await binary.click();
     await browser.waitUntil(() => hasDetails("hex: 00ff78"), { timeout: 5_000 });
     assert.equal(await details.$("pre").getText(), "hex: 00ff78");
+    await textHex.click();
+    await browser.waitUntil(() => hasDetails("text-label-value"), { timeout: 5_000 });
+    assert.ok((await details.getText()).includes("Key bytes (hex): 6865783a20303066663738"));
     await browser.$("button=hex: efbbbf61").click();
     await browser.waitUntil(() => hasDetails("bom-value"), { timeout: 5_000 });
     assert.ok((await details.getText()).includes("Key bytes (hex): efbbbf61"));
-    await browser.$("button=(empty key)").click();
+    await empty.click();
     await browser.waitUntil(() => hasDetails("empty-key-value"), { timeout: 5_000 });
     assert.ok((await details.getText()).includes("Key bytes (hex): (empty)"));
+    await textEmpty.click();
+    await browser.waitUntil(() => hasDetails("named"), { timeout: 5_000 });
+    assert.ok((await details.getText()).includes("Key bytes (hex): 28656d707479206b657929"));
+    this.#proof.keyDisplayIdentityVerified = true;
     await browser.$("button=list").click();
     await browser.waitUntil(() => hasDetails("Type when read: list"), { timeout: 5_000 });
     assert.ok((await details.getText()).includes("Value inspection is available for strings only."));
@@ -311,9 +338,9 @@ export class NativeJavaDatabaseSession {
     await selector.selectByAttribute("value", "jdbc");
     await browser.$('[aria-label="SQL database"]').waitForDisplayed({ timeout: 5_000 });
     await selector.selectByAttribute("value", "local-key-value");
-    await browser.$("li=hello").waitForDisplayed({ timeout: 5_000 });
+    await browser.$("button=hello").waitForDisplayed({ timeout: 5_000 });
     await browser.$("button=Disconnect").click();
-    await browser.waitUntil(async () => !(await browser.$("li=hello").isExisting()), { timeout: 5_000 });
+    await browser.waitUntil(async () => !(await browser.$("button=hello").isExisting()), { timeout: 5_000 });
     await this.#keyValue.waitForClientCount(1);
     await browser.$('[aria-label="Local key browser"] input[type="checkbox"]').click();
     assert.equal(await connect.isEnabled(), false);

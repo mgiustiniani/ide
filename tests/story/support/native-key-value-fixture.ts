@@ -48,8 +48,10 @@ export class NativeKeyValueFixture {
     assert.equal((await this.command([Buffer.from("SET"), Buffer.from("hello"), Buffer.from("value")])).toString(), "+OK\r\n");
     assert.equal((await this.command([Buffer.from("SET"), Buffer.from("literal?name"), Buffer.from("literal-value")])).toString(), "+OK\r\n");
     assert.equal((await this.command([Buffer.from("SET"), binaryKey, binaryKey])).toString(), "+OK\r\n");
+    assert.equal((await this.command([Buffer.from("SET"), Buffer.from("hex: 00ff78"), Buffer.from("text-label-value")])).toString(), "+OK\r\n");
     assert.equal((await this.command([Buffer.from("SET"), bomKey, Buffer.from("bom-value")])).toString(), "+OK\r\n");
     assert.equal((await this.command([Buffer.from("SET"), Buffer.alloc(0), Buffer.from("empty-key-value")])).toString(), "+OK\r\n");
+    assert.equal((await this.command([Buffer.from("SET"), Buffer.from("(empty key)"), Buffer.from("named")])).toString(), "+OK\r\n");
     assert.equal((await this.command([Buffer.from("SET"), Buffer.from("expiring"), Buffer.from("temporary"), Buffer.from("PX"), Buffer.from("60000")])).toString(), "+OK\r\n");
     assert.equal((await this.command([Buffer.from("SET"), Buffer.from("gone"), Buffer.from("temporary")])).toString(), "+OK\r\n");
     assert.equal((await this.command([Buffer.from("LPUSH"), Buffer.from("list"), Buffer.from("element")])).toString(), ":1\r\n");
@@ -71,8 +73,10 @@ export class NativeKeyValueFixture {
 
   async assertUnchanged(): Promise<void> {
     assert.deepEqual(await this.command([Buffer.from("GET"), binaryKey]), Buffer.from([36, 51, 13, 10, 0, 255, 120, 13, 10]));
+    assert.equal((await this.command([Buffer.from("GET"), Buffer.from("hex: 00ff78")])).toString(), "$16\r\ntext-label-value\r\n");
     assert.equal((await this.command([Buffer.from("GET"), bomKey])).toString(), "$9\r\nbom-value\r\n");
     assert.equal((await this.command([Buffer.from("GET"), Buffer.alloc(0)])).toString(), "$15\r\nempty-key-value\r\n");
+    assert.equal((await this.command([Buffer.from("GET"), Buffer.from("(empty key)")])).toString(), "$5\r\nnamed\r\n");
     assert.equal((await this.command([Buffer.from("GET"), Buffer.from("hello")])).toString(), "$5\r\nvalue\r\n");
     assert.equal((await this.command([Buffer.from("GET"), Buffer.from("literal?name")])).toString(), "$13\r\nliteral-value\r\n");
     assert.equal((await this.command([Buffer.from("GET"), Buffer.from("expiring")])).toString(), "$9\r\ntemporary\r\n");
