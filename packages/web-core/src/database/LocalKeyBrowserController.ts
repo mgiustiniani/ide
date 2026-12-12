@@ -1,4 +1,4 @@
-import { isKeyValueInspection, type KeyValueInspection, type KeyValueScanPage, type KeyValueSessionScope } from "@ide/contracts";
+import { isKeyValueInspection, isKeyValueScanPattern, type KeyValueInspection, type KeyValueScanPage, type KeyValueSessionScope } from "@ide/contracts";
 import type { KeyValueDatabasePort } from "../ports/key-value-database-port";
 
 export interface KeyBrowserContext { workspaceId: string; generation: number }
@@ -10,6 +10,8 @@ export interface KeyBrowserView {
   hasPage: boolean;
   done: boolean;
   inspection: KeyValueInspection | null;
+  pattern: string;
+  appliedPattern: string | null;
   error: string | null;
   cleanupPending: boolean;
   cleanupFailed: boolean;
@@ -24,7 +26,8 @@ export class LocalKeyBrowserController {
   private attempt: Attempt | null = null;
   private revision = 0;
   private view: KeyBrowserView = { context: null, trusted: false, status: "disconnected",
-    keysBase64: [], hasPage: false, done: false, inspection: null, error: null, cleanupPending: false, cleanupFailed: false };
+    keysBase64: [], hasPage: false, done: false, inspection: null, pattern: "*", appliedPattern: null,
+    error: null, cleanupPending: false, cleanupFailed: false };
 
   constructor(private readonly port: KeyValueDatabasePort) {}
   getSnapshot = (): KeyBrowserView => this.view;
@@ -58,7 +61,8 @@ export class LocalKeyBrowserController {
     const old = this.attempt;
     this.attempt = null;
     this.revision++;
-    const reset: Partial<KeyBrowserView> = { status: "disconnected", keysBase64: [], hasPage: false, done: false, inspection: null, error: null, ...patch };
+    const reset: Partial<KeyBrowserView> = { status: "disconnected", keysBase64: [], hasPage: false, done: false,
+      inspection: null, pattern: "*", appliedPattern: null, error: null, ...patch };
     if (old) { this.view = { ...this.view, ...reset }; this.close(old); }
     else this.publish(reset);
   }
@@ -70,6 +74,9 @@ export class LocalKeyBrowserController {
   setTrusted(trusted: boolean): void {
     if (!trusted) this.retire({ trusted: false });
     else if (this.view.context) this.publish({ trusted: true });
+  }
+  setPattern(pattern: string): void {
+    if (this.view.status === "ready") this.publish({ pattern });
   }
   retryCleanup(): void {
     for (const item of [...this.closing.values()]) if (item.failed) this.close(item.attempt);
@@ -103,15 +110,21 @@ export class LocalKeyBrowserController {
   async scan(restart: boolean): Promise<void> {
     const attempt = this.attempt;
     if (!attempt || this.view.status !== "ready" || (!restart && this.view.hasPage && this.view.done)) return;
+    const pattern = this.view.pattern;
+    if (!isKeyValueScanPattern(pattern)) {
+      this.publish({ error: "Enter a valid key pattern of at most 256 UTF-8 bytes." });
+      return;
+    }
+    if (!restart && this.view.hasPage && pattern !== this.view.appliedPattern) return;
     const revision = this.revision;
     this.publish({ status: "scanning", inspection: null, error: null });
     if (!this.active(attempt, revision)) return;
     try {
       const scope = this.scope(attempt, "scan");
-      const page = await this.port.scan(scope, restart);
+      const page = await this.port.scan(scope, restart, pattern);
       if (!this.active(attempt, revision)) return;
-      if (!validPage(page, scope)) throw new Error("Invalid page");
-      this.publish({ status: "ready", keysBase64: [...page.keysBase64], hasPage: true, done: page.done });
+      if (!validPage(page, scope, pattern)) throw new Error("Invalid page");
+      this.publish({ status: "ready", keysBase64: [...page.keysBase64], hasPage: true, done: page.done, appliedPattern: pattern });
     } catch {
       if (!this.active(attempt, revision)) return;
       this.retire({ error: "Could not read the key page. The response may exceed local limits; reconnect to try again." });
@@ -143,8 +156,9 @@ function sameScope(value: KeyValueSessionScope, scope: KeyValueSessionScope): bo
     value.sessionId === scope.sessionId && value.requestId === scope.requestId;
 }
 
-function validPage(page: KeyValueScanPage, scope: KeyValueSessionScope): boolean {
+function validPage(page: KeyValueScanPage, scope: KeyValueSessionScope, pattern: string): boolean {
   if (!page || !sameScope(page, scope) || !Array.isArray(page.keysBase64) || page.keysBase64.length > 256 || typeof page.done !== "boolean") return false;
+  if (page.pattern === undefined ? pattern !== "*" : page.pattern !== pattern) return false;
   let total = 0;
   try {
     for (const encoded of page.keysBase64) {

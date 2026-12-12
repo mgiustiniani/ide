@@ -252,6 +252,21 @@ export class NativeJavaDatabaseSession {
     await browser.$("li=hex: efbbbf61").waitForDisplayed({ timeout: 10_000 });
     await browser.$("li=(empty key)").waitForDisplayed({ timeout: 10_000 });
     assert.ok((await browser.$('[aria-label="Local key browser"]').getText()).includes("Keys can repeat"));
+    const pattern = browser.$('[aria-label="Key pattern"]');
+    for (const [glob, expected] of [["literal\\?*", "literal?name"], ["he?lo", "hello"]]) {
+      await pattern.setValue(glob);
+      await browser.$("button=Restart scan").click();
+      await browser.waitUntil(async () =>
+        (await browser.$('[aria-label="Local key browser"]').getText()).includes(`Showing keys for pattern ${glob}.`),
+      { timeout: 10_000, timeoutMsg: "The requested key pattern was not applied" });
+      const keys = await browser.$$('[aria-label="Key page"] li');
+      assert.equal(keys.length, 1);
+      assert.equal(await keys[0].getText(), expected);
+    }
+    await pattern.setValue("*");
+    await browser.$("button=Restart scan").click();
+    await browser.$("li=hello").waitForDisplayed({ timeout: 10_000 });
+    await browser.$("li=hex: 00ff78").waitForDisplayed({ timeout: 10_000 });
     await browser.$("button=hello").click();
     const details = browser.$('[aria-label="Key details"]');
     const hasDetails = async (text: string) => (await details.isExisting()) && (await details.getText()).includes(text);

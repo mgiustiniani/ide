@@ -10,6 +10,36 @@ const open = { ...session, trusted: true, port: 6379 };
 beforeEach(() => native.mockReset());
 
 describe("local key-value database adapter", () => {
+  it("passes a bounded pattern as one value and refuses invalid UTF-8 or oversized input", async () => {
+    const adapter = new TauriKeyValueDatabaseAdapter();
+    native.mockResolvedValueOnce({ ...session, keysBase64: [], done: false, pattern: "é*\r\nSET" });
+    await adapter.scan(session, true, "é*\r\nSET");
+    expect(native).toHaveBeenCalledWith("scan_local_key_value_database", {
+      request: { session, restart: true, pattern: "é*\r\nSET" },
+    });
+    await expect(adapter.scan(session, true, "é".repeat(129))).rejects.toThrow("Invalid key scan");
+    await expect(adapter.scan(session, true, "\ud800")).rejects.toThrow("Invalid key scan");
+    expect(native).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves a UTF-8 BOM and accepts exactly 256 encoded bytes", async () => {
+    const adapter = new TauriKeyValueDatabaseAdapter();
+    const pattern = "\ufeff" + "é".repeat(126) + "x";
+    native.mockResolvedValueOnce({ ...session, keysBase64: [], done: false, pattern });
+    await adapter.scan(session, true, pattern);
+    expect(native).toHaveBeenCalledWith("scan_local_key_value_database", {
+      request: { session, restart: true, pattern },
+    });
+  });
+
+  it("refuses a filtered page when the host does not attest the requested pattern", async () => {
+    const adapter = new TauriKeyValueDatabaseAdapter();
+    native.mockResolvedValueOnce({ ...session, keysBase64: [], done: false });
+    await expect(adapter.scan(session, true, "he*")).rejects.toThrow("Invalid key browser response");
+    native.mockResolvedValueOnce({ ...session, keysBase64: [], done: false, pattern: "other*" });
+    await expect(adapter.scan(session, true, "he*")).rejects.toThrow("Invalid key browser response");
+  });
+
   it("correlates a local connection and preserves binary keys", async () => {
     native.mockResolvedValueOnce(session).mockResolvedValueOnce({ ...session, requestId: "scan",
       keysBase64: ["AP94", ""], done: true }).mockResolvedValueOnce(undefined);
@@ -69,7 +99,7 @@ describe("local key-value database adapter", () => {
   it.each([
     { workspaceId: "other" }, { generation: 2 }, { sessionId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
     { requestId: "old" }, { keysBase64: ["invalid!"] }, { keysBase64: ["YR=="] },
-    { keysBase64: Array(257).fill("") }, { done: "yes" },
+    { keysBase64: Array(257).fill("") }, { done: "yes" }, { pattern: "wrong*" },
   ])("rejects malformed or stale scan pages: %j", async (patch) => {
     native.mockResolvedValueOnce({ ...session, keysBase64: ["YQ=="], done: false, ...patch });
     await expect(new TauriKeyValueDatabaseAdapter().scan(session, false)).rejects.toThrow();

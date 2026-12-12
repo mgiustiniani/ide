@@ -34,3 +34,36 @@ it("requires consent, displays binary keys, and retires the connection on worksp
   expect((screen.getByRole("button", { name: "Connect" }) as HTMLButtonElement).disabled).toBe(true);
   await waitFor(() => expect(port.close).toHaveBeenCalledOnce());
 });
+
+it("keeps the active key pattern separate from edits until a scan is restarted", async () => {
+  const port: KeyValueDatabasePort = {
+    open: vi.fn(async ({ workspaceId, generation, sessionId, requestId }) => ({ workspaceId, generation, sessionId, requestId })),
+    scan: vi.fn(async (scope, _restart, pattern) => ({ ...scope, pattern, keysBase64: ["aGVsbG8="], done: false })),
+    inspect: vi.fn(),
+    close: vi.fn(async () => {}),
+  };
+  const view = render(<LocalKeyBrowser port={port} workspaceId="first" generation={1} workspaceSwitching={false} />);
+  fireEvent.click(screen.getByLabelText("Trust this local read-only connection"));
+  fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+  const browse = await screen.findByRole("button", { name: "Browse keys" });
+  await waitFor(() => expect((browse as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(browse);
+  await screen.findByRole("button", { name: "hello" });
+  expect(port.scan).toHaveBeenLastCalledWith(expect.anything(), false, "*");
+
+  fireEvent.change(screen.getByLabelText("Key pattern"), { target: { value: "he*" } });
+  expect(screen.getByText(/restart the scan to apply/i)).toBeTruthy();
+  expect((screen.getByRole("button", { name: "Next page" }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Restart scan" }));
+  await waitFor(() => expect(port.scan).toHaveBeenLastCalledWith(expect.anything(), true, "he*"));
+  expect((await screen.findByText(/Showing keys for pattern/)).textContent).toContain("he*");
+  fireEvent.change(screen.getByLabelText("Key pattern"), { target: { value: "é".repeat(129) } });
+  expect(screen.getByRole("alert").textContent).toContain("256 UTF-8 bytes");
+  expect((screen.getByRole("button", { name: "Restart scan" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByText(/Showing keys for pattern/)).textContent).toContain("he*");
+  view.rerender(<LocalKeyBrowser port={port} workspaceId="second" generation={2} workspaceSwitching={false} />);
+  expect((screen.getByLabelText("Key pattern") as HTMLInputElement).value).toBe("*");
+  expect(screen.queryByText(/Showing keys for pattern/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "hello" })).toBeNull();
+  await waitFor(() => expect(port.close).toHaveBeenCalledOnce());
+});

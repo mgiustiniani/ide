@@ -1,4 +1,4 @@
-import { isKeyValueInspection, type KeyValueInspection, type KeyValueScanPage, type KeyValueSessionScope, type OpenKeyValueDatabase } from "@ide/contracts";
+import { isKeyValueInspection, isKeyValueScanPattern, type KeyValueInspection, type KeyValueScanPage, type KeyValueSessionScope, type OpenKeyValueDatabase } from "@ide/contracts";
 import type { KeyValueDatabasePort } from "@ide/web-core/ports";
 import { invokeTauri } from "./errors";
 
@@ -51,17 +51,19 @@ export class TauriKeyValueDatabaseAdapter implements KeyValueDatabasePort {
     }
   }
 
-  async scan(session: KeyValueSessionScope, restart: boolean): Promise<KeyValueScanPage> {
-    if (!validScope(session) || typeof restart !== "boolean") throw new Error("Invalid key scan request.");
+  async scan(session: KeyValueSessionScope, restart: boolean, pattern = "*"): Promise<KeyValueScanPage> {
+    if (!validScope(session) || typeof restart !== "boolean" || !isKeyValueScanPattern(pattern)) throw new Error("Invalid key scan request.");
     const response = correlated(await invokeTauri<unknown>("scan_local_key_value_database", {
-      request: { session: sessionRequest(session), restart },
+      request: { session: sessionRequest(session), restart, ...(pattern === "*" ? {} : { pattern }) },
     }), session);
-    if (!Array.isArray(response.keysBase64) || response.keysBase64.length > 256 || typeof response.done !== "boolean")
+    if (!Array.isArray(response.keysBase64) || response.keysBase64.length > 256 || typeof response.done !== "boolean" ||
+        (response.pattern === undefined ? pattern !== "*" : response.pattern !== pattern))
       throw new Error("Invalid key browser response.");
     let total = 0;
     for (const key of response.keysBase64) total += keyBytes(key);
     if (total > MAX_REPLY_BYTES) throw new Error("Invalid key browser response.");
-    return { ...sessionRequest(session), keysBase64: [...response.keysBase64] as string[], done: response.done };
+    return { ...sessionRequest(session), keysBase64: [...response.keysBase64] as string[], done: response.done,
+      ...(response.pattern === undefined ? {} : { pattern }) };
   }
 
   async inspect(session: KeyValueSessionScope, keyBase64: string): Promise<KeyValueInspection> {

@@ -14,6 +14,15 @@ export interface OpenKeyValueDatabase extends KeyValueSessionScope {
 export interface KeyValueScanPage extends KeyValueSessionScope {
   keysBase64: string[];
   done: boolean;
+  /** The provider-attested pattern; older unfiltered providers may omit it. */
+  pattern?: string;
+}
+
+/** A bounded UTF-8 glob passed to the provider as one protocol argument. */
+export function isKeyValueScanPattern(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const bytes = new TextEncoder().encode(value);
+  return bytes.length <= 256 && new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes) === value;
 }
 
 /** Observations are sequential and do not constitute a database snapshot. */

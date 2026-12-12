@@ -46,6 +46,8 @@ pub struct SessionRequest {
 pub struct ScanRequest {
     session: SessionRequest,
     restart: bool,
+    #[serde(default)]
+    pattern: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -73,6 +75,7 @@ pub struct ScanResult {
     session_id: String,
     keys_base64: Vec<String>,
     done: bool,
+    pattern: String,
 }
 
 #[derive(Serialize)]
@@ -108,12 +111,33 @@ struct Client {
     input: BufReader<DeadlineConnection>,
     cursor: u64,
     started: bool,
+    pattern: String,
     keys: Vec<Vec<u8>>,
 }
 
 struct Session {
     authority: Authority,
     client: Mutex<Client>,
+}
+
+fn scan_command(cursor: u64, pattern: &str) -> Vec<u8> {
+    let cursor = cursor.to_string();
+    if pattern == "*" {
+        return format!(
+            "*4\r\n$4\r\nSCAN\r\n${}\r\n{}\r\n$5\r\nCOUNT\r\n$2\r\n32\r\n",
+            cursor.len(),
+            cursor
+        )
+        .into_bytes();
+    }
+    format!(
+        "*6\r\n$4\r\nSCAN\r\n${}\r\n{}\r\n$5\r\nCOUNT\r\n$2\r\n32\r\n$5\r\nMATCH\r\n${}\r\n{}\r\n",
+        cursor.len(),
+        cursor,
+        pattern.len(),
+        pattern
+    )
+    .into_bytes()
 }
 
 #[derive(Default)]
@@ -302,6 +326,7 @@ impl KeyValueDatabaseState {
                     input,
                     cursor: 0,
                     started: false,
+                    pattern: "*".to_owned(),
                     keys: Vec::new(),
                 }),
             }),
@@ -368,6 +393,10 @@ impl KeyValueDatabaseState {
     }
 
     fn scan(&self, request: ScanRequest) -> Result<ScanResult, String> {
+        let pattern = request.pattern.as_deref().unwrap_or("*");
+        if pattern.len() > 256 {
+            return Err("The key pattern exceeds 256 UTF-8 bytes.".into());
+        }
         let session = self.lookup(&request.session)?;
         let mut client = session
             .client
@@ -376,17 +405,16 @@ impl KeyValueDatabaseState {
         if client.started && client.cursor == 0 && !request.restart {
             return Err("Restart the scan to browse again.".into());
         }
+        if client.started && !request.restart && client.pattern != pattern {
+            return Err("Restart the scan to change the key pattern.".into());
+        }
         let cursor = if request.restart { 0 } else { client.cursor };
         client.input.get_mut().renew();
-        let command = format!(
-            "*4\r\n$4\r\nSCAN\r\n${}\r\n{}\r\n$5\r\nCOUNT\r\n$2\r\n32\r\n",
-            cursor.to_string().len(),
-            cursor
-        );
+        let command = scan_command(cursor, pattern);
         let result = client
             .input
             .get_mut()
-            .write_all(command.as_bytes())
+            .write_all(&command)
             .map_err(|_| "The local database did not respond.".to_owned())
             .and_then(|_| protocol::scan(&mut client.input))
             .and_then(|page| {
@@ -409,6 +437,7 @@ impl KeyValueDatabaseState {
         }
         client.cursor = page.cursor;
         client.started = true;
+        client.pattern = pattern.to_owned();
         let keys_base64 = page.keys.iter().map(|key| BASE64.encode(key)).collect();
         client.keys = page.keys;
         Ok(ScanResult {
@@ -418,6 +447,7 @@ impl KeyValueDatabaseState {
             session_id: request.session.session_id,
             keys_base64,
             done: page.cursor == 0,
+            pattern: pattern.to_owned(),
         })
     }
 

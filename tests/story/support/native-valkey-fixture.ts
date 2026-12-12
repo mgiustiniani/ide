@@ -36,6 +36,7 @@ export class NativeValkeyFixture {
       "The local port is not owned by the scenario's Valkey process");
     assert.equal(this.child.exitCode, null, "Valkey fixture exited before initialization");
     assert.equal((await this.command([Buffer.from("SET"), Buffer.from("hello"), Buffer.from("value")])).toString(), "+OK\r\n");
+    assert.equal((await this.command([Buffer.from("SET"), Buffer.from("literal?name"), Buffer.from("literal-value")])).toString(), "+OK\r\n");
     assert.equal((await this.command([Buffer.from("SET"), binaryKey, binaryKey])).toString(), "+OK\r\n");
     assert.equal((await this.command([Buffer.from("SET"), bomKey, Buffer.from("bom-value")])).toString(), "+OK\r\n");
     assert.equal((await this.command([Buffer.from("SET"), Buffer.alloc(0), Buffer.from("empty-key-value")])).toString(), "+OK\r\n");
@@ -63,6 +64,7 @@ export class NativeValkeyFixture {
     assert.equal((await this.command([Buffer.from("GET"), bomKey])).toString(), "$9\r\nbom-value\r\n");
     assert.equal((await this.command([Buffer.from("GET"), Buffer.alloc(0)])).toString(), "$15\r\nempty-key-value\r\n");
     assert.equal((await this.command([Buffer.from("GET"), Buffer.from("hello")])).toString(), "$5\r\nvalue\r\n");
+    assert.equal((await this.command([Buffer.from("GET"), Buffer.from("literal?name")])).toString(), "$13\r\nliteral-value\r\n");
     assert.equal((await this.command([Buffer.from("GET"), Buffer.from("expiring")])).toString(), "$9\r\ntemporary\r\n");
     assert.equal((await this.command([Buffer.from("LLEN"), Buffer.from("list")])).toString(), ":1\r\n");
   }

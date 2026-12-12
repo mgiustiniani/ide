@@ -11,7 +11,7 @@ function session(world: StoryWorld): NativeJavaDatabaseSession {
   return value;
 }
 
-When<StoryWorld>("the person browses and inspects a dedicated local Valkey database", { timeout: 60_000 }, async function () {
+When<StoryWorld>("the person browses, filters and inspects a dedicated local Valkey database", { timeout: 60_000 }, async function () {
   const value = session(this);
   try { await value.browseLocalKeys(); }
   catch (error) { value.setFailure(error); await value.captureFailure(); throw error; }

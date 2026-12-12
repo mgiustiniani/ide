@@ -48,6 +48,39 @@ describe("local key browser authority", () => {
     random.mockRestore();
   });
 
+  it("keeps an applied pattern with its cursor and rejects invalid changes without losing the page", async () => {
+    const { controller, port } = setup();
+    vi.mocked(port.scan).mockImplementation(async (scope, _restart, pattern) => ({ ...scope, pattern, keysBase64: ["aGVsbG8="], done: false }));
+    controller.setTrusted(true);
+    await controller.connect(6379);
+    controller.setPattern("he*");
+    await controller.scan(false);
+    expect(port.scan).toHaveBeenLastCalledWith(expect.anything(), false, "he*");
+    controller.setPattern("other*");
+    await controller.scan(false);
+    expect(port.scan).toHaveBeenCalledTimes(1);
+    expect(controller.getSnapshot()).toMatchObject({ pattern: "other*", appliedPattern: "he*", keysBase64: ["aGVsbG8="] });
+    await controller.scan(true);
+    expect(port.scan).toHaveBeenLastCalledWith(expect.anything(), true, "other*");
+    controller.setPattern("é".repeat(129));
+    await controller.scan(true);
+    expect(port.scan).toHaveBeenCalledTimes(2);
+    expect(controller.getSnapshot()).toMatchObject({ appliedPattern: "other*", keysBase64: ["aGVsbG8="],
+      error: expect.stringContaining("256 UTF-8 bytes") });
+  });
+
+  it("does not present a filtered page when the provider omits its applied pattern", async () => {
+    const { controller, port } = setup();
+    controller.setTrusted(true);
+    await controller.connect(6379);
+    controller.setPattern("he*");
+    await controller.scan(false);
+    await flush();
+    expect(controller.getSnapshot()).toMatchObject({ status: "disconnected", hasPage: false,
+      error: expect.stringContaining("Could not read the key page") });
+    expect(port.close).toHaveBeenCalledOnce();
+  });
+
   it("retires an opening connection when trust changes, including a late provider response", async () => {
     const { controller, port } = setup();
     const opened = deferred<Awaited<ReturnType<KeyValueDatabasePort["open"]>>>();

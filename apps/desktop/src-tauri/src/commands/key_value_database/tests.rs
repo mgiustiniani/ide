@@ -114,6 +114,65 @@ fn untrusted_connection_does_not_contact_the_server() {
 }
 
 #[test]
+fn scan_pattern_is_a_bounded_argument_and_cannot_change_mid_cursor() {
+    let fixture = Fixture::new();
+    let (listener, port) = listen();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        expect_bytes(&mut stream, b"*1\r\n$4\r\nPING\r\n");
+        stream.write_all(b"+PONG\r\n").unwrap();
+        expect_bytes(&mut stream, b"*6\r\n$4\r\nSCAN\r\n$1\r\n0\r\n$5\r\nCOUNT\r\n$2\r\n32\r\n$5\r\nMATCH\r\n$5\r\n\xc3\xa9*\r\n\r\n");
+        stream
+            .write_all(b"*2\r\n$1\r\n7\r\n*1\r\n$4\r\nkey1\r\n")
+            .unwrap();
+        expect_bytes(
+            &mut stream,
+            b"*4\r\n$4\r\nSCAN\r\n$1\r\n0\r\n$5\r\nCOUNT\r\n$2\r\n32\r\n",
+        );
+        stream.write_all(b"*2\r\n$1\r\n0\r\n*0\r\n").unwrap();
+    });
+    let state = KeyValueDatabaseState::default();
+    let opened = state
+        .open(fixture.authority.clone(), &fixture.open_request(port))
+        .unwrap();
+    let session = fixture.session(&opened.session_id);
+    let first = state
+        .scan(ScanRequest {
+            session: session.clone(),
+            restart: false,
+            pattern: Some("é*\r\n".into()),
+        })
+        .unwrap();
+    assert!(!first.done);
+    assert!(state
+        .scan(ScanRequest {
+            session: session.clone(),
+            restart: false,
+            pattern: Some("other*".into())
+        })
+        .is_err());
+    assert!(state
+        .scan(ScanRequest {
+            session: session.clone(),
+            restart: true,
+            pattern: Some("é".repeat(129))
+        })
+        .is_err());
+    assert!(
+        state
+            .scan(ScanRequest {
+                session: session.clone(),
+                restart: true,
+                pattern: None
+            })
+            .unwrap()
+            .done
+    );
+    state.close(&session).unwrap();
+    server.join().unwrap();
+}
+
+#[test]
 fn oversized_page_retires_the_session_without_returning_partial_results() {
     let fixture = Fixture::new();
     let (listener, port) = listen();
@@ -135,13 +194,15 @@ fn oversized_page_retires_the_session_without_returning_partial_results() {
     assert!(state
         .scan(ScanRequest {
             session: session.clone(),
-            restart: false
+            restart: false,
+            pattern: None,
         })
         .is_err());
     assert!(state
         .scan(ScanRequest {
             session,
-            restart: false
+            restart: false,
+            pattern: None,
         })
         .is_err());
     server.join().unwrap();
@@ -288,6 +349,7 @@ fn closing_during_scan_rejects_the_late_page() {
         runner.scan(ScanRequest {
             session: request,
             restart: false,
+            pattern: None,
         })
     });
     seen_rx.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -331,6 +393,7 @@ fn close_interrupts_an_inflight_scan_socket() {
         runner.scan(ScanRequest {
             session: scan_session,
             restart: false,
+            pattern: None,
         })
     });
     seen_rx.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -369,7 +432,8 @@ fn stale_workspace_discovery_closes_the_socket_without_sending_a_scan() {
     assert!(state
         .scan(ScanRequest {
             session: fixture.session(&opened.session_id),
-            restart: false
+            restart: false,
+            pattern: None,
         })
         .is_err());
     let closed = result_rx.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -409,7 +473,8 @@ fn failed_preflight_only_retires_the_matching_stale_session() {
         state
             .scan(ScanRequest {
                 session: session.clone(),
-                restart: false
+                restart: false,
+                pattern: None,
             })
             .unwrap()
             .done
@@ -457,6 +522,7 @@ fn workspace_drift_during_scan_retires_the_connection_after_the_reply() {
         runner.scan(ScanRequest {
             session: request,
             restart: false,
+            pattern: None,
         })
     });
     seen_rx.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -615,6 +681,7 @@ fn failed_socket_shutdown_is_reported_and_can_be_retried() {
         runner.scan(ScanRequest {
             session: scan_session,
             restart: false,
+            pattern: None,
         })
     });
     seen_rx.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -694,7 +761,8 @@ fn closing_one_connection_preserves_another_session() {
         state
             .scan(ScanRequest {
                 session: second_session.clone(),
-                restart: false
+                restart: false,
+                pattern: None,
             })
             .unwrap()
             .done
@@ -741,6 +809,7 @@ fn closing_during_inspection_stops_further_reads_and_rejects_the_result() {
         .scan(ScanRequest {
             session: session.clone(),
             restart: false,
+            pattern: None,
         })
         .unwrap();
     assert!(state
@@ -803,6 +872,7 @@ fn closing_while_reading_expiry_prevents_the_value_request() {
         .scan(ScanRequest {
             session: session.clone(),
             restart: false,
+            pattern: None,
         })
         .unwrap();
     let runner = Arc::clone(&state);
@@ -850,6 +920,7 @@ fn scripted_string_inspection(reply: &'static [u8]) -> Result<InspectResult, Str
         .scan(ScanRequest {
             session: session.clone(),
             restart: false,
+            pattern: None,
         })
         .unwrap();
     let result = state.inspect(InspectRequest {
@@ -903,6 +974,7 @@ fn inspection_shares_one_network_budget_across_all_three_commands() {
         .scan(ScanRequest {
             session: session.clone(),
             restart: false,
+            pattern: None,
         })
         .unwrap();
     let started = std::time::Instant::now();
@@ -924,7 +996,8 @@ fn real_valkey_browses_binary_keys_without_mutating_them() {
         .parse()
         .unwrap();
     let fixture = Fixture::new();
-    let mut key = format!("ide-test-{}-", token().unwrap()).into_bytes();
+    let prefix = format!("ide-test-{}-", token().unwrap());
+    let mut key = prefix.as_bytes().to_vec();
     key.extend_from_slice(&[0, 0xff, b'x']);
     let mut seed = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
     write!(seed, "*3\r\n$3\r\nSET\r\n${}\r\n", key.len()).unwrap();
@@ -949,6 +1022,7 @@ fn real_valkey_browses_binary_keys_without_mutating_them() {
             .scan(ScanRequest {
                 session: session.clone(),
                 restart: false,
+                pattern: None,
             })
             .unwrap();
         found |= page
@@ -998,6 +1072,7 @@ fn real_valkey_browses_binary_keys_without_mutating_them() {
             .scan(ScanRequest {
                 session: session.clone(),
                 restart: true,
+                pattern: None,
             })
             .unwrap();
         elapsed.push(started.elapsed().as_micros());
@@ -1006,6 +1081,30 @@ fn real_valkey_browses_binary_keys_without_mutating_them() {
     println!(
         "Local Valkey restart-scan median: {} microseconds (10 samples, small fixture)",
         elapsed[5]
+    );
+    let pattern = format!("{prefix}*");
+    let mut filtered_elapsed = Vec::new();
+    for _ in 0..10 {
+        let started = std::time::Instant::now();
+        let page = state
+            .scan(ScanRequest {
+                session: session.clone(),
+                restart: true,
+                pattern: Some(pattern.clone()),
+            })
+            .unwrap();
+        filtered_elapsed.push(started.elapsed().as_micros());
+        assert_eq!(page.pattern, pattern);
+        assert!(page.done);
+        assert!(page
+            .keys_base64
+            .iter()
+            .any(|encoded| BASE64.decode(encoded).unwrap() == key));
+    }
+    filtered_elapsed.sort_unstable();
+    println!(
+        "Local Valkey filtered restart-scan median: {} microseconds (10 samples, small fixture)",
+        filtered_elapsed[5]
     );
     state.close(&session).unwrap();
     let mut after = client_count(&mut monitor);
@@ -1023,7 +1122,8 @@ fn real_valkey_browses_binary_keys_without_mutating_them() {
     assert!(state
         .scan(ScanRequest {
             session,
-            restart: false
+            restart: false,
+            pattern: None,
         })
         .is_err());
     write!(seed, "*2\r\n$3\r\nGET\r\n${}\r\n", key.len()).unwrap();

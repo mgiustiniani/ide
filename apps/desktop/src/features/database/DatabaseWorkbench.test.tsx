@@ -4,10 +4,17 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { DatabaseProviderCatalog } from "@ide/web-core/database/DatabaseProviderCatalog";
 import { DatabaseTransitionGuard } from "@ide/web-core/database/DatabaseTransitionGuard";
 import { DatabaseWorkbench } from "./DatabaseWorkbench";
+import { localKeyValueProvider } from "./localKeyValueProvider";
 
 afterEach(cleanup);
 
 describe("database workbench contributions", () => {
+  it("discovers key-pattern filtering without advertising database edits", () => {
+    const catalog = new DatabaseProviderCatalog([localKeyValueProvider]);
+    expect(catalog.supporting("key-value", "key-pattern-filter")).toEqual([expect.objectContaining({ id: "local-key-value" })]);
+    expect(catalog.supporting("key-value", "data-editing")).toEqual([]);
+  });
+
   it("keeps a relational session mounted when a key-value view is selected", () => {
     const closed = vi.fn();
     const keyValueOpened = vi.fn();

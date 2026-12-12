@@ -23,6 +23,7 @@ export const DATABASE_CAPABILITIES = Object.freeze([
   "schema-management",
   "import-export",
   "key-exploration",
+  "key-pattern-filter",
   "key-inspection",
   "key-expiry",
 ] as const);
