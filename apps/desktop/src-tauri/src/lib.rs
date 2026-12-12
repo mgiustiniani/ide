@@ -72,6 +72,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::key_value_database::open_local_key_value_database,
             commands::key_value_database::scan_local_key_value_database,
+            commands::key_value_database::inspect_local_key_value_database,
             commands::key_value_database::close_local_key_value_database,
             commands::file_tree::list_directory,
             commands::file_tree::search_workspace_files,

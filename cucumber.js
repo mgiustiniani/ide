@@ -2774,7 +2774,7 @@ const javaDatabaseWorkbenchAppImageNativeGui = {
 };
 const localKeyBrowserAppImageNativeGui = {
   ...common,
-  tags: "@REQ-IDE-JAVA-DATABASE-001 and @local-valkey-key-browser and @desktop and @native-gui and not @web",
+  tags: "@REQ-IDE-DATABASE-KEY-VALUE-001 and @local-valkey-key-browser and @desktop and @native-gui and not @web",
   worldParameters: targets.desktopTauriAppImageWebdriver,
 };
 const javaDatabaseTransactionAppImageNativeGui = {

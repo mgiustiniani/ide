@@ -164,6 +164,11 @@ Declared tags are not proof of native GUI, external provider, packaging, or oper
 |5
 |`@partial`
 
+|`REQ-IDE-DATABASE-KEY-VALUE-001`
+|link:../../features/workspace/native-key-value-database.feature[`features/workspace/native-key-value-database.feature`]
+|1
+|`@partial`
+
 |`REQ-IDE-JAVA-DATABASE-001`
 |link:../../features/workspace/native-java-database.feature[`features/workspace/native-java-database.feature`]
 |5

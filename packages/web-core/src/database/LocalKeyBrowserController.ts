@@ -1,14 +1,15 @@
-import type { KeyValueScanPage, KeyValueSessionScope } from "@ide/contracts";
+import { isKeyValueInspection, type KeyValueInspection, type KeyValueScanPage, type KeyValueSessionScope } from "@ide/contracts";
 import type { KeyValueDatabasePort } from "../ports/key-value-database-port";
 
 export interface KeyBrowserContext { workspaceId: string; generation: number }
 export interface KeyBrowserView {
   context: KeyBrowserContext | null;
   trusted: boolean;
-  status: "disconnected" | "connecting" | "ready" | "scanning";
+  status: "disconnected" | "connecting" | "ready" | "scanning" | "inspecting";
   keysBase64: readonly string[];
   hasPage: boolean;
   done: boolean;
+  inspection: KeyValueInspection | null;
   error: string | null;
   cleanupPending: boolean;
   cleanupFailed: boolean;
@@ -23,7 +24,7 @@ export class LocalKeyBrowserController {
   private attempt: Attempt | null = null;
   private revision = 0;
   private view: KeyBrowserView = { context: null, trusted: false, status: "disconnected",
-    keysBase64: [], hasPage: false, done: false, error: null, cleanupPending: false, cleanupFailed: false };
+    keysBase64: [], hasPage: false, done: false, inspection: null, error: null, cleanupPending: false, cleanupFailed: false };
 
   constructor(private readonly port: KeyValueDatabasePort) {}
   getSnapshot = (): KeyBrowserView => this.view;
@@ -57,7 +58,7 @@ export class LocalKeyBrowserController {
     const old = this.attempt;
     this.attempt = null;
     this.revision++;
-    const reset: Partial<KeyBrowserView> = { status: "disconnected", keysBase64: [], hasPage: false, done: false, error: null, ...patch };
+    const reset: Partial<KeyBrowserView> = { status: "disconnected", keysBase64: [], hasPage: false, done: false, inspection: null, error: null, ...patch };
     if (old) { this.view = { ...this.view, ...reset }; this.close(old); }
     else this.publish(reset);
   }
@@ -103,7 +104,7 @@ export class LocalKeyBrowserController {
     const attempt = this.attempt;
     if (!attempt || this.view.status !== "ready" || (!restart && this.view.hasPage && this.view.done)) return;
     const revision = this.revision;
-    this.publish({ status: "scanning", error: null });
+    this.publish({ status: "scanning", inspection: null, error: null });
     if (!this.active(attempt, revision)) return;
     try {
       const scope = this.scope(attempt, "scan");
@@ -114,6 +115,23 @@ export class LocalKeyBrowserController {
     } catch {
       if (!this.active(attempt, revision)) return;
       this.retire({ error: "Could not read the key page. The response may exceed local limits; reconnect to try again." });
+    }
+  }
+  async inspect(keyBase64: string): Promise<void> {
+    const attempt = this.attempt;
+    if (!attempt || this.view.status !== "ready" || !this.view.keysBase64.includes(keyBase64)) return;
+    const revision = this.revision;
+    this.publish({ status: "inspecting", inspection: null, error: null });
+    if (!this.active(attempt, revision)) return;
+    try {
+      const scope = this.scope(attempt, "inspect");
+      const result = await this.port.inspect(scope, keyBase64);
+      if (!this.active(attempt, revision)) return;
+      if (!isKeyValueInspection(result, scope, keyBase64)) throw new Error("Invalid inspection");
+      this.publish({ status: "ready", inspection: { ...result, expiry: { ...result.expiry } } });
+    } catch {
+      if (!this.active(attempt, revision)) return;
+      this.retire({ error: "Could not inspect the key. It may have changed, be unavailable, or exceed the value limit; reconnect to try again." });
     }
   }
   disconnect(): void { this.retire({}); }

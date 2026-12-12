@@ -5,6 +5,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 const binaryKey = Buffer.from([0, 255, 120]);
+const bomKey = Buffer.from([0xef, 0xbb, 0xbf, 0x61]);
 
 /** A server owned by one native scenario, with persistence and remote access disabled. */
 export class NativeValkeyFixture {
@@ -35,12 +36,25 @@ export class NativeValkeyFixture {
       "The local port is not owned by the scenario's Valkey process");
     assert.equal(this.child.exitCode, null, "Valkey fixture exited before initialization");
     assert.equal((await this.command([Buffer.from("SET"), Buffer.from("hello"), Buffer.from("value")])).toString(), "+OK\r\n");
-    assert.equal((await this.command([Buffer.from("SET"), binaryKey, Buffer.from("binary-value")])).toString(), "+OK\r\n");
+    assert.equal((await this.command([Buffer.from("SET"), binaryKey, binaryKey])).toString(), "+OK\r\n");
+    assert.equal((await this.command([Buffer.from("SET"), bomKey, Buffer.from("bom-value")])).toString(), "+OK\r\n");
+    assert.equal((await this.command([Buffer.from("SET"), Buffer.alloc(0), Buffer.from("empty-key-value")])).toString(), "+OK\r\n");
+    assert.equal((await this.command([Buffer.from("SET"), Buffer.from("expiring"), Buffer.from("temporary"), Buffer.from("PX"), Buffer.from("60000")])).toString(), "+OK\r\n");
+    assert.equal((await this.command([Buffer.from("SET"), Buffer.from("gone"), Buffer.from("temporary")])).toString(), "+OK\r\n");
+    assert.equal((await this.command([Buffer.from("LPUSH"), Buffer.from("list"), Buffer.from("element")])).toString(), ":1\r\n");
+  }
+
+  async removeGone(): Promise<void> {
+    assert.equal((await this.command([Buffer.from("DEL"), Buffer.from("gone")])).toString(), ":1\r\n");
   }
 
   async assertUnchanged(): Promise<void> {
-    assert.equal((await this.command([Buffer.from("GET"), binaryKey])).toString(), "$12\r\nbinary-value\r\n");
+    assert.deepEqual(await this.command([Buffer.from("GET"), binaryKey]), Buffer.from([36, 51, 13, 10, 0, 255, 120, 13, 10]));
+    assert.equal((await this.command([Buffer.from("GET"), bomKey])).toString(), "$9\r\nbom-value\r\n");
+    assert.equal((await this.command([Buffer.from("GET"), Buffer.alloc(0)])).toString(), "$15\r\nempty-key-value\r\n");
     assert.equal((await this.command([Buffer.from("GET"), Buffer.from("hello")])).toString(), "$5\r\nvalue\r\n");
+    assert.equal((await this.command([Buffer.from("GET"), Buffer.from("expiring")])).toString(), "$9\r\ntemporary\r\n");
+    assert.equal((await this.command([Buffer.from("LLEN"), Buffer.from("list")])).toString(), ":1\r\n");
   }
 
   async stop(): Promise<void> {

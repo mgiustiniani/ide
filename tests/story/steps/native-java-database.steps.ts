@@ -11,13 +11,13 @@ function session(world: StoryWorld): NativeJavaDatabaseSession {
   return value;
 }
 
-When<StoryWorld>("the person browses a dedicated local Valkey database", { timeout: 60_000 }, async function () {
+When<StoryWorld>("the person browses and inspects a dedicated local Valkey database", { timeout: 60_000 }, async function () {
   const value = session(this);
   try { await value.browseLocalKeys(); }
   catch (error) { value.setFailure(error); await value.captureFailure(); throw error; }
 });
 
-Then<StoryWorld>("the local keys are shown and their values remain unchanged", function () {
+Then<StoryWorld>("key types, expiry and values are shown without changing the database", function () {
   if (!session(this).evidence().localKeysBrowsed) throw new Error("Local key browsing evidence is incomplete");
 });
 
@@ -34,6 +34,14 @@ Given<StoryWorld>(
     });
   },
 );
+
+Given<StoryWorld>("the native database workbench has an isolated workspace", { timeout: 15_000 }, async function () {
+  if (!matchesNativeArtifactEvidence(this.targetEvidence))
+    throw new Error("Database acceptance requires the artifact selected by the native runner.");
+  const value = new NativeJavaDatabaseSession();
+  sessions.set(this, value);
+  await value.prepare({ driver: this.targetProfile.driver }, false);
+});
 
 When<StoryWorld>(
   "the person connects to the empty H2 database and inspects its schema",
@@ -150,7 +158,7 @@ Then<StoryWorld>(
   },
 );
 
-After<StoryWorld>({ tags: "@REQ-IDE-JAVA-DATABASE-001", timeout: 30_000 }, async function () {
+After<StoryWorld>({ tags: "@REQ-IDE-JAVA-DATABASE-001 or @REQ-IDE-DATABASE-KEY-VALUE-001", timeout: 30_000 }, async function () {
   await sessions.get(this)?.dispose();
 });
 

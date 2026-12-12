@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { LocalKeyBrowserController } from "@ide/web-core/database/LocalKeyBrowserController";
 import type { KeyValueDatabasePort } from "@ide/web-core/ports";
+import type { KeyValueInspection } from "@ide/contracts";
 
 interface Props {
   port: KeyValueDatabasePort;
@@ -11,15 +12,25 @@ interface Props {
 const buttonClass = "rounded border border-[var(--border-default)] px-3 py-1 text-sm disabled:cursor-not-allowed disabled:opacity-50";
 const inputClass = "w-24 rounded border border-[var(--border-default)] bg-[var(--surface-primary)] px-2 py-1 text-sm text-[var(--text-primary)]";
 
-function displayKey(encoded: string): string {
+function displayBytes(encoded: string, empty: string): string {
   const raw = atob(encoded);
-  if (!raw) return "(empty key)";
+  if (!raw) return empty;
   const bytes = Uint8Array.from(raw, (character) => character.charCodeAt(0));
   try {
-    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    if (!/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(text)) return text;
+    const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    if (!/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(text)) return text;
   } catch { /* Binary keys are displayed without decoding. */ }
   return `hex: ${[...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+}
+
+function hexBytes(encoded: string): string {
+  return [...atob(encoded)].map((byte) => byte.charCodeAt(0).toString(16).padStart(2, "0")).join("") || "(empty)";
+}
+
+function expiry(value: KeyValueInspection["expiry"]): string {
+  if (value.state === "missing") return "Key did not exist when expiry was read.";
+  if (value.state === "persistent") return "No expiration when expiry was read.";
+  return `${value.milliseconds} ms remaining when expiry was read.`;
 }
 
 /** Explicit local, read-only key browsing; no generic query or database mutation. */
@@ -61,10 +72,24 @@ export function LocalKeyBrowser(props: Props): JSX.Element {
     {view.error ? <p role="alert">{view.error}</p> : null}
     {view.status === "connecting" ? <p role="status">Connecting…</p> : null}
     {view.status === "scanning" ? <p role="status">Reading keys…</p> : null}
+    {view.status === "inspecting" ? <p role="status">Reading key details…</p> : null}
     {view.hasPage ? <>
       <p>{view.done ? "Scan complete." : "More pages may be available."} Keys can repeat and the keyspace can change during a scan.</p>
+      <p>Select a key to inspect its type, expiry and string value.</p>
       {view.keysBase64.length ? <ul aria-label="Key page" className="space-y-1">{view.keysBase64.map((key, index) =>
-        <li key={`${index}:${key}`} className="break-all font-mono">{displayKey(key)}</li>)}</ul> : <p>No keys in this page.</p>}
+        <li key={`${index}:${key}`} className="break-all font-mono"><button type="button" className={buttonClass + " text-left"}
+          disabled={!active || view.status !== "ready"} onClick={() => { if (current()) void controller.inspect(key); }}>
+          {displayBytes(key, "(empty key)")}</button></li>)}</ul> : <p>No keys in this page.</p>}
     </> : null}
+    {view.inspection ? <section aria-label="Key details" className="rounded border border-[var(--border-default)] p-2">
+      <h4 className="font-semibold">Key details</h4>
+      <p className="break-all font-mono">Key bytes (hex): {hexBytes(view.inspection.keyBase64)}</p>
+      <p>Type when read: {view.inspection.keyType}</p>
+      <p>{expiry(view.inspection.expiry)}</p>
+      {view.inspection.valueStatus === "available" && view.inspection.valueBase64 !== null
+        ? <><p>String value</p><pre className="whitespace-pre-wrap break-all">{displayBytes(view.inspection.valueBase64, "(empty value)")}</pre></>
+        : <p>{view.inspection.valueStatus === "missing" ? "Key was missing when read." : "Value inspection is available for strings only."}</p>}
+      <p>Type, expiry and value are read separately and can change between requests.</p>
+    </section> : null}
   </section>;
 }

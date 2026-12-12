@@ -42,6 +42,30 @@ describe("local key-value database adapter", () => {
     await expect(new TauriKeyValueDatabaseAdapter().open(open)).rejects.toThrow("could not be closed");
   });
 
+  it("preserves a binary value and exact expiry while correlating the selected key", async () => {
+    const result = { ...session, keyBase64: "AP94", keyType: "string", expiry: { state: "expires", milliseconds: "9223372036854775807" }, valueStatus: "available", valueBase64: "AP94" };
+    native.mockResolvedValueOnce(result);
+    expect(await new TauriKeyValueDatabaseAdapter().inspect(session, "AP94")).toEqual(result);
+    expect(native).toHaveBeenCalledWith("inspect_local_key_value_database", { request: { session, keyBase64: "AP94" } });
+  });
+
+  it.each([
+    { keyType: "none", expiry: { state: "missing" }, valueStatus: "missing" },
+    { keyType: "list", expiry: { state: "persistent" }, valueStatus: "unsupported" },
+  ])("retains non-string and missing key observations: %j", async (observation) => {
+    const result = { ...session, keyBase64: "", valueBase64: null, ...observation };
+    native.mockResolvedValueOnce(result);
+    expect(await new TauriKeyValueDatabaseAdapter().inspect(session, "")).toEqual(result);
+  });
+
+  it.each([
+    { keyBase64: "YQ==" }, { generation: 2 }, { keyType: "list" }, { valueBase64: "YR==" },
+    { expiry: { state: "expires", milliseconds: "-3" } }, { expiry: { state: "expires", milliseconds: "9223372036854775808" } }, { valueStatus: "missing" },
+  ])("rejects malformed or stale key inspection: %j", async (patch) => {
+    native.mockResolvedValueOnce({ ...session, keyBase64: "AP94", keyType: "string", expiry: { state: "persistent" }, valueStatus: "available", valueBase64: "YQ==", ...patch });
+    await expect(new TauriKeyValueDatabaseAdapter().inspect(session, "AP94")).rejects.toThrow();
+  });
+
   it.each([
     { workspaceId: "other" }, { generation: 2 }, { sessionId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
     { requestId: "old" }, { keysBase64: ["invalid!"] }, { keysBase64: ["YR=="] },

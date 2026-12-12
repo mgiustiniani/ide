@@ -1,4 +1,4 @@
-import type { KeyValueScanPage, KeyValueSessionScope, OpenKeyValueDatabase } from "@ide/contracts";
+import { isKeyValueInspection, type KeyValueInspection, type KeyValueScanPage, type KeyValueSessionScope, type OpenKeyValueDatabase } from "@ide/contracts";
 import type { KeyValueDatabasePort } from "@ide/web-core/ports";
 import { invokeTauri } from "./errors";
 
@@ -62,6 +62,17 @@ export class TauriKeyValueDatabaseAdapter implements KeyValueDatabasePort {
     for (const key of response.keysBase64) total += keyBytes(key);
     if (total > MAX_REPLY_BYTES) throw new Error("Invalid key browser response.");
     return { ...sessionRequest(session), keysBase64: [...response.keysBase64] as string[], done: response.done };
+  }
+
+  async inspect(session: KeyValueSessionScope, keyBase64: string): Promise<KeyValueInspection> {
+    if (!validScope(session)) throw new Error("Invalid key inspection request.");
+    keyBytes(keyBase64);
+    const response = await invokeTauri<unknown>("inspect_local_key_value_database", {
+      request: { session: sessionRequest(session), keyBase64 },
+    });
+    if (!isKeyValueInspection(response, session, keyBase64)) throw new Error("Invalid key inspection response.");
+    return { ...sessionRequest(session), keyBase64, keyType: response.keyType,
+      expiry: { ...response.expiry }, valueBase64: response.valueBase64, valueStatus: response.valueStatus };
   }
 
   async close(session: KeyValueSessionScope): Promise<void> {

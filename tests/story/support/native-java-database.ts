@@ -19,6 +19,7 @@ import { nativeArtifactEvidence } from "./native-artifact-evidence.js";
 import { NativeValkeyFixture } from "./native-valkey-fixture.js";
 
 export const JAVA_DATABASE_REQUIREMENT = "REQ-IDE-JAVA-DATABASE-001";
+export const KEY_VALUE_DATABASE_REQUIREMENT = "REQ-IDE-DATABASE-KEY-VALUE-001";
 
 async function snapshotWorkspace(root: string): Promise<string> {
   const entries: string[] = [];
@@ -121,26 +122,26 @@ export class NativeJavaDatabaseSession {
     this.#failure = error;
   }
 
-  async prepare(profile: { driver: string }): Promise<void> {
+  async prepare(profile: { driver: string }, includeJdbc = true): Promise<void> {
     assert.equal(profile.driver, "tauri-webdriver");
-    const sourceDriver = process.env.IDE_STORY_JAVA_DATABASE_DRIVER_PATH;
-    assert.ok(
-      sourceDriver && path.isAbsolute(sourceDriver),
-      "set IDE_STORY_JAVA_DATABASE_DRIVER_PATH to an absolute H2 driver JAR",
-    );
-    assert.equal(path.extname(sourceDriver).toLowerCase(), ".jar");
-    const sourceMetadata = await stat(sourceDriver);
-    assert.ok(
-      sourceMetadata.isFile() &&
-        sourceMetadata.size > 0 &&
-        sourceMetadata.size <= 128 * 1024 * 1024,
-    );
+    let sourceDriver: string | null = null;
+    if (includeJdbc) {
+      const requested = process.env.IDE_STORY_JAVA_DATABASE_DRIVER_PATH;
+      assert.ok(requested && path.isAbsolute(requested),
+        "set IDE_STORY_JAVA_DATABASE_DRIVER_PATH to an absolute H2 driver JAR");
+      assert.equal(path.extname(requested).toLowerCase(), ".jar");
+      const metadata = await stat(requested);
+      assert.ok(metadata.isFile() && metadata.size > 0 && metadata.size <= 128 * 1024 * 1024);
+      sourceDriver = await realpath(requested);
+    }
 
-    this.#lease = await NativeScenarioEnvironmentLease.acquire(JAVA_DATABASE_REQUIREMENT);
+    this.#lease = await NativeScenarioEnvironmentLease.acquire(includeJdbc ? JAVA_DATABASE_REQUIREMENT : KEY_VALUE_DATABASE_REQUIREMENT);
     this.#proof.workspace = this.#lease.paths.workspace;
-    const driverDirectory = path.join(this.#lease.paths.workspace, "drivers");
-    await mkdir(driverDirectory, { recursive: true });
-    await copyFile(await realpath(sourceDriver), path.join(driverDirectory, "h2.jar"));
+    if (sourceDriver) {
+      const driverDirectory = path.join(this.#lease.paths.workspace, "drivers");
+      await mkdir(driverDirectory, { recursive: true });
+      await copyFile(sourceDriver, path.join(driverDirectory, "h2.jar"));
+    }
     this.#databasePath = path.join(this.#lease.paths.root, "h2-database");
     this.#secondaryPath = path.join(this.#lease.paths.root, "database-secondary");
     const timestamp = "2026-01-01T00:00:00Z";
@@ -245,7 +246,34 @@ export class NativeJavaDatabaseSession {
     await browse.click();
     await browser.$("li=hello").waitForDisplayed({ timeout: 10_000 });
     await browser.$("li=hex: 00ff78").waitForDisplayed({ timeout: 10_000 });
+    await browser.$("li=hex: efbbbf61").waitForDisplayed({ timeout: 10_000 });
+    await browser.$("li=(empty key)").waitForDisplayed({ timeout: 10_000 });
     assert.ok((await browser.$('[aria-label="Local key browser"]').getText()).includes("Keys can repeat"));
+    await browser.$("button=hello").click();
+    const details = browser.$('[aria-label="Key details"]');
+    const hasDetails = async (text: string) => (await details.isExisting()) && (await details.getText()).includes(text);
+    await details.waitForDisplayed({ timeout: 5_000 });
+    assert.ok((await details.getText()).includes("No expiration when expiry was read."));
+    assert.equal(await details.$("pre").getText(), "value");
+    await browser.$("button=hex: 00ff78").click();
+    await browser.waitUntil(() => hasDetails("hex: 00ff78"), { timeout: 5_000 });
+    assert.equal(await details.$("pre").getText(), "hex: 00ff78");
+    await browser.$("button=hex: efbbbf61").click();
+    await browser.waitUntil(() => hasDetails("bom-value"), { timeout: 5_000 });
+    assert.ok((await details.getText()).includes("Key bytes (hex): efbbbf61"));
+    await browser.$("button=(empty key)").click();
+    await browser.waitUntil(() => hasDetails("empty-key-value"), { timeout: 5_000 });
+    assert.ok((await details.getText()).includes("Key bytes (hex): (empty)"));
+    await browser.$("button=list").click();
+    await browser.waitUntil(() => hasDetails("Type when read: list"), { timeout: 5_000 });
+    assert.ok((await details.getText()).includes("Value inspection is available for strings only."));
+    await browser.$("button=expiring").click();
+    await browser.waitUntil(() => hasDetails("temporary"), { timeout: 5_000 });
+    const ttlMatch = (await details.getText()).match(/(\d+) ms remaining when expiry was read/);
+    assert.ok(ttlMatch && Number(ttlMatch[1]) > 0 && Number(ttlMatch[1]) <= 60_000);
+    await this.#valkey.removeGone();
+    await browser.$("button=gone").click();
+    await browser.waitUntil(() => hasDetails("Key was missing when read."), { timeout: 5_000 });
     await selector.selectByAttribute("value", "jdbc");
     await browser.$('[aria-label="SQL database"]').waitForDisplayed({ timeout: 5_000 });
     await selector.selectByAttribute("value", "local-key-value");

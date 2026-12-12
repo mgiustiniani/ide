@@ -11,6 +11,60 @@ pub(super) struct ScanPage {
     pub keys: Vec<Vec<u8>>,
 }
 
+pub(super) fn key_type<R: BufRead>(input: &mut R) -> Result<String, String> {
+    let mut reader = Reader {
+        input,
+        remaining: MAX_REPLY,
+    };
+    let value = reader.line(b'+')?;
+    if value.is_empty()
+        || !value
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(b))
+    {
+        return Err("The server returned an invalid key type.".into());
+    }
+    String::from_utf8(value).map_err(|_| "The server returned an invalid key type.".into())
+}
+
+pub(super) fn ttl<R: BufRead>(input: &mut R) -> Result<i64, String> {
+    let mut reader = Reader {
+        input,
+        remaining: MAX_REPLY,
+    };
+    let line = reader.line(b':')?;
+    let number = std::str::from_utf8(&line)
+        .ok()
+        .and_then(|value| value.parse::<i64>().ok())
+        .filter(|value| *value >= -2)
+        .ok_or("The server returned an invalid expiry.")?;
+    Ok(number)
+}
+
+pub(super) fn value<R: BufRead>(input: &mut R) -> Result<Option<Vec<u8>>, String> {
+    let mut reader = Reader {
+        input,
+        remaining: MAX_REPLY,
+    };
+    let line = reader.line(b'$')?;
+    if line == b"-1" {
+        return Ok(None);
+    }
+    if line.is_empty() || !line.iter().all(u8::is_ascii_digit) {
+        return Err("The server returned an invalid value.".into());
+    }
+    let length = std::str::from_utf8(&line)
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|length| *length <= 64 * 1024)
+        .ok_or("The value exceeds the local limit.")?;
+    let bytes = reader.bytes(length)?;
+    if reader.bytes(2)? != b"\r\n" {
+        return Err("The server returned an invalid value.".into());
+    }
+    Ok(Some(bytes))
+}
+
 struct Reader<'a, R> {
     input: &'a mut R,
     remaining: usize,
@@ -158,5 +212,29 @@ mod tests {
             reply.extend_from_slice(b"\r\n");
         }
         assert!(scan(&mut Cursor::new(reply)).is_err());
+    }
+
+    #[test]
+    fn inspection_preserves_binary_values_and_expiry_sentinels() {
+        assert_eq!(
+            key_type(&mut Cursor::new(b"+string\r\n")).unwrap(),
+            "string"
+        );
+        assert_eq!(ttl(&mut Cursor::new(b":-2\r\n")).unwrap(), -2);
+        assert_eq!(ttl(&mut Cursor::new(b":-1\r\n")).unwrap(), -1);
+        assert_eq!(
+            ttl(&mut Cursor::new(b":9223372036854775807\r\n")).unwrap(),
+            i64::MAX
+        );
+        assert_eq!(
+            value(&mut Cursor::new(b"$3\r\n\0\xffx\r\n")).unwrap(),
+            Some(vec![0, 255, 120])
+        );
+        assert_eq!(value(&mut Cursor::new(b"$-1\r\n")).unwrap(), None);
+        for reply in ["$65537\r\n", "$-2\r\n", "$2\r\na", "-WRONGTYPE error\r\n"] {
+            assert!(value(&mut Cursor::new(reply.as_bytes())).is_err());
+        }
+        assert!(ttl(&mut Cursor::new(b":-3\r\n")).is_err());
+        assert!(key_type(&mut Cursor::new(b"+bad type\r\n")).is_err());
     }
 }

@@ -1,5 +1,6 @@
 //! Read-only key browsing for a local standalone Valkey or Redis server.
 mod connection;
+mod inspection;
 mod protocol;
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
@@ -47,6 +48,13 @@ pub struct ScanRequest {
     restart: bool,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct InspectRequest {
+    session: SessionRequest,
+    key_base64: String,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OpenResult {
@@ -67,6 +75,28 @@ pub struct ScanResult {
     done: bool,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InspectResult {
+    workspace_id: String,
+    generation: u64,
+    request_id: String,
+    session_id: String,
+    key_base64: String,
+    key_type: String,
+    expiry: KeyExpiry,
+    value_base64: Option<String>,
+    value_status: &'static str,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+enum KeyExpiry {
+    Missing,
+    Persistent,
+    Expires { milliseconds: String },
+}
+
 #[derive(Clone)]
 struct Authority {
     binding: CurrentWorkspaceBinding,
@@ -78,6 +108,7 @@ struct Client {
     input: BufReader<DeadlineConnection>,
     cursor: u64,
     started: bool,
+    keys: Vec<Vec<u8>>,
 }
 
 struct Session {
@@ -245,6 +276,7 @@ impl KeyValueDatabaseState {
                     input,
                     cursor: 0,
                     started: false,
+                    keys: Vec::new(),
                 }),
             }),
         );
@@ -320,13 +352,64 @@ impl KeyValueDatabaseState {
         }
         client.cursor = page.cursor;
         client.started = true;
+        let keys_base64 = page.keys.iter().map(|key| BASE64.encode(key)).collect();
+        client.keys = page.keys;
         Ok(ScanResult {
             workspace_id: request.session.workspace_id,
             generation: request.session.generation,
             request_id: request.session.request_id,
             session_id: request.session.session_id,
-            keys_base64: page.keys.iter().map(|key| BASE64.encode(key)).collect(),
+            keys_base64,
             done: page.cursor == 0,
+        })
+    }
+
+    fn inspect(&self, request: InspectRequest) -> Result<InspectResult, String> {
+        let session = self.lookup(&request.session)?;
+        let mut client = session
+            .client
+            .try_lock()
+            .map_err(|_| "A database operation is already in progress.")?;
+        if request.key_base64.len() > 10_924 {
+            return Err("The key is invalid.".into());
+        }
+        let key = BASE64
+            .decode(&request.key_base64)
+            .map_err(|_| "The key is invalid.")?;
+        if key.len() > 8192
+            || BASE64.encode(&key) != request.key_base64
+            || !client.keys.contains(&key)
+        {
+            return Err("The key is not in the current page.".into());
+        }
+        let observation = match inspection::read(&mut client.input, &key, || {
+            current(&session.authority) && self.is_same(&request.session.session_id, &session)
+        }) {
+            Ok(value) => value,
+            Err(error) => {
+                self.remove_if_same(&request.session.session_id, &session);
+                return Err(error);
+            }
+        };
+        if !current(&session.authority) || !self.is_same(&request.session.session_id, &session) {
+            return Err("The database session is no longer current.".into());
+        }
+        Ok(InspectResult {
+            workspace_id: request.session.workspace_id,
+            generation: request.session.generation,
+            request_id: request.session.request_id,
+            session_id: request.session.session_id,
+            key_base64: request.key_base64,
+            key_type: observation.key_type,
+            expiry: match observation.ttl {
+                -2 => KeyExpiry::Missing,
+                -1 => KeyExpiry::Persistent,
+                value => KeyExpiry::Expires {
+                    milliseconds: value.to_string(),
+                },
+            },
+            value_base64: observation.value.map(|value| BASE64.encode(value)),
+            value_status: observation.value_status,
         })
     }
 
@@ -424,6 +507,20 @@ pub async fn scan_local_key_value_database(
         &request.session.request_id,
     )?;
     super::blocking::run(move || window.state::<KeyValueDatabaseState>().scan(request)).await
+}
+
+#[tauri::command]
+pub async fn inspect_local_key_value_database(
+    window: WebviewWindow,
+    request: InspectRequest,
+) -> Result<InspectResult, String> {
+    authorize(
+        &window,
+        &request.session.workspace_id,
+        request.session.generation,
+        &request.session.request_id,
+    )?;
+    super::blocking::run(move || window.state::<KeyValueDatabaseState>().inspect(request)).await
 }
 
 #[tauri::command]

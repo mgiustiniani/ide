@@ -1,15 +1,7 @@
 @REQ-IDE-JAVA-DATABASE-001 @partial @desktop @native-gui @functional-requirement @e2e @java-database-native
-Feature: Work with databases
-  Developers can use a trusted JDBC driver to inspect a schema and submit SQL explicitly, or
-  browse keys on a trusted local Valkey server. Credentials remain in memory, and results are bounded.
-
-  @local-valkey-key-browser
-  Scenario: Browse a local key-value database without changing its contents
-    Given the native Java database tool has an isolated workspace and H2 driver
-    When the person browses a dedicated local Valkey database
-    Then the local keys are shown and their values remain unchanged
-    When the person closes the database IDE window
-    Then the database IDE exits cleanly and the workspace remains unchanged
+Feature: Inspect and query JDBC databases
+  Developers can use a trusted JDBC driver to inspect a schema and submit SQL explicitly.
+  Credentials remain in memory, and result and schema views are bounded.
 
   @database-workbench-catalog
   Scenario: Connect to H2, change data explicitly, and inspect the updated schema

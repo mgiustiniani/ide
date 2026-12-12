@@ -12,6 +12,7 @@ function setup() {
   const port: KeyValueDatabasePort = {
     open: vi.fn(async ({ workspaceId, generation, sessionId, requestId }) => ({ workspaceId, generation, sessionId, requestId })),
     scan: vi.fn(async (scope) => ({ ...scope, keysBase64: ["AP94", ""], done: true })),
+    inspect: vi.fn(async (scope, keyBase64) => ({ ...scope, keyBase64, keyType: "string", expiry: { state: "persistent" }, valueStatus: "available", valueBase64: "AP94" })),
     close: vi.fn(async () => {}),
   };
   const controller = new LocalKeyBrowserController(port);
@@ -123,5 +124,48 @@ describe("local key browser authority", () => {
     await flush();
     expect(controller.getSnapshot()).toMatchObject({ status: "disconnected", keysBase64: [], error: expect.stringContaining("Could not read") });
     expect(port.close).toHaveBeenCalledOnce();
+  });
+
+  it("only inspects a key on the current page and drops a late value after trust is revoked", async () => {
+    const { controller, port } = setup();
+    controller.setTrusted(true);
+    await controller.connect(6379);
+    await controller.scan(false);
+    await controller.inspect("YQ==");
+    expect(port.inspect).not.toHaveBeenCalled();
+    const pending = deferred<Awaited<ReturnType<KeyValueDatabasePort["inspect"]>>>();
+    let scope!: Parameters<KeyValueDatabasePort["inspect"]>[0];
+    vi.mocked(port.inspect).mockImplementationOnce((value) => { scope = value; return pending.promise; });
+    const operation = controller.inspect("AP94");
+    controller.setTrusted(false);
+    pending.resolve({ ...scope, keyBase64: "AP94", keyType: "string", expiry: { state: "persistent" }, valueStatus: "available", valueBase64: "c2VjcmV0" });
+    await operation;
+    expect(controller.getSnapshot()).toMatchObject({ status: "disconnected", inspection: null, keysBase64: [] });
+  });
+
+  it("rejects invalid inspection data and retires the session", async () => {
+    const { controller, port } = setup();
+    controller.setTrusted(true);
+    await controller.connect(6379);
+    await controller.scan(false);
+    vi.mocked(port.inspect).mockImplementationOnce(async (scope, keyBase64) => ({ ...scope, keyBase64,
+      keyType: "string", expiry: { state: "persistent" }, valueStatus: "available", valueBase64: "YR==" }));
+    await controller.inspect("AP94");
+    await flush();
+    expect(controller.getSnapshot()).toMatchObject({ status: "disconnected", inspection: null, error: expect.stringContaining("Could not inspect") });
+    expect(port.close).toHaveBeenCalledOnce();
+  });
+
+  it("retains an independent copy of the validated expiry observation", async () => {
+    const { controller, port } = setup();
+    controller.setTrusted(true);
+    await controller.connect(6379);
+    await controller.scan(false);
+    const expiry = { state: "expires" as const, milliseconds: "20" };
+    vi.mocked(port.inspect).mockImplementationOnce(async (scope, keyBase64) => ({ ...scope, keyBase64,
+      keyType: "string", expiry, valueStatus: "available", valueBase64: "YQ==" }));
+    await controller.inspect("AP94");
+    expiry.milliseconds = "999";
+    expect(controller.getSnapshot().inspection?.expiry).toEqual({ state: "expires", milliseconds: "20" });
   });
 });

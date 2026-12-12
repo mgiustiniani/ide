@@ -249,6 +249,218 @@ fn closing_during_scan_rejects_the_late_page() {
 }
 
 #[test]
+fn closing_during_inspection_stops_further_reads_and_rejects_the_result() {
+    let fixture = Fixture::new();
+    let (listener, port) = listen();
+    let (seen_tx, seen_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        expect_bytes(&mut stream, b"*1\r\n$4\r\nPING\r\n");
+        stream.write_all(b"+PONG\r\n").unwrap();
+        expect_bytes(
+            &mut stream,
+            b"*4\r\n$4\r\nSCAN\r\n$1\r\n0\r\n$5\r\nCOUNT\r\n$2\r\n32\r\n",
+        );
+        stream
+            .write_all(b"*2\r\n$1\r\n0\r\n*1\r\n$1\r\na\r\n")
+            .unwrap();
+        expect_bytes(&mut stream, b"*2\r\n$4\r\nTYPE\r\n$1\r\na\r\n");
+        seen_tx.send(()).unwrap();
+        release_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        stream.write_all(b"+string\r\n").unwrap();
+        let mut byte = [0];
+        assert_eq!(
+            stream.read(&mut byte).unwrap(),
+            0,
+            "no PTTL or GET after retirement"
+        );
+    });
+    let state = Arc::new(KeyValueDatabaseState::default());
+    let opened = state
+        .open(fixture.authority.clone(), &fixture.open_request(port))
+        .unwrap();
+    let session = fixture.session(&opened.session_id);
+    state
+        .scan(ScanRequest {
+            session: session.clone(),
+            restart: false,
+        })
+        .unwrap();
+    assert!(state
+        .inspect(InspectRequest {
+            session: session.clone(),
+            key_base64: BASE64.encode("other")
+        })
+        .is_err());
+    let runner = Arc::clone(&state);
+    let request = session.clone();
+    let pending = thread::spawn(move || {
+        runner.inspect(InspectRequest {
+            session: request,
+            key_base64: BASE64.encode("a"),
+        })
+    });
+    seen_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    state.close(&session).unwrap();
+    release_tx.send(()).unwrap();
+    assert!(pending.join().unwrap().is_err());
+    server.join().unwrap();
+}
+
+#[test]
+fn closing_while_reading_expiry_prevents_the_value_request() {
+    let fixture = Fixture::new();
+    let (listener, port) = listen();
+    let (seen_tx, seen_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        expect_bytes(&mut stream, b"*1\r\n$4\r\nPING\r\n");
+        stream.write_all(b"+PONG\r\n").unwrap();
+        expect_bytes(
+            &mut stream,
+            b"*4\r\n$4\r\nSCAN\r\n$1\r\n0\r\n$5\r\nCOUNT\r\n$2\r\n32\r\n",
+        );
+        stream
+            .write_all(b"*2\r\n$1\r\n0\r\n*1\r\n$1\r\na\r\n")
+            .unwrap();
+        expect_bytes(&mut stream, b"*2\r\n$4\r\nTYPE\r\n$1\r\na\r\n");
+        stream.write_all(b"+string\r\n").unwrap();
+        expect_bytes(&mut stream, b"*2\r\n$4\r\nPTTL\r\n$1\r\na\r\n");
+        seen_tx.send(()).unwrap();
+        release_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        stream.write_all(b":-1\r\n").unwrap();
+        let mut byte = [0];
+        assert_eq!(
+            stream.read(&mut byte).unwrap(),
+            0,
+            "no GET after retirement"
+        );
+    });
+    let state = Arc::new(KeyValueDatabaseState::default());
+    let opened = state
+        .open(fixture.authority.clone(), &fixture.open_request(port))
+        .unwrap();
+    let session = fixture.session(&opened.session_id);
+    state
+        .scan(ScanRequest {
+            session: session.clone(),
+            restart: false,
+        })
+        .unwrap();
+    let runner = Arc::clone(&state);
+    let request = session.clone();
+    let pending = thread::spawn(move || {
+        runner.inspect(InspectRequest {
+            session: request,
+            key_base64: BASE64.encode("a"),
+        })
+    });
+    seen_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    state.close(&session).unwrap();
+    release_tx.send(()).unwrap();
+    assert!(pending.join().unwrap().is_err());
+    server.join().unwrap();
+}
+
+fn scripted_string_inspection(reply: &'static [u8]) -> Result<InspectResult, String> {
+    let fixture = Fixture::new();
+    let (listener, port) = listen();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        expect_bytes(&mut stream, b"*1\r\n$4\r\nPING\r\n");
+        stream.write_all(b"+PONG\r\n").unwrap();
+        expect_bytes(
+            &mut stream,
+            b"*4\r\n$4\r\nSCAN\r\n$1\r\n0\r\n$5\r\nCOUNT\r\n$2\r\n32\r\n",
+        );
+        stream
+            .write_all(b"*2\r\n$1\r\n0\r\n*1\r\n$1\r\na\r\n")
+            .unwrap();
+        expect_bytes(&mut stream, b"*2\r\n$4\r\nTYPE\r\n$1\r\na\r\n");
+        stream.write_all(b"+string\r\n").unwrap();
+        expect_bytes(&mut stream, b"*2\r\n$4\r\nPTTL\r\n$1\r\na\r\n");
+        stream.write_all(b":-1\r\n").unwrap();
+        expect_bytes(&mut stream, b"*2\r\n$3\r\nGET\r\n$1\r\na\r\n");
+        stream.write_all(reply).unwrap();
+    });
+    let state = KeyValueDatabaseState::default();
+    let opened = state
+        .open(fixture.authority.clone(), &fixture.open_request(port))
+        .unwrap();
+    let session = fixture.session(&opened.session_id);
+    state
+        .scan(ScanRequest {
+            session: session.clone(),
+            restart: false,
+        })
+        .unwrap();
+    let result = state.inspect(InspectRequest {
+        session,
+        key_base64: BASE64.encode("a"),
+    });
+    server.join().unwrap();
+    result
+}
+
+#[test]
+fn inspection_reports_disappearance_and_refuses_changed_type_or_oversized_value() {
+    let missing = scripted_string_inspection(b"$-1\r\n").unwrap();
+    assert_eq!(missing.value_status, "missing");
+    assert!(missing.value_base64.is_none());
+    assert!(scripted_string_inspection(b"-WRONGTYPE changed\r\n").is_err());
+    assert!(scripted_string_inspection(b"$65537\r\n").is_err());
+}
+
+#[test]
+fn inspection_shares_one_network_budget_across_all_three_commands() {
+    let fixture = Fixture::new();
+    let (listener, port) = listen();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        expect_bytes(&mut stream, b"*1\r\n$4\r\nPING\r\n");
+        stream.write_all(b"+PONG\r\n").unwrap();
+        expect_bytes(
+            &mut stream,
+            b"*4\r\n$4\r\nSCAN\r\n$1\r\n0\r\n$5\r\nCOUNT\r\n$2\r\n32\r\n",
+        );
+        stream
+            .write_all(b"*2\r\n$1\r\n0\r\n*1\r\n$1\r\na\r\n")
+            .unwrap();
+        expect_bytes(&mut stream, b"*2\r\n$4\r\nTYPE\r\n$1\r\na\r\n");
+        thread::sleep(Duration::from_secs(1));
+        stream.write_all(b"+string\r\n").unwrap();
+        expect_bytes(&mut stream, b"*2\r\n$4\r\nPTTL\r\n$1\r\na\r\n");
+        thread::sleep(Duration::from_secs(1));
+        stream.write_all(b":-1\r\n").unwrap();
+        expect_bytes(&mut stream, b"*2\r\n$3\r\nGET\r\n$1\r\na\r\n");
+        thread::sleep(Duration::from_secs(2));
+        let _ = stream.write_all(b"$-1\r\n");
+    });
+    let state = KeyValueDatabaseState::default();
+    let opened = state
+        .open(fixture.authority.clone(), &fixture.open_request(port))
+        .unwrap();
+    let session = fixture.session(&opened.session_id);
+    state
+        .scan(ScanRequest {
+            session: session.clone(),
+            restart: false,
+        })
+        .unwrap();
+    let started = std::time::Instant::now();
+    assert!(state
+        .inspect(InspectRequest {
+            session,
+            key_base64: BASE64.encode("a")
+        })
+        .is_err());
+    assert!(started.elapsed() < Duration::from_secs(5));
+    server.join().unwrap();
+}
+
+#[test]
 #[ignore = "requires IDE_KEY_VALUE_TEST_PORT for a dedicated local Valkey server"]
 fn real_valkey_browses_binary_keys_without_mutating_them() {
     let port: u16 = std::env::var("IDE_KEY_VALUE_TEST_PORT")
@@ -261,7 +473,7 @@ fn real_valkey_browses_binary_keys_without_mutating_them() {
     let mut seed = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
     write!(seed, "*3\r\n$3\r\nSET\r\n${}\r\n", key.len()).unwrap();
     seed.write_all(&key).unwrap();
-    seed.write_all(b"\r\n$5\r\nvalue\r\n").unwrap();
+    seed.write_all(b"\r\n$3\r\n\0\xffx\r\n").unwrap();
     expect_bytes(&mut seed, b"+OK\r\n");
     let state = KeyValueDatabaseState::default();
     let request = fixture.open_request(port);
@@ -287,6 +499,35 @@ fn real_valkey_browses_binary_keys_without_mutating_them() {
     }
     assert!(found);
     assert!(complete);
+    let detail = state
+        .inspect(InspectRequest {
+            session: session.clone(),
+            key_base64: BASE64.encode(&key),
+        })
+        .unwrap();
+    assert_eq!(detail.key_type, "string");
+    assert!(matches!(detail.expiry, KeyExpiry::Persistent));
+    assert_eq!(detail.value_status, "available");
+    assert_eq!(
+        BASE64.decode(detail.value_base64.unwrap()).unwrap(),
+        b"\0\xffx"
+    );
+    let mut inspection_times = Vec::new();
+    for _ in 0..10 {
+        let started = std::time::Instant::now();
+        state
+            .inspect(InspectRequest {
+                session: session.clone(),
+                key_base64: BASE64.encode(&key),
+            })
+            .unwrap();
+        inspection_times.push(started.elapsed().as_micros());
+    }
+    inspection_times.sort_unstable();
+    println!(
+        "Local Valkey inspection median: {} microseconds (10 samples, small fixture)",
+        inspection_times[5]
+    );
     let mut elapsed = Vec::new();
     for _ in 0..10 {
         let started = std::time::Instant::now();
@@ -313,7 +554,7 @@ fn real_valkey_browses_binary_keys_without_mutating_them() {
     write!(seed, "*2\r\n$3\r\nGET\r\n${}\r\n", key.len()).unwrap();
     seed.write_all(&key).unwrap();
     seed.write_all(b"\r\n").unwrap();
-    expect_bytes(&mut seed, b"$5\r\nvalue\r\n");
+    expect_bytes(&mut seed, b"$3\r\n\0\xffx\r\n");
     write!(seed, "*2\r\n$3\r\nDEL\r\n${}\r\n", key.len()).unwrap();
     seed.write_all(&key).unwrap();
     seed.write_all(b"\r\n").unwrap();
