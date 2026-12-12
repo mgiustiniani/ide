@@ -100,6 +100,17 @@ def run(worker):
                 except OSError: return
                 threading.Thread(target=serve, args=(connection,), daemon=True).start()
         threading.Thread(target=accept, daemon=True).start()
+        if mode == 'serve-only':
+            try:
+                print(json.dumps({'port': listener.getsockname()[1]}), flush=True)
+                if not entered.wait(10): raise RuntimeError(f'no metadata request: {failures}')
+                print(json.dumps({'requestObserved': True}), flush=True)
+                if not closed.wait(10): raise RuntimeError('worker socket remained open')
+                if failures: raise RuntimeError(f'unexpected peer result: {failures}')
+                print(json.dumps({'socketClosed': True}), flush=True)
+            finally:
+                stopping.set()
+            return
         command = [worker]
         if mode == 'inherited':
             inherited, _ = resource.getrlimit(resource.RLIMIT_AS)

@@ -84,6 +84,12 @@ jobs:
       - name: Test the optional MongoDB metadata worker
         run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --target ${{ matrix.target }} --features mongodb-metadata --bin ide-mongodb-metadata-worker
 
+      - name: Test the MongoDB worker supervisor
+        if: runner.os == 'Linux'
+        run: |
+          cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --target ${{ matrix.target }} --features mongodb-metadata --lib commands::mongodb_metadata_supervisor
+          cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --target ${{ matrix.target }} --features mongodb-metadata --test mongodb_metadata_worker
+
       - name: Verify MongoDB worker request boundaries
         if: runner.os == 'Linux'
         run: |

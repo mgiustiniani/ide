@@ -7,7 +7,7 @@ use mongodb::{
 };
 use std::{
     fs,
-    io::Write,
+    io::{BufRead, BufReader, Write},
     net::TcpListener,
     path::PathBuf,
     process::{Child, Command, Output, Stdio},
@@ -162,6 +162,44 @@ fn real_local_server_returns_database_names_without_modifying_fixture() {
         );
         let names: Vec<String> = serde_json::from_slice(&output.stdout).unwrap();
         assert!(names.iter().any(|database| database == &name));
+        #[cfg(target_os = "linux")]
+        {
+            let supervisor =
+                ide_desktop::commands::mongodb_metadata_supervisor::MetadataSupervisor::default();
+            let supervised = supervisor
+                .list(
+                    std::path::Path::new(env!("CARGO_BIN_EXE_ide-mongodb-metadata-worker")),
+                    port,
+                    Duration::from_secs(10),
+                    std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                )
+                .unwrap();
+            assert_eq!(supervised, names);
+            assert_eq!(supervisor.pending(), 0);
+            if std::env::var_os("IDE_BENCH_MONGODB_SUPERVISOR").is_some() {
+                let mut samples = Vec::new();
+                for index in 0..9 {
+                    let started = Instant::now();
+                    let result = supervisor
+                        .list(
+                            std::path::Path::new(env!("CARGO_BIN_EXE_ide-mongodb-metadata-worker")),
+                            port,
+                            Duration::from_secs(10),
+                            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                        )
+                        .unwrap();
+                    assert_eq!(result, names);
+                    if index >= 2 {
+                        samples.push(started.elapsed().as_micros());
+                    }
+                }
+                samples.sort_unstable();
+                eprintln!(
+                    "supervised MongoDB worker microseconds: {samples:?}; median={}",
+                    samples[3]
+                );
+            }
+        }
         assert_eq!(
             collection
                 .find_one(doc! { "_id": 1 })
@@ -180,4 +218,79 @@ fn real_local_server_returns_database_names_without_modifying_fixture() {
     let status = server.wait().unwrap();
     fixture.server = None;
     assert!(status.success());
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn supervisor_times_out_a_real_worker_and_closes_its_stalled_connection() {
+    stalled_worker(false);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn supervisor_cancels_a_real_worker_and_closes_its_stalled_connection() {
+    stalled_worker(true);
+}
+
+#[cfg(target_os = "linux")]
+fn stalled_worker(cancel_requested: bool) {
+    use ide_desktop::commands::mongodb_metadata_supervisor::{Failure, MetadataSupervisor};
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+    let peer = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../tests/story/support/mongodb-stalled-peer.py");
+    let child = Command::new("python3")
+        .arg(peer)
+        .args(["unused", "serve-only"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut peer = Worker(Some(child));
+    let mut lines = BufReader::new(peer.0.as_mut().unwrap().stdout.take().unwrap());
+    let mut line = String::new();
+    lines.read_line(&mut line).unwrap();
+    let port = serde_json::from_str::<serde_json::Value>(&line).unwrap()["port"]
+        .as_u64()
+        .unwrap() as u16;
+    let supervisor = Arc::new(MetadataSupervisor::default());
+    let operation = Arc::clone(&supervisor);
+    let cancel = Arc::new(AtomicBool::new(false));
+    let request_cancel = Arc::clone(&cancel);
+    let run = thread::spawn(move || {
+        operation.list(
+            std::path::Path::new(env!("CARGO_BIN_EXE_ide-mongodb-metadata-worker")),
+            port,
+            Duration::from_secs(2),
+            request_cancel,
+        )
+    });
+    line.clear();
+    lines.read_line(&mut line).unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&line).unwrap()["requestObserved"],
+        true
+    );
+    if cancel_requested {
+        cancel.store(true, Ordering::Release);
+    }
+    line.clear();
+    lines.read_line(&mut line).unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&line).unwrap()["socketClosed"],
+        true
+    );
+    assert_eq!(
+        run.join().unwrap(),
+        Err(if cancel_requested {
+            Failure::Cancelled
+        } else {
+            Failure::Timeout
+        })
+    );
+    assert_eq!(supervisor.pending(), 0);
+    assert!(peer.0.as_mut().unwrap().wait().unwrap().success());
+    peer.0 = None;
 }

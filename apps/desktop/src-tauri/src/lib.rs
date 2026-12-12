@@ -1,5 +1,7 @@
 pub mod app_config;
 pub mod commands;
+#[cfg(all(feature = "mongodb-metadata", target_os = "linux"))]
+mod mongodb_metadata_names;
 pub mod workspace;
 pub mod xcom2_setup_cli;
 

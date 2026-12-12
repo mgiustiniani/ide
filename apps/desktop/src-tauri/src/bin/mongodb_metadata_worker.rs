@@ -3,6 +3,8 @@
 mod database_names;
 #[path = "mongodb_metadata/limits.rs"]
 mod limits;
+#[path = "../mongodb_metadata_names.rs"]
+mod names;
 #[path = "mongodb_metadata/request.rs"]
 mod request;
 

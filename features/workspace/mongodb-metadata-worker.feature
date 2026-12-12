@@ -1,7 +1,8 @@
 @REQ-IDE-DATABASE-MONGODB-001 @partial @desktop @functional-requirement
 Feature: Bound local MongoDB metadata requests
   The internal metadata worker reads only explicitly requested local database names.
-  The workbench integration and process supervision remain planned.
+  The workbench integration remains planned. Internal process supervision is
+  verified separately from these worker boundary scenarios.
 
   @mongodb-worker-input
   Scenario: Reject remote, credential and mutation requests before connecting
