@@ -56,11 +56,113 @@ pub enum PiProcessState {
     Failed,
 }
 
+#[derive(Clone, Copy)]
 struct ExpectedStart {
     renderer: RendererIdentity,
     process_generation: u64,
     attachment_generation: u64,
     process_state: PiProcessState,
+}
+
+/// Owns a spawned process until the session adopts it.
+struct PendingPiChild(Option<Box<dyn Child + Send + Sync>>);
+
+impl PendingPiChild {
+    fn new(child: Box<dyn Child + Send + Sync>) -> Self {
+        Self(Some(child))
+    }
+
+    fn take(&mut self) -> Box<dyn Child + Send + Sync> {
+        self.0.take().expect("pending Pi child already adopted")
+    }
+
+    fn retire(&mut self) -> Result<(), String> {
+        let Some(child) = self.0.as_mut() else {
+            return Ok(());
+        };
+        if matches!(child.try_wait(), Ok(Some(_))) {
+            self.0.take();
+            return Ok(());
+        }
+        if let Err(error) = child.kill() {
+            if matches!(child.try_wait(), Ok(Some(_))) {
+                self.0.take();
+                return Ok(());
+            }
+            let identity = child
+                .process_id()
+                .map_or_else(String::new, |pid| format!(" (pid {pid})"));
+            return Err(format!(
+                "Cannot terminate unadopted Pi process{identity}: {error}"
+            ));
+        }
+        let identity = child
+            .process_id()
+            .map_or_else(String::new, |pid| format!(" (pid {pid})"));
+        child
+            .wait()
+            .map_err(|error| format!("Cannot reap unadopted Pi process{identity}: {error}"))?;
+        self.0.take();
+        Ok(())
+    }
+}
+
+impl Drop for PendingPiChild {
+    fn drop(&mut self) {
+        let _ = self.retire();
+    }
+}
+
+fn retire_failed_start(mut child: PendingPiChild, failure: String) -> String {
+    match child.retire() {
+        Ok(()) => failure,
+        Err(cleanup) => format!("{failure}; {cleanup}"),
+    }
+}
+
+fn record_cleanup_failure(runtime: &mut SessionRuntime, failure: &str) {
+    if failure.contains("Cannot terminate unadopted Pi process")
+        || failure.contains("Cannot reap unadopted Pi process")
+    {
+        push_activity(runtime, "cleanup-failed", failure.to_string(), None);
+    }
+}
+
+struct SpawnedPiProcess {
+    master: Box<dyn MasterPty + Send>,
+    writer: Box<dyn Write + Send>,
+    reader: Box<dyn Read + Send>,
+    child: PendingPiChild,
+    process_id: Option<u32>,
+}
+
+fn prepare_spawned_process(
+    master: Box<dyn MasterPty + Send>,
+    child: Box<dyn Child + Send + Sync>,
+) -> Result<SpawnedPiProcess, String> {
+    let process_id = child.process_id();
+    let mut child = PendingPiChild::new(child);
+    let reader = master.try_clone_reader().map_err(|error| {
+        let failure = format!("Cannot read Pi pseudoterminal: {error}");
+        match child.retire() {
+            Ok(()) => failure,
+            Err(cleanup) => format!("{failure}; {cleanup}"),
+        }
+    })?;
+    let writer = master.take_writer().map_err(|error| {
+        let failure = format!("Cannot write Pi pseudoterminal: {error}");
+        match child.retire() {
+            Ok(()) => failure,
+            Err(cleanup) => format!("{failure}; {cleanup}"),
+        }
+    })?;
+    Ok(SpawnedPiProcess {
+        master,
+        writer,
+        reader,
+        child,
+        process_id,
+    })
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -795,25 +897,23 @@ impl PiWorkspaceAgentState {
                 .slave
                 .spawn_command(command)
                 .map_err(|error| format!("Cannot start Pi in pseudoterminal: {error}"))?;
-            let process_id = child.process_id();
-            let reader = pair
-                .master
-                .try_clone_reader()
-                .map_err(|error| format!("Cannot read Pi pseudoterminal: {error}"))?;
-            let writer = pair
-                .master
-                .take_writer()
-                .map_err(|error| format!("Cannot write Pi pseudoterminal: {error}"))?;
-            Ok::<_, String>((pair.master, writer, child, reader, process_id))
+            prepare_spawned_process(pair.master, child)
         })();
 
-        let (master, writer, child, reader, process_id) = match spawn_result {
+        let SpawnedPiProcess {
+            master,
+            writer,
+            child,
+            reader,
+            process_id,
+        } = match spawn_result {
             Ok(handles) => handles,
             Err(error) => {
                 let mut runtime = session
                     .runtime
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
+                record_cleanup_failure(&mut runtime, &error);
                 if runtime.process_generation == generation {
                     runtime.process_state = PiProcessState::Failed;
                     runtime.last_error = Some(error.clone());
@@ -825,33 +925,95 @@ impl PiWorkspaceAgentState {
             }
         };
 
-        {
+        if let Err(error) = self.adopt_started_process(
+            session, generation, expected, master, writer, child, process_id,
+        ) {
+            self.emit_status(session, &emitter);
+            return Err(error);
+        }
+        self.emit_status(session, &emitter);
+        spawn_reader(self.clone(), session.clone(), generation, reader, emitter);
+        Ok(())
+    }
+
+    fn adopt_started_process(
+        &self,
+        session: &WorkspaceSession,
+        generation: u64,
+        expected: Option<ExpectedStart>,
+        master: Box<dyn MasterPty + Send>,
+        writer: Box<dyn Write + Send>,
+        mut child: PendingPiChild,
+        process_id: Option<u32>,
+    ) -> Result<(), String> {
+        let mut runtime = session
+            .runtime
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if runtime.process_generation != generation {
+            drop(runtime);
+            let failure = retire_failed_start(child, "Pi start was superseded".to_string());
             let mut runtime = session
                 .runtime
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if runtime.process_generation != generation {
-                return Err("Pi start was superseded".to_string());
-            }
-            runtime.master = Some(master);
-            runtime.writer = Some(writer);
-            runtime.child = Some(child);
-            runtime.process_id = process_id;
-            runtime.started_at = Some(now_rfc3339());
-            runtime.process_state = PiProcessState::Running;
-            push_activity(
-                &mut runtime,
-                "started",
-                format!(
-                    "Pi process started in '{}' with deterministic session '{}'",
-                    session.root.display(),
-                    session.session_id
-                ),
-                None,
-            );
+            record_cleanup_failure(&mut runtime, &failure);
+            return Err(failure);
         }
-        self.emit_status(session, &emitter);
-        spawn_reader(self.clone(), session.clone(), generation, reader, emitter);
+        if let Some(expected) = expected {
+            if let Err(error) = self.require_process_authority(
+                session,
+                &runtime,
+                expected.renderer,
+                generation,
+                expected.attachment_generation,
+            ) {
+                runtime.process_generation = runtime.process_generation.saturating_add(1);
+                runtime.last_error = Some(error.clone());
+                push_activity(&mut runtime, "start-cancelled", error.clone(), None);
+                let cancelled_generation = runtime.process_generation;
+                drop(runtime);
+                let failure = retire_failed_start(child, error);
+                let mut runtime = session
+                    .runtime
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                record_cleanup_failure(&mut runtime, &failure);
+                if runtime.process_generation == cancelled_generation
+                    && runtime.process_state == PiProcessState::Starting
+                {
+                    runtime.process_state = PiProcessState::Failed;
+                    runtime.last_error = Some(failure.clone());
+                }
+                return Err(failure);
+            }
+        }
+        if runtime.process_state != PiProcessState::Starting {
+            drop(runtime);
+            let failure = retire_failed_start(child, "Pi start was superseded".to_string());
+            let mut runtime = session
+                .runtime
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            record_cleanup_failure(&mut runtime, &failure);
+            return Err(failure);
+        }
+        runtime.master = Some(master);
+        runtime.writer = Some(writer);
+        runtime.child = Some(child.take());
+        runtime.process_id = process_id;
+        runtime.started_at = Some(now_rfc3339());
+        runtime.process_state = PiProcessState::Running;
+        push_activity(
+            &mut runtime,
+            "started",
+            format!(
+                "Pi process started in '{}' with deterministic session '{}'",
+                session.root.display(),
+                session.session_id
+            ),
+            None,
+        );
         Ok(())
     }
 
@@ -2434,6 +2596,307 @@ mod tests {
         assert!(already_running.is_err());
         assert_eq!(running.process_generation, 4);
         assert!(stopped.is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn superseded_pty_spawn_is_reaped_without_touching_the_current_process() {
+        let fixture = TestDirectory::new("spawn-superseded");
+        let root = fixture.0.join("workspace");
+        fs::create_dir_all(&root).unwrap();
+        let (state, _) = test_state("workspace-a", &root);
+        let session = insert_test_session(&state, "workspace-a", &root);
+        let current = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let current_pid = current.id();
+        let pair = native_pty_system().openpty(pty_size(80, 24)).unwrap();
+        let mut program = CommandBuilder::new("/bin/sh");
+        program.arg("-c");
+        program.arg("trap '' HUP; printf READY; while :; do :; done");
+        let child = pair.slave.spawn_command(program).unwrap();
+        let pid = child.process_id().unwrap() as libc::pid_t;
+        let mut reader = pair.master.try_clone_reader().unwrap();
+        let mut ready = [0; 5];
+        reader.read_exact(&mut ready).unwrap();
+        assert_eq!(&ready, b"READY");
+        let writer = pair.master.take_writer().unwrap();
+        drop(pair.slave);
+        {
+            let mut runtime = session.runtime.lock().unwrap();
+            runtime.process_generation = 2;
+            runtime.process_state = PiProcessState::Running;
+            runtime.process_id = Some(current_pid);
+            runtime.child = Some(Box::new(current));
+            runtime.attached_views.insert(DOCKED_VIEW_ID.to_string());
+            runtime.main_attachment_generation = 2;
+        }
+        let result = state.adopt_started_process(
+            &session,
+            1,
+            None,
+            pair.master,
+            writer,
+            PendingPiChild::new(child),
+            Some(pid as u32),
+        );
+        let old_alive = unsafe { libc::kill(pid, 0) == 0 };
+        let mut current = session.runtime.lock().unwrap().child.take().unwrap();
+        let current_alive = current.try_wait().unwrap().is_none();
+        if old_alive {
+            unsafe {
+                libc::kill(pid, libc::SIGKILL);
+                libc::waitpid(pid, std::ptr::null_mut(), 0);
+            }
+        }
+        current.kill().unwrap();
+        current.wait().unwrap();
+        assert!(result.is_err());
+        assert!(
+            !old_alive,
+            "the superseded child survived after its handle was dropped"
+        );
+        assert!(
+            current_alive,
+            "cleanup touched an unrelated current process"
+        );
+        assert_eq!(session.snapshot().process_generation, 2);
+        assert_eq!(session.snapshot().process_state, PiProcessState::Running);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn changed_attachment_or_workspace_refuses_and_reaps_the_unadopted_pty_child() {
+        let fixture = TestDirectory::new("spawn-attachment");
+        let root = fixture.0.join("workspace");
+        fs::create_dir_all(&root).unwrap();
+        for change_workspace in [false, true] {
+            let (state, binding) = test_state("workspace-a", &root);
+            let session = insert_test_session(&state, "workspace-a", &root);
+            let pair = native_pty_system().openpty(pty_size(80, 24)).unwrap();
+            let mut program = CommandBuilder::new("/bin/sleep");
+            program.arg("30");
+            let child = pair.slave.spawn_command(program).unwrap();
+            let pid = child.process_id().unwrap() as libc::pid_t;
+            let writer = pair.master.take_writer().unwrap();
+            drop(pair.slave);
+            {
+                let mut runtime = session.runtime.lock().unwrap();
+                runtime.process_generation = 5;
+                runtime.process_state = PiProcessState::Starting;
+                runtime.attached_views.insert(DOCKED_VIEW_ID.to_string());
+                runtime.main_attachment_generation = if change_workspace { 1 } else { 2 };
+            }
+            if change_workspace {
+                set_current(&binding, "workspace-b", &root);
+            }
+            let expected = ExpectedStart {
+                renderer: RendererIdentity::DockedMain,
+                process_generation: 4,
+                attachment_generation: 1,
+                process_state: PiProcessState::Stopped,
+            };
+            let result = state.adopt_started_process(
+                &session,
+                5,
+                Some(expected),
+                pair.master,
+                writer,
+                PendingPiChild::new(child),
+                Some(pid as u32),
+            );
+            let alive = unsafe { libc::kill(pid, 0) == 0 };
+            if alive {
+                unsafe {
+                    libc::kill(pid, libc::SIGKILL);
+                    libc::waitpid(pid, std::ptr::null_mut(), 0);
+                }
+            }
+            assert!(result.is_err());
+            assert!(!alive);
+            assert_eq!(session.snapshot().process_state, PiProcessState::Failed);
+            assert_eq!(session.snapshot().process_generation, 6);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_pty_writer_setup_reaps_the_spawned_child() {
+        let pair = native_pty_system().openpty(pty_size(80, 24)).unwrap();
+        let mut program = CommandBuilder::new("/bin/sleep");
+        program.arg("30");
+        let child = pair.slave.spawn_command(program).unwrap();
+        let pid = child.process_id().unwrap() as libc::pid_t;
+        let _occupied_writer = pair.master.take_writer().unwrap();
+        let failure = prepare_spawned_process(pair.master, child).err().unwrap();
+        let alive = unsafe { libc::kill(pid, 0) == 0 };
+        if alive {
+            unsafe {
+                libc::kill(pid, libc::SIGKILL);
+                libc::waitpid(pid, std::ptr::null_mut(), 0);
+            }
+        }
+        assert!(failure.contains("Cannot write Pi pseudoterminal"));
+        assert!(!alive);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancelled_spawn_at_generation_limit_does_not_remain_starting() {
+        let fixture = TestDirectory::new("spawn-generation-limit");
+        let root = fixture.0.join("workspace");
+        fs::create_dir_all(&root).unwrap();
+        let (state, _) = test_state("workspace-a", &root);
+        let session = insert_test_session(&state, "workspace-a", &root);
+        let pair = native_pty_system().openpty(pty_size(80, 24)).unwrap();
+        let mut program = CommandBuilder::new("/bin/sleep");
+        program.arg("30");
+        let child = pair.slave.spawn_command(program).unwrap();
+        let pid = child.process_id().unwrap() as libc::pid_t;
+        let writer = pair.master.take_writer().unwrap();
+        {
+            let mut runtime = session.runtime.lock().unwrap();
+            runtime.process_generation = u64::MAX;
+            runtime.process_state = PiProcessState::Starting;
+            runtime.attached_views.insert(DOCKED_VIEW_ID.to_string());
+            runtime.main_attachment_generation = 2;
+        }
+        let expected = ExpectedStart {
+            renderer: RendererIdentity::DockedMain,
+            process_generation: u64::MAX - 1,
+            attachment_generation: 1,
+            process_state: PiProcessState::Stopped,
+        };
+        let result = state.adopt_started_process(
+            &session,
+            u64::MAX,
+            Some(expected),
+            pair.master,
+            writer,
+            PendingPiChild::new(child),
+            Some(pid as u32),
+        );
+        let alive = unsafe { libc::kill(pid, 0) == 0 };
+        if alive {
+            unsafe {
+                libc::kill(pid, libc::SIGKILL);
+                libc::waitpid(pid, std::ptr::null_mut(), 0);
+            }
+        }
+        assert!(result.is_err());
+        assert!(!alive);
+        assert_eq!(session.snapshot().process_state, PiProcessState::Failed);
+        assert_eq!(session.snapshot().process_generation, u64::MAX);
+    }
+
+    #[test]
+    fn failed_spawn_preserves_failed_session_without_a_child() {
+        let fixture = TestDirectory::new("spawn-missing");
+        let root = fixture.0.join("workspace");
+        fs::create_dir_all(&root).unwrap();
+        let (state, _) = test_state("workspace-a", &root);
+        let session = insert_test_session(&state, "workspace-a", &root);
+        let failure = state
+            .start_session_with_program(
+                &session,
+                &fixture.0.join("missing-pi"),
+                80,
+                24,
+                EventEmitter::new(|_, _, _| {}),
+            )
+            .unwrap_err();
+        assert!(failure.contains("Cannot start Pi"));
+        assert_eq!(session.snapshot().process_state, PiProcessState::Failed);
+        assert!(session.runtime.lock().unwrap().child.is_none());
+    }
+
+    #[test]
+    fn failed_pending_child_cleanup_is_reported() {
+        #[derive(Debug, Clone)]
+        struct RefusingChild;
+        impl portable_pty::ChildKiller for RefusingChild {
+            fn kill(&mut self) -> std::io::Result<()> {
+                Err(std::io::Error::other("termination refused"))
+            }
+            fn clone_killer(&self) -> Box<dyn portable_pty::ChildKiller + Send + Sync> {
+                Box::new(self.clone())
+            }
+        }
+        impl Child for RefusingChild {
+            fn try_wait(&mut self) -> std::io::Result<Option<portable_pty::ExitStatus>> {
+                Ok(None)
+            }
+            fn wait(&mut self) -> std::io::Result<portable_pty::ExitStatus> {
+                panic!("a child that refused termination must not be awaited")
+            }
+            fn process_id(&self) -> Option<u32> {
+                Some(12345)
+            }
+            #[cfg(windows)]
+            fn as_raw_handle(&self) -> Option<std::os::windows::io::RawHandle> {
+                None
+            }
+        }
+        let fixture = TestDirectory::new("spawn-cleanup-failure");
+        let root = fixture.0.join("workspace");
+        fs::create_dir_all(&root).unwrap();
+        let (state, _) = test_state("workspace-a", &root);
+        let session = insert_test_session(&state, "workspace-a", &root);
+        {
+            let mut runtime = session.runtime.lock().unwrap();
+            runtime.process_generation = 5;
+            runtime.process_state = PiProcessState::Starting;
+            runtime.attached_views.insert(DOCKED_VIEW_ID.to_string());
+            runtime.main_attachment_generation = 2;
+        }
+        let pair = native_pty_system().openpty(pty_size(80, 24)).unwrap();
+        let writer = pair.master.take_writer().unwrap();
+        let expected = ExpectedStart {
+            renderer: RendererIdentity::DockedMain,
+            process_generation: 4,
+            attachment_generation: 1,
+            process_state: PiProcessState::Stopped,
+        };
+        let failure = state
+            .adopt_started_process(
+                &session,
+                5,
+                Some(expected),
+                pair.master,
+                writer,
+                PendingPiChild::new(Box::new(RefusingChild)),
+                None,
+            )
+            .unwrap_err();
+        assert!(failure.contains("attachment changed"));
+        assert!(failure.contains("termination refused"));
+        assert!(failure.contains("pid 12345"));
+        let snapshot = session.snapshot();
+        assert_eq!(snapshot.process_state, PiProcessState::Failed);
+        assert!(snapshot.last_error.unwrap().contains("termination refused"));
+        {
+            let mut runtime = session.runtime.lock().unwrap();
+            runtime.process_generation = 8;
+            runtime.process_state = PiProcessState::Running;
+        }
+        let pair = native_pty_system().openpty(pty_size(80, 24)).unwrap();
+        let writer = pair.master.take_writer().unwrap();
+        let failure = state
+            .adopt_started_process(
+                &session,
+                7,
+                None,
+                pair.master,
+                writer,
+                PendingPiChild::new(Box::new(RefusingChild)),
+                Some(12345),
+            )
+            .unwrap_err();
+        assert!(failure.contains("pid 12345"));
+        let runtime = session.runtime.lock().unwrap();
+        assert_eq!(runtime.process_generation, 8);
+        assert_eq!(runtime.process_state, PiProcessState::Running);
+        assert!(runtime.activities.iter().any(
+            |entry| entry.event_type == "cleanup-failed" && entry.detail.contains("pid 12345")
+        ));
     }
 
     #[test]
