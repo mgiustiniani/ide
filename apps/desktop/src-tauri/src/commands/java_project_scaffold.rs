@@ -1,4 +1,5 @@
 //! Create Maven or Gradle JVM project files for evaluation by the selected build tool.
+mod filesystem;
 mod kotlin;
 use std::fs;
 use std::io::Write;
@@ -135,6 +136,14 @@ fn valid_request_id(value: &str) -> Result<String, String> {
 }
 
 fn create_project_at(root: &Path, request: &CreateRequest) -> Result<PathBuf, String> {
+    create_project_after_reservation(root, request, |_| Ok(()))
+}
+
+fn create_project_after_reservation(
+    root: &Path,
+    request: &CreateRequest,
+    after_reservation: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<PathBuf, String> {
     validate_artifact_id(&request.artifact_id)?;
     validate_group_id(&request.group_id)?;
     validate_package_name(&request.package_name)?;
@@ -145,7 +154,7 @@ fn create_project_at(root: &Path, request: &CreateRequest) -> Result<PathBuf, St
 
     let target = resolve_new_path_in_root(root, &request.artifact_id)?;
     // create_dir is the exclusive reservation: an existing project or symlink is never replaced.
-    fs::create_dir(&target).map_err(|error| {
+    filesystem::create_directory(&target).map_err(|error| {
         if error.kind() == std::io::ErrorKind::AlreadyExists {
             format!(
                 "A path named '{}' already exists in this workspace.",
@@ -156,11 +165,14 @@ fn create_project_at(root: &Path, request: &CreateRequest) -> Result<PathBuf, St
         }
     })?;
 
-    let result = write_project_contents(&target, request)
+    let result = after_reservation(&target)
+        .and_then(|()| write_project_contents(&target, request))
         .and_then(|()| write_wrapper_files(&target, request));
     if let Err(error) = result {
-        let _ = fs::remove_dir_all(&target);
-        return Err(error);
+        return Err(format!(
+            "{error} The incomplete project '{}' was preserved; inspect it before removing or retrying.",
+            target.display()
+        ));
     }
     target
         .canonicalize()
@@ -200,7 +212,7 @@ fn write_wrapper_files(root: &Path, request: &CreateRequest) -> Result<(), Strin
             write_executable_file(&root.join("mvnw"), MAVEN_UNIX_WRAPPER)?;
             write_new_file(&root.join("mvnw.cmd"), MAVEN_WINDOWS_WRAPPER)?;
             let wrapper_directory = root.join(".mvn/wrapper");
-            fs::create_dir_all(&wrapper_directory)
+            filesystem::create_directories(root, &wrapper_directory)
                 .map_err(|error| format!("Cannot create Maven wrapper directory: {error}"))?;
             let properties = format!(
                 "wrapperVersion=3.3.4\ndistributionType=only-script\ndistributionUrl=https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/{MAVEN_VERSION}/apache-maven-{MAVEN_VERSION}-bin.zip\ndistributionSha256Sum={MAVEN_DISTRIBUTION_SHA256}\n"
@@ -214,7 +226,7 @@ fn write_wrapper_files(root: &Path, request: &CreateRequest) -> Result<(), Strin
             write_executable_file(&root.join("gradlew"), GRADLE_UNIX_WRAPPER)?;
             write_new_file(&root.join("gradlew.bat"), GRADLE_WINDOWS_WRAPPER)?;
             let wrapper_directory = root.join("gradle/wrapper");
-            fs::create_dir_all(&wrapper_directory)
+            filesystem::create_directories(root, &wrapper_directory)
                 .map_err(|error| format!("Cannot create Gradle wrapper directory: {error}"))?;
             let (legacy, modern) = if request.framework == ProjectFramework::KotlinJvm {
                 let properties = gradle_wrapper_properties(kotlin::GRADLE_VERSION, kotlin::GRADLE_SHA256);
@@ -270,11 +282,11 @@ fn gradle_wrapper_properties(version: &str, checksum: &str) -> String {
 }
 
 fn write_executable_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    write_new_file(path, bytes)?;
+    let _file = write_file(path, bytes)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).map_err(|error| {
+        _file.set_permissions(fs::Permissions::from_mode(0o755)).map_err(|error| {
             format!(
                 "Cannot make project wrapper '{}' executable: {error}",
                 path.display()
@@ -522,9 +534,9 @@ fn write_spring_boot_mvc_contents(root: &Path, request: &CreateRequest) -> Resul
     let package_path = request.package_name.replace('.', "/");
     let main_dir = root.join("src/main/java").join(&package_path);
     let test_dir = root.join("src/test/java").join(&package_path);
-    fs::create_dir_all(&main_dir)
+    filesystem::create_directories(root, &main_dir)
         .map_err(|error| format!("Cannot create Java source folder: {error}"))?;
-    fs::create_dir_all(&test_dir)
+    filesystem::create_directories(root, &test_dir)
         .map_err(|error| format!("Cannot create Java test folder: {error}"))?;
     let run_command = match request.build_system {
         BuildSystem::Maven => "`./mvnw spring-boot:run` (`mvnw.cmd spring-boot:run` on Windows)",
@@ -577,9 +589,9 @@ fn write_single_module_contents(root: &Path, request: &CreateRequest) -> Result<
     let package_path = request.package_name.replace('.', "/");
     let main_dir = root.join("src/main/java").join(&package_path);
     let test_dir = root.join("src/test/java").join(&package_path);
-    fs::create_dir_all(&main_dir)
+    filesystem::create_directories(root, &main_dir)
         .map_err(|error| format!("Cannot create Java source folder: {error}"))?;
-    fs::create_dir_all(&test_dir)
+    filesystem::create_directories(root, &test_dir)
         .map_err(|error| format!("Cannot create Java test folder: {error}"))?;
 
     let build_files = match request.build_system {
@@ -654,7 +666,7 @@ fn write_multi_module_contents(root: &Path, request: &CreateRequest) -> Result<(
     let library_main = library_root.join("src/main/java").join(&package_path);
     let library_test_dir = library_root.join("src/test/java").join(&package_path);
     for directory in [&app_main, &app_test_dir, &library_main, &library_test_dir] {
-        fs::create_dir_all(directory)
+        filesystem::create_directories(root, directory)
             .map_err(|error| format!("Cannot create Java module source folder: {error}"))?;
     }
 
@@ -771,13 +783,15 @@ fn maven_child_pom(
 }
 
 fn write_new_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
+    write_file(path, bytes).map(|_| ())
+}
+
+fn write_file(path: &Path, bytes: &[u8]) -> Result<fs::File, String> {
+    let mut file = filesystem::create_file(path)
         .map_err(|error| format!("Cannot create project file '{}': {error}", path.display()))?;
     file.write_all(bytes)
-        .map_err(|error| format!("Cannot write project file '{}': {error}", path.display()))
+        .map_err(|error| format!("Cannot write project file '{}': {error}", path.display()))?;
+    Ok(file)
 }
 
 fn validate_artifact_id(value: &str) -> Result<(), String> {
@@ -932,6 +946,113 @@ mod tests {
             java_release: 17,
         };
         (root, request)
+    }
+
+    #[test]
+    fn preserves_concurrent_files_when_creation_fails() {
+        let (root, request) = fixture();
+        let target = root.join(&request.artifact_id);
+        let result = create_project_after_reservation(&root, &request, |target| {
+            fs::write(target.join("README.md"), b"concurrent readme").unwrap();
+            fs::write(target.join("foreign.txt"), b"concurrent file").unwrap();
+            Ok(())
+        });
+        assert!(result.unwrap_err().contains("incomplete project"));
+        assert_eq!(
+            fs::read(target.join("README.md")).unwrap(),
+            b"concurrent readme"
+        );
+        assert_eq!(
+            fs::read(target.join("foreign.txt")).unwrap(),
+            b"concurrent file"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_source_directory_symlink_without_writing_its_target() {
+        use std::os::unix::fs::symlink;
+        for framework in [
+            ProjectFramework::PlainJava,
+            ProjectFramework::KotlinJvm,
+            ProjectFramework::SpringBootMvc,
+        ] {
+            for build_system in [BuildSystem::Maven, BuildSystem::Gradle] {
+                let (root, mut request) = fixture();
+                request.framework = framework;
+                request.build_system = build_system;
+                request.java_release = 21;
+                let outside = root.join("outside");
+                fs::create_dir(&outside).unwrap();
+                let result = create_project_after_reservation(&root, &request, |target| {
+                    symlink(&outside, target.join("src")).unwrap();
+                    Ok(())
+                });
+                assert!(result.is_err());
+                assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+                fs::remove_dir_all(root).unwrap();
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_wrapper_directory_and_file_symlinks() {
+        use std::os::unix::fs::symlink;
+        for build_system in [BuildSystem::Maven, BuildSystem::Gradle] {
+            let (root, mut request) = fixture();
+            request.build_system = build_system;
+            let outside = root.join("outside");
+            fs::create_dir(&outside).unwrap();
+            let wrapper = match build_system {
+                BuildSystem::Maven => ".mvn",
+                BuildSystem::Gradle => "gradle",
+            };
+            let result = create_project_after_reservation(&root, &request, |target| {
+                symlink(&outside, target.join(wrapper)).unwrap();
+                Ok(())
+            });
+            assert!(result.is_err());
+            assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+            let external_file = outside.join("external");
+            fs::write(&external_file, b"unchanged").unwrap();
+            let link = root.join("wrapper-link");
+            symlink(&external_file, &link).unwrap();
+            assert!(write_executable_file(&link, b"replacement").is_err());
+            assert_eq!(fs::read(external_file).unwrap(), b"unchanged");
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[test]
+    fn does_not_recreate_removed_project_root() {
+        let (root, request) = fixture();
+        let project = root.join(&request.artifact_id);
+        assert!(filesystem::create_directories(&project, &project.join("src/main")).is_err());
+        assert!(!project.exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn creates_kotlin_projects_in_both_layouts_with_both_build_tools() {
+        for build_system in [BuildSystem::Maven, BuildSystem::Gradle] {
+            for layout in [ProjectLayout::SingleModule, ProjectLayout::MultiModule] {
+                let (root, mut request) = fixture();
+                request.framework = ProjectFramework::KotlinJvm;
+                request.java_release = 21;
+                request.build_system = build_system;
+                request.layout = layout;
+                let project = create_project_at(&root, &request).unwrap();
+                let app = if matches!(layout, ProjectLayout::MultiModule) {
+                    project.join("app")
+                } else {
+                    project
+                };
+                assert!(app.join("src/main/kotlin/com/example/hello/App.kt").is_file());
+                fs::remove_dir_all(root).unwrap();
+            }
+        }
     }
 
     #[test]

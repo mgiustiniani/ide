@@ -1,9 +1,8 @@
-use std::fs;
 use std::path::Path;
 
 use super::{
-    gradle_root_project_name, gradle_script_path, wrapper_note, write_new_file, BuildSystem,
-    CreateRequest, GradleDsl, ProjectLayout,
+    filesystem, gradle_root_project_name, gradle_script_path, wrapper_note, write_new_file,
+    BuildSystem, CreateRequest, GradleDsl, ProjectLayout,
 };
 
 const KOTLIN_VERSION: &str = "2.0.21";
@@ -31,8 +30,8 @@ pub(super) fn write_contents(root: &Path, request: &CreateRequest) -> Result<(),
     if multi {
         let app = root.join("app");
         let library = root.join("library");
-        fs::create_dir(&app).map_err(|error| error.to_string())?;
-        fs::create_dir(&library).map_err(|error| error.to_string())?;
+        filesystem::create_directory(&app).map_err(|error| error.to_string())?;
+        filesystem::create_directory(&library).map_err(|error| error.to_string())?;
         write_reactor(root, request)?;
         let library_id = format!("{}-library", request.artifact_id);
         write_module(&library, request, &library_id, Module::Library)?;
@@ -117,7 +116,7 @@ fn write_module(
         ("src/test/kotlin", test_file, test),
     ] {
         let directory = root.join(folder).join(&package_path);
-        fs::create_dir_all(&directory)
+        filesystem::create_directories(root, &directory)
             .map_err(|error| format!("Cannot create Kotlin source folder: {error}"))?;
         write_new_file(&directory.join(name), contents.as_bytes())?;
     }
