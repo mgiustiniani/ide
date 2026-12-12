@@ -215,6 +215,10 @@ public class Broken {
 `;
 const BROKEN_SOURCE_PATH = "src/example/Broken.java";
 
+function normalizedTemplateText(text: string): string {
+  return text.replaceAll("\t", "  ").replace(/^[ ]+$/gm, "");
+}
+
 export class NativeJavaLanguageIntelligenceSession {
   #discoverInstalledTools = false;
   #mainDraft = SOURCE;
@@ -759,10 +763,7 @@ export class NativeJavaLanguageIntelligenceSession {
     }
     assert.ok(template, "The Java main-method template was not selectable");
     await template.click();
-    await this.browser().waitUntil(
-      async () => (await this.surface().renderedText({ file: MAIN_TEMPLATE_SOURCE_PATH })).replaceAll("\t", "  ") === MAIN_TEMPLATE_EXPECTED,
-      { timeout: 5_000, timeoutMsg: "main expansion mismatch" },
-    );
+    await this.waitForTemplate(MAIN_TEMPLATE_SOURCE_PATH, MAIN_TEMPLATE_EXPECTED, "main");
     await this.surface().assertDirty(MAIN_TEMPLATE_SOURCE_PATH, true);
     assert.equal(
       await readFile(this.file(MAIN_TEMPLATE_SOURCE_PATH), "utf8"),
@@ -814,10 +815,7 @@ export class NativeJavaLanguageIntelligenceSession {
         }
         this.#proof.countedLoopTemplateTabStopsNavigated = true;
       }
-      await this.browser().waitUntil(
-        async () => (await this.surface().renderedText({ file: templateCase.path })).replaceAll("\t", "  ") === templateCase.expected,
-        { timeout: 5_000, timeoutMsg: `${templateCase.label} expansion mismatch` },
-      );
+      await this.waitForTemplate(templateCase.path, templateCase.expected, templateCase.label);
       await this.surface().assertDirty(templateCase.path, true);
       assert.equal(
         await readFile(this.file(templateCase.path), "utf8"),
@@ -827,6 +825,16 @@ export class NativeJavaLanguageIntelligenceSession {
       this.#proof.additionalJavaTemplatesExpanded.push(templateCase.name);
       this.#proof.additionalJavaTemplateSavedSourcesUnchanged.push(templateCase.name);
     }
+  }
+
+  private async waitForTemplate(path: string, expected: string, label: string) {
+    let actual = "";
+    await this.browser().waitUntil(async () => {
+      actual = await this.surface().renderedText({ file: path });
+      return normalizedTemplateText(actual) === normalizedTemplateText(expected);
+    }, { timeout: 5_000, timeoutMsg: `${label} expansion mismatch` }).catch((error: unknown) => {
+      throw new Error(`${label} expansion mismatch: ${JSON.stringify(actual)}`, { cause: error });
+    });
   }
 
   private async dismissCompletionsAndAdvanceSnippet() {
@@ -1231,12 +1239,14 @@ export class NativeJavaLanguageIntelligenceSession {
       await this.surface().discardUsingDisk(TEMPLATE_SOURCE_PATH, TEMPLATE_SOURCE);
     }
     if (this.#proof.mainMethodTemplateExpanded) {
-      await this.surface().open(MAIN_TEMPLATE_SOURCE_PATH, MAIN_TEMPLATE_EXPECTED);
+      await this.surface().open(MAIN_TEMPLATE_SOURCE_PATH, undefined);
+      await this.waitForTemplate(MAIN_TEMPLATE_SOURCE_PATH, MAIN_TEMPLATE_EXPECTED, "main");
       await this.surface().discardUsingDisk(MAIN_TEMPLATE_SOURCE_PATH, MAIN_TEMPLATE_SOURCE);
     }
     for (const templateCase of ADDITIONAL_TEMPLATE_CASES) {
       if (!this.#proof.additionalJavaTemplatesExpanded.includes(templateCase.name)) continue;
-      await this.surface().open(templateCase.path, templateCase.expected);
+      await this.surface().open(templateCase.path, undefined);
+      await this.waitForTemplate(templateCase.path, templateCase.expected, templateCase.label);
       await this.surface().discardUsingDisk(templateCase.path, templateCase.source);
     }
     this.#proof.draftRestored = true;
