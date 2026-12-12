@@ -13,6 +13,7 @@ Business Need: Workspace-bound native Pi Agent continuity
   A docked or detached renderer is only an attachment. Closing either view must not stop Pi; termination requires the separate confirmed Stop Pi action.
   A delayed detach belongs to its original view attachment and must not remove a later attachment to the same workspace.
   A delayed resize belongs to its original process and attachment and must not resize a later terminal.
+  A view sends only its latest pending size after an earlier resize finishes.
 
   @REQ-PI-WORKSPACE-AGENT-001 @desktop @tauri-harness @native-gui @functional-requirement @non-functional-requirement @resilience @accessibility @implemented-and-validated
   Scenario: Keep two native Pi TUI sessions isolated while navigating, detaching, and restoring workspaces

@@ -360,6 +360,106 @@ describe("usePiWorkspaceAgentController", () => {
     expect(port.stop).not.toHaveBeenCalled();
   });
 
+  it("does not leave an older size when resize completions are reordered", async () => {
+    const pending: Array<() => void> = [];
+    let applied = 0;
+    port.resize.mockImplementation((request) => new Promise((resolve) => {
+      pending.push(() => { applied = request.cols; resolve(undefined); });
+    }));
+    const { result } = renderHook(() =>
+      usePiWorkspaceAgentController({ port, workspace: WORKSPACE_A, viewKind: "docked" }),
+    );
+    await waitFor(() => expect(result.current.session?.workspaceId).toBe("workspace-a"));
+    act(() => { result.current.resize(90, 30); result.current.resize(120, 40); });
+    const concurrent = pending.length > 1;
+    await act(async () => { if (concurrent) pending[1](); pending[0](); });
+    if (!concurrent) {
+      await waitFor(() => expect(pending).toHaveLength(2));
+      await act(async () => pending[1]());
+    }
+    expect(applied).toBe(120);
+  });
+
+  it("sends the latest pending size after an earlier resize finishes", async () => {
+    const pending: Array<() => void> = [];
+    let applied = 0;
+    port.resize.mockImplementation((request) => new Promise((resolve) => {
+      pending.push(() => { applied = request.cols; resolve(undefined); });
+    }));
+    const { result } = renderHook(() =>
+      usePiWorkspaceAgentController({ port, workspace: WORKSPACE_A, viewKind: "docked" }),
+    );
+    await waitFor(() => expect(result.current.session?.workspaceId).toBe("workspace-a"));
+    act(() => { result.current.resize(90, 30); result.current.resize(100, 30); result.current.resize(120, 40); });
+    expect(port.resize).toHaveBeenCalledTimes(1);
+    await act(async () => pending.shift()?.());
+    await waitFor(() => expect(port.resize).toHaveBeenCalledTimes(2));
+    expect(port.resize.mock.lastCall?.[0].cols).toBe(120);
+    await act(async () => pending.shift()?.());
+    expect(applied).toBe(120);
+  });
+
+  it("does not hold a new process behind a pending resize from the previous process", async () => {
+    let finish!: () => void;
+    port.resize.mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve(undefined); }));
+    const { result } = renderHook(() =>
+      usePiWorkspaceAgentController({ port, workspace: WORKSPACE_A, viewKind: "docked" }),
+    );
+    await waitFor(() => expect(result.current.session?.workspaceId).toBe("workspace-a"));
+    act(() => { result.current.resize(90, 30); result.current.resize(100, 30); });
+    const restarted = { ...port.sessions.get("workspace-a")!, processGeneration: 2 };
+    act(() => port.emitStatus(restarted));
+    act(() => result.current.resize(120, 40));
+    expect(port.resize).toHaveBeenCalledTimes(2);
+    expect(port.resize.mock.lastCall?.[0]).toMatchObject({ cols: 120, processGeneration: 2 });
+    await act(async () => finish());
+    expect(port.resize).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not hold a different workspace behind a pending resize", async () => {
+    let finish!: () => void;
+    port.resize.mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve(undefined); }));
+    const { result, rerender } = renderHook(
+      ({ workspace }) => usePiWorkspaceAgentController({ port, workspace, viewKind: "docked" }),
+      { initialProps: { workspace: WORKSPACE_A } },
+    );
+    await waitFor(() => expect(result.current.session?.workspaceId).toBe("workspace-a"));
+    act(() => { result.current.resize(90, 30); result.current.resize(100, 30); });
+    rerender({ workspace: WORKSPACE_B });
+    await waitFor(() => expect(result.current.session?.workspaceId).toBe("workspace-b"));
+    act(() => result.current.resize(120, 40));
+    expect(port.resize).toHaveBeenCalledTimes(2);
+    expect(port.resize.mock.lastCall?.[0]).toMatchObject({ workspaceId: "workspace-b", cols: 120 });
+    await act(async () => finish());
+    expect(port.resize).toHaveBeenCalledTimes(2);
+  });
+
+  it("drops a queued size when its view is unmounted", async () => {
+    let finish!: () => void;
+    port.resize.mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve(undefined); }));
+    const { result, unmount } = renderHook(() =>
+      usePiWorkspaceAgentController({ port, workspace: WORKSPACE_A, viewKind: "docked" }),
+    );
+    await waitFor(() => expect(result.current.session?.workspaceId).toBe("workspace-a"));
+    act(() => { result.current.resize(90, 30); result.current.resize(120, 40); });
+    unmount();
+    await act(async () => finish());
+    expect(port.resize).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["resize failed", "resize cancelled"])("continues with the latest size after %s", async (message) => {
+    let fail!: (error: Error) => void;
+    port.resize.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+    const { result } = renderHook(() =>
+      usePiWorkspaceAgentController({ port, workspace: WORKSPACE_A, viewKind: "docked" }),
+    );
+    await waitFor(() => expect(result.current.session?.workspaceId).toBe("workspace-a"));
+    act(() => { result.current.resize(90, 30); result.current.resize(120, 40); });
+    await act(async () => fail(new Error(message)));
+    await waitFor(() => expect(port.resize).toHaveBeenCalledTimes(2));
+    expect(port.resize.mock.lastCall?.[0].cols).toBe(120);
+  });
+
   it("sends resize with the current process and attachment authority", async () => {
     const { result } = renderHook(() =>
       usePiWorkspaceAgentController({ port, workspace: WORKSPACE_A, viewKind: "docked" }),

@@ -11,6 +11,7 @@ import type { AgentTerminalPort, AgentTerminalUnsubscribe } from "@ide/web-core/
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AgentTerminalFeed } from "./AgentTerminalFeed";
 import { AttachmentQueue } from "./AttachmentQueue";
+import { LatestResizeQueue } from "./LatestResizeQueue";
 
 const attachmentQueue = new AttachmentQueue();
 
@@ -108,6 +109,7 @@ export function useAgentTerminal<Version extends number>({
   const feedSequenceRef = useRef(-1);
   const attachmentRequestRef = useRef(0);
   const resizeAuthorityRef = useRef<TerminalResizeAuthority | null>(null);
+  const resizeQueue = useMemo(() => new LatestResizeQueue<TerminalResizeAuthority>(), []);
   const currentWorkspaceIdRef = useRef<string | null>(workspace?.id ?? null);
   currentWorkspaceIdRef.current = workspace?.id ?? null;
 
@@ -166,10 +168,15 @@ export function useAgentTerminal<Version extends number>({
         return;
       }
 
-      void port
-        .resize({ workspaceId: authority.workspaceId, cols, rows,
-          processGeneration: authority.processGeneration, attachmentGeneration: authority.attachmentGeneration })
-        .catch((resizeFailure) => {
+      resizeQueue.submit(authority, async () => {
+        if (!mountedRef.current || resizeAuthorityRef.current !== authority ||
+          activeFeedRef.current !== authority.feed ||
+          attachmentRequestRef.current !== authority.attachmentRequestId ||
+          currentWorkspaceIdRef.current !== authority.workspaceId) return;
+        try {
+          await port.resize({ workspaceId: authority.workspaceId, cols, rows,
+            processGeneration: authority.processGeneration, attachmentGeneration: authority.attachmentGeneration });
+        } catch (resizeFailure) {
           if (
             mountedRef.current && resizeAuthorityRef.current === authority &&
             activeFeedRef.current === authority.feed &&
@@ -178,9 +185,10 @@ export function useAgentTerminal<Version extends number>({
           ) {
             setError(terminalFailureMessage(resizeFailure));
           }
-        });
+        }
+      });
     },
-    [port, setError],
+    [port, resizeQueue, setError],
   );
 
   const applyAttachment = useCallback(
