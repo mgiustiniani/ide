@@ -16,6 +16,12 @@ child = subprocess.Popen([java, *arguments], stdin=subprocess.PIPE, stdout=subpr
 requests = {}
 
 
+def publish(name, contents):
+    temporary = root / (name + ".tmp")
+    temporary.write_text(contents)
+    os.replace(temporary, root / name)
+
+
 def frame(stream):
     headers = []
     length = None
@@ -26,6 +32,8 @@ def frame(stream):
         headers.append(line)
         if line in (b"\r\n", b"\n"):
             break
+        if b":" not in line:
+            raise ValueError(f"Invalid LSP header: {line[:256]!r}")
         name, value = line.split(b":", 1)
         if name.lower() == b"content-length":
             length = int(value)
@@ -54,13 +62,30 @@ while (item := frame(child.stdout)) is not None:
     method = requests.get(message.get("id"))
     if not delayed and method == "textDocument/formatting":
         delayed = True
+        controlled = (root / "format-response-controlled").exists()
         proof = {"method": method, "realResponseSha256": hashlib.sha256(raw).hexdigest(),
                  "hasResult": "result" in message, "edits": len(message.get("result") or []),
-                 "delaySeconds": 4, "childPid": child.pid}
-        (root / "format-response-held.json").write_text(json.dumps(proof))
-        time.sleep(4)
+                 "childPid": child.pid}
+        if controlled:
+            proof.update(releaseMode="controlled", timeoutSeconds=30)
+        else:
+            proof.update(releaseMode="timed", delaySeconds=4)
+        publish("format-response-held.json", json.dumps(proof))
+        if controlled:
+            publish("format-response-payload.json", json.dumps(message))
+            deadline = time.monotonic() + 30
+            while not (root / "format-response-release").exists():
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("Formatting response was not released")
+                time.sleep(0.02)
+        else:
+            time.sleep(4)
     sys.stdout.buffer.write(raw)
     sys.stdout.buffer.flush()
     if method == "textDocument/formatting" and delayed:
-        (root / "format-response-forwarded.txt").write_text("forwarded unchanged\n")
+        publish("format-response-forwarded.txt", "forwarded unchanged\n")
+        if (root / "format-response-controlled").exists():
+            publish("format-response-forwarded.json", json.dumps({
+                "sha256": hashlib.sha256(raw).hexdigest(),
+            }))
 sys.exit(child.wait())

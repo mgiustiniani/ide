@@ -5,6 +5,8 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { NativeDesktopApplication } from "./native-desktop-application.js";
+import { NativeEditorCheckpointJournal } from "./native-editor-checkpoint-journal.js";
+import { applyFormattingEdits, type FormattingEdit } from "./native-java-format-edits.js";
 import { NativeEditorSurface } from "./native-editor-surface.js";
 import { readNativeCopiedText } from "./native-text-input.js";
 import { NativeScenarioEnvironmentLease } from "./native-scenario-environment.js";
@@ -66,6 +68,9 @@ const PROJECT = `<?xml version="1.0" encoding="UTF-8"?>
 const CLASSPATH =
   '<?xml version="1.0" encoding="UTF-8"?>\n<classpath><classpathentry kind="src" path="src"/><classpathentry kind="con" path="org.eclipse.jdt.launching.JRE_CONTAINER"/><classpathentry kind="output" path="bin"/></classpath>\n';
 const SOURCE_PATH = "src/example/Main.java";
+const COMPARISON_BASE = `${SOURCE}\n// Earlier user draft\n`;
+const COMPARISON_DRAFT = `${SOURCE.replace("package example;", "package example; // 🧭")}\n// Uncommitted formatting race\n`;
+const COMPARISON_COMPANION = "Companion draft during formatting\n";
 const JAVADOC_METHOD_SOURCE = `package example;
 
 public class Main {
@@ -121,6 +126,7 @@ export class NativeJavaCodeActionsSession {
   #surface?: NativeEditorSurface;
   #jdtls = "";
   #jdk = "";
+  #proxyHome?: string;
   #originalEnvironment = new Map<string, string | undefined>();
   #failure: unknown;
   #lastMenu?: MenuState;
@@ -132,6 +138,9 @@ export class NativeJavaCodeActionsSession {
   #afterJavadoc = "";
   #specialSemanticRenameFixture?: SpecialSemanticRenameFixture;
   #companionSource: string | null = null;
+  #releaseComparisonJournal?: () => Promise<void>;
+  #expectedComparisonFormatting = "";
+  #requirement: typeof JAVA_CODE_ACTIONS_NATIVE_REQUIREMENT | "REQ-IDE-EDITOR-DISK-COMPARISON-001" = JAVA_CODE_ACTIONS_NATIVE_REQUIREMENT;
   #proof = {
     requirement: JAVA_CODE_ACTIONS_NATIVE_REQUIREMENT,
     nativeGui: true,
@@ -141,6 +150,11 @@ export class NativeJavaCodeActionsSession {
     jdtlsStarted: false,
     nativeFileOpenedDuringFormatting: false,
     delayedFormattingRetiredAfterFileSwitch: false,
+    formattingAppliedDuringDiskReview: false,
+    formattingResponse: null as { method: string; realResponseSha256: string; edits: number; childPid: number } | null,
+    comparisonCheckpointPending: false,
+    obsoleteDiskReviewRefused: false,
+    comparisonCompanionPreserved: false,
     codeActionsCapability: false,
     inlayHintsCapability: false,
     inlayHintPresented: false,
@@ -227,6 +241,8 @@ export class NativeJavaCodeActionsSession {
     extractMethodFixture = false,
     javadocKind,
     specialSemanticRenameFixture,
+    requirement = JAVA_CODE_ACTIONS_NATIVE_REQUIREMENT,
+    packagedApplication = false,
   }: {
     localRenameFixture?: boolean;
     parameterRenameFixture?: boolean;
@@ -237,7 +253,13 @@ export class NativeJavaCodeActionsSession {
     extractMethodFixture?: boolean;
     javadocKind?: "method" | "constructor";
     specialSemanticRenameFixture?: SpecialSemanticRenameFixture;
+    requirement?: typeof JAVA_CODE_ACTIONS_NATIVE_REQUIREMENT | "REQ-IDE-EDITOR-DISK-COMPARISON-001";
+    packagedApplication?: boolean;
   } = {}) {
+    this.#requirement = requirement;
+    this.#proof.requirement = requirement;
+    this.#proof.packagedApplication = packagedApplication;
+    this.#proof.artifactKind = packagedApplication ? "appimage" : "release-no-bundle";
     this.#javadocKind = javadocKind;
     this.#specialSemanticRenameFixture = specialSemanticRenameFixture;
     if (specialSemanticRenameFixture === "nested-type") {
@@ -293,7 +315,7 @@ export class NativeJavaCodeActionsSession {
     ]);
 
     this.#lease = await NativeScenarioEnvironmentLease.acquire(
-      JAVA_CODE_ACTIONS_NATIVE_REQUIREMENT,
+      this.#requirement,
     );
     await mkdir(path.dirname(this.file(SOURCE_PATH)), { recursive: true });
     await mkdir(path.dirname(this.file(FORMATTER_PROFILE_PATH)), { recursive: true });
@@ -327,37 +349,41 @@ export class NativeJavaCodeActionsSession {
     await mkdir(path.join(home, "bin"), { recursive: true });
     const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
     const proxy = path.resolve("tests/story/support/delayed-jdtls-transport.py");
+    const stderr = path.join(this.#lease.paths.evidence, "format-proxy.stderr");
     await writeFile(
       path.join(home, "bin/java"),
-      `#!/bin/sh\nexec /usr/bin/python3 ${quote(proxy)} ${quote(java)} ${quote(this.#lease.paths.evidence)} "$@"\n`,
+      `#!/bin/sh\ncase "$1" in\n  -Declipse.application=org.eclipse.jdt.ls.core.id1) exec /usr/bin/env -u PYTHONHOME -u PYTHONPATH /usr/bin/python3 ${quote(proxy)} ${quote(java)} ${quote(this.#lease.paths.evidence)} "$@" 2>>${quote(stderr)};;\n  *) exec ${quote(java)} "$@";;\nesac\n`,
       { flag: "wx", mode: 0o700 },
     );
     await symlink(javac, path.join(home, "bin/javac"));
     this.#originalEnvironment.set("IDE_JDTLS_JAVA_HOME", process.env.IDE_JDTLS_JAVA_HOME);
     process.env.IDE_JDTLS_JAVA_HOME = home;
+    this.#proxyHome = home;
     await writeFile(this.file("notes.txt"), "Independent native file read.\n", { flag: "wx" });
+  }
+
+  async controlFormattingResponse() {
+    assert.ok(this.#lease);
+    await writeFile(path.join(this.#lease.paths.evidence, "format-response-controlled"), "hold", { flag: "wx" });
+  }
+
+  private async waitForHeldFormatting() {
+    assert.ok(this.#lease);
+    const held = path.join(this.#lease.paths.evidence, "format-response-held.json");
+    await this.browser().waitUntil(async () => {
+      try { await access(held); return true; } catch { return false; }
+    }, { timeout: 20_000, interval: 50, timeoutMsg: "The real formatting response was not held" });
+    const proof = JSON.parse(await readFile(held, "utf8")) as { hasResult: boolean; edits: number };
+    assert.equal(proof.hasResult, true);
+    assert.ok(proof.edits > 0);
   }
 
   async openFileWhileFormattingIsPending() {
     assert.ok(this.#lease);
-    const held = path.join(this.#lease.paths.evidence, "format-response-held.json");
     const forwarded = path.join(this.#lease.paths.evidence, "format-response-forwarded.txt");
     await this.surface().focus(SOURCE_PATH);
     await this.browser().keys(["Control", "Shift", "I"]);
-    await this.browser().waitUntil(
-      async () => {
-        try {
-          await access(held);
-          return true;
-        } catch {
-          return false;
-        }
-      },
-      { timeout: 20_000, interval: 50, timeoutMsg: "The real formatting response was not held" },
-    );
-    const proof = JSON.parse(await readFile(held, "utf8")) as { hasResult: boolean; edits: number };
-    assert.equal(proof.hasResult, true);
-    assert.ok(proof.edits > 0);
+    await this.waitForHeldFormatting();
     await this.surface().open("notes.txt", "Independent native file read.\n");
     await assert.rejects(
       access(forwarded),
@@ -382,10 +408,117 @@ export class NativeJavaCodeActionsSession {
     this.#proof.delayedFormattingRetiredAfterFileSwitch = true;
   }
 
+  async reviewWhileFormattingIsHeld() {
+    assert.ok(this.#lease);
+    const collapse = this.browser().$('button[aria-label="Collapse bottom panel"]');
+    if (await collapse.isDisplayed()) await collapse.click();
+    await this.surface().open("notes.txt", "Independent native file read.\n");
+    await this.surface().replace("notes.txt", COMPARISON_COMPANION);
+    await this.surface().open(SOURCE_PATH, this.#source);
+    await this.surface().replace(SOURCE_PATH, COMPARISON_BASE, true, { revealStart: true });
+    const journal = new NativeEditorCheckpointJournal(this.#lease);
+    await this.browser().waitUntil(async () => {
+      try {
+        const entries = await journal.entries();
+        return (await this.comparisonRecoveryStatus()) === "Recovery: ready" &&
+          entries.some((entry) => entry.filePath === SOURCE_PATH && entry.kind === "draft" && entry.content === COMPARISON_BASE) &&
+          entries.some((entry) => entry.filePath === "notes.txt" && entry.kind === "draft" && entry.content === COMPARISON_COMPANION);
+      } catch { return false; }
+    }, { timeout: 15_000, interval: 50, timeoutMsg: "Initial drafts were not checkpointed" });
+    this.#releaseComparisonJournal = await journal.holdLock();
+    await this.surface().replace(SOURCE_PATH, COMPARISON_DRAFT, true, { revealStart: true });
+    await this.surface().focus(SOURCE_PATH);
+    await this.browser().keys(["Control", "Shift", "I"]);
+    await this.waitForHeldFormatting();
+    const held = JSON.parse(await readFile(path.join(this.#lease.paths.evidence, "format-response-held.json"), "utf8")) as {
+      method: string; realResponseSha256: string; edits: number; childPid: number;
+    };
+    assert.equal(held.method, "textDocument/formatting");
+    assert.match(held.realResponseSha256, /^[0-9a-f]{64}$/);
+    assert.ok(Number.isSafeInteger(held.childPid) && held.childPid > 0);
+    process.kill(held.childPid, 0);
+    const payloadPath = path.join(this.#lease.paths.evidence, "format-response-payload.json");
+    await this.browser().waitUntil(async () => {
+      try { await access(payloadPath); return true; } catch { return false; }
+    }, { timeout: 5_000, interval: 20 });
+    const response = JSON.parse(await readFile(payloadPath, "utf8")) as { result: FormattingEdit[] };
+    assert.ok(Array.isArray(response.result) && response.result.length === held.edits);
+    this.#expectedComparisonFormatting = applyFormattingEdits(COMPARISON_DRAFT, response.result);
+    assert.notEqual(this.#expectedComparisonFormatting, COMPARISON_DRAFT);
+    this.#proof.formattingResponse = held;
+    await this.browser().$("button=Compare with disk").click();
+    const dialog = this.browser().$('[role="dialog"]');
+    await dialog.waitForDisplayed({ timeout: 10_000 });
+    assert.equal(await dialog.getComputedLabel(), "Compare with disk");
+    assert.ok((await dialog.$('[aria-label="Current editor buffer"] pre').getText()).includes("Uncommitted formatting race"));
+    assert.equal(await readFile(this.file(SOURCE_PATH), "utf8"), this.#source);
+    assert.equal(await this.comparisonRecoveryStatus(), "Recovery: pending");
+  }
+
+  async startComparisonAdoption() {
+    const dialog = this.browser().$('[role="dialog"]');
+    await dialog.$("button=Discard buffer edits and use disk version").click();
+    await this.browser().waitUntil(async () => (await this.comparisonRecoveryStatus()) === "Recovery: saving", {
+      timeout: 5_000, interval: 20, timeoutMsg: "Adoption did not wait for the recovery checkpoint",
+    });
+    this.#proof.comparisonCheckpointPending = true;
+  }
+
+  async releaseFormattingDuringReview() {
+    assert.ok(this.#lease);
+    const dialog = this.browser().$('[role="dialog"]');
+    const before = await this.renderedSource();
+    await writeFile(path.join(this.#lease.paths.evidence, "format-response-release"), "release", { flag: "wx" });
+    const forwarded = path.join(this.#lease.paths.evidence, "format-response-forwarded.json");
+    await this.browser().waitUntil(async () => {
+      try { await access(forwarded); return (await this.renderedSource()) !== before; }
+      catch { return false; }
+    }, { timeout: 10_000, interval: 50, timeoutMsg: "The real formatting response did not update the open buffer" });
+    const receipt = JSON.parse(await readFile(forwarded, "utf8")) as { sha256: string };
+    assert.equal(receipt.sha256, this.#proof.formattingResponse?.realResponseSha256);
+    assert.equal(await dialog.isDisplayed(), true);
+    this.#proof.formattingAppliedDuringDiskReview = true;
+    await this.releaseComparisonJournal();
+  }
+
+  async refuseObsoleteDiskReview() {
+    const dialog = this.browser().$('[role="dialog"]');
+    await this.surface().assertAlert("The buffer or its save baseline changed. Compare again; no edits were discarded.");
+    assert.equal(await dialog.isDisplayed(), true);
+    assert.equal(await readFile(this.file(SOURCE_PATH), "utf8"), this.#source);
+    await dialog.$("button=Keep editor buffer").click();
+    await this.browser().waitUntil(async () => !(await dialog.isExisting()), { timeout: 5_000 });
+    await this.surface().focus(SOURCE_PATH);
+    const formatted = await readNativeCopiedText(this.app());
+    assert.equal(formatted, this.#expectedComparisonFormatting);
+    assert.ok(formatted.includes("Uncommitted formatting race"));
+    await this.surface().assertDirty(SOURCE_PATH, true);
+    await this.surface().open("notes.txt", COMPARISON_COMPANION);
+    await this.surface().assertDirty("notes.txt", true);
+    assert.equal(await readFile(this.file("notes.txt"), "utf8"), "Independent native file read.\n");
+    this.#proof.obsoleteDiskReviewRefused = true;
+    this.#proof.comparisonCompanionPreserved = true;
+    await this.surface().discardUsingDisk("notes.txt", "Independent native file read.\n", { verifyClipboard: true });
+    assert.equal(await readFile(this.file("notes.txt"), "utf8"), "Independent native file read.\n");
+    await this.surface().open(SOURCE_PATH, formatted, "clipboard");
+  }
+
+  private async comparisonRecoveryStatus(): Promise<string> {
+    return this.browser().execute(() => document.querySelector<HTMLElement>('[aria-label="Recovery checkpoint status"]')?.textContent?.trim() ?? "");
+  }
+
+  private async releaseComparisonJournal() {
+    const release = this.#releaseComparisonJournal;
+    this.#releaseComparisonJournal = undefined;
+    await release?.();
+  }
+
   async launchAndStartLanguageService() {
     this.#app = new NativeDesktopApplication();
     this.#surface = new NativeEditorSurface(this.#app);
     await this.#app.launch();
+    if (this.#proxyHome)
+      assert.equal(await this.#app.environmentValue("IDE_JDTLS_JAVA_HOME"), this.#proxyHome);
     await this.#app.waitForFileExplorer();
     const folders = ["src", "src/example"];
     for (const relative of folders) {
@@ -2067,6 +2200,8 @@ export class NativeJavaCodeActionsSession {
     this.#proof.savedSourceUnchanged = true;
     await this.app().closeNativeWindow();
     await this.app().assertExited();
+    if (this.#proof.comparisonCompanionPreserved)
+      assert.equal(await readFile(this.file("notes.txt"), "utf8"), "Independent native file read.\n");
     this.#proof.cleanExit = true;
   }
 
@@ -2130,6 +2265,8 @@ export class NativeJavaCodeActionsSession {
 
   async dispose() {
     const errors: unknown[] = [];
+    try { await this.releaseComparisonJournal(); }
+    catch (error) { errors.push(error); }
     try {
       await this.#app?.dispose();
     } catch (error) {
@@ -2138,6 +2275,14 @@ export class NativeJavaCodeActionsSession {
     for (const [variable, value] of this.#originalEnvironment) {
       if (value === undefined) delete process.env[variable];
       else process.env[variable] = value;
+    }
+    if (this.#proxyHome && this.#lease) {
+      try {
+        const stderr = await readFile(path.join(this.#lease.paths.evidence, "format-proxy.stderr"));
+        await writeFile(path.join(this.#lease.runnerArtifactPath, "format-proxy.stderr"), stderr);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") errors.push(error);
+      }
     }
     try {
       await this.#lease?.dispose();

@@ -42,6 +42,8 @@ const executionTimeouts = new Map([
   ["localKeyBrowserAppImageNativeGui", 180_000],
   ["javaDatabaseTransactionAppImageNativeGui", 420_000],
   ["workspaceTerminalAppImageNativeGui", 360_000],
+  ["editorDiskComparisonFormatRaceAppImageNativeGui", 300_000],
+  ["javaLanguageResponsivenessAppImageNativeGui", 300_000],
   ["workspaceTerminalRecoveryAppImageNativeGui", 180_000],
   ["workspaceAgentWorkbenchAppImageNativeGui", 180_000],
   ["workspaceCodexTerminalAppImageNativeGui", 180_000],

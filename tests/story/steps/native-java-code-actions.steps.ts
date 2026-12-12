@@ -1,5 +1,6 @@
 import { After, Given, Then, When } from "@cucumber/cucumber";
 import { NativeJavaCodeActionsSession } from "../support/native-java-code-actions.js";
+import { DISK_COMPARISON_REQUIREMENT } from "../support/native-editor-disk-comparison.js";
 import type { StoryWorld } from "../support/world.js";
 
 const sessions = new WeakMap<StoryWorld, NativeJavaCodeActionsSession>();
@@ -1496,7 +1497,7 @@ Then<StoryWorld>(
 );
 
 After<StoryWorld>(
-  { tags: "@REQ-IDE-JAVA-CODE-ACTIONS-NATIVE-001", timeout: 20_000 },
+  { tags: "@REQ-IDE-JAVA-CODE-ACTIONS-NATIVE-001 or @native-editor-disk-format-race", timeout: 20_000 },
   async function () {
     const value = sessions.get(this);
     if (!value) return;
@@ -1510,10 +1511,45 @@ After<StoryWorld>(
 );
 
 Given<StoryWorld>(
+  "the disk comparison GUI holds a real JDT LS formatting response",
+  { timeout: 20_000 },
+  async function () {
+    if (this.targetProfile.driver !== "tauri-webdriver" || !this.targetEvidence?.nativeGui || !this.targetEvidence.e2e)
+      throw new Error("This scenario requires a real native GUI.");
+    const value = new NativeJavaCodeActionsSession({
+      requirement: DISK_COMPARISON_REQUIREMENT,
+      packagedApplication: this.targetEvidence.packagedApplication === true,
+    });
+    sessions.set(this, value);
+    await value.prepare();
+    await value.delayRealFormattingResponse();
+    await value.controlFormattingResponse();
+  },
+);
+
+for (const [description, action] of [
+  ["the person reviews the Java draft against disk while formatting is held", "reviewWhileFormattingIsHeld"],
+  ["the person starts adoption while the recovery checkpoint is held", "startComparisonAdoption"],
+  ["the real Java formatting response updates the draft during the review", "releaseFormattingDuringReview"],
+] as const) {
+  When<StoryWorld>(description, { timeout: 40_000 }, async function () {
+    const value = session(this);
+    try { await value[action](); }
+    catch (error) { value.setFailure(error); await value.captureFailure(); throw error; }
+  });
+}
+
+Then<StoryWorld>("the stale disk review refuses adoption and preserves both drafts", { timeout: 40_000 }, async function () {
+  const value = session(this);
+  try { await value.refuseObsoleteDiskReview(); }
+  catch (error) { value.setFailure(error); await value.captureFailure(); throw error; }
+});
+
+Given<StoryWorld>(
   "the native Java GUI delays only a real JDT LS formatting response",
   { timeout: 20_000 },
   async function () {
-    const value = new NativeJavaCodeActionsSession();
+    const value = new NativeJavaCodeActionsSession({ packagedApplication: this.targetEvidence?.packagedApplication === true });
     sessions.set(this, value);
     await value.prepare();
     await value.delayRealFormattingResponse();

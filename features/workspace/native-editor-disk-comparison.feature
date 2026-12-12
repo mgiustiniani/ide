@@ -2,10 +2,11 @@
 Business Need: Resolve editor and disk differences without hidden writes or lost drafts
   People editing files need read-only inspection, explicit buffer adoption and revision-safe subsequent saving.
 
-  These Linux release/no-bundle GUI scenarios use real keyboard, pointer and native file commands, plus deliberate external fixture writes or deletion.
+  These Linux native GUI scenarios use real keyboard, pointer and native file commands, plus deliberate external fixture writes or deletion.
   Saving while a comparison is open makes that review obsolete; a later external disk revision is protected even after explicit adoption of the inspected snapshot.
   The asynchronous-adoption scenario changes the source from an external writer while the real recovery checkpoint is pending, then verifies that Save refuses the newer disk revision until it is freshly inspected.
-  In-buffer edits during modal confirmation, automatic watching, three-way merge, other OSes and installers remain separate qualification work.
+  The formatting race uses the real JDT LS response while a recovery checkpoint is held; its exact UTF-16 edits are checked against the buffer after refusal.
+  Other sources of in-buffer edits during confirmation, automatic watching, three-way merge, other OSes and installers remain separate qualification work.
 
   Scenario: Cancel inspection, refuse a saved-baseline stale review and preserve later external writes
     Given the disk-comparison GUI has two isolated deterministic source files
@@ -55,3 +56,15 @@ Business Need: Resolve editor and disk differences without hidden writes or lost
     Then the subsequent ordinary Save succeeds against that newly adopted revision
     When the person explicitly discards the companion draft and closes the clean comparison IDE through X11
     Then the comparison IDE exits with only the deliberate external writes and explicit saves on disk
+
+  @native-editor-disk-format-race
+  Scenario: Refuse disk adoption when real Java formatting changes the reviewed buffer
+    Given the disk comparison GUI holds a real JDT LS formatting response
+    When the person starts the language service and opens the Java source
+    Then JDT LS reports code actions, document and range formatting, and the unresolved List diagnostic
+    When the person reviews the Java draft against disk while formatting is held
+    And the person starts adoption while the recovery checkpoint is held
+    And the real Java formatting response updates the draft during the review
+    Then the stale disk review refuses adoption and preserves both drafts
+    When the person restores the disk version, stops JDT LS, and closes the IDE
+    Then the Java project inputs remain unchanged and the native application exits cleanly

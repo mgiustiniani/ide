@@ -2076,6 +2076,8 @@ test("native runner profiles select promoted and focused native scenarios", () =
     ["javaJupiterTestExecutionNativeGui", "@REQ-IDE-JAVA-EXECUTION-NATIVE-001", 2, 22],
     ["javaPlainJdkTestNgNativeGui", "@REQ-IDE-JAVA-EXECUTION-NATIVE-001", 2, 27],
     ["editorDiskComparisonNativeGui", "@REQ-IDE-EDITOR-DISK-COMPARISON-001", 3, 43],
+    ["editorDiskComparisonFormatRaceNativeGui", "@REQ-IDE-EDITOR-DISK-COMPARISON-001", 1, 9],
+    ["editorDiskComparisonFormatRaceAppImageNativeGui", "@REQ-IDE-EDITOR-DISK-COMPARISON-001", 1, 9],
     ["editorRecoveryHistoryNativeGui", "@REQ-IDE-EDITOR-RECOVERY-001", 2, 27],
     ["editorRecoveryFailuresNativeGui", "@REQ-IDE-EDITOR-RECOVERY-001", 2, 23],
   ]) {
@@ -2595,6 +2597,8 @@ test("Java language responsiveness profile selects the real delayed-transport sc
   const selected = repositorySelection("javaLanguageResponsivenessNativeGui");
   assert.equal(selected.includesNativeJavaImport, false);
   assertAuthoredSelection("javaLanguageResponsivenessNativeGui", 1, 6, selected.scenarios);
+  const packaged = repositorySelection("javaLanguageResponsivenessAppImageNativeGui");
+  assertAuthoredSelection("javaLanguageResponsivenessAppImageNativeGui", 1, 6, packaged.scenarios);
   assert.ok(selected.scenarios[0].tags.includes("@REQ-IDE-JAVA-CODE-ACTIONS-NATIVE-001"));
   assert.ok(selected.scenarios[0].tags.includes("@partial"));
   assert.equal(selected.scenarios[0].unmatchedSteps.length, 0);

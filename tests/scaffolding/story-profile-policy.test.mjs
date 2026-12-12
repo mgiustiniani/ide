@@ -45,6 +45,23 @@ test("Java 26 scaffold AppImage uses the existing wizard scenario and packaged e
   assertAuthoredSelection(profile, 1, 6);
 });
 
+test("disk comparison and Java responsiveness retain their real formatting scenarios", async () => {
+  const manifest = JSON.parse(await readFile("package.json", "utf8"));
+  const race = "editorDiskComparisonFormatRaceAppImageNativeGui";
+  const responsiveness = "javaLanguageResponsivenessAppImageNativeGui";
+  assert.equal(manifest.scripts["test:story:req-ide-editor-disk-comparison-001:format-race:appimage"],
+    `node scripts/run-native-appimage-java-story.mjs --profile ${race}`);
+  assert.equal(manifest.scripts["test:story:java-format-responsiveness:appimage"],
+    `node scripts/run-native-appimage-java-story.mjs --profile ${responsiveness}`);
+  for (const profile of [race, responsiveness]) {
+    assert.equal(cucumberProfiles[profile].worldParameters.evidence.packagedApplication, true);
+    assert.equal(cucumberProfiles[profile].worldParameters.evidence.artifactKind, "appimage");
+  }
+  assertAuthoredSelection(race, 1, 9);
+  assertAuthoredSelection(responsiveness, 1, 6);
+  assertAuthoredSelection("editorDiskComparisonNativeGui", 3, 43);
+});
+
 test("profiles keep default and focused routing while declaring exact aggregate evidence", () => {
   assert.deepEqual(cucumberProfiles.default.worldParameters, {
     target: { name: "unselected", driver: "unselected" },
@@ -1015,6 +1032,14 @@ test("comparison, recovery errors and Java build tools have bounded real-GUI pro
       43,
     ],
     [
+      "editorDiskComparisonFormatRaceNativeGui",
+      "@REQ-IDE-EDITOR-DISK-COMPARISON-001",
+      "@native-editor-disk-format-race",
+      "test:story:req-ide-editor-disk-comparison-001:format-race",
+      1,
+      9,
+    ],
+    [
       "javaCoverageNativeGui",
       "@REQ-IDE-JAVA-EXECUTION-NATIVE-001",
       "@native-java-coverage",
@@ -1133,6 +1158,7 @@ test("comparison, recovery errors and Java build tools have bounded real-GUI pro
       "test:story:req-ide-editor-disk-comparison-001:native",
       3,
       43,
+      ["@native-editor-disk-format-race"],
     ],
     [
       "editorRecoveryHistoryNativeGui",
@@ -2257,7 +2283,7 @@ test("declared routes and partial versus non-implemented inventory stay exact", 
   assert.deepEqual(Object.fromEntries(partialRequirements), {
     "@REQ-IDE-DATABASE-KEY-VALUE-001": 1,
     "@REQ-IDE-EDITOR-CLOSE-GUARDS-001": 2,
-    "@REQ-IDE-EDITOR-DISK-COMPARISON-001": 3,
+    "@REQ-IDE-EDITOR-DISK-COMPARISON-001": 4,
     "@REQ-IDE-EDITOR-EXTERNAL-CHANGES-001": 1,
     "@REQ-IDE-EDITOR-RECOVERY-001": 9,
     "@REQ-IDE-GIT-SOURCE-CONTROL-001": 7,
@@ -2286,10 +2312,10 @@ test("declared routes and partial versus non-implemented inventory stay exact", 
     "@REQ-IDE-REFACTORKIT-ENGINE-INTEGRATION-001",
     "@REQ-IDE-REFACTORKIT-JAVA-REFACTORING-001",
   ]);
-  assert.equal(declared.length, 1247);
+  assert.equal(declared.length, 1248);
   assert.equal(validated.length, 24);
   assert.equal(harnessOnly.length, 15);
-  assert.equal(partial.length, 1197);
+  assert.equal(partial.length, 1198);
   assert.equal(notImplemented.length, 11);
   assert.equal(web.length, 7);
   assert.equal(harness.length, 15);

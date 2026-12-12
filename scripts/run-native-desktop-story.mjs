@@ -45,6 +45,8 @@ const supportedProfiles = new Set([
   "desktopStartupResponsivenessNativeGui",
   "editorRecoveryNativeGui",
   "editorDiskComparisonNativeGui",
+  "editorDiskComparisonFormatRaceNativeGui",
+  "editorDiskComparisonFormatRaceAppImageNativeGui",
   "editorExternalChangesNativeGui",
   "editorRecoveryHistoryNativeGui",
   "editorRecoveryFailuresNativeGui",
@@ -95,6 +97,7 @@ const supportedProfiles = new Set([
   "javaOnTypeFormattingNativeGui",
   "javaJavadocNativeGui",
   "javaLanguageResponsivenessNativeGui",
+  "javaLanguageResponsivenessAppImageNativeGui",
   "javaOrganizeImportsNativeGui",
   "javaParameterRenameNativeGui",
   "javaCrossFileRenameNativeGui",
@@ -1799,6 +1802,7 @@ export async function runNativeDesktopStory(
           profile === "javaOnTypeFormattingNativeGui" ||
           profile === "javaJavadocNativeGui" ||
           profile === "javaLanguageResponsivenessNativeGui" ||
+          profile === "javaLanguageResponsivenessAppImageNativeGui" ||
           profile === "javaCoverageNativeGui" ||
           profile === "javaTestDiscoveryNativeGui" ||
           profile === "javaOrganizeImportsNativeGui" ||

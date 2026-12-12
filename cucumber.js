@@ -337,8 +337,17 @@ const editorExternalChangesNativeGui = {
 };
 const editorDiskComparisonNativeGui = {
   ...common,
-  tags: "@REQ-IDE-EDITOR-DISK-COMPARISON-001 and @desktop and @native-gui and not @web",
+  tags: "@REQ-IDE-EDITOR-DISK-COMPARISON-001 and not @native-editor-disk-format-race and @desktop and @native-gui and not @web",
   worldParameters: targets.desktopTauriWebdriver,
+};
+const editorDiskComparisonFormatRaceNativeGui = {
+  ...common,
+  tags: "@REQ-IDE-EDITOR-DISK-COMPARISON-001 and @native-editor-disk-format-race and @desktop and @native-gui and not @web",
+  worldParameters: targets.desktopTauriWebdriver,
+};
+const editorDiskComparisonFormatRaceAppImageNativeGui = {
+  ...editorDiskComparisonFormatRaceNativeGui,
+  worldParameters: targets.desktopTauriAppImageWebdriver,
 };
 const editorRecoveryHistoryNativeGui = {
   ...common,
@@ -380,6 +389,10 @@ const javaLanguageResponsivenessNativeGui = {
   ...common,
   tags: "@native-java-language-responsiveness and @desktop and @native-gui and not @web",
   worldParameters: targets.desktopTauriWebdriver,
+};
+const javaLanguageResponsivenessAppImageNativeGui = {
+  ...javaLanguageResponsivenessNativeGui,
+  worldParameters: targets.desktopTauriAppImageWebdriver,
 };
 const javaCodeActionsNativeGui = {
   ...common,
@@ -3193,6 +3206,8 @@ export {
   desktopStartupResponsivenessNativeGui,
   editorRecoveryNativeGui,
   editorDiskComparisonNativeGui,
+  editorDiskComparisonFormatRaceNativeGui,
+  editorDiskComparisonFormatRaceAppImageNativeGui,
   editorExternalChangesNativeGui,
   editorRecoveryHistoryNativeGui,
   editorRecoveryFailuresNativeGui,
@@ -3244,6 +3259,7 @@ export {
   javaOnTypeFormattingNativeGui,
   javaJavadocNativeGui,
   javaLanguageResponsivenessNativeGui,
+  javaLanguageResponsivenessAppImageNativeGui,
   javaOrganizeImportsNativeGui,
   javaFormatterProfileNativeGui,
   javaLocalRenameNativeGui,
