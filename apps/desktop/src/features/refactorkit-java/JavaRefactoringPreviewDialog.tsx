@@ -444,6 +444,8 @@ export function JavaRefactoringPreviewDialog({
       : [];
   const otherWarnings = plan?.warnings.filter((warning) => !referenceWarnings.includes(warning)) ?? [];
   const intent = dialog.selection?.changeIntent ?? dialog.changeIntent;
+  const localRenameAtCursor =
+    dialog.operation === "rename-local-variable" && dialog.target.identity === "@cursor";
   const thisMethodReferenceMigration =
     capabilities?.javaContextRefactoring?.operationCapabilities?.some(
       (entry) => entry.operation === "changeSignature.addParameter" &&
@@ -682,7 +684,7 @@ export function JavaRefactoringPreviewDialog({
               <label className="contents">
                 <span className="text-[var(--text-secondary)]">Operation</span>
                 <select
-                  disabled={status !== "idle"}
+                  disabled={status !== "idle" || Boolean(dialog.editorRename)}
                   value={dialog.operation}
                   onChange={(event) => onSetOperation(event.target.value as RefactoringOperation)}
                   className="rounded border border-[var(--border-default)] bg-[var(--surface-background)] px-2 py-1"
@@ -715,6 +717,7 @@ export function JavaRefactoringPreviewDialog({
                 <select
                   disabled={
                     status !== "idle" ||
+                    Boolean(dialog.editorRename) ||
                     dialog.operation === "move-source-root" ||
                     dialog.operation === "create-maven-module" ||
                     (dialog.operation === "create-gradle-module" || dialog.operation === "rename-gradle-module")
@@ -753,6 +756,7 @@ export function JavaRefactoringPreviewDialog({
                 <input
                   disabled={
                     status !== "idle" ||
+                    Boolean(dialog.editorRename) ||
                     dialog.operation === "create-maven-module" ||
                     (dialog.operation === "create-gradle-module" || dialog.operation === "rename-gradle-module")
                   }
@@ -779,7 +783,9 @@ export function JavaRefactoringPreviewDialog({
                 <input
                   disabled={
                     status !== "idle" ||
+                    Boolean(dialog.editorRename) ||
                     ["file", "source-root"].includes(dialog.target.kind) ||
+                    localRenameAtCursor ||
                     dialog.operation === "add-method-parameter" ||
                     dialog.operation === "remove-method-parameter" ||
                     (dialog.operation === "change-method-signature" &&
@@ -931,7 +937,9 @@ export function JavaRefactoringPreviewDialog({
                   onChange={onSetChangeIntent} onTarget={onSetTarget} searchFiles={searchCleanupFiles}
                   projectPath={projectPath} workspaceGeneration={workspaceGeneration} />
               ) : null}
-              {intentFields(dialog.operation).map(({ key, label }) => (
+              {intentFields(dialog.operation)
+                .filter(({ key }) => !localRenameAtCursor || key !== "fromName")
+                .map(({ key, label }) => (
                 <label className="contents" key={key}>
                   <span className="text-[var(--text-secondary)]">{label}</span>
                   <input
@@ -939,7 +947,9 @@ export function JavaRefactoringPreviewDialog({
                     value={intentValue(intent, key)}
                     onChange={(event) =>
                       onSetChangeIntent(
-                        updateIntent(dialog.operation, intent, key, event.target.value),
+                        localRenameAtCursor
+                          ? { operation: "rename-local-variable", newName: event.target.value }
+                          : updateIntent(dialog.operation, intent, key, event.target.value),
                       )
                     }
                     className="rounded border border-[var(--border-default)] bg-[var(--surface-background)] px-2 py-1"

@@ -1,4 +1,5 @@
 import { act, render } from "@testing-library/react";
+import { useLayoutEffect } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const harness = vi.hoisted(() => ({
@@ -6,17 +7,24 @@ const harness = vi.hoisted(() => ({
   keyHandler: null as ((event: KeyboardEvent) => boolean) | null,
   dataHandler: null as ((data: string) => void) | null,
   resizeHandler: null as ((size: { cols: number; rows: number }) => void) | null,
+  marker: "",
 }));
 
 vi.mock("@xterm/xterm", () => ({
   Terminal: vi.fn(() => {
+    let node: HTMLElement | null = null;
     const instance = {
       options: { disableStdin: false },
       loadAddon: vi.fn(),
-      open: vi.fn(),
+      open: vi.fn((host: HTMLElement) => {
+        if (!harness.marker) return;
+        node = document.createElement("span");
+        node.textContent = harness.marker;
+        host.appendChild(node);
+      }),
       write: vi.fn(),
       reset: vi.fn(),
-      dispose: vi.fn(),
+      dispose: vi.fn(() => node?.remove()),
       attachCustomKeyEventHandler: vi.fn((handler: (event: KeyboardEvent) => boolean) => {
         harness.keyHandler = handler;
       }),
@@ -45,6 +53,7 @@ describe("PiNativeTerminal", () => {
     harness.keyHandler = null;
     harness.dataHandler = null;
     harness.resizeHandler = null;
+    harness.marker = "";
   });
 
   it("forwards xterm data, paste, ANSI transport, and exact modified Enter sequences", () => {
@@ -107,5 +116,28 @@ describe("PiNativeTerminal", () => {
     );
     expect(harness.instance.options.disableStdin).toBe(true);
     expect(harness.instance.write).not.toHaveBeenCalled();
+  });
+
+  it("removes the prior feed's terminal before a changed view is painted", () => {
+    const observations: string[] = [];
+    const Probe = () => {
+      useLayoutEffect(() => {
+        const host = document.querySelector<HTMLElement>('[data-pi-native-terminal="true"]');
+        observations.push(host && getComputedStyle(host).visibility !== "hidden" ? host.textContent ?? "" : "");
+      });
+      return null;
+    };
+    const firstFeed = { subscribe: vi.fn(() => vi.fn()) };
+    const nextFeed = { subscribe: vi.fn(() => vi.fn()) };
+    const view = (feed: typeof firstFeed) => <>
+      <PiNativeTerminal feed={feed} isRunning onData={vi.fn()} onResize={vi.fn()} />
+      <Probe />
+    </>;
+    harness.marker = "workspace-a-private-output";
+    const rendered = render(view(firstFeed));
+    expect(document.body.textContent).toContain("workspace-a-private-output");
+    harness.marker = "workspace-b-output";
+    rendered.rerender(view(nextFeed));
+    expect(observations.at(-1)).not.toContain("workspace-a-private-output");
   });
 });

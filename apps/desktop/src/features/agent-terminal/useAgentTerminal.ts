@@ -1,0 +1,516 @@
+import type {
+  AgentTerminalAttachment,
+  AgentTerminalDetachedBinding,
+  AgentTerminalOutputEvent,
+  AgentTerminalSessionSnapshot,
+  AgentTerminalSessionSummary,
+  WorkspaceInfo,
+} from "@ide/contracts";
+import type { AgentTerminalPort, AgentTerminalUnsubscribe } from "@ide/web-core/ports";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AgentTerminalFeed } from "./AgentTerminalFeed";
+import { AttachmentQueue } from "./AttachmentQueue";
+
+const attachmentQueue = new AttachmentQueue();
+
+interface AgentTerminalOptions<Version extends number> {
+  port: AgentTerminalPort<Version>;
+  workspace: WorkspaceInfo | null;
+  viewId: string;
+  initialSize: { cols: number; rows: number };
+  onReady?(): void;
+  openDetachedWindow?(workspaceId: string): Promise<AgentTerminalDetachedBinding>;
+}
+
+export function terminalFailureMessage(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (typeof error === "string") return error;
+  return "Unexpected agent terminal error";
+}
+
+function decodeBase64(value: string): Uint8Array {
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return bytes;
+}
+
+interface TerminalResizeAuthority {
+  readonly feed: AgentTerminalFeed;
+  readonly attachmentRequestId: number;
+  readonly workspaceId: string;
+  readonly processGeneration: number;
+}
+
+interface TerminalViewState<Version extends number> {
+  readonly feed: AgentTerminalFeed;
+  readonly attachment: AgentTerminalAttachment<Version> | null;
+  readonly isAttaching: boolean;
+  readonly error: string | null;
+}
+
+function emptyTerminalView<Version extends number>(
+  feed: AgentTerminalFeed, hasWorkspace: boolean,
+): TerminalViewState<Version> {
+  return { feed, attachment: null, isAttaching: hasWorkspace, error: null };
+}
+
+function projectSessionSummary(
+  session: AgentTerminalSessionSnapshot | AgentTerminalSessionSummary,
+): AgentTerminalSessionSummary {
+  return {
+    workspaceId: session.workspaceId,
+    workspaceName: session.workspaceName,
+    sessionId: session.sessionId,
+    processState: session.processState,
+    processGeneration: session.processGeneration,
+    lastActivityAt: session.lastActivityAt,
+    attachedViewCount: session.attachedViewCount,
+  };
+}
+
+function projectRetainedSessionSummaries<Version extends number>(
+  attachment: AgentTerminalAttachment<Version>,
+): AgentTerminalAttachment<Version> {
+  return {
+    ...attachment,
+    sessions: attachment.sessions.map(projectSessionSummary),
+  };
+}
+
+/** Owns one renderer attachment while the backend retains process lifetime. */
+export function useAgentTerminal<Version extends number>({
+  port,
+  workspace,
+  viewId,
+  initialSize,
+  onReady,
+  openDetachedWindow,
+}: AgentTerminalOptions<Version>) {
+  const terminalFeed = useMemo(() => new AgentTerminalFeed(), [port, workspace?.id, workspace?.rootPath]);
+  const activeFeedRef = useRef(terminalFeed);
+  activeFeedRef.current = terminalFeed;
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+  const viewIdRef = useRef(viewId);
+  const terminalSizeRef = useRef(initialSize);
+  const terminalSizeRevisionRef = useRef(0);
+  const writeQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const sessionGenerationRef = useRef(-1);
+  const feedGenerationRef = useRef(-1);
+  const feedSequenceRef = useRef(-1);
+  const attachmentRequestRef = useRef(0);
+  const resizeAuthorityRef = useRef<TerminalResizeAuthority | null>(null);
+  const currentWorkspaceIdRef = useRef<string | null>(workspace?.id ?? null);
+  currentWorkspaceIdRef.current = workspace?.id ?? null;
+
+  const currentPortRef = useRef(port);
+  currentPortRef.current = port;
+
+  const captureAttachment = useCallback(() => {
+    const id = attachmentRequestRef.current;
+    return () => mountedRef.current && attachmentRequestRef.current === id && currentPortRef.current === port &&
+      currentWorkspaceIdRef.current === workspace?.id && activeFeedRef.current === terminalFeed;
+  }, [port, terminalFeed, workspace?.id]);
+
+  const hasWorkspace = Boolean(workspace);
+  const [viewState, setViewState] = useState<TerminalViewState<Version>>(
+    () => emptyTerminalView(terminalFeed, hasWorkspace),
+  );
+  const view = viewState.feed === terminalFeed ? viewState : emptyTerminalView<Version>(terminalFeed, hasWorkspace);
+  const updateView = useCallback((update: (state: TerminalViewState<Version>) => TerminalViewState<Version>) => {
+    setViewState((previous) => {
+      if (!mountedRef.current || activeFeedRef.current !== terminalFeed) return previous;
+      return update(previous.feed === terminalFeed ? previous : emptyTerminalView(terminalFeed, hasWorkspace));
+    });
+  }, [hasWorkspace, terminalFeed]);
+  const setAttachment = useCallback((next: AgentTerminalAttachment<Version> | null |
+    ((current: AgentTerminalAttachment<Version> | null) => AgentTerminalAttachment<Version> | null)) => {
+    updateView((state) => ({ ...state, attachment: typeof next === "function" ? next(state.attachment) : next }));
+  }, [updateView]);
+  const setIsAttaching = useCallback((isAttaching: boolean) =>
+    updateView((state) => ({ ...state, isAttaching })), [updateView]);
+  const setError = useCallback((error: string | null) =>
+    updateView((state) => ({ ...state, error })), [updateView]);
+
+  const advanceResizeAuthority = useCallback(
+    (workspaceId: string, processGeneration: number): void => {
+      const current = resizeAuthorityRef.current;
+      if (
+        current &&
+        current.workspaceId === workspaceId &&
+        current.attachmentRequestId === attachmentRequestRef.current &&
+        processGeneration > current.processGeneration
+      ) {
+        resizeAuthorityRef.current = { ...current, processGeneration };
+      }
+    },
+    [],
+  );
+
+  const requestResize = useCallback(
+    (authority: TerminalResizeAuthority, cols: number, rows: number): void => {
+      if (
+        !mountedRef.current || resizeAuthorityRef.current !== authority ||
+        activeFeedRef.current !== authority.feed ||
+        attachmentRequestRef.current !== authority.attachmentRequestId ||
+        currentWorkspaceIdRef.current !== authority.workspaceId
+      ) {
+        return;
+      }
+
+      void port
+        .resize({ workspaceId: authority.workspaceId, cols, rows })
+        .catch((resizeFailure) => {
+          if (
+            mountedRef.current && resizeAuthorityRef.current === authority &&
+            activeFeedRef.current === authority.feed &&
+            attachmentRequestRef.current === authority.attachmentRequestId &&
+            currentWorkspaceIdRef.current === authority.workspaceId
+          ) {
+            setError(terminalFailureMessage(resizeFailure));
+          }
+        });
+    },
+    [port, setError],
+  );
+
+  const applyAttachment = useCallback(
+    (next: AgentTerminalAttachment<Version>): void => {
+      const generation = next.session.processGeneration;
+      if (
+        !mountedRef.current || activeFeedRef.current !== terminalFeed ||
+        currentWorkspaceIdRef.current !== next.session.workspaceId ||
+        generation < sessionGenerationRef.current ||
+        generation < feedGenerationRef.current ||
+        (generation === feedGenerationRef.current &&
+          next.transcriptSequence < feedSequenceRef.current)
+      ) {
+        return;
+      }
+
+      const projected = projectRetainedSessionSummaries(next);
+      advanceResizeAuthority(projected.session.workspaceId, generation);
+      sessionGenerationRef.current = generation;
+      feedGenerationRef.current = generation;
+      feedSequenceRef.current = projected.transcriptSequence;
+      setAttachment(projected);
+      terminalFeed.reset({
+        workspaceId: projected.session.workspaceId,
+        processGeneration: generation,
+        sequence: projected.transcriptSequence,
+        data: decodeBase64(projected.transcriptBase64),
+      });
+    },
+    [advanceResizeAuthority, setAttachment, terminalFeed],
+  );
+
+  const refresh = useCallback(async (): Promise<void> => {
+    if (!mountedRef.current || !workspace || activeFeedRef.current !== terminalFeed) return;
+    const current = captureAttachment();
+    const next = await port.snapshot(workspace.id);
+    if (current()) applyAttachment(next);
+  }, [applyAttachment, captureAttachment, port, terminalFeed, workspace]);
+
+  useEffect(() => {
+    const requestId = attachmentRequestRef.current + 1;
+    attachmentRequestRef.current = requestId;
+    resizeAuthorityRef.current = null;
+    setAttachment(null);
+    setError(null);
+    setIsAttaching(Boolean(workspace));
+    if (!workspace) return undefined;
+
+    let disposed = false;
+    let attached = false;
+    const subscriptions = new Set<AgentTerminalUnsubscribe>();
+    let subscriptionsClosed = false;
+    const capture = async (subscription: Promise<AgentTerminalUnsubscribe>) => {
+      const unsubscribe = await subscription;
+      if (subscriptionsClosed) unsubscribe();
+      else subscriptions.add(unsubscribe);
+    };
+    const closeSubscriptions = () => {
+      subscriptionsClosed = true;
+      for (const unsubscribe of subscriptions) unsubscribe();
+      subscriptions.clear();
+    };
+    const pendingOutput: AgentTerminalOutputEvent<Version>[] = [];
+    sessionGenerationRef.current = -1;
+    feedGenerationRef.current = -1;
+    feedSequenceRef.current = -1;
+
+    const setup = async (): Promise<void> => {
+      try {
+        await Promise.all([
+          capture(port.subscribeOutput((event) => {
+            if (
+              disposed ||
+              activeFeedRef.current !== terminalFeed ||
+              currentWorkspaceIdRef.current !== workspace.id ||
+              event.workspaceId !== workspace.id
+            ) {
+              return;
+            }
+            if (feedGenerationRef.current < 0) {
+              pendingOutput.push(event);
+              if (pendingOutput.length > 1000) pendingOutput.shift();
+              return;
+            }
+            if (
+              event.processGeneration !== feedGenerationRef.current ||
+              event.sequence <= feedSequenceRef.current
+            ) {
+              return;
+            }
+            feedSequenceRef.current = event.sequence;
+            terminalFeed.append({
+              workspaceId: event.workspaceId,
+              processGeneration: event.processGeneration,
+              sequence: event.sequence,
+              data: decodeBase64(event.dataBase64),
+            });
+          })),
+          capture(port.subscribeStatus((event) => {
+            const eventGeneration = event.session.processGeneration;
+            if (
+              disposed ||
+              activeFeedRef.current !== terminalFeed ||
+              currentWorkspaceIdRef.current !== workspace.id ||
+              event.session.workspaceId !== workspace.id ||
+              eventGeneration < sessionGenerationRef.current ||
+              eventGeneration < feedGenerationRef.current
+            ) {
+              return;
+            }
+
+            advanceResizeAuthority(event.session.workspaceId, eventGeneration);
+            sessionGenerationRef.current = eventGeneration;
+            setAttachment((current) => {
+              if (
+                !current ||
+                current.session.workspaceId !== workspace.id ||
+                eventGeneration < current.session.processGeneration
+              ) {
+                return current;
+              }
+              return {
+                ...current,
+                session: event.session,
+                sessions: current.sessions.map((session) =>
+                  projectSessionSummary(
+                    session.workspaceId === event.session.workspaceId ? event.session : session,
+                  ),
+                ),
+              };
+            });
+            void port
+              .snapshot(workspace.id)
+              .then((next) => {
+                if (!disposed && activeFeedRef.current === terminalFeed && currentWorkspaceIdRef.current === workspace.id) {
+                  applyAttachment(next);
+                }
+              })
+              .catch(() => undefined);
+          })),
+        ]);
+        if (disposed || activeFeedRef.current !== terminalFeed) return;
+
+        const size = terminalSizeRef.current;
+        const sizeRevision = terminalSizeRevisionRef.current;
+        const next = await attachmentQueue.run(port, workspace.id, viewIdRef.current, async () => {
+          if (disposed || activeFeedRef.current !== terminalFeed) return null;
+          const result = await port.attach({
+            workspaceId: workspace.id,
+            workspaceName: workspace.name,
+            viewId: viewIdRef.current,
+            cols: size.cols,
+            rows: size.rows,
+          });
+          if (disposed || activeFeedRef.current !== terminalFeed || attachmentRequestRef.current !== requestId) {
+            await port.detach({ workspaceId: workspace.id, viewId: viewIdRef.current });
+            return null;
+          }
+          attached = true;
+          return result;
+        });
+        if (!next || disposed || activeFeedRef.current !== terminalFeed || attachmentRequestRef.current !== requestId) return;
+
+        applyAttachment(next);
+        if (next.session.workspaceId === workspace.id) {
+          resizeAuthorityRef.current = {
+            feed: terminalFeed,
+            attachmentRequestId: requestId,
+            workspaceId: workspace.id,
+            processGeneration: Math.max(
+              next.session.processGeneration,
+              sessionGenerationRef.current,
+            ),
+          };
+        }
+        for (const event of pendingOutput
+          .filter(
+            (candidate) =>
+              candidate.processGeneration === feedGenerationRef.current &&
+              candidate.sequence > feedSequenceRef.current,
+          )
+          .sort((left, right) => left.sequence - right.sequence)) {
+          feedSequenceRef.current = event.sequence;
+          terminalFeed.append({
+            workspaceId: event.workspaceId,
+            processGeneration: event.processGeneration,
+            sequence: event.sequence,
+            data: decodeBase64(event.dataBase64),
+          });
+        }
+        if (terminalSizeRevisionRef.current !== sizeRevision) {
+          const authority = resizeAuthorityRef.current;
+          const latestSize = terminalSizeRef.current;
+          if (authority) requestResize(authority, latestSize.cols, latestSize.rows);
+        }
+        setIsAttaching(false);
+        onReady?.();
+      } catch (attachFailure) {
+        closeSubscriptions();
+        if (resizeAuthorityRef.current?.attachmentRequestId === requestId) {
+          resizeAuthorityRef.current = null;
+        }
+        if (!disposed && attachmentRequestRef.current === requestId) {
+          setError(terminalFailureMessage(attachFailure));
+          setIsAttaching(false);
+        }
+      }
+    };
+
+    void setup();
+    return () => {
+      disposed = true;
+      if (attachmentRequestRef.current === requestId) attachmentRequestRef.current += 1;
+      if (resizeAuthorityRef.current?.attachmentRequestId === requestId) {
+        resizeAuthorityRef.current = null;
+      }
+      closeSubscriptions();
+      if (attached) {
+        attached = false;
+        void attachmentQueue
+          .run(port, workspace.id, viewIdRef.current, () => port.detach({ workspaceId: workspace.id, viewId: viewIdRef.current }))
+          .catch(() => undefined);
+      }
+    };
+  }, [
+    advanceResizeAuthority,
+    applyAttachment,
+    port,
+    onReady,
+    requestResize,
+    setAttachment,
+    setError,
+    setIsAttaching,
+    terminalFeed,
+    workspace,
+  ]);
+
+  const write = useCallback(
+    (data: string): void => {
+      const authority = resizeAuthorityRef.current;
+      if (!mountedRef.current || activeFeedRef.current !== terminalFeed ||
+        !workspace || !data || authority?.workspaceId !== workspace.id) return;
+      const bytes = new TextEncoder().encode(data);
+      const isAttached = captureAttachment();
+      const isCurrent = () => isAttached() && resizeAuthorityRef.current === authority;
+      writeQueueRef.current = writeQueueRef.current
+        .then(() => isCurrent() ? port.write(workspace.id, bytes) : undefined)
+        .catch((writeFailure) => {
+          if (isCurrent()) {
+            setError(terminalFailureMessage(writeFailure));
+          }
+        });
+    },
+    [captureAttachment, port, terminalFeed, workspace],
+  );
+
+  const resize = useCallback(
+    (cols: number, rows: number): void => {
+      if (!mountedRef.current || activeFeedRef.current !== terminalFeed) return;
+      terminalSizeRef.current = { cols, rows };
+      terminalSizeRevisionRef.current += 1;
+      const authority = resizeAuthorityRef.current;
+      if (!workspace || !authority || authority.workspaceId !== workspace.id) return;
+      requestResize(authority, cols, rows);
+    },
+    [requestResize, terminalFeed, workspace],
+  );
+
+  const start = useCallback(async (): Promise<void> => {
+    if (!mountedRef.current || !workspace || activeFeedRef.current !== terminalFeed) return;
+    setError(null);
+    const size = terminalSizeRef.current;
+    const sizeRevision = terminalSizeRevisionRef.current;
+    const current = captureAttachment();
+    try {
+      const next = await port.start(workspace.id, size.cols, size.rows);
+      if (!current()) return;
+      applyAttachment(next);
+      if (terminalSizeRevisionRef.current !== sizeRevision) {
+        const authority = resizeAuthorityRef.current;
+        const latestSize = terminalSizeRef.current;
+        if (authority) requestResize(authority, latestSize.cols, latestSize.rows);
+      }
+      onReady?.();
+    } catch (startFailure) {
+      if (current()) setError(terminalFailureMessage(startFailure));
+    }
+  }, [applyAttachment, captureAttachment, port, onReady, requestResize, setError, terminalFeed, workspace]);
+
+  const stop = useCallback(async (): Promise<void> => {
+    if (!mountedRef.current || !workspace || activeFeedRef.current !== terminalFeed) return;
+    setError(null);
+    const current = captureAttachment();
+    try {
+      const next = await port.stop(workspace.id, true);
+      if (current()) applyAttachment(next);
+    } catch (stopFailure) {
+      if (current()) setError(terminalFailureMessage(stopFailure));
+    }
+  }, [applyAttachment, captureAttachment, port, setError, terminalFeed, workspace]);
+
+  const openDetached = useCallback(async (): Promise<AgentTerminalDetachedBinding | null> => {
+    if (!mountedRef.current || !workspace || !openDetachedWindow || activeFeedRef.current !== terminalFeed) return null;
+    setError(null);
+    const current = captureAttachment();
+    try {
+      const binding = await openDetachedWindow(workspace.id);
+      if (!current()) return null;
+      if (binding.workspaceId !== workspace.id) {
+        setError(
+          `The existing detached Agent remains pinned to ${binding.workspaceName}; close it before detaching ${workspace.name}.`,
+        );
+      }
+      return binding;
+    } catch (detachFailure) {
+      if (current()) setError(terminalFailureMessage(detachFailure));
+      return null;
+    }
+  }, [captureAttachment, openDetachedWindow, setError, terminalFeed, workspace]);
+
+  return {
+    workspace,
+    attachment: view.attachment,
+    session: view.attachment?.session ?? null,
+    terminalFeed,
+    isAttaching: view.isAttaching,
+    error: view.error,
+    viewId: viewIdRef.current,
+    write,
+    resize,
+    refresh,
+    start,
+    stop,
+    openDetached,
+  };
+}

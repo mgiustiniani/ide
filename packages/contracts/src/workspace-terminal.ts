@@ -4,15 +4,21 @@ export interface WorkspaceTerminalContext {
   generation: number;
   clientId: string;
 }
+export interface WorkspaceTerminalHarness {
+  id: string;
+  label: string;
+}
 export interface WorkspaceTerminalCapabilities extends WorkspaceTerminalContext {
   available: boolean;
   defaultShell: string | null;
+  harnesses?: WorkspaceTerminalHarness[];
   reason: string | null;
 }
 export interface WorkspaceTerminalStart extends WorkspaceTerminalContext {
   trusted: boolean;
   cwd: string;
   shell?: string;
+  harness?: string;
   cols: number;
   rows: number;
 }
@@ -24,6 +30,7 @@ export interface WorkspaceTerminalSnapshot extends WorkspaceTerminalSession {
   state: "running" | "exited" | "stopped" | "failed";
   pid: number;
   shell: string;
+  harness?: string;
   cwd: string;
   cols: number;
   rows: number;

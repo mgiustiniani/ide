@@ -1,6 +1,7 @@
 import type * as Monaco from "monaco-editor/esm/vs/editor/editor.api";
 import { describe, expect, it, vi } from "vitest";
-import type { JavaEditorFileActions, JavaEditorKotlinRenameActions } from "./Editor";
+import type { JavaEditorKotlinRenameActions } from "./Editor";
+import type { JavaEditorFileActions } from "./javaReviewCommands";
 import { registerJavaFileActions, registerJavaKotlinRenameActions } from "./javaFileActions";
 
 function harness(

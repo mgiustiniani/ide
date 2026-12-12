@@ -1,8 +1,7 @@
 // ---------------------------------------------------------------------------
-// @ide/web-core – AiAgentPort
+// @ide/web-core – Pi RPC agent port
 // ---------------------------------------------------------------------------
-// Boundary for optional AI agent integration. The app currently supports only Pi
-// RPC via `pi --mode rpc`; CLI/SDK are future/legacy details and not configurable here.
+// Boundary for the optional Pi integration using `pi --mode rpc`.
 
 import type {
   AiAgentCommand,
@@ -16,7 +15,7 @@ import type {
   PiAgentStatus,
 } from "@ide/contracts";
 
-export interface AiAgentPort {
+export interface PiRpcAgentPort {
   /** Return current Pi agent availability/status from the adapter/backend. */
   getStatus(): Promise<PiAgentStatus>;
 
@@ -47,3 +46,6 @@ export interface AiAgentPort {
   /** Send a prompt when the RPC AI integration is enabled and available. */
   sendPrompt?(prompt: string): Promise<AiAgentResponse>;
 }
+
+/** @deprecated Use PiRpcAgentPort; this interface represents Pi RPC only. */
+export type AiAgentPort = PiRpcAgentPort;

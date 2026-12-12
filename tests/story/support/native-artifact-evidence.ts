@@ -1,5 +1,8 @@
 /** Artifact identity supplied by the native runner; a GUI test never upgrades its own evidence. */
-export function nativeArtifactEvidence(environment: NodeJS.ProcessEnv = process.env) {
+export function nativeArtifactEvidence(environment: NodeJS.ProcessEnv = process.env): {
+  artifactKind: "release-no-bundle" | "appimage";
+  packagedApplication: boolean;
+} {
   const artifactKind = environment.IDE_STORY_NATIVE_GUI_ARTIFACT_KIND ?? "release-no-bundle";
   const flag = environment.IDE_STORY_NATIVE_GUI_PACKAGED_APPLICATION;
   if (

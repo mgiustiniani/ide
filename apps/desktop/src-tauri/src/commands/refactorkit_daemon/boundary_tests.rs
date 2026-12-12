@@ -2696,3 +2696,6 @@ fn general_refactoring_preview_discard_apply_rollback_flow_with_fixture_peer() {
     fs::remove_file(&script).unwrap();
     fs::remove_dir_all(root).unwrap();
 }
+
+#[path = "rpc_responses_real_tests.rs"]
+mod rpc_responses_real_tests;

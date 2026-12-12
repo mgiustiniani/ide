@@ -1,40 +1,15 @@
 import type {
-  AttachPiWorkspaceAgentRequest,
-  DetachPiWorkspaceAgentRequest,
+  PI_WORKSPACE_AGENT_PROTOCOL_VERSION,
   PiWorkspaceAgentAccessories,
-  PiWorkspaceAgentAttachment,
   PiWorkspaceAgentDetachedBinding,
-  PiWorkspaceAgentOutputEvent,
-  PiWorkspaceAgentStatusEvent,
-  ResizePiWorkspaceAgentRequest,
 } from "@ide/contracts";
+import type { AgentTerminalPort } from "./agent-terminal-port";
 
-export type PiWorkspaceAgentUnsubscribe = () => void;
+export type { AgentTerminalUnsubscribe as PiWorkspaceAgentUnsubscribe } from "./agent-terminal-port";
 
-/**
- * Native boundary for one backend-owned interactive Pi PTY per IDE workspace.
- *
- * This port transports raw terminal bytes and accessory metadata only. A returned
- * attachment exposes caller-authorized details on `session`, while `sessions`
- * contains rootless retained-session summaries. It must never grow
- * chat/message/tool/model/history methods; those remain native Pi TUI
- * responsibilities inside the PTY.
- */
-export interface PiWorkspaceAgentPort {
-  attach(request: AttachPiWorkspaceAgentRequest): Promise<PiWorkspaceAgentAttachment>;
-  detach(request: DetachPiWorkspaceAgentRequest): Promise<void>;
-  write(workspaceId: string, data: Uint8Array): Promise<void>;
-  resize(request: ResizePiWorkspaceAgentRequest): Promise<void>;
-  start(workspaceId: string, cols: number, rows: number): Promise<PiWorkspaceAgentAttachment>;
-  stop(workspaceId: string, confirmed: true): Promise<PiWorkspaceAgentAttachment>;
-  snapshot(workspaceId: string): Promise<PiWorkspaceAgentAttachment>;
+/** Pi accessory reads and detached-window authority augment the terminal capability. */
+export interface PiWorkspaceAgentPort extends AgentTerminalPort<typeof PI_WORKSPACE_AGENT_PROTOCOL_VERSION> {
   accessories(workspaceId: string): Promise<PiWorkspaceAgentAccessories>;
   openDetached(workspaceId: string): Promise<PiWorkspaceAgentDetachedBinding>;
   getDetachedBinding(): Promise<PiWorkspaceAgentDetachedBinding>;
-  subscribeOutput(
-    listener: (event: PiWorkspaceAgentOutputEvent) => void,
-  ): Promise<PiWorkspaceAgentUnsubscribe>;
-  subscribeStatus(
-    listener: (event: PiWorkspaceAgentStatusEvent) => void,
-  ): Promise<PiWorkspaceAgentUnsubscribe>;
 }

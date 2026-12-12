@@ -103,7 +103,7 @@ test("profiles keep default and focused routing while declaring exact aggregate 
   assert.deepEqual(cucumberProfiles.piWorkspaceAgentNativeGui.worldParameters, nativeGuiEvidence);
   assert.equal(
     cucumberProfiles.piWorkspaceAgentNativeGui.tags,
-    "@REQ-PI-WORKSPACE-AGENT-001 and @desktop and @native-gui and not @web",
+    "@REQ-PI-WORKSPACE-AGENT-001 and @desktop and @native-gui and not @web and not @native-real-pi",
   );
   assert.doesNotMatch(
     cucumberProfiles.piWorkspaceAgentNativeGui.tags,
@@ -1924,10 +1924,10 @@ test("focused Pi workspace Agent profiles stay exact and status-independent afte
   assert.equal(nativeSelected[0].tags.has("@web"), false);
   assertAuthoredSelection("piWorkspaceAgentNativeGui", 1, 34, nativeSelected);
   assertAuthoredSelection("piWorkspaceAgentTauriHarness", 1, 34, harnessSelected);
-  assert.equal(cucumberProfiles.piWorkspaceAgentTauriHarness.tags, "@REQ-PI-WORKSPACE-AGENT-001");
+  assert.equal(cucumberProfiles.piWorkspaceAgentTauriHarness.tags, "@REQ-PI-WORKSPACE-AGENT-001 and not @native-real-pi");
   assert.equal(
     cucumberProfiles.piWorkspaceAgentNativeGui.tags,
-    "@REQ-PI-WORKSPACE-AGENT-001 and @desktop and @native-gui and not @web",
+    "@REQ-PI-WORKSPACE-AGENT-001 and @desktop and @native-gui and not @web and not @native-real-pi",
   );
 });
 
@@ -2207,6 +2207,7 @@ test("declared routes and partial versus non-implemented inventory stay exact", 
     "@REQ-IDE-GIT-DIFF-REVIEW-004",
     "@REQ-LAYOUT-WEB-001",
     "@REQ-WEB-001",
+    "@REQ-WEB-001",
   ]);
   assert.deepEqual(harness.flatMap(requirementIds).sort(), [
     "@REQ-IDE-DOC-SYNTAX-SPLIT-001",
@@ -2215,6 +2216,8 @@ test("declared routes and partial versus non-implemented inventory stay exact", 
     "@REQ-IDE-DOC-SYNTAX-SPLIT-001",
     "@REQ-REFACTORKIT-JAVA-IMPORT-001",
     "@REQ-REFACTORKIT-TS-001",
+    "@REQ-REFACTORKIT-TS-002",
+    "@REQ-REFACTORKIT-TS-002",
     "@REQ-REFACTORKIT-TS-002",
     "@REQ-XCOM2-MACHINE-SETTINGS-001",
     "@REQ-XCOM2-PROJECT-BUILD-RECIPE-001",
@@ -2245,25 +2248,28 @@ test("declared routes and partial versus non-implemented inventory stay exact", 
     "@REQ-IDE-JAVA-LANGUAGE-001": 13,
     "@REQ-IDE-JAVA-LIBRARY-NAVIGATION-NATIVE-001": 9,
     "@REQ-IDE-JAVA-NAVIGATION-001": 5,
-    "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001": 768,
+    "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001": 778,
     "@REQ-IDE-JAVA-PROJECT-MODEL-001": 6,
-    "@REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001": 98,
+    "@REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001": 103,
     "@REQ-IDE-KOTLIN-EDITOR-NATIVE-001": 156,
     "@REQ-IDE-KOTLIN-LANGUAGE-001": 3,
     "@REQ-IDE-STARTUP-RESPONSIVENESS-NATIVE-001": 1,
-    "@REQ-IDE-WORKSPACE-TERMINAL-001": 1,
+    "@REQ-IDE-WORKSPACE-TERMINAL-001": 4,
+    "@REQ-PI-WORKSPACE-AGENT-001": 2,
+    "@REQ-REFACTORKIT-TS-001": 1,
+    "@REQ-REFACTORKIT-TS-002": 1,
   });
   assert.deepEqual([...new Set(notImplemented.flatMap(requirementIds))].sort(), [
     "@REQ-IDE-REFACTORKIT-ENGINE-INTEGRATION-001",
     "@REQ-IDE-REFACTORKIT-JAVA-REFACTORING-001",
   ]);
-  assert.equal(declared.length, 1217);
-  assert.equal(validated.length, 23);
-  assert.equal(harnessOnly.length, 13);
-  assert.equal(partial.length, 1171);
-  assert.equal(notImplemented.length, 10);
-  assert.equal(web.length, 6);
-  assert.equal(harness.length, 13);
+  assert.equal(declared.length, 1243);
+  assert.equal(validated.length, 24);
+  assert.equal(harnessOnly.length, 15);
+  assert.equal(partial.length, 1193);
+  assert.equal(notImplemented.length, 11);
+  assert.equal(web.length, 7);
+  assert.equal(harness.length, 15);
   assert.equal(nativeGui.length, 16);
   assert.equal(packaging.length, 1);
   assert.equal(
@@ -2275,8 +2281,8 @@ test("declared routes and partial versus non-implemented inventory stay exact", 
       notImplemented.length,
     declared.length,
   );
-  assertAuthoredSelection("implementedWeb", 6, 33, web);
-  assertAuthoredSelection("implementedDesktopTauriHarness", 13, 347, harness);
+  assertAuthoredSelection("implementedWeb", 7, 37, web);
+  assertAuthoredSelection("implementedDesktopTauriHarness", 15, 362, harness);
   assertAuthoredSelection("implementedDesktopTauriWebdriver", 16, 297, nativeGui);
   assertAuthoredSelection("idePackagingTauriHarness", 1, 13, packaging);
   assertAuthoredSelection("javaCompactSourceNativeGui", 1, 21, selection("javaCompactSourceNativeGui"));
@@ -2423,8 +2429,8 @@ test("declared routes and partial versus non-implemented inventory stay exact", 
   assert.ok(kotlin.every(({ tags }) => tags.has("@web") && tags.has("@partial")));
   assert.ok(kotlinNative.every(({ tags }) => tags.has("@native-gui") && tags.has("@partial")));
   assert.deepEqual(routing.failures, []);
-  assert.equal(routing.expectedWeb.length, 6);
-  assert.equal(routing.expectedDesktopTauriHarness.length, 13);
+  assert.equal(routing.expectedWeb.length, 7);
+  assert.equal(routing.expectedDesktopTauriHarness.length, 15);
   assert.equal(routing.expectedDesktopTauriWebdriver.length, 16);
   assert.equal(routing.expectedIdePackagingTauriHarness.length, 1);
   assert.deepEqual(

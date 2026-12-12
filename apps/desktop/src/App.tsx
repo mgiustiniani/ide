@@ -76,6 +76,8 @@ import { TauriJavaProjectPathPickerAdapter } from "@ide/tauri-adapters/java-proj
 import { TauriJavaProjectScaffoldAdapter } from "@ide/tauri-adapters/java-project-scaffold-tauri";
 import { TauriJavaProjectTextSearchAdapter } from "@ide/tauri-adapters/java-project-text-search-tauri";
 import { useJavaNavigationController } from "./features/java/useJavaNavigationController";
+import { useJavaSignatureInspection } from "./features/java/useJavaSignatureInspection";
+import { JavaSignatureNotice } from "./features/java/JavaSignatureNotice";
 import { useJavaEditorDiagnosticsController } from "./features/java/useJavaEditorDiagnosticsController";
 import { readJavaNavigationSource } from "./features/java/javaNavigationSource";
 import { useJavaDependencySourceController } from "./features/java/useJavaDependencySourceController";
@@ -156,6 +158,8 @@ import {
   useJavaWorkspaceSymbolSearchShortcut,
 } from "./features/java/useJavaWorkspaceSymbolSearchShortcut";
 import { useAiAgentController } from "./features/ai-agent/useAiAgentController";
+import { AgentWorkbench } from "./features/agent-workbench/AgentWorkbench";
+import { WorkspaceTerminalHarnessLauncher } from "@ide/web-core/terminal/WorkspaceTerminalHarnessLauncher";
 import { PiWorkspaceAgentActivity } from "./features/pi-workspace-agent/PiWorkspaceAgentActivity";
 import {
   REFACTOR_KIT_IMPORT_UNAVAILABLE,
@@ -228,7 +232,7 @@ import {
 
 // ── UI Components ────────────────────────────────────────────────────────
 import { PanelLayout } from "@ide/ui";
-import { CommandPalette, type CommandPaletteCommand } from "@ide/ui";
+import { CommandPalette, javaReviewPaletteCommands, type CommandPaletteCommand } from "@ide/ui";
 import { LeftSidebar } from "@ide/ui";
 import { BottomPanel } from "@ide/ui";
 import { FileTree } from "@ide/ui";
@@ -239,6 +243,10 @@ import { WorkspaceTerminalPanel } from "./features/terminal/WorkspaceTerminalPan
 import { HttpClientFeature } from "./features/http-client/HttpClientFeature";
 import { TauriHttpClientAdapter } from "@ide/tauri-adapters/http-client-tauri";
 import { JavaDatabaseFeature } from "./features/java-database/JavaDatabaseFeature";
+import { jdbcDatabaseProvider } from "./features/java-database/jdbcDatabaseProvider";
+import { DatabaseWorkbench } from "./features/database/DatabaseWorkbench";
+import { DatabaseProviderCatalog } from "@ide/web-core/database/DatabaseProviderCatalog";
+import { DatabaseTransitionGuard } from "@ide/web-core/database/DatabaseTransitionGuard";
 import { TauriJavaDatabaseAdapter } from "@ide/tauri-adapters/java-database-tauri";
 import { SettingsPanel } from "@ide/ui";
 import { Icon } from "@ide/ui";
@@ -304,6 +312,7 @@ const javaProjectScaffoldAdapter = new TauriJavaProjectScaffoldAdapter();
 const javaProjectTextSearchAdapter = new TauriJavaProjectTextSearchAdapter();
 const httpClientAdapter = new TauriHttpClientAdapter();
 const javaDatabaseAdapter = new TauriJavaDatabaseAdapter();
+const databaseProviderCatalog = new DatabaseProviderCatalog([jdbcDatabaseProvider]);
 const editorRecoveryAdapter = new TauriEditorRecoveryAdapter();
 
 function applyJavaSemanticEditsToOpenBuffers(
@@ -544,12 +553,12 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
       : null,
   );
   const panelState = usePanelState();
-  const databaseTransitionBlockReasonRef = useRef<string | null>(null);
+  const [databaseTransitionGuard] = useState(() => new DatabaseTransitionGuard(databaseProviderCatalog));
   const gitTransitionBlockReasonRef = useRef<string | null>(null);
   const onGitTransitionBlockReason = useCallback((reason: string | null) => { gitTransitionBlockReasonRef.current = reason; }, []);
-  const onDatabaseTransitionBlockReason = useCallback((reason: string | null) => {
-    databaseTransitionBlockReasonRef.current = reason;
-  }, []);
+  const onDatabaseTransitionBlockReason = useMemo(
+    () => databaseTransitionGuard.reporter(jdbcDatabaseProvider.id), [databaseTransitionGuard],
+  );
   const workspaceCollaboratorsRef = useRef<WorkspaceControllerCollaborators | null>(null);
   const [activeActivity, setActiveActivity] = useState<PanelLayoutActivity>("explorer");
   const [directoryToReveal, setDirectoryToReveal] = useState<{
@@ -1262,6 +1271,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     getCursorPosition: (path) => editorViewModel.cursorPosition(path),
     getContext: workspace.getContext,
     getEditorState: editorStore.getState,
+    subscribeEditor: editorStore.subscribe,
     editor: editorViewModel,
     refactoring: javaRefactoring,
     reviewLsp: reviewLspRefactoring,
@@ -1423,6 +1433,9 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     generation: workspace.generation,
     ready: workspace.switchingWorkspaceId === null,
   });
+  const agentHarnessLauncher = useMemo(
+    () => new WorkspaceTerminalHarnessLauncher(terminal.controller), [terminal.controller],
+  );
   const [terminalDirectoryRequest, setTerminalDirectoryRequest] = useState<{
     cwd: string;
     workspaceId: string;
@@ -3788,6 +3801,25 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
   const javaPositionFeatures = refactorKitStatus.capabilities?.methods?.find(method =>
     method.name === "intelligence.query" && method.requiresProject && !method.writesWorkspace,
   )?.features;
+  const supportsJavaSignatureInspection = javaPositionFeatures?.javaImmutableEditorOverlaySignatureHelp === true;
+  const javaSignatureInspection = useJavaSignatureInspection({
+    enabled: supportsJavaSignatureInspection && !libraryDocument && activeLanguage === "java",
+    port: javaNavigationAdapter,
+    editor: editorViewModel,
+    getActivePath: () => editorStore.getState().activeFilePath,
+    getWorkspace: workspace.getContext,
+    getProject: () => ({ settings: javaProjectContext.settings, context: javaProjectContext.context }),
+    getProjectRevision: javaProjectContext.getContextRevision,
+    projectBlock: () => {
+      if (javaWritesInProgressRef.current) return "Wait for the workspace write to finish.";
+      if (hasJvmBuildDrafts(editorStore.getState().tabs, currentBuildInputMatcher.current))
+        return "Save build inputs and synchronize the Java project before showing the signature.";
+      return projectSyncNotice(javaProjectContext.getProjectSyncRequirement());
+    },
+    captureBuildInputs: captureProjectBuildInputs,
+    subscribeEditor: editorStore.subscribe,
+    retireContext: javaProjectContext.retireContext,
+  });
   const javaMixedJvmDraftReferences =
     javaPositionFeatures?.javaMixedDraftJvmStaticCompanionFunctionReferences === true;
   const javaMethodDraftReferences = javaPositionFeatures?.javaDraftLocalJavaOverlayReferences === true;
@@ -5078,6 +5110,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     workspaceInfo,
     workspaceGeneration: workspace.generation,
     acceptedSession: refactorKitSymbolNavigation.acceptedSession,
+    retireDiagnosticsSession: refactorKitSymbolNavigation.retireDiagnosticsSession,
     getWorkspaceContext: workspace.getContext,
     getCurrentDocument: () => typeScriptDiagnosticsDocument,
   });
@@ -5155,8 +5188,8 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     afterNewFileSaved: refreshTreeAfterNewFileSave,
   });
   const getCloseGuardState = useCallback(() => ({
-    ...editorStore.getState(), blockReason: gitTransitionBlockReasonRef.current ?? databaseTransitionBlockReasonRef.current,
-  }), []);
+    ...editorStore.getState(), blockReason: gitTransitionBlockReasonRef.current ?? databaseTransitionGuard.reason(),
+  }), [databaseTransitionGuard]);
   useEditorCloseGuard(getCloseGuardState, editorCommands.reportError);
   const diskComparison = useEditorDiskComparisonController({
     editor: editorViewModel,
@@ -5614,7 +5647,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
 
   useLayoutEffect(() => {
     workspaceCollaboratorsRef.current = {
-      transitionBlockReason: () => gitTransitionBlockReasonRef.current ?? databaseTransitionBlockReasonRef.current,
+      transitionBlockReason: () => gitTransitionBlockReasonRef.current ?? databaseTransitionGuard.reason(),
       editor: {
         hasUnsavedChanges: () => editorStore.getState().tabs.some((tab) => tab.isDirty),
         resetWorkspace: desktopEditorController.resetWorkspace,
@@ -5822,48 +5855,64 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
       Object.freeze({
         id: "pi-agent",
         label: "Agent",
-        title: "Workspace Pi Agent",
+        title: "AI Workbench",
         content: (
-          <PiWorkspaceAgentActivity
-            port={piWorkspaceAgentAdapter}
-            workspace={workspaceInfo}
-            workspaceGeneration={javaWorkspaceGeneration}
-            onOpenWorkspaceFile={async (node) => {
-              await openWorkspaceFileFromAgent(node, true);
+          <AgentWorkbench
+            launcher={agentHarnessLauncher}
+            workspaceId={workspace.currentWorkspaceId}
+            generation={workspace.generation}
+            enabled={!workspace.isLoading && !workspaceSwitching && !workspaceMetadataLoading}
+            isWorkspaceCurrent={() => {
+              const context = getWorkspaceContext();
+              return !context.isSwitching && !context.isMetadataLoading &&
+                context.workspaceId === workspace.currentWorkspaceId && context.generation === workspace.generation;
             }}
-            onOpenRange={(path, startLine, endLine) => {
-              void (async () => {
-                const context = getWorkspaceContext();
-                if (context.isSwitching || context.isMetadataLoading || context.workspaceId !== workspaceInfo?.id || context.generation !== javaWorkspaceGeneration) return;
-                const outcome = await new TauriEditorOpenRangeAdapter(workspaceInfo.rootPath).openRange({
-                  path,
-                  startLine,
-                  endLine,
-                });
-                if (outcome.kind === "unavailable") {
-                  console.warn("[PiWorkspaceAgent] editor_open_range unavailable", {
+            openTerminal={() => {
+              panelStore.getState().setVisibility("bottomPanel", true);
+              activateBottomTab("terminal");
+            }}
+          >
+            <PiWorkspaceAgentActivity
+              port={piWorkspaceAgentAdapter}
+              workspace={workspaceInfo}
+              workspaceGeneration={javaWorkspaceGeneration}
+              onOpenWorkspaceFile={async (node) => {
+                await openWorkspaceFileFromAgent(node, true);
+              }}
+              onOpenRange={(path, startLine, endLine) => {
+                void (async () => {
+                  const context = getWorkspaceContext();
+                  if (context.isSwitching || context.isMetadataLoading || context.workspaceId !== workspaceInfo?.id || context.generation !== javaWorkspaceGeneration) return;
+                  const outcome = await new TauriEditorOpenRangeAdapter(workspaceInfo.rootPath).openRange({
                     path,
                     startLine,
                     endLine,
-                    reason: outcome.reason,
                   });
-                  return;
-                }
-                const current = getWorkspaceContext();
-                if (current.isSwitching || current.isMetadataLoading || current.workspaceId !== context.workspaceId || current.generation !== context.generation) return;
-                // Native validation resolves the source; renderer navigation opens it.
-                await documentNavigation.navigateToLocation(path, {
-                  kind: "range",
-                  range: {
-                    start: { line: startLine - 1, character: 0 },
-                    end: { line: endLine, character: 0 },
-                  },
+                  if (outcome.kind === "unavailable") {
+                    console.warn("[PiWorkspaceAgent] editor_open_range unavailable", {
+                      path,
+                      startLine,
+                      endLine,
+                      reason: outcome.reason,
+                    });
+                    return;
+                  }
+                  const current = getWorkspaceContext();
+                  if (current.isSwitching || current.isMetadataLoading || current.workspaceId !== context.workspaceId || current.generation !== context.generation) return;
+                  // Native validation resolves the source; renderer navigation opens it.
+                  await documentNavigation.navigateToLocation(path, {
+                    kind: "range",
+                    range: {
+                      start: { line: startLine - 1, character: 0 },
+                      end: { line: endLine, character: 0 },
+                    },
+                  });
+                })().catch(() => {
+                  console.warn("[PiWorkspaceAgent] source range is unavailable; refresh Git Changes.");
                 });
-              })().catch(() => {
-                console.warn("[PiWorkspaceAgent] source range is unavailable; refresh Git Changes.");
-              });
-            }}
-          />
+              }}
+            />
+          </AgentWorkbench>
         ),
       } satisfies PanelLayoutActivityContribution),
       ...xcom2ProjectActivityContributions,
@@ -6350,6 +6399,8 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     gradleImportEnabled,
     gradleImportScope,
     terminal.state.capabilities?.available,
+    terminal.controller,
+    agentHarnessLauncher,
     activateBottomTab,
     workspaceInfo,
     javaWorkspaceId,
@@ -6805,6 +6856,14 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     });
     const currentDocument = { path: readyActiveDocument.path, text: readyActiveDocument.text };
     const hasPosition = Boolean(activeCursorPosition);
+    if (hasPosition && supportsJavaSignatureInspection) {
+      commandPaletteCommands.push({
+        id: "java.inspect-signature",
+        label: "Show Resolved Java Signature",
+        category: "Java",
+        run: () => { void javaSignatureInspection.inspect(); },
+      });
+    }
     const packageMoveCommand = javaPackageMoveCommandForActiveFile({
       model: javaProjectModel.model,
       activeFilePath,
@@ -6852,80 +6911,9 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
         run: () => openJavaReferencesFromEditor(activeFilePath, activeCursorPosition!),
       });
     }
-    for (const operation of javaFileActions?.operations ?? []) {
-      if (
-        operation === "extract-constant" ||
-        operation === "extract-variable" ||
-        operation === "extract-method" ||
-        operation === "extract-parameter" ||
-        operation === "extract-field" ||
-        operation === "inline-variable" ||
-        operation === "inline-constant" ||
-        operation === "lsp-extract-parameter"
-      )
-        continue;
-      const labels = {
-        "format-file": ["Review Java Formatting", undefined],
-        "organize-imports": ["Review Java Imports", "Shift+Alt+O"],
-        "rename-class": ["Review Java Type Rename", "Shift+F6"],
-        "rename-member": ["Review Java Member Rename", "F2"],
-        "add-method-parameter": ["Review Java Add Parameter", undefined],
-        "remove-method-parameter": ["Review Java Remove Parameter", undefined],
-        "change-method-signature": ["Review Java Parameter Rename", undefined],
-        "reorder-method-parameters": ["Review Java Parameter Order", undefined],
-        "make-static": ["Review Make Method Static", undefined],
-        "make-public": ["Review Make Method Public", undefined],
-        "change-field-type": ["Review Java Field Type", undefined],
-        "inline-method": ["Review Java Inline Method", undefined],
-        "introduce-parameter-object": ["Review Java Introduce Parameter Object", undefined],
-        "extract-delegate": ["Review Java Extract Delegate", undefined],
-        "change-method-parameter-type": ["Review Java Parameter Type", undefined],
-        "extract-interface": ["Review Java Interface Extraction", undefined],
-        "extract-superclass": ["Review Java Superclass Extraction", undefined],
-        "pull-up-member": ["Review Pull Up Method", undefined],
-        "push-down-member": ["Review Push Down Method", undefined],
-        "move-member": ["Review Move Member", undefined],
-        "lsp-change-visibility": ["Review Java Visibility Change", undefined],
-        "lsp-extract-parameter": ["Review Java Extract Parameter", undefined],
-        "lsp-extract-superclass": ["Review Java Extract Superclass", undefined],
-      } as const;
-      const [label, shortcut] = labels[operation];
-      const requiresCursor =
-        operation === "rename-class" ||
-        operation === "rename-member" ||
-        operation === "add-method-parameter" ||
-        operation === "remove-method-parameter" ||
-        operation === "change-method-signature" ||
-        operation === "change-method-parameter-type" ||
-        operation === "reorder-method-parameters" ||
-        operation === "make-static" ||
-        (operation === "make-public" || operation === "change-field-type") ||
-        operation === "inline-method" ||
-        operation === "introduce-parameter-object" ||
-        operation === "extract-delegate" ||
-        operation === "extract-interface" ||
-        operation === "extract-superclass" ||
-        operation === "pull-up-member" ||
-        operation === "push-down-member" ||
-        operation === "move-member" ||
-        operation === "lsp-change-visibility" ||
-        operation === "lsp-extract-superclass";
-      if (requiresCursor && !hasPosition) continue;
-      commandPaletteCommands.push({
-        id: `java.refactor.${operation}`,
-        label,
-        category: "Java · Refactor",
-        ...(shortcut ? { shortcut } : {}),
-        run: () => {
-          const cursor = requiresCursor ? (activeCursorPosition ?? undefined) : undefined;
-          if (operation === "lsp-change-visibility" || operation === "lsp-extract-superclass") {
-            javaFileActions?.reviewLsp?.(operation, currentDocument, cursor);
-            return;
-          }
-          javaFileActions?.review(operation, currentDocument, cursor);
-        },
-      });
-    }
+    commandPaletteCommands.push(...javaReviewPaletteCommands(
+      javaFileActions, currentDocument, activeCursorPosition ?? undefined,
+    ));
   }
 
   if (activeFilePath?.endsWith(".java") &&
@@ -6953,7 +6941,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
 
   return (
     <div
-      className="h-full w-full dark flex flex-col"
+      className="h-full w-full flex flex-col"
       style={{ background: "var(--surface-background)" }}
     >
       <header className="flex h-10 shrink-0 items-center justify-between border-b border-[var(--border-default)] bg-[var(--surface-header)] px-3 text-sm text-[var(--text-primary)]">
@@ -7410,6 +7398,9 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                     )}
                   </div>
                 )}
+                {!libraryDocument && activeLanguage === "java" && javaSignatureInspection.notice && (
+                  <JavaSignatureNotice notice={javaSignatureInspection.notice} dismiss={javaSignatureInspection.dismiss} />
+                )}
                 {!libraryDocument && javaCompilerDiagnostics.automatic && (
                   <p role="status" aria-label="Automatic Java compiler checks" className="px-3 py-2 text-xs text-[var(--text-secondary)]">
                     Automatic Java compiler checks enabled.
@@ -7782,14 +7773,14 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                 />
               ) : null}
               <div className={shell.activeBottomTab === "database" ? "contents" : "hidden"}>
-                <JavaDatabaseFeature
+                <DatabaseWorkbench catalog={databaseProviderCatalog} views={{ jdbc: <JavaDatabaseFeature
                   port={javaDatabaseAdapter}
                   workspaceId={javaWorkspaceId}
                   generation={javaWorkspaceGeneration}
                   jdkHome={javaProjectContext.settings.sdkHome}
                   workspaceSwitching={workspaceSwitching}
                   onTransitionBlockReason={onDatabaseTransitionBlockReason}
-                />
+                /> }} />
               </div>
             </BottomPanel>
           }

@@ -254,6 +254,29 @@ function mutateResponse(change: (candidate: Record<string, unknown>) => void) {
 }
 
 describe("@REQ-REFACTORKIT-TS-001 diagnostics.v2 strict contract", () => {
+  it("binds 0.8 diagnostics to the selected provider version and rejects cross-version responses", () => {
+    const input = policyInput();
+    input.capabilities.providerVersion = "0.8.0";
+    if (input.semanticSession.state !== "ready") throw new Error("Expected a ready session");
+    input.semanticSession.providerVersion = "0.8.0";
+    const decision = decideTypeScriptDiagnosticsRequest(input);
+    expect(decision.kind).toBe("ready");
+    if (decision.kind !== "ready") return;
+    expect(decision.request).toMatchObject({ providerVersion: "0.8.0" });
+    const newer = mutateResponse((value) => {
+      (value.provider as { version: string }).version = "0.8.0";
+    });
+    expect(normalize(newer, decision.request).kind).toBe("accepted");
+    expect(normalize(response(), decision.request)).toMatchObject({
+      kind: "rejected", reason: "response-provider-mismatch",
+    });
+    expect(normalize(newer)).toMatchObject({ kind: "rejected", reason: "response-provider-mismatch" });
+    const forged = { ...decision.request, providerVersion: "0.9.0" } as unknown as TypeScriptDiagnosticsRequest;
+    const unqualified = mutateResponse((value) => {
+      (value.provider as { version: string }).version = "0.9.0";
+    });
+    expect(normalize(unqualified, forged)).toMatchObject({ kind: "rejected", reason: "response-provider-mismatch" });
+  });
   it("reuses qualified readiness to create the immutable correlated schema-v2 request", () => {
     const decision = decideTypeScriptDiagnosticsRequest(policyInput());
 
@@ -280,6 +303,30 @@ describe("@REQ-REFACTORKIT-TS-001 diagnostics.v2 strict contract", () => {
     expect(Object.isFrozen(decision.request.sourceAuthority.documents[0])).toBe(true);
     expectTypeOf(decision.request).toEqualTypeOf<Readonly<TypeScriptDiagnosticsRequest>>();
   });
+
+  it.each(["0.7.0-SNAPSHOT", "0.8.0"])("passes the digest of a qualified %s session to diagnostics", (version) => {
+    const value = policyInput();
+    value.snapshotHash = `sha256:${"b".repeat(64)}`;
+    value.capabilities.providerVersion = version;
+    if (value.semanticSession.state !== "ready") throw new Error("Expected a session");
+    value.semanticSession.snapshotHash = value.snapshotHash;
+    value.semanticSession.providerVersion = version;
+    expect(decideTypeScriptDiagnosticsRequest(value)).toMatchObject({
+      kind: "ready", request: { expectedSnapshotHash: "b".repeat(64) },
+    });
+  });
+
+  it.each(["sha256:bad", `sha256:${"A".repeat(64)}`, "b".repeat(63)])(
+    "refuses the malformed snapshot identity %s before invocation", (snapshotHash) => {
+      const value = policyInput();
+      value.snapshotHash = snapshotHash;
+      if (value.semanticSession.state !== "ready") throw new Error("Expected a session");
+      value.semanticSession.snapshotHash = snapshotHash;
+      expect(decideTypeScriptDiagnosticsRequest(value)).toEqual({
+        kind: "refused", reason: "snapshot-identity-absent",
+      });
+    },
+  );
 
   it.each([
     ["blank", "", "invalid-request-id"],

@@ -15,6 +15,7 @@ import path from "node:path";
 import { pasteNativeText } from "./native-text-input.js";
 import { NativeDesktopApplication } from "./native-desktop-application.js";
 import { NativeScenarioEnvironmentLease } from "./native-scenario-environment.js";
+import { nativeArtifactEvidence } from "./native-artifact-evidence.js";
 
 export const JAVA_DATABASE_REQUIREMENT = "REQ-IDE-JAVA-DATABASE-001";
 
@@ -57,6 +58,7 @@ export class NativeJavaDatabaseSession {
   #secondaryPath = "";
   readonly #proof = {
     nativeGui: true,
+    ...nativeArtifactEvidence(),
     estimatedPlanShown: false,
     boundPlanPreserved: false,
     estimatedPlanExported: false,
@@ -72,6 +74,7 @@ export class NativeJavaDatabaseSession {
     quotedSchemaQueryPassed: false,
     schemaCancelPreservedDraft: false,
     noConnectionBeforeClick: false,
+    jdkFromPathVerified: false,
     connectedAfterClick: false,
     emptySchemaShown: false,
     explicitSqlResultsShown: false,
@@ -114,9 +117,8 @@ export class NativeJavaDatabaseSession {
     this.#failure = error;
   }
 
-  async prepare(profile: { driver: string; packagedApplication: boolean }): Promise<void> {
+  async prepare(profile: { driver: string }): Promise<void> {
     assert.equal(profile.driver, "tauri-webdriver");
-    assert.equal(profile.packagedApplication, false);
     const sourceDriver = process.env.IDE_STORY_JAVA_DATABASE_DRIVER_PATH;
     assert.ok(
       sourceDriver && path.isAbsolute(sourceDriver),
@@ -176,13 +178,22 @@ export class NativeJavaDatabaseSession {
   async connectAndInspect(): Promise<void> {
     assert.ok(this.#lease && this.#databasePath);
     this.#application = new NativeDesktopApplication();
-    await this.#application.launch();
+    const pathOnly = process.env.IDE_STORY_JDBC_PATH_ONLY === "1";
+    await this.#application.launch(pathOnly ? { IDE_JAVA_HOME: undefined, JAVA_HOME: undefined } : {});
     await this.#application.waitForFileExplorer();
     this.#workspaceSnapshot = await snapshotWorkspace(this.#lease.paths.workspace);
     const browser = this.#application.browser();
     await browser.$("button=Database").waitForEnabled({ timeout: 5_000 });
     await browser.$("button=Database").click();
-    await browser.$('[aria-label="Java database"]').waitForDisplayed({ timeout: 5_000 });
+    await browser.$('[aria-label="SQL database"]').waitForDisplayed({ timeout: 5_000 });
+    if (pathOnly) {
+      assert.equal(await this.#application.environmentValue("IDE_JAVA_HOME"), undefined);
+      assert.equal(await this.#application.environmentValue("JAVA_HOME"), undefined);
+      const pathValue = await this.#application.environmentValue("PATH");
+      const expected = process.env.IDE_JAVA_CONTEXT_TEST_JDK;
+      assert.ok(expected && pathValue?.split(path.delimiter).includes(path.join(expected, "bin")));
+      assert.ok((await browser.$('[aria-label="SQL database"]').getText()).includes("JDK selected on PATH"));
+    }
     assert.equal(await browser.$('[aria-label="Database schema"]').isExisting(), false);
     assert.equal(await browser.$('[aria-label="SQL results"]').isExisting(), false);
     await assert.rejects(stat(this.#databasePath + ".mv.db"));
@@ -197,6 +208,7 @@ export class NativeJavaDatabaseSession {
     assert.equal(await browser.$('[aria-label="SQL results"]').isExisting(), false);
     assert.ok((await stat(this.#databasePath + ".mv.db")).isFile());
     this.#proof.connectedAfterClick = true;
+    this.#proof.jdkFromPathVerified = pathOnly;
     this.#proof.emptySchemaShown = (
       await browser.$('[aria-label="Database schema"]').getText()
     ).includes("No user tables or views were found.");
@@ -711,7 +723,7 @@ export class NativeJavaDatabaseSession {
     await browser.$("button=Rollback and disconnect").click();
     await browser.waitUntil(
       async () =>
-        (await browser.$('[aria-label="Java database"]').getText()).includes(
+        (await browser.$('[aria-label="SQL database"]').getText()).includes(
           "Database disconnected.",
         ),
       { timeout: 5000 },
@@ -726,7 +738,7 @@ export class NativeJavaDatabaseSession {
         .saveScreenshot(path.join(this.#lease.runnerArtifactPath, "jdbc-parameters-failure.png"));
       await writeFile(
         path.join(this.#lease.runnerArtifactPath, "jdbc-parameters-failure.html"),
-        await this.#application.browser().$('[aria-label="Java database"]').getHTML(),
+        await this.#application.browser().$('[aria-label="SQL database"]').getHTML(),
       );
     } catch {
       /* Keep the original assertion when the window already exited. */
@@ -735,7 +747,7 @@ export class NativeJavaDatabaseSession {
 
   async closeNormally(): Promise<void> {
     assert.ok(this.#application && this.#lease && this.#workspaceSnapshot !== undefined);
-    await this.#application.closeWindow();
+    await this.#application.closeNativeWindow();
     this.#proof.cleanExit = true;
     assert.equal(await snapshotWorkspace(this.#lease.paths.workspace), this.#workspaceSnapshot);
     this.#proof.workspaceUnchanged = true;
@@ -751,7 +763,7 @@ export class NativeJavaDatabaseSession {
           await disconnect.click();
           await browser.$("button=Connect and inspect schema").waitForDisplayed({ timeout: 5_000 });
         }
-        await this.#application.closeWindow();
+        await this.#application.closeNativeWindow();
       }
     } catch (error) {
       cleanupError = error;

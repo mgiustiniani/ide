@@ -49,7 +49,7 @@ export function DetachedPiAgentApp({ port }: DetachedPiAgentAppProps): JSX.Eleme
   );
 
   return (
-    <div className="h-full w-full overflow-hidden bg-[var(--surface-background)] dark">
+    <div className="h-full w-full overflow-hidden bg-[var(--surface-background)]">
       {error ? (
         <div className="flex h-full items-center justify-center p-6" role="alert">
           <div className="max-w-lg rounded border border-red-500/40 bg-red-500/10 p-4 text-sm text-red-100">

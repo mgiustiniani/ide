@@ -1255,6 +1255,7 @@ vi.mock("../features/java-execution/useJavaExecutionController", async importOri
 });
 
 vi.mock("@ide/ui", async () => ({
+  javaReviewPaletteCommands: (await import("../../../../packages/ui/src/components/Editor/javaReviewPalette")).javaReviewPaletteCommands,
   Button: (props: React.ComponentProps<"button">) => <button {...props} />,
   Icon: ({ type }: any) => <span data-testid={`icon-${type}`} />,
   CommandPalette: ({ commands }: { commands: readonly any[] }) => {
@@ -10659,7 +10660,7 @@ describe("App", () => {
 
     await waitFor(() => expect(panel.dataset.diagnosticsState).toBe("refused"));
     expect(screen.getByTestId("LanguageToolingDiagnosticsMessage").textContent).toBe(
-      "Compiler diagnostics require a current authorized TypeScript snapshot and qualified semantic session.",
+      "Start a TypeScript semantic session in Workspace Symbols before requesting diagnostics.",
     );
     expect(testHarness.refactorKitAdapter.diagnostics).not.toHaveBeenCalled();
     expect(screen.queryByLabelText(/TypeScript.*diagnostic/iu)).toBeNull();

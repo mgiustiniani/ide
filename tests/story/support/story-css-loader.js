@@ -65,6 +65,7 @@ const STUBS = new Map([
         registerDocumentSymbolProvider: disposable,
         registerInlayHintsProvider: disposable,
         registerRenameProvider: disposable,
+        registerTokensProviderFactory: disposable,
         register() {},
         setMonarchTokensProvider() {},
       },
@@ -154,6 +155,7 @@ const MONACO_API = `
     registerDocumentSymbolProvider: () => ({ dispose() {} }),
     registerInlayHintsProvider: () => ({ dispose() {} }),
     registerRenameProvider: () => ({ dispose() {} }),
+    registerTokensProviderFactory: () => ({ dispose() {} }),
   };
   export const Uri = { parse: (value) => ({ toString: () => value }) };
 `;

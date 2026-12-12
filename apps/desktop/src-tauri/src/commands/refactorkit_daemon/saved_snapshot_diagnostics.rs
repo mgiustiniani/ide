@@ -24,6 +24,7 @@ const LANGUAGE_ID: &str = "typescript";
 const PROVIDER_NAME: &str = "RefactorKit";
 const PROVIDER_WIRE_NAME: &str = "refactorkit";
 const PROVIDER_VERSION: &str = "0.7.0-SNAPSHOT";
+const PROVIDER_VERSION_080: &str = "0.8.0";
 const API_VERSION: &str = "0.2";
 const BACKEND: &str = "typescript-compiler-exact-v1";
 const TOOLCHAIN_PROVIDER: &str = "typescript-lsp-explicit-v1";
@@ -84,6 +85,8 @@ type DiagnosticsResult<T> = Result<T, TypeScriptDiagnosticsError>;
 pub struct TypeScriptDiagnosticsRequest {
     schema_version: u8,
     operation: String,
+    #[serde(default)]
+    provider_version: Option<String>,
     request_id: String,
     language_id: String,
     workspace_id: String,
@@ -158,7 +161,7 @@ struct ProviderIdentity {
 #[serde(rename_all = "camelCase")]
 struct IdeProvider {
     name: &'static str,
-    version: &'static str,
+    version: String,
     api_version: &'static str,
 }
 
@@ -402,6 +405,7 @@ pub fn run_saved_snapshot_diagnostics(
 fn validate_request(request: &TypeScriptDiagnosticsRequest) -> DiagnosticsResult<()> {
     if request.schema_version != SCHEMA_VERSION
         || request.operation != OPERATION
+        || request.provider_version.as_deref().is_some_and(|version| version != PROVIDER_VERSION_080)
         || request.language_id != LANGUAGE_ID
         || !valid_request_id(&request.request_id)
         || !valid_identity(&request.workspace_id)
@@ -438,6 +442,10 @@ fn validate_request(request: &TypeScriptDiagnosticsRequest) -> DiagnosticsResult
     Ok(())
 }
 
+fn requested_provider_version(request: &TypeScriptDiagnosticsRequest) -> &str {
+    request.provider_version.as_deref().unwrap_or(PROVIDER_VERSION)
+}
+
 fn authorize_request(
     request: &TypeScriptDiagnosticsRequest,
     authority: &SemanticAuthority,
@@ -448,7 +456,7 @@ fn authorize_request(
         || request.session_id != authority.session_id
         || request.expected_snapshot_hash != authority.start_snapshot_hash
         || request.semantic_lease != authority.semantic_lease
-        || authority.provider_version != PROVIDER_VERSION
+        || authority.provider_version != requested_provider_version(request)
         || authority.backend != "typescript-lsp-explicit-v1"
     {
         return Err(TypeScriptDiagnosticsError::request("diagnostics-authority"));
@@ -499,7 +507,7 @@ fn normalize_response(
         || provider.request_id != request.request_id
         || provider.language_id != request.language_id
         || provider.provider.name != PROVIDER_NAME
-        || provider.provider.version != PROVIDER_VERSION
+        || provider.provider.version != requested_provider_version(request)
         || provider.provider.api_version != API_VERSION
         || provider.backend != BACKEND
         || semantic_lease != request.semantic_lease
@@ -571,7 +579,7 @@ fn normalize_response(
         session_id: request.session_id.clone(),
         provider: IdeProvider {
             name: PROVIDER_WIRE_NAME,
-            version: PROVIDER_VERSION,
+            version: requested_provider_version(request).to_string(),
             api_version: API_VERSION,
         },
         backend: BACKEND,
@@ -1120,6 +1128,7 @@ mod tests {
         let request = TypeScriptDiagnosticsRequest {
             schema_version: 2,
             operation: OPERATION.to_string(),
+            provider_version: None,
             request_id: "diagnostics-1".to_string(),
             language_id: LANGUAGE_ID.to_string(),
             workspace_id: "workspace:one".to_string(),
@@ -1148,6 +1157,7 @@ mod tests {
         TypeScriptDiagnosticsRequest {
             schema_version: 2,
             operation: OPERATION.to_string(),
+            provider_version: None,
             request_id: "diagnostics-1".to_string(),
             language_id: LANGUAGE_ID.to_string(),
             workspace_id: "workspace:one".to_string(),
@@ -1263,6 +1273,29 @@ mod tests {
         let mut truncated = refused_provider_fixture(&request);
         truncated["truncated"] = json!(true);
         assert!(normalize_response(truncated, &request, &toolchain).is_err());
+    }
+
+    #[test]
+    fn provider_version_is_correlated_and_unknown_versions_are_refused() {
+        let legacy = request_fixture();
+        let mut newer = legacy.clone();
+        newer.provider_version = Some(PROVIDER_VERSION_080.to_string());
+        assert!(validate_request(&newer).is_ok());
+        let mut raw: ProviderDiagnosticsResponse =
+            serde_json::from_value(refused_provider_fixture(&legacy)).unwrap();
+        raw.provider.version = PROVIDER_VERSION_080.to_string();
+        for _ in 0..8 {
+            let bytes = serde_json::to_vec(&raw).unwrap().len();
+            raw.response_bytes = bytes;
+            if serde_json::to_vec(&raw).unwrap().len() == bytes { break; }
+        }
+        let value = serde_json::to_value(raw).unwrap();
+        let accepted = normalize_response(value.clone(), &newer, &unused_toolchain()).unwrap();
+        assert_eq!(accepted.provider.version, PROVIDER_VERSION_080);
+        assert!(normalize_response(value, &legacy, &unused_toolchain()).is_err());
+        assert!(normalize_response(refused_provider_fixture(&legacy), &newer, &unused_toolchain()).is_err());
+        newer.provider_version = Some("0.9.0".to_string());
+        assert!(validate_request(&newer).is_err());
     }
 
     #[test]

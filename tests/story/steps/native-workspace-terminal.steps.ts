@@ -1,4 +1,5 @@
 import { After, Given, Status, Then, When } from "@cucumber/cucumber";
+import { matchesNativeArtifactEvidence } from "../support/native-artifact-evidence.js";
 import type { StoryWorld } from "../support/world.js";
 import { NativeWorkspaceTerminalSession } from "../support/native-workspace-terminal.js";
 const sessions = new WeakMap<StoryWorld, NativeWorkspaceTerminalSession>();
@@ -13,7 +14,7 @@ Given<StoryWorld>(
     if (
       this.targetProfile.driver !== "tauri-webdriver" ||
       this.targetEvidence?.nativeGui !== true ||
-      this.targetEvidence.artifactKind !== "release-no-bundle"
+      !matchesNativeArtifactEvidence(this.targetEvidence)
     )
       throw new Error("Terminal acceptance requires a real native GUI.");
     const value = new NativeWorkspaceTerminalSession();
@@ -23,6 +24,8 @@ Given<StoryWorld>(
 );
 const actions: [string, (session: NativeWorkspaceTerminalSession) => Promise<void>][] = [
   ["the production desktop opens its integrated terminal", (s) => s.launch()],
+  ["the person trusts the workspace starts Codex from Commands and stops it", (s) => s.startAndStopCodex()],
+  ["the person starts Codex from the AI Workbench after granting workspace trust", (s) => s.startAndStopCodexFromWorkbench()],
   ["the person starts a shell and compiles Java through the terminal keyboard", (s) => s.compile()],
   ["the person hides the terminal, returns and resizes its native window", (s) => s.hideResize()],
   [
@@ -35,6 +38,11 @@ const actions: [string, (session: NativeWorkspaceTerminalSession) => Promise<voi
     (s) => s.reloadClose(),
   ],
 ];
+Then<StoryWorld>(
+  "native launch cancellation prevents a delayed start and stops only its own session",
+  { timeout: 30_000 },
+  async function () { await session(this).verifyLaunchRecovery(); },
+);
 const assertions: [string, (session: NativeWorkspaceTerminalSession) => Promise<void>][] = [
   ["no shell starts before the person trusts workspace shell execution", (s) => s.untrusted()],
   [

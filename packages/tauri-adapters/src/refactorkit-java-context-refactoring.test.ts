@@ -983,6 +983,43 @@ describe("read-only Java draft preview transport", () => {
     };
   }
 
+  it("uses the read-only unified selector only when the runtime qualifies all rename transactions", async () => {
+    const { base, input } = await draftSetup();
+    const selection = {
+      path: input.target.path, authority: input.authority, requestId: input.requestId,
+      projectContext: input.projectContext!, editorOverlay: input.editorOverlay!,
+    };
+    install(base);
+    await expect(new TauriRefactorKitAdapter().selectJavaEditorRename(selection)).rejects.toThrow("unified");
+    expect(mockedInvoke.mock.calls.some(([command]) => command === "query_refactorkit_java_navigation")).toBe(false);
+
+    const operations = ["renameClass", "renameMember", "renameLocalVariable"];
+    Object.assign(base.javaContextRefactoring, {
+      editorPreviewOperations: operations, editorMutationOperations: operations,
+      dirtyEditorMutationAuthority: true, durableEditorRecovery: true,
+      editorTransactionSchemaVersion: "java-editor-transaction-v1",
+    });
+    base.methods.find(method => method.name === "intelligence.query")!.features = { javaUnifiedEditorRenameSelection: true };
+    base.methods.find(method => method.name === "refactor.editor.preview")!.features = {
+      durableEditorMutationMode: true, qualifiedDirtyApply: true,
+    };
+    for (const phase of ["prepare", "confirm", "undo.prepare", "undo.confirm", "recover", "transactions"])
+      base.methods.push({
+        name: `refactor.editor.${phase}`, stability: "experimental", requiresProject: true, writesWorkspace: false,
+        features: { [phase === "transactions" ? "durableDiscovery" : "durableRecovery"]: true },
+      });
+    const { projectContextRetired: _retired, ...envelope } = refusal(input);
+    const selected = { ...envelope, status: "ready", operation: "rename-member", selectionHash: "e".repeat(64) };
+    install(base, selected);
+    await expect(new TauriRefactorKitAdapter().selectJavaEditorRename(selection)).resolves.toEqual({
+      operation: selected.operation, selectionHash: selected.selectionHash,
+    });
+    const [, args] = [...mockedInvoke.mock.calls].reverse().find(([command]) => command === "query_refactorkit_java_navigation")!;
+    expect((args as { request: object }).request).not.toHaveProperty("editorRefactoring");
+    install(base, { ...selected, documentVersion: 8 });
+    await expect(new TauriRefactorKitAdapter().selectJavaEditorRename(selection)).rejects.toThrow("uncorrelated");
+  });
+
   it("preserves explicit session retirement on a correlated draft refusal", async () => {
     const { base, input } = await draftSetup();
     install(base, refusal(input));

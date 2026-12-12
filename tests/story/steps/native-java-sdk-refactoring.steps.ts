@@ -1033,7 +1033,51 @@ const actions: readonly [
     180_000,
   ],
   [
-    "the person applies and undoes draft member rename from the editor shortcut and formatting without saving",
+    "the person opens the Java source with Go to File and synchronizes the project context",
+    (s) => s.launchSavedForRefactoring(true, true),
+    180_000,
+  ],
+  [
+    "the person inspects the compiler-resolved signature of a dirty Java call",
+    (s) => s.inspectJavaSignature(),
+    90_000,
+  ],
+  [
+    "the person renames a local variable through F2 and undoes the reviewed draft",
+    (s) => s.applyUndoDraftLocalRename("declaration", true),
+    180_000,
+  ],
+  [
+    "the daemon holds the first Java rename selection response",
+    (s) => s.holdJavaRenameSelection(),
+  ],
+  [
+    "the person moves the caret away and back while the rename selection is delayed",
+    (s) => s.rejectMovedJavaRenameSelection(),
+    60_000,
+  ],
+  [
+    "the person renames a local variable use through F2 and undoes the reviewed draft",
+    (s) => s.applyUndoDraftLocalRename("use", true),
+    180_000,
+  ],
+  [
+    "the person renames a member and a class through F2 and undoes the reviewed drafts",
+    (s) => s.applyUndoDirtySdkRefactorings(["rename-member", "rename-class"], false, false, "unified"),
+    180_000,
+  ],
+  [
+    "the person reviews applies and undoes draft local variable rename from the declaration",
+    (s) => s.applyUndoDraftLocalRename("declaration"),
+    180_000,
+  ],
+  [
+    "the person reviews applies and undoes draft local variable rename from a use",
+    (s) => s.applyUndoDraftLocalRename("use"),
+    180_000,
+  ],
+  [
+    "the person reviews draft member rename from the palette and applies and undoes it from the editor shortcut before formatting without saving",
     (s) => s.applyUndoDirtySdkRefactorings(["rename-member", "format-file"], false, false, true),
   ],
   [

@@ -13,6 +13,9 @@ const tailwindConfig = fileURLToPath(
 
 export default defineConfig({
   plugins: [react()],
+  // The ESM bundle's terminal-mode query is miscompiled by the production
+  // minifier. The package's CommonJS distribution keeps the same public API.
+  resolve: { alias: [{ find: /^@xterm\/xterm$/, replacement: require.resolve("@xterm/xterm") }] },
   css: {
     postcss: {
       plugins: [tailwindcss({ config: tailwindConfig }), autoprefixer()],

@@ -1,6 +1,8 @@
 //! Explicit, bounded JDBC metadata inspection and SQL execution.
 pub mod result_export;
 pub mod session;
+mod jdk;
+use jdk::resolve_jdk_home;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -302,40 +304,6 @@ fn validate_sql(sql: &str) -> Result<(), String> {
         return Err("Enter a SQL statement.".into());
     }
     Ok(())
-}
-
-fn resolve_jdk_home(requested: &str) -> Result<PathBuf, String> {
-    let mut candidates = Vec::new();
-    if !requested.trim().is_empty() {
-        candidates.push(PathBuf::from(requested));
-    } else {
-        for variable in ["IDE_JAVA_HOME", "JAVA_HOME"] {
-            if let Some(path) = std::env::var_os(variable) {
-                candidates.push(PathBuf::from(path));
-            }
-        }
-        if let Some(path) = std::env::var_os("PATH") {
-            for directory in std::env::split_paths(&path) {
-                if directory.join(executable_name("java")).is_file() {
-                    if let Some(home) = directory.parent().and_then(Path::parent) {
-                        candidates.push(home.to_path_buf());
-                        break;
-                    }
-                }
-            }
-        }
-    }
-    for candidate in candidates {
-        let Ok(home) = candidate.canonicalize() else {
-            continue;
-        };
-        if home.join("bin").join(executable_name("java")).is_file()
-            && home.join("bin").join(executable_name("javac")).is_file()
-        {
-            return Ok(home);
-        }
-    }
-    Err("A full JDK with java and javac is required for JDBC database tools.".into())
 }
 
 fn executable_name(name: &str) -> String {

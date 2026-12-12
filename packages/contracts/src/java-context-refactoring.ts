@@ -249,16 +249,25 @@ export function javaContextRefactoringOffered(
   );
 }
 
+function javaEditorProviderOperation(operation: RefactoringOperation): string | undefined {
+  switch (operation) {
+    case "rename-local-variable": return "renameLocalVariable";
+    case "rename-class": return "renameClass";
+    case "rename-member": return "renameMember";
+    case "format-file": return "formatFile";
+    case "organize-imports": return "organizeImports";
+  }
+}
+
 /** Admission to read-only editor plans is independent of saved-source Apply. */
 export function javaEditorRefactoringPreviewOffered(
   capabilities: RefactorKitCapabilities | null,
   operation: RefactoringOperation,
 ): boolean {
-  const providerOperation = javaContextRefactoringOperation(operation);
+  const providerOperation = javaEditorProviderOperation(operation);
   const advertisement = capabilities?.javaContextRefactoring;
   return Boolean(
     providerOperation &&
-    ["renameClass", "renameMember", "formatFile", "organizeImports"].includes(providerOperation) &&
     advertisement?.dirtyEditorPreview === true &&
     advertisement.editorPreviewMethod === "refactor.editor.preview" &&
     advertisement.editorPreviewSchemaVersion === "java-editor-refactoring-v1" &&
@@ -281,7 +290,7 @@ export function javaEditorMutationOffered(
   operation: RefactoringOperation,
 ): boolean {
   const advertisement = capabilities?.javaContextRefactoring,
-    providerOperation = javaContextRefactoringOperation(operation);
+    providerOperation = javaEditorProviderOperation(operation);
   return Boolean(
     javaEditorRefactoringPreviewOffered(capabilities, operation) &&
     advertisement?.dirtyEditorMutationAuthority === true &&
@@ -307,6 +316,14 @@ export function javaEditorMutationOffered(
         ),
     ),
   );
+}
+
+export function javaUnifiedEditorRenameOffered(capabilities: RefactorKitCapabilities | null): boolean {
+  return Boolean(capabilities?.methods?.some((method) =>
+    method.name === "intelligence.query" && method.requiresProject && !method.writesWorkspace &&
+    method.features?.javaUnifiedEditorRenameSelection === true) &&
+    (["rename-class", "rename-member", "rename-local-variable"] as const)
+      .every(operation => javaEditorMutationOffered(capabilities, operation)));
 }
 
 /** Saved-source compiler selection, separate from the immutable draft overlay route. */

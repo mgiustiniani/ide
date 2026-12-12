@@ -7,6 +7,7 @@ import type {
   WorkspaceTerminalSnapshot,
 } from "@ide/contracts";
 import type { WorkspaceTerminalPort } from "../ports/workspace-terminal-port";
+import { BoundedByteBuffer } from "./BoundedByteBuffer";
 const RETAINED_BYTES = 1024 * 1024;
 const INPUT_BYTES = 64 * 1024;
 function encode(bytes: Uint8Array): string {
@@ -18,27 +19,23 @@ function decode(text: string): Uint8Array {
   return Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
 }
 class Feed implements RawTerminalFeed {
-  private bytes = new Uint8Array();
+  private readonly bytes = new BoundedByteBuffer(RETAINED_BYTES);
   private listeners = new Set<(event: RawTerminalFeedEvent) => void>();
   subscribe(listener: (event: RawTerminalFeedEvent) => void) {
     this.listeners.add(listener);
-    listener({ kind: "reset", data: this.bytes.slice() });
+    listener({ kind: "reset", data: this.bytes.snapshot() });
     return () => {
       this.listeners.delete(listener);
     };
   }
   clear() {
-    this.bytes = new Uint8Array();
-    this.send({ kind: "reset", data: this.bytes });
+    this.bytes.clear();
+    this.send({ kind: "reset", data: new Uint8Array() });
   }
   append(data: Uint8Array, reset: boolean) {
     if (reset) this.clear();
     if (!data.length) return;
-    const merged = new Uint8Array(Math.min(RETAINED_BYTES, this.bytes.length + data.length));
-    const old = Math.max(0, merged.length - data.length);
-    merged.set(this.bytes.subarray(this.bytes.length - old));
-    merged.set(data.subarray(Math.max(0, data.length - merged.length)), old);
-    this.bytes = merged;
+    this.bytes.append(data);
     this.send({ kind: "data", data });
   }
   private send(event: RawTerminalFeedEvent) {
@@ -175,12 +172,19 @@ export class WorkspaceTerminalController {
   private active() {
     return this.view.activeSessionId ? this.records.get(this.view.activeSessionId) : undefined;
   }
-  async start(cwd: string, shell?: string) {
+  start(cwd: string, shell?: string) {
+    return this.startProcess(cwd, { shell });
+  }
+  startHarness(cwd: string, harness: string) {
+    if (!this.view.capabilities?.harnesses?.some(candidate => candidate.id === harness)) return;
+    return this.startProcess(cwd, { harness });
+  }
+  private async startProcess(cwd: string, program: { shell?: string; harness?: string }) {
     const context = this.context;
     const epoch = this.epoch;
     if (!context || this.view.pending || !this.view.capabilities?.available || !this.view.trusted) {
       this.publish({
-        error: "Trust the workspace and wait for the terminal provider before starting a shell.",
+        error: "Trust the workspace and wait for the terminal provider before starting a terminal process.",
       });
       return;
     }
@@ -190,7 +194,7 @@ export class WorkspaceTerminalController {
         ...context,
         trusted: true,
         cwd,
-        shell,
+        ...program,
         cols: 80,
         rows: 24,
       });

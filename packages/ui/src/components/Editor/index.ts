@@ -8,7 +8,6 @@ export type {
   JavaEditorDebugger,
   JavaEditorLaunch,
   JavaEditorCoverage,
-  JavaEditorFileActions,
   JavaEditorKotlinRenameActions,
   JavaKotlinRenameTarget,
   JavaKotlinReviewKind,
@@ -29,3 +28,6 @@ export type { KotlinTestTemplateFramework } from "./kotlinTemplates";
 
 export { WelcomePage } from "./WelcomePage";
 export type { WelcomePageProps } from "./WelcomePage";
+
+export { javaReviewPaletteCommands } from "./javaReviewPalette";
+export type { JavaEditorFileActions } from "./javaReviewCommands";

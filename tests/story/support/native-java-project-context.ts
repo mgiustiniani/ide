@@ -1,6 +1,7 @@
 import { readNativeJavaExecutionStatuses } from "./native-java-execution-status.js";
 import { nativeArtifactEvidence } from "./native-artifact-evidence.js";
 import { NativeJavaGitBranchWorkflow } from "./native-java-git-branch-workflow.js";
+import { checkHeldRenameSelection, createHeldRenameSelection } from "./native-java-rename-selection-race.js";
 import assert from "node:assert/strict";
 import type { ChainablePromiseElement } from "webdriverio";
 import { execFile } from "node:child_process";
@@ -357,6 +358,7 @@ export class NativeJavaProjectContextSession {
   #engine = "";
   #standardInstallation = false;
   #draftConfirmationInterruption?: { wrapper: string; frame: "request" | "response" };
+  #heldRenameSelection?: Awaited<ReturnType<typeof createHeldRenameSelection>>;
   #draftRenameStopEnvironment?: Record<string, string>;
   #executionTool: "maven" | "gradle" = "maven";
   #mixedJvmKotlinModule = "app";
@@ -6122,8 +6124,6 @@ tasks.withType(JavaCompile).configureEach { options.release = 17 }
     }
     await this.browser().$('[role="tab"][aria-label="Files"]').click();
     const source = this.executionSource();
-    const root = source.split("/")[0];
-    await this.#app.waitForFileExplorer(`[role="treeitem"][data-path=${JSON.stringify(root)}]`);
     if (this.#jpaQueryFixture === "managed") {
       await this.browser().keys(["Control", "p"]);
       const quickOpen = this.browser().$('[role="dialog"][aria-label="Go to File"]');
@@ -6133,6 +6133,8 @@ tasks.withType(JavaCompile).configureEach { options.release = 17 }
     } else if (useQuickOpen || this.#kotlinTestWorkflow) {
       await this.openWorkspaceSourceViaQuickOpen(source, readBack);
     } else {
+      const root = source.split("/")[0];
+      await this.#app.waitForFileExplorer(`[role="treeitem"][data-path=${JSON.stringify(root)}]`);
       await this.openRefactoringSourceFromExplorer(
         source,
         this.originalSource(source),
@@ -6200,7 +6202,7 @@ tasks.withType(JavaCompile).configureEach { options.release = 17 }
     } else {
       assert.equal(
         await this.#app.environmentValue("IDE_REFACTORKIT_DAEMON"),
-        this.#draftConfirmationInterruption?.wrapper ?? this.#proof.daemon,
+        this.#heldRenameSelection?.wrapper ?? this.#draftConfirmationInterruption?.wrapper ?? this.#proof.daemon,
       );
       assert.equal(await this.#app.environmentValue("IDE_ALLOW_REFACTORKIT_DAEMON_OVERRIDE"), "1");
       assert.equal(await this.#app.environmentValue("IDE_REFACTORKIT_ENGINE"), this.#engine);
@@ -6282,8 +6284,8 @@ tasks.withType(JavaCompile).configureEach { options.release = 17 }
     await this.assertInputs();
   }
 
-  async launchSavedForRefactoring(prepareGradleOutputs = this.#gradleCompositeProject) {
-    await this.launchWithJavaSource(false);
+  async launchSavedForRefactoring(prepareGradleOutputs = this.#gradleCompositeProject, useQuickOpen = false) {
+    await this.launchWithJavaSource(false, useQuickOpen);
     if (this.#standardInstallation) await this.assertStandardRefactorKitDiscovery();
     if (this.#executionTool === "maven") {
       if (this.#mavenModuleOperationFixture) await this.synchronizeMavenForModuleOperations();
@@ -10854,6 +10856,31 @@ public final class PackageMoveReference {
     process.env.IDE_REFACTORKIT_DAEMON = wrapper;
   }
 
+  async holdJavaRenameSelection() {
+    assert.ok(this.#lease && !this.#heldRenameSelection);
+    this.#heldRenameSelection = await createHeldRenameSelection(
+      this.#proof.daemon, this.#lease.paths.root, this.#lease.runnerArtifactPath,
+    );
+    process.env.IDE_REFACTORKIT_DAEMON = this.#heldRenameSelection.wrapper;
+  }
+
+  async rejectMovedJavaRenameSelection() {
+    assert.ok(this.#app && this.#heldRenameSelection);
+    const source = this.executionSource();
+    const saved = this.originalSource(source);
+    const draft = "// Unsaved rename selection 😀\n" + saved;
+    await pasteNativeText(this.#app, this.browser().$(`[role="textbox"][aria-label^="Code editor for ${source}"]`), draft,
+      { focus: () => this.surface().focus(source), verify: async () =>
+        (await this.surface().renderedText({ file: source })).includes("Unsaved rename selection") });
+    await this.surface().assertBuffer(source, draft, this.completeEditorReadBack());
+    await this.positionEditorCursorOnToken(source, draft, "class Runner", "Runner");
+    await checkHeldRenameSelection(this.#app, this.#heldRenameSelection);
+    await this.surface().assertBuffer(source, draft, this.completeEditorReadBack());
+    await this.surface().assertDirty(source, true);
+    await this.assertInputs();
+    await this.surface().discardUsingDisk(source, saved);
+  }
+
   private droppedDraftApplyConfirmationPath(frame: "request" | "response") {
     return path.join(this.#lease!.runnerArtifactPath, `java-apply-confirmation-${frame}-dropped.json`);
   }
@@ -10933,7 +10960,7 @@ public final class PackageMoveReference {
     operations: readonly ("rename-member" | "format-file" | "organize-imports" | "rename-class")[],
     restartRecovery: false | "confirmed" | "confirmation-lost" | "file-move-interrupted" = false,
     useCursorContextMenu = false,
-    useCursorShortcut = false,
+    useCursorShortcut: boolean | "unified" = false,
   ) {
     const source = this.executionSource();
     const originalSource = this.originalSource(source);
@@ -10970,21 +10997,11 @@ public final class PackageMoveReference {
     await this.surface().assertBuffer(source, draft, this.completeEditorReadBack());
     await this.recordDraftStage("original-draft-verified");
     await this.surface().assertDirty(source, true);
-    const lines = draft.split("\n"),
-      line = lines.findIndex((text) => text.includes("draftHelper"));
-    assert.ok(line >= 0);
-    await this.browser().keys(["Control", "Home"]);
-    const moves = [
-      ...Array.from({ length: line }, () => "\uE015"),
-      ...Array.from({ length: lines[line].indexOf("draftHelper") }, () => "\uE014"),
-    ].flatMap((value) => [
-      { type: "keyDown" as const, value },
-      { type: "keyUp" as const, value },
-    ]);
-    try {
-      await this.browser().performActions([{ type: "key", id: "draft-cursor", actions: moves }]);
-    } finally {
-      await this.browser().releaseActions();
+    const lines = draft.split("\n");
+    await this.positionEditorCursorOnToken(source, draft, "draftHelper", "draftHelper");
+    if (useCursorShortcut && operations[0] === "rename-member") {
+      await this.checkDraftMemberRenameFromPalette(source, draft);
+      await this.positionEditorCursorOnToken(source, draft, "draftHelper", "draftHelper");
     }
     for (const operation of operations) {
       if (operation === "rename-class") {
@@ -11008,7 +11025,7 @@ public final class PackageMoveReference {
       }
       const cursorRename = operation === "rename-member" || operation === "rename-class";
       if (useCursorShortcut && cursorRename) {
-        await this.browser().keys(operation === "rename-class" ? ["Shift", "F6"] : ["F2"]);
+        await this.browser().keys(operation === "rename-class" && useCursorShortcut !== "unified" ? ["Shift", "F6"] : ["F2"]);
         this.#proof.sdkRenameShortcutOperations.push(operation);
       } else if (useCursorContextMenu && cursorRename) {
         const collapseBottomPanel = this.browser().$('button[aria-label="Collapse bottom panel"]');
@@ -11055,6 +11072,11 @@ public final class PackageMoveReference {
       }
       const dialog = this.browser().$('[role="dialog"][aria-modal="true"]');
       await dialog.waitForDisplayed({ timeout: 5000 });
+      if (useCursorShortcut === "unified" && cursorRename) {
+        const selectedOperation = dialog.$(".//label[span='Operation']/select");
+        assert.equal(await selectedOperation.getValue(), operation);
+        assert.equal(await selectedOperation.isEnabled(), false);
+      }
       const cursorAction = cursorRename && (useCursorContextMenu || useCursorShortcut);
       const selects = cursorAction ? [] : await dialog.$$("select").getElements();
       if (selects.length > 0) await selects[0].selectByVisibleText(operation);
@@ -11068,9 +11090,8 @@ public final class PackageMoveReference {
         );
       }
       await dialog.$("button=Preview").click();
-      await this.browser().waitUntil(async () => await dialog.$("button=Apply").isEnabled(), {
-        timeout: 20_000,
-        interval: 100,
+      await dialog.$("button=Apply").waitForEnabled({ timeout: 20_000 }).catch(async (cause: unknown) => {
+        throw new Error(`The ${operation} preview could not be applied. ${await dialog.getText()}`, { cause });
       });
       assert.equal(await dialog.$("button=Apply").isEnabled(), true);
       const diff = (await dialog.$$("pre").getElements())[0];
@@ -11190,6 +11211,124 @@ public final class PackageMoveReference {
     assert.equal(this.#proof.appliedSourceCopiesCompiledAndTested, true);
     await this.assertInputs();
   }
+  private async openDraftRenameFromPalette(label: string) {
+    await this.browser().$("button=Commands").click();
+    const palette = this.browser().$('[role="dialog"][aria-label="Command palette"]');
+    await palette.waitForDisplayed();
+    const input = palette.$('input[aria-label="Search commands"]');
+    await pasteNativeText(this.#app!, input, label);
+    await palette.$(`[role="option"][aria-label^="${label}"]`).click();
+    await palette.waitForExist({ reverse: true });
+    return this.browser().$('[role="dialog"][aria-modal="true"]');
+  }
+
+  private async checkDraftMemberRenameFromPalette(source: string, draft: string) {
+    const dialog = await this.openDraftRenameFromPalette("Review Java Member Rename");
+    const name = dialog.$(".//label[span='New name']/input");
+    await pasteNativeText(this.#app!, name, "reviewedFromPalette");
+    await dialog.$("button=Preview").click();
+    await dialog.$("button=Apply").waitForEnabled({ timeout: 20_000 });
+    assert.match(await dialog.$("pre").getText(), /reviewedFromPalette/);
+    await this.assertInputs();
+    await dialog.$("button=Cancel").click();
+    await dialog.waitForExist({ reverse: true });
+    await this.surface().assertBuffer(source, draft, this.completeEditorReadBack());
+    await this.surface().assertDirty(source, true);
+    await this.recordDraftStage("rename-member:palette-review-cancelled");
+  }
+
+  async applyUndoDraftLocalRename(anchor: "declaration" | "use", unified = false) {
+    const source = this.executionSource();
+    const saved = this.originalSource(source);
+    const local = [
+      "  private static int draftLocal = 5;",
+      "  private static int draftAmount() {",
+      "    int occupied = 1;",
+      "    /* 😀 */ int draftLocal = 20;",
+      "    draftLocal += occupied;",
+      "    return draftLocal + Runner.draftLocal;",
+      "  }",
+    ].join("\n");
+    const insertLocal = (body: string) => saved.replace("\n}\nclass Peer", `\n${body}\n}\nclass Peer`);
+    const marker = "// Draft local rename\n";
+    const draft = marker + insertLocal(local);
+    const appliedLocal = local.replace("int draftLocal = 20", "int reviewedLocal = 20")
+      .replace("draftLocal +=", "reviewedLocal +=").replace("return draftLocal", "return reviewedLocal");
+    assert.ok(draft.includes(local));
+    const focus = process.env.IDE_STORY_NATIVE_GUI_DISPLAY_BACKEND === "wayland"
+      ? () => this.surface().focusFromTab(source)
+      : () => this.surface().focus(source);
+    let visibleDraft = "";
+    await pasteNativeText(this.#app!,
+      this.browser().$(`[role="textbox"][aria-label^="Code editor for ${source}"]`), draft,
+      {
+        focus,
+        verify: async () => {
+          await this.browser().keys(["Control", "Home"]);
+          visibleDraft = await this.surface().renderedText({ file: source });
+          return visibleDraft.includes(marker.trimEnd());
+        },
+      }).catch((cause: unknown) => {
+        throw new Error(`The editor did not show the draft. First rendered lines: ${JSON.stringify(visibleDraft.slice(0, 160))}`, { cause });
+      });
+    await this.surface().assertBuffer(source, draft, this.completeEditorReadBack());
+    const review = async (name: string) => {
+      await focus();
+      await this.positionEditorCursorOnToken(source, draft,
+        anchor === "declaration" ? "draftLocal = 20" : "draftLocal += occupied", "draftLocal");
+      const dialog = unified
+        ? this.browser().$('[role="dialog"][aria-modal="true"]')
+        : await this.openDraftRenameFromPalette("Review Java Local Variable Rename");
+      if (unified) {
+        await this.browser().keys(["F2"]);
+        await dialog.waitForDisplayed({ timeout: 12_000 });
+        const operation = dialog.$(".//label[span='Operation']/select");
+        assert.equal(await operation.getValue(), "rename-local-variable");
+        assert.equal(await operation.isEnabled(), false);
+      }
+      assert.equal(await dialog.$(".//label[span='Current variable name']/input").isExisting(), false);
+      await pasteNativeText(this.#app!, dialog.$(".//label[span='New name']/input"), name);
+      await dialog.$("button=Preview").click();
+      return dialog;
+    };
+    const refused = await review("occupied");
+    await this.browser().waitUntil(async () => (await refused.getText()).includes("No changes can be applied."),
+      { timeout: 25_000, interval: 100 });
+    assert.match(await refused.getText(), /capture|does not preserve the exact declaration and reference bindings/u);
+    assert.equal(await refused.$("button=Apply").isEnabled(), false);
+    await refused.$("button=Cancel").click();
+    await refused.waitForExist({ reverse: true });
+    await this.surface().assertBuffer(source, draft, this.completeEditorReadBack());
+    await this.assertInputs();
+
+    const dialog = await review("reviewedLocal");
+    await dialog.$("button=Apply").waitForEnabled({ timeout: 25_000 }).catch(async (cause: unknown) => {
+      throw new Error(`The local rename was not available. ${await dialog.getText()}`, { cause });
+    });
+    assert.match(await dialog.$("pre").getText(), /reviewedLocal/u);
+    await this.assertInputs();
+    await this.recordDraftStage("rename-local-variable:reviewed");
+    await dialog.$("button=Apply").click();
+    await this.browser().waitUntil(async () => (await dialog.getText()).includes("Java drafts transformed without saving their content."),
+      { timeout: 25_000, interval: 100 });
+    await this.browser().waitUntil(async () =>
+      (await this.surface().renderedText({ file: source })).includes(appliedLocal),
+    { timeout: 10_000, interval: 100, timeoutMsg: "The applied editor did not show the exact renamed method and unchanged field." });
+    await this.assertInputs();
+    await this.recordDraftStage("rename-local-variable:applied");
+    await dialog.$("button=Undo").click();
+    await this.browser().waitUntil(async () => (await dialog.getText()).includes("Original Java drafts restored without saving their content."),
+      { timeout: 25_000, interval: 100 });
+    await dialog.$("button=Cancel").click();
+    await dialog.waitForExist({ reverse: true });
+    await this.surface().assertBuffer(source, draft, this.completeEditorReadBack());
+    await this.surface().assertDirty(source, true);
+    await this.recordDraftStage("rename-local-variable:undone");
+    this.#proof.sdkDirtyOperations.push("rename-local-variable");
+    this.#proof.sdkDirtyApplyUndoWithoutSave = true;
+    await this.surface().discardUsingDisk(source, saved);
+  }
+
   async assertDraftRefactorings() {
     assert.equal(this.#proof.sdkDirtyApplyUndoWithoutSave, true);
     assert.deepEqual(
@@ -16878,6 +17017,40 @@ fun ${withPeer || earlierLaunchers > 0 ? "/* 😀 */ " : ""}main(args: Array<Str
     this.#proof.mixedMavenRenameRejectedStaleContext = true;
     await this.assertMixedJvmMemberRenameRefused();
   }
+  async inspectJavaSignature() {
+    const source = this.executionSource();
+    const saved = this.originalSource(source);
+    const draft = saved.replace("combine(2, 3)", "combine(2, 7)");
+    await this.surface().focusFromTab(source);
+    await this.positionEditorCursorOnToken(source, saved, "combine(2, 3)", "3");
+    try {
+      await this.browser().performActions([{
+        type: "key", id: "java-signature-edit", actions: textKeySequence("\uE0037"),
+      }]);
+    } finally {
+      await this.browser().releaseActions();
+    }
+    await this.surface().assertBuffer(source, draft);
+    await this.browser().$("button=Commands").click();
+    const palette = this.browser().$('[role="dialog"][aria-label="Command palette"]');
+    const search = palette.$('input[aria-label="Search commands"]');
+    await search.waitForDisplayed({ timeout: 5000 });
+    await search.setValue("Show Resolved Java Signature");
+    await palette.$('[role="option"][aria-label^="Show Resolved Java Signature"]').click();
+    const notice = this.browser().$('[role="status"][aria-label="Java Signature Help"]');
+    await this.browser().waitUntil(async () => await notice.getText() === "int combine(int first, int second)", {
+      timeout: 25000,
+      timeoutMsg: "The resolved Java signature was not displayed",
+    });
+    assert.equal(await notice.$('[aria-label="Active parameter"]').getText(), "int second");
+    await this.surface().assertBuffer(source, draft);
+    await this.surface().assertDirty(source, true);
+    await this.assertInputs();
+    await this.surface().focusFromTab(source);
+    await this.browser().keys("ArrowLeft");
+    await notice.waitForExist({ reverse: true, timeout: 5000 });
+  }
+
   private async positionEditorCursorOnToken(source: string, text: string, token: string, symbol: string) {
     const lines = text.split("\n");
     const cursor = this.browser().$('[data-testid="editor-cursor-position"]');

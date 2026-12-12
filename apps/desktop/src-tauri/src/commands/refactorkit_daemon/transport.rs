@@ -3,11 +3,11 @@
 use std::env;
 use std::fmt;
 use std::fs;
-use std::io::{BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::mpsc::RecvTimeoutError;
 use std::thread;
 use std::time::Duration;
 
@@ -16,12 +16,12 @@ use sha2::{Digest, Sha256};
 
 use super::capability_policy::{ManagedCapabilityMetadata, UNAVAILABLE};
 use super::contract::PROTOCOL_FAILED;
+use super::rpc_responses::{ResponseFailure, RpcResponses};
 
 const DAEMON_NAME: &str = "refactorkit-daemon";
 pub(super) const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 pub(super) const START_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_REQUEST_BYTES: usize = 2 * 1024 * 1024 + 64 * 1024;
-const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_RPC_ERROR_MESSAGE_CHARS: usize = 512;
 const CANCELLATION_ACK_TIMEOUT: Duration = Duration::from_secs(1);
 pub(super) const SESSION_FAILED: &str = "RefactorKit daemon session failed safely.";
@@ -120,7 +120,7 @@ pub(super) struct Session {
     pub(super) executable_sha256: Option<String>,
     pub(super) child: Child,
     pub(super) stdin: ChildStdin,
-    pub(super) responses: Receiver<Result<Vec<u8>, ()>>,
+    pub(super) responses: RpcResponses,
     pub(super) next_id: u64,
     pub(super) capabilities: Option<ManagedCapabilityMetadata>,
     pub(super) scratch: Option<SessionScratch>,
@@ -211,37 +211,7 @@ pub(super) fn spawn_session(
         terminate(&mut child);
         return Err(SESSION_FAILED.to_string());
     };
-    let (tx, responses) = mpsc::sync_channel(1);
-    thread::spawn(move || {
-        let mut reader = BufReader::new(stdout);
-        loop {
-            let mut bytes = Vec::with_capacity(4096);
-            let mut byte = [0_u8; 1];
-            loop {
-                match reader.read(&mut byte) {
-                    Ok(0) => {
-                        let _ = tx.send(Err(()));
-                        return;
-                    }
-                    Ok(_) if byte[0] == b'\n' => break,
-                    Ok(_) => {
-                        if bytes.len() >= MAX_RESPONSE_BYTES {
-                            let _ = tx.send(Err(()));
-                            return;
-                        }
-                        bytes.push(byte[0]);
-                    }
-                    Err(_) => {
-                        let _ = tx.send(Err(()));
-                        return;
-                    }
-                }
-            }
-            if tx.send(Ok(bytes)).is_err() {
-                return;
-            }
-        }
-    });
+    let responses = RpcResponses::read_from(stdout);
     thread::spawn(move || {
         let mut buffer = [0_u8; 4096];
         while let Ok(count) = stderr.read(&mut buffer) {
@@ -449,6 +419,25 @@ pub(super) fn session_call_until_shutdown_detailed(
     session_call_detailed_inner(session, method, params, timeout, Some((shutdown, None)))
 }
 
+fn retire_after_response_failure(
+    session: &mut Session,
+    trace_rpc: bool,
+    id: u64,
+    method: &str,
+    failure: ResponseFailure,
+    started: std::time::Instant,
+    cancellation_sent_at: Option<std::time::Instant>,
+) -> SessionCallError {
+    trace_transport_terminal(session, trace_rpc, id, method, failure.trace_reason(), started, cancellation_sent_at);
+    terminate(&mut session.child);
+    SessionCallError {
+        kind: if failure.is_protocol_error() { SessionCallErrorKind::Protocol } else { SessionCallErrorKind::Session },
+        rpc_code: None,
+        rpc_message: None,
+        rpc_refusal_code: None,
+    }
+}
+
 fn session_call_detailed_inner(
     session: &mut Session,
     method: &str,
@@ -511,6 +500,12 @@ fn session_call_detailed_inner(
             rpc_refusal_code: None,
         });
     }
+    let pending = match session.responses.expect(id) {
+        Ok(pending) => pending,
+        Err(failure) => return Err(retire_after_response_failure(
+            session, trace_rpc, id, method, failure, std::time::Instant::now(), None,
+        )),
+    };
     frame.push(b'\n');
     if session.stdin.write_all(&frame).is_err() || session.stdin.flush().is_err() {
         trace_transport_terminal(
@@ -531,7 +526,7 @@ fn session_call_detailed_inner(
         });
     }
     let response_wait_started = std::time::Instant::now();
-    let bytes = if let Some((cancelled, semantic_request_id)) = cancellation {
+    let response = if let Some((cancelled, semantic_request_id)) = cancellation {
         let started = response_wait_started;
         let mut cancellation_sent_at = None;
         loop {
@@ -618,49 +613,30 @@ fn session_call_detailed_inner(
                     rpc_refusal_code: None,
                 });
             }
-            match session
-                .responses
-                .recv_timeout(remaining.min(Duration::from_millis(25)))
-            {
-                Ok(Ok(bytes)) => break bytes,
-                Ok(Err(())) | Err(RecvTimeoutError::Disconnected) => {
-                    trace_transport_terminal(
-                        session,
-                        trace_rpc,
-                        id,
-                        method,
-                        "response_stream_closed",
-                        started,
-                        cancellation_sent_at,
-                    );
-                    terminate(&mut session.child);
-                    return Err(SessionCallError {
-                        kind: SessionCallErrorKind::Session,
-                        rpc_code: None,
-                        rpc_message: None,
-                        rpc_refusal_code: None,
-                    });
-                }
+            match pending.inbox.recv_timeout(remaining.min(Duration::from_millis(25))) {
+                Ok(Ok(response)) => break response,
+                Ok(Err(failure)) => return Err(retire_after_response_failure(
+                    session, trace_rpc, id, method, failure, started, cancellation_sent_at,
+                )),
+                Err(RecvTimeoutError::Disconnected) => return Err(retire_after_response_failure(
+                    session, trace_rpc, id, method, ResponseFailure::StreamClosed,
+                    started, cancellation_sent_at,
+                )),
                 Err(RecvTimeoutError::Timeout) => {}
             }
         }
     } else {
-        match session.responses.recv_timeout(timeout) {
-            Ok(Ok(bytes)) => bytes,
-            response => {
-                let reason = match response {
-                    Err(RecvTimeoutError::Timeout) => "request_timeout",
-                    Err(RecvTimeoutError::Disconnected) | Ok(Err(())) => "response_stream_closed",
-                    Ok(Ok(_)) => unreachable!("successful response handled above"),
-                };
+        match pending.inbox.recv_timeout(timeout) {
+            Ok(Ok(response)) => response,
+            Ok(Err(failure)) => return Err(retire_after_response_failure(
+                session, trace_rpc, id, method, failure, response_wait_started, None,
+            )),
+            Err(RecvTimeoutError::Disconnected) => return Err(retire_after_response_failure(
+                session, trace_rpc, id, method, ResponseFailure::StreamClosed, response_wait_started, None,
+            )),
+            Err(RecvTimeoutError::Timeout) => {
                 trace_transport_terminal(
-                    session,
-                    trace_rpc,
-                    id,
-                    method,
-                    reason,
-                    std::time::Instant::now(),
-                    None,
+                    session, trace_rpc, id, method, "request_timeout", response_wait_started, None,
                 );
                 terminate(&mut session.child);
                 return Err(SessionCallError {
@@ -672,75 +648,7 @@ fn session_call_detailed_inner(
             }
         }
     };
-    let response: Value = serde_json::from_slice(&bytes).map_err(|_| {
-        trace_transport_terminal(
-            session,
-            trace_rpc,
-            id,
-            method,
-            "invalid_json_response",
-            response_wait_started,
-            None,
-        );
-        terminate(&mut session.child);
-        SessionCallError {
-            kind: SessionCallErrorKind::Protocol,
-            rpc_code: None,
-            rpc_message: None,
-            rpc_refusal_code: None,
-        }
-    })?;
-    let Some(object) = response.as_object() else {
-        trace_transport_terminal(
-            session,
-            trace_rpc,
-            id,
-            method,
-            "non_object_response",
-            response_wait_started,
-            None,
-        );
-        terminate(&mut session.child);
-        return Err(SessionCallError {
-            kind: SessionCallErrorKind::Protocol,
-            rpc_code: None,
-            rpc_message: None,
-            rpc_refusal_code: None,
-        });
-    };
-    if object.get("jsonrpc").and_then(Value::as_str) != Some("2.0")
-        || object.get("id").and_then(Value::as_u64) != Some(id)
-    {
-        trace_transport_terminal(
-            session,
-            trace_rpc,
-            id,
-            method,
-            "response_id_or_version_mismatch",
-            response_wait_started,
-            None,
-        );
-        if trace_rpc {
-            super::java_project_context::trace_snapshot(
-                "refactorkit.daemon.rpc.unmatchedResponse",
-                json!({
-                    "daemonPath": session.executable.display().to_string(),
-                    "daemonSha256": session.executable_sha256.clone(),
-                    "requestId": id,
-                    "method": method,
-                    "observedId": object.get("id"),
-                    "observedJsonrpc": object.get("jsonrpc"),
-                }),
-            );
-        }
-        terminate(&mut session.child);
-        return Err(SessionCallError {
-            kind: SessionCallErrorKind::Protocol,
-            rpc_code: None,
-            rpc_message: None,
-            rpc_refusal_code: None,
-        });
-    }
+    let object = response.as_object().expect("RPC dispatcher validated the reply envelope");
     if trace_rpc {
         super::java_project_context::trace_snapshot(
             "refactorkit.daemon.rpc.response",

@@ -41,6 +41,22 @@ When<StoryWorld>("selects a semantic search result", async function () {
   await this.refactorKit070SnapshotProtocolFixture().selectSemanticSearchResult();
 });
 
+When<StoryWorld>("the provider rejects a selected definition because its saved snapshot is stale", async function () {
+  await this.refactorKit070SnapshotProtocolFixture().refuseStaleDefinition();
+});
+
+Then<StoryWorld>("the stale search and session are retired without opening a definition", function () {
+  this.refactorKit070SnapshotProtocolFixture().assertStaleDefinitionRetired();
+});
+
+When<StoryWorld>("the semantic session ends while resolving a selected definition", async function () {
+  await this.refactorKit070SnapshotProtocolFixture().endDefinitionSession();
+});
+
+Then<StoryWorld>("the search and ended session are retired without opening a definition", function () {
+  this.refactorKit070SnapshotProtocolFixture().assertStaleDefinitionRetired();
+});
+
 Then<StoryWorld>(
   "its semantic definition opens in the existing editor at the exact point reported by the provider coordinates",
   async function () {

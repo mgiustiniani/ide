@@ -172,8 +172,11 @@ export class PiWorkspaceAgentStorySession implements PiWorkspaceAgentStoryDriver
       "apps/desktop/src/App.tsx",
       "apps/desktop/src-tauri/src/commands/pi_workspace_agent.rs",
       "apps/desktop/src/features/pi-workspace-agent/usePiWorkspaceAgentController.ts",
+      "apps/desktop/src/features/agent-terminal/useAgentTerminal.ts",
       "packages/contracts/src/pi-workspace-agent.ts",
+      "packages/web-core/src/ports/agent-terminal-port.ts",
       "packages/web-core/src/ports/pi-workspace-agent-port.ts",
+      "packages/ui/src/components/AgentTerminal/AgentTerminalView.tsx",
       "packages/ui/src/components/PiWorkspaceAgentScreen/PiNativeTerminal.tsx",
       "packages/ui/src/components/PiWorkspaceAgentScreen/PiWorkspaceAgentScreen.tsx",
       "apps/desktop/src-tauri/capabilities/default.json",
@@ -240,12 +243,14 @@ export class PiWorkspaceAgentStorySession implements PiWorkspaceAgentStoryDriver
   }
 
   assertRawTransport(): void {
-    const terminal = this.source(
+    const contribution = this.source(
       "packages/ui/src/components/PiWorkspaceAgentScreen/PiNativeTerminal.tsx",
     );
+    const terminal = this.source("packages/ui/src/components/AgentTerminal/AgentTerminalView.tsx");
+    assert.match(contribution, /encodeKey=\{encodePiKey\}/u);
+    assert.match(contribution, /\\u001b\[13;2u/u);
+    assert.match(contribution, /\\u001b\[13;3u/u);
     assert.match(terminal, /terminal\.onData/u);
-    assert.match(terminal, /SHIFT_ENTER = "\\u001b\[13;2u"/u);
-    assert.match(terminal, /ALT_ENTER = "\\u001b\[13;3u"/u);
     assert.match(terminal, /terminal\.onResize/u);
     assert.doesNotMatch(terminal, /onCommand|promptRef|inputBuffer/u);
   }
@@ -253,10 +258,9 @@ export class PiWorkspaceAgentStorySession implements PiWorkspaceAgentStoryDriver
   assertPiOwnsConversation(): void {
     const port = this.source("packages/web-core/src/ports/pi-workspace-agent-port.ts");
     assert.doesNotMatch(port, /sendPrompt|getMessages|toolCall|modelState|compact/u);
-    assert.match(
-      port,
-      /must[\s*]+never\s+grow[\s*]+chat\/message\/tool\/model\/history\s+methods/iu,
-    );
+    const terminal = this.source("packages/web-core/src/ports/agent-terminal-port.ts");
+    assert.match(port, /extends AgentTerminalPort/u);
+    assert.doesNotMatch(terminal, /sendPrompt|getMessages|toolCall|modelState|compact|PiWorkspaceAgent/u);
   }
 
   interact(workspaceId: WorkspaceModel["id"], marker: string): void {
@@ -349,7 +353,7 @@ export class PiWorkspaceAgentStorySession implements PiWorkspaceAgentStoryDriver
     assert.match(app, /desktopEditorController\.openFileProgrammatically/u);
     assert.match(app, /<FileTree/u);
     assert.doesNotMatch(
-      this.source("apps/desktop/src/features/pi-workspace-agent/usePiWorkspaceAgentController.ts"),
+      this.source("apps/desktop/src/features/agent-terminal/useAgentTerminal.ts"),
       /createFileTreeStore|createWorkspaceStore/u,
     );
   }

@@ -17,16 +17,20 @@ workspace "IDE Architecture" "Web-first editing, workspace-native Pi TUI access,
                 desktopEditorController = component "Desktop Editor Controller" "Coordinates guarded file open/create, tab lifecycle, authorized restore/reset, and readiness; rejects completions from stale workspace generations." "TypeScript, React" "Current"
                 settingsController = component "Settings Controller" "Owns Settings visibility and section refresh coordination. It delegates machine monitor and transaction lifecycles to XCOM Setup while open." "TypeScript, React" "Current"
                 terminalController = component "Terminal Controller" "Coordinates trusted workspace PTYs, bounded raw output replay, acknowledgements of accepted input bytes, resize ordering and workspace/renderer/session identity checks." "TypeScript, React" "Current"
+                agentWorkbench = component "Agent Workbench" "Presents discovered terminal harnesses alongside the existing Pi view and rechecks workspace authority before launch." "React" "Current"
                 fileExplorerController = component "File Explorer Controller" "Coordinates folder expansion and empty-editor file creation through file-tree and editor boundaries within the authorized workspace." "TypeScript, React" "Current"
                 documentNavigationController = component "Document Navigation Controller" "Owns document-preview visibility and diagnostic navigation; opens through the Desktop Editor Controller before bounded reveal requests." "TypeScript, React" "Current"
                 editorExternalChangeMonitor = component "Passive Active-file Disk Monitor" "Serializes visible active-file revision checks and presents guarded warnings; never reloads, saves or adopts a save baseline." "TypeScript, React" "Current"
                 editorRecoveryController = component "Editor Recovery Controller and Review" "Schedules acknowledged dirty-buffer checkpoints, keeps inventory reads separate from failed draft writes, and supports explicit guarded restoration/retry; never writes project sources during recovery." "TypeScript, React" "Current"
                 editorCommandController = component "Editor Command Controller" "Coordinates buffer changes, saves, tab activation/close and Java document ordering with workspace/effect and buffer-lifetime guards and retained-document resynchronization." "TypeScript, React" "Current"
+                javaReviewCommands = component "Java Review Command Contributions" "Shares input requirements, shortcuts and review dispatch between Monaco and the command palette." "TypeScript" "Current"
                 desktopShellController = component "Desktop Shell Controller" "Routes sidebar and bottom-panel resize/toggle requests to layout state, preserving dimensions; owns bottom-tab state and guarded Problems policy." "TypeScript, React" "Current"
                 aiAgentController = component "Pi Runtime Configuration Controller" "Owns Pi settings, status, installation, and read-only command discovery; conversation remains in the native Pi TUI." "TypeScript, React" "Current"
                 piWorkspaceAgentScreen = component "Workspace Pi Agent Screen" "Hosts raw Pi transport, caller-authorized session detail, rootless retained-session summaries, and bounded read-only accessories." "React" "Current"
-                piWorkspaceAgentController = component "Pi Renderer Attachment Controller" "Owns one renderer attachment, accepts current workspace/generation/sequence state, and gates resize on current attachment authority." "TypeScript, React" "Current"
-                piNativeTerminal = component "Raw Pi Terminal Renderer" "Forwards input, ANSI output, paste, modified Enter sequences, and geometry without owning or parsing Pi interaction semantics." "React, xterm.js" "Current"
+                piWorkspaceAgentController = component "Pi Renderer Attachment Composition" "Composes the workspace terminal, Pi accessories and detached-window authority." "TypeScript, React" "Current"
+                agentTerminalController = component "Agent Terminal Controller" "Owns renderer attachment and subscription lifetime, gates input and resize, and rejects retired workspace or process state." "TypeScript, React" "Current"
+                piNativeTerminal = component "Pi Terminal Contribution" "Supplies Pi labels and modified Enter sequences." "React" "Current"
+                agentTerminalView = component "Agent Terminal View" "Renders sequenced terminal bytes, forwards input and geometry, and accepts key encodings from the host." "React, xterm.js" "Current"
                 piDetachedRenderer = component "Workspace-pinned Detached Pi Renderer" "Hosts the shared Agent screen for its immutable originating-workspace binding; closing it releases only its attachment." "React, Tauri WebView" "Current"
                 tauriPiWorkspaceAgentAdapter = component "Strict Pi Workspace Agent Tauri Adapter" "Validates caller snapshots, exact rootless retained-session summaries, and output/status events before renderer state changes." "TypeScript, Tauri API" "Current"
                 refactorKitStatusController = component "RefactorKit Status Controller" "Discovers provider-neutral diagnostic status and capabilities after authorization; normalizes independent outcomes and rejects stale generations." "TypeScript, React" "Current"
@@ -39,15 +43,18 @@ workspace "IDE Architecture" "Web-first editing, workspace-native Pi TUI access,
                 javaCursorNavigationController = component "Java Cursor Navigation Controller" "Reviews saved editor buffers and carries the selected SDK and project context into cursor requests; revokes locations when buffers, workspace or configuration change." "TypeScript, React" "Current"
                 tauriRefactorKitAdapter = component "RefactorKit and Clipboard Tauri Adapters" "Provides typed capability, preview, exact-plan Apply, discard, backend rollback, and clipboard ports." "TypeScript, Tauri API" "Current"
                 desktopSidebar = component "Desktop Left Sidebar Accordion" "Shows File Explorer above Workspace Explorer as independent sections; lists registered workspaces with switch, refresh, loading, and error states." "React" "Current"
-                desktopBottomPanel = component "Desktop Bottom Tool-window Host" "Hosts the core Terminal, guarded project Problems, manual HTTP Client and Java Database with accessible contribution metadata and keyboard behavior." "React" "Current"
+                desktopBottomPanel = component "Desktop Bottom Tool-window Host" "Hosts the core Terminal, guarded project Problems, manual HTTP Client and Database with accessible contribution metadata and keyboard behavior." "React" "Current"
                 httpClientPanel = component "HTTP Client Panel" "Collects manually submitted method, URL, headers and body; presents bounded response data without saving drafts." "React" "Current"
                 oauthBrowserHelper = component "OAuth Browser Authorization Helper" "Starts explicit native PKCE, cancels retired sessions and separates token review/use from API Send." "TypeScript, React" "Current"
                 httpClientController = component "HTTP Client Feature Controller" "Imports bounded OpenAPI definitions, prepares reviewed parameter values without sending, and sends only explicit requests through a provider-neutral port with workspace generation guards." "TypeScript, React" "Current"
                 tauriHttpClientAdapter = component "Tauri HTTP Client Adapter" "Implements the HTTP client port and validates request/result correlation at the native boundary." "TypeScript, Tauri API" "Current"
-                javaDatabasePanel = component "Java Database Panel" "Collects an explicitly trusted workspace driver, JDBC URL, credentials, schema inspection and reviewed SQL statements; keeps connection drafts in memory." "React" "Current"
+                databaseWorkbench = component "Database Workbench" "Selects registered provider views and keeps opened views mounted; does not execute or authorize database operations." "React" "Current"
+                databaseCatalog = component "Database Provider Catalog" "Discovers immutable provider paradigms and capabilities without assuming a relational model." "TypeScript" "Current"
+                databaseGuard = component "Database Transition Guard" "Keeps pending-work reasons separate for each registered database provider." "TypeScript" "Current"
+                javaDatabasePanel = component "SQL Database Panel" "Collects an explicitly trusted workspace driver, JDBC URL, credentials, schema inspection and reviewed SQL statements; keeps connection drafts in memory." "React" "Current"
                 sqlSchemaSuggestions = component "SQL Schema Suggestions" "Projects the captured JDBC schema into bounded driver-quoted table and column insertions; rejects stale selections and never executes SQL." "TypeScript, React" "Current"
                 javaDatabaseController = component "Java Database Feature Controller" "Binds JDBC inspection and SQL results to the active workspace generation and clears credentials when its authority changes." "TypeScript, React" "Current"
-                tauriJavaDatabaseAdapter = component "Tauri Java Database Adapter" "Implements the provider-neutral JDBC port and validates request correlation, schema metadata, result shape and display bounds." "TypeScript, Tauri API" "Current"
+                tauriJavaDatabaseAdapter = component "Tauri Java Database Adapter" "Implements the JDBC-specific port and validates request correlation, schema metadata, result shape and display bounds." "TypeScript, Tauri API" "Current"
                 languageContracts = component "Provider-neutral Language Contracts" "Defines normalized lifecycle, document sync, diagnostics, semantics, cancellation, capabilities, results, and events behind provider-neutral types." "TypeScript" "Current"
                 languageLifecyclePanel = component "Global Java Tooling Settings" "Manages global JDK/JDT LS lifecycle and RefactorKit discovery without project scan, navigation, refactoring, or activation actions." "React" "Current"
                 tauriAdapters = component "Tauri Adapters" "Typed desktop adapters for workspace, editor, terminal, Pi configuration, Java, RefactorKit, and XCOM boundaries." "TypeScript, Tauri API" "Current"
@@ -102,7 +109,7 @@ workspace "IDE Architecture" "Web-first editing, workspace-native Pi TUI access,
             }
 
             rustBackend = container "Rust Backend" "Owns workspace and renderer authority, per-workspace Pi PTYs, managed language services, RefactorKit, and bounded XCOM operations." "Rust, Tauri" {
-                workspaceShellSessions = component "Workspace Shell PTY Manager" "Owns trusted Linux shell sessions, nonblocking I/O, bounded byte cursors and captured OS-session cleanup; revokes old roots and renderer identities." "Rust, portable-pty, Linux procfs" "Current"
+                workspaceShellSessions = component "Workspace Terminal PTY Manager" "Owns trusted Linux shell and discovered Codex sessions, nonblocking I/O, bounded byte cursors and captured OS-session cleanup; revokes old roots and renderer identities." "Rust, portable-pty, Linux procfs" "Current"
                 oauthCommand = component "Native OAuth Authorization" "Owns S256 verifier, bounded loopback callback, issuer/state and workspace checks, OS browser launch and single code exchange." "Rust" "Current"
                 httpClientCommand = component "Bounded HTTP Request Command" "Validates manually submitted HTTP/HTTPS requests, applies time and size limits, and returns capped text or base64 responses." "Rust, reqwest" "Current"
                 httpCollectionCommand = component "HTTP Collection Commands" "Owns workspace-scoped library storage and create-only JSON exports, revalidating library revision and workspace activation." "Rust" "Current"
@@ -259,8 +266,11 @@ workspace "IDE Architecture" "Web-first editing, workspace-native Pi TUI access,
         desktopUi -> fileExplorerController "Composes folder expansion and file creation"
         desktopUi -> documentNavigationController "Composes preview visibility and diagnostic navigation"
         desktopUi -> editorCommandController "Composes edit, save, activation, and close ordering"
+        desktopUi -> javaReviewCommands "Contributes managed Java reviews to the palette and editor"
         desktopUi -> desktopShellController "Routes panel resize/visibility requests and bottom-tool policy"
-        desktopUi -> piWorkspaceAgentScreen "Contributes the docked workspace Agent activity" "React composition"
+        desktopUi -> agentWorkbench "Contributes the docked Agent activity" "React composition"
+        agentWorkbench -> piWorkspaceAgentScreen "Keeps the existing Pi view alongside terminal harnesses" "React composition"
+        agentWorkbench -> terminalController "Starts discovered harnesses after workspace trust" "Application call"
         desktopUi -> piWorkspaceAgentController "Composes the docked renderer attachment lifecycle" "React composition"
         desktopUi -> refactorKitSymbolNavigationSupport "Wires saved-snapshot search behind the workspace-write policy"
         desktopUi -> xcomModuleActivationController "Composes workspace-scoped project activation"
@@ -269,7 +279,7 @@ workspace "IDE Architecture" "Web-first editing, workspace-native Pi TUI access,
         desktopUi -> xcomFoundryDialog "Renders the global New XCOM 2 Project dialog"
         desktopEditorController -> tauriAdapters "Uses injected editor and file-tree ports within the authorized workspace"
         desktopEditorController -> javaLanguageController "Supplies a ready document and workspace-safe lifecycle signals"
-        desktopShellController -> desktopBottomPanel "Hosts the core Terminal, guarded project Problems, HTTP Client and Java Database"
+        desktopShellController -> desktopBottomPanel "Hosts the core Terminal, guarded project Problems, HTTP Client and Database"
         httpClientPanel -> oauthBrowserHelper "Hosts explicit browser sign-in and token review"
         oauthBrowserHelper -> tauriHttpClientAdapter "Uses scoped start, complete and cancel actions" "HttpClientPort"
         tauriHttpClientAdapter -> oauthCommand "Invokes native OAuth operations" "Tauri IPC"
@@ -279,7 +289,13 @@ workspace "IDE Architecture" "Web-first editing, workspace-native Pi TUI access,
         oauthCommand -> oauthIssuer "Exchanges one captured code with the native verifier" "HTTPS"
         oauthCommand -> workspaceCommands "Rechecks native activation and workspace ownership"
         desktopBottomPanel -> httpClientPanel "Renders the manual HTTP Client feature"
-        desktopBottomPanel -> javaDatabasePanel "Renders the Java Database feature"
+        desktopBottomPanel -> databaseWorkbench "Renders database provider views"
+        databaseWorkbench -> databaseCatalog "Discovers registered providers"
+        databaseWorkbench -> javaDatabasePanel "Hosts the JDBC provider view"
+        databaseGuard -> databaseCatalog "Captures registered provider identities"
+        javaDatabaseController -> databaseGuard "Reports JDBC pending work"
+        workspaceController -> databaseGuard "Checks pending work before transitions"
+        desktopUi -> databaseGuard "Checks pending work before closing"
         desktopUi -> javaDatabaseController "Composes JDBC inspection and explicit SQL execution"
         javaDatabaseController -> javaDatabasePanel "Provides correlated connection, schema, result and error state"
         javaDatabasePanel -> javaDatabaseController "Submits connection drafts and reviewed SQL statements only after explicit action"
@@ -308,7 +324,10 @@ workspace "IDE Architecture" "Web-first editing, workspace-native Pi TUI access,
         piWorkspaceAgentScreen -> piNativeTerminal "Hosts the raw native Pi TUI renderer" "React composition"
         piWorkspaceAgentScreen -> desktopEditorController "Opens selected changed files through the existing editor authority" "Application call"
         piNativeTerminal -> piWorkspaceAgentController "Forwards raw input and geometry under attachment authority" "Renderer callback"
-        piWorkspaceAgentController -> tauriPiWorkspaceAgentAdapter "Uses the guarded workspace PTY and accessory port" "Typed port"
+        piWorkspaceAgentController -> agentTerminalController "Composes the workspace terminal capability" "React composition"
+        piWorkspaceAgentController -> tauriPiWorkspaceAgentAdapter "Uses Pi accessory and detached-window commands" "Typed port"
+        agentTerminalController -> tauriPiWorkspaceAgentAdapter "Uses the guarded terminal capability" "Typed port"
+        piNativeTerminal -> agentTerminalView "Supplies labels and key encoding" "React composition"
         documentNavigationController -> desktopEditorController "Opens diagnostic targets before requesting an editor reveal"
         editorCommandController -> desktopEditorController "Coordinates tab activation/close and buffer persistence"
         editorCommandController -> javaLanguageController "Flushes and synchronizes Java documents around editor commands"
@@ -511,7 +530,7 @@ workspace "IDE Architecture" "Web-first editing, workspace-native Pi TUI access,
         component desktopApp "DesktopAppComponents" {
             title "Desktop App Components"
             description "Composition wires the workspace-native Pi screen, guarded controllers, XCOM boundaries, and digest-bound Project Foundry creation."
-            include developer desktopUi editorExternalChangeMonitor workspaceController desktopEditorController settingsController terminalController workspaceTerminalRenderer fileExplorerController documentNavigationController editorCommandController desktopShellController aiAgentController piWorkspaceAgentScreen piWorkspaceAgentController piNativeTerminal piDetachedRenderer tauriPiWorkspaceAgentAdapter javaClipboardPasteSurface refactorKitImportController refactorKitSymbolNavigationSupport javaFileActions javaRefactoringReview refactorKitStatusController tauriRefactorKitAdapter desktopSidebar desktopBottomPanel httpClientPanel oauthBrowserHelper httpClientController tauriHttpClientAdapter javaDatabasePanel javaDatabaseController tauriJavaDatabaseAdapter languageContracts languageLifecyclePanel tauriAdapters tauriLanguageAdapter tauriJavaIntelligenceAdapter javaLanguageController javaMonacoSemantics xcomFeatureContracts xcomMonitorPanel xcomDryRunPlanner tauriXcomMonitorAdapter tauriXcomTransactionAdapter xcomSetupPresentation xcomSetupController xcomProductionSetup xcomModuleActivationController tauriXcomNativeActivationEvidenceAdapter xcomActivationEvaluator xcomConfiguredActivationEvaluator xcomConfigurationDiagnosticMapper xcomConfigurationDiagnosticAlert xcomProjectRecognitionPanel xcomBuildRecipeController xcomBuildRecipeReviewService xcomBuildRecipeReviewPolicy tauriXcomBuildRecipeInspectionAdapter tauriXcomBuildRecipeContribution xcomFoundryController xcomFoundryDialog xcomFoundryCustody tauriXcomFoundryAdapter rustBackend
+            include developer desktopUi editorExternalChangeMonitor workspaceController desktopEditorController settingsController terminalController workspaceTerminalRenderer fileExplorerController documentNavigationController editorCommandController desktopShellController aiAgentController piWorkspaceAgentScreen piWorkspaceAgentController agentTerminalController piNativeTerminal agentTerminalView piDetachedRenderer tauriPiWorkspaceAgentAdapter javaClipboardPasteSurface refactorKitImportController refactorKitSymbolNavigationSupport javaFileActions javaRefactoringReview refactorKitStatusController tauriRefactorKitAdapter desktopSidebar desktopBottomPanel httpClientPanel oauthBrowserHelper httpClientController tauriHttpClientAdapter databaseWorkbench databaseCatalog databaseGuard javaDatabasePanel javaDatabaseController tauriJavaDatabaseAdapter languageContracts languageLifecyclePanel tauriAdapters tauriLanguageAdapter tauriJavaIntelligenceAdapter javaLanguageController javaMonacoSemantics xcomFeatureContracts xcomMonitorPanel xcomDryRunPlanner tauriXcomMonitorAdapter tauriXcomTransactionAdapter xcomSetupPresentation xcomSetupController xcomProductionSetup xcomModuleActivationController tauriXcomNativeActivationEvidenceAdapter xcomActivationEvaluator xcomConfiguredActivationEvaluator xcomConfigurationDiagnosticMapper xcomConfigurationDiagnosticAlert xcomProjectRecognitionPanel xcomBuildRecipeController xcomBuildRecipeReviewService xcomBuildRecipeReviewPolicy tauriXcomBuildRecipeInspectionAdapter tauriXcomBuildRecipeContribution xcomFoundryController xcomFoundryDialog xcomFoundryCustody tauriXcomFoundryAdapter rustBackend
             autoLayout lr
         }
 
@@ -539,7 +558,7 @@ workspace "IDE Architecture" "Web-first editing, workspace-native Pi TUI access,
         component desktopApp "PiWorkspaceAgentDesktopComponents" {
             title "Workspace-native Pi Agent — Desktop Components"
             description "The controller accepts current generation/sequence state, exact rootless summaries, and resize only for its current non-owning attachment."
-            include developer desktopUi workspaceController desktopSidebar fileExplorerController desktopEditorController aiAgentController piWorkspaceAgentScreen piWorkspaceAgentController piNativeTerminal piDetachedRenderer tauriPiWorkspaceAgentAdapter rustBackend
+            include developer desktopUi workspaceController desktopSidebar fileExplorerController desktopEditorController aiAgentController piWorkspaceAgentScreen piWorkspaceAgentController agentTerminalController piNativeTerminal agentTerminalView piDetachedRenderer tauriPiWorkspaceAgentAdapter rustBackend
             autoLayout lr
         }
 

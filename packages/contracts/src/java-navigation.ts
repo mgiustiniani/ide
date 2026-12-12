@@ -33,6 +33,15 @@ export interface JavaNavigationRequest extends JavaNavigationContext {
   limit: number;
 }
 
+export interface JavaSignatureQuery extends Omit<JavaNavigationRequest, "kind" | "direction" | "reviewKotlinTarget" | "includeDeclaration" | "limit"> {
+  projectContext: JavaProjectOperationContext;
+  editorOverlay: NonNullable<JavaNavigationRequest["editorOverlay"]>;
+}
+
+export type JavaSignatureQueryResult =
+  | { status: "ready"; label: string; activeParameter: { start: number; end: number } | null }
+  | { status: "unavailable" | "refused"; message: string; projectContextRetired?: true };
+
 export interface JavaNavigationLocation {
   path: string;
   range: LanguageRange;

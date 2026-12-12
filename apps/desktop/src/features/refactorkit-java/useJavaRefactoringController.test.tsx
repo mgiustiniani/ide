@@ -3563,18 +3563,19 @@ describe("saved Java project context in refactoring", () => {
     expect(controller.result.current.dialog?.message).toContain("buffers changed");
     expect(fixture.harness.discardRefactoring).toHaveBeenCalled();
   });
-  async function editorMutationHarness() {
+  async function editorMutationHarness(localRename = false) {
     const caps = structuredClone(sdkCapabilities);
+    const operations = localRename ? ["renameClass", "renameMember", "renameLocalVariable"] : ["renameClass"];
     Object.assign(caps.javaContextRefactoring!, {
       editorSelectionSchemaVersion: "java-editor-mutation-selection-v1",
       dirtyEditorPreview: true,
       editorPreviewMethod: "refactor.editor.preview",
       editorPreviewSchemaVersion: "java-editor-refactoring-v1",
-      editorPreviewOperations: ["renameClass"],
+      editorPreviewOperations: operations,
       dirtyEditorMutationAuthority: true,
       durableEditorRecovery: true,
       editorTransactionSchemaVersion: "java-editor-transaction-v1",
-      editorMutationOperations: ["renameClass"],
+      editorMutationOperations: operations,
     });
     caps.methods![0].features!.immutableJavaEditorOverlays = true;
     caps.methods!.push({
@@ -3582,6 +3583,7 @@ describe("saved Java project context in refactoring", () => {
       stability: "experimental",
       requiresProject: true,
       writesWorkspace: false,
+      features: { javaUnifiedEditorRenameSelection: localRename },
     });
     caps.methods!.push({
       name: "refactor.editor.preview",
@@ -3750,6 +3752,103 @@ describe("saved Java project context in refactoring", () => {
       reconcile,
     };
   }
+
+  it("rejects a changed local rename anchor before calling RefactorKit", async () => {
+    const h = await editorMutationHarness(true);
+    const path = target().path;
+    const { controller, editor, fixture, original } = h;
+    const preview = fixture.harness.previewRefactoring;
+    preview.mockClear();
+    const openLocalRename = () => act(() => {
+      controller.result.current.open(
+        "rename-local-variable",
+        target({ kind: "local-binding", identity: "@cursor" }),
+        { path, line: 1, column: 7 },
+        { operation: "rename-local-variable", newName: "updated" },
+        { path, text: original },
+      );
+    });
+    openLocalRename();
+    act(() => editor.updateContent(path, `// changed\n${original}`));
+    await act(() => controller.result.current.preview());
+    expect(controller.result.current.dialog?.message).toContain("cursor or draft changed");
+    expect(preview).not.toHaveBeenCalled();
+
+    act(() => editor.updateContent(path, original));
+    openLocalRename();
+    preview.mockRejectedValueOnce(new Error("RefactorKit refused this Java draft preview."));
+    await act(() => controller.result.current.preview());
+    expect(preview).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      operation: "rename-local-variable",
+      editorMutationMode: "durable-editor-owned",
+      changeIntent: { operation: "rename-local-variable", newName: "updated" },
+    }));
+  });
+
+  it("locks the compiler-selected rename and carries its receipt into exact preview", async () => {
+    const { controller, fixture, original } = await editorMutationHarness(true);
+    const path = target().path;
+    const selectionHash = "b".repeat(64);
+    const select = vi.fn(async () => ({ operation: "rename-class" as const, selectionHash }));
+    fixture.harness.refactorKit.selectJavaEditorRename = select;
+    act(() => controller.result.current.cancel());
+    await act(() => controller.result.current.openRenameAtCursor(
+      { path, text: original }, { line: 1, column: 7 }, () => true,
+    ));
+    expect(select).toHaveBeenCalledWith(expect.objectContaining({
+      path, editorOverlay: expect.objectContaining({ position: { line: 0, character: 6 } }),
+    }));
+    act(() => controller.result.current.setOperation("rename-member"));
+    act(() => controller.result.current.setTarget(target({ identity: "Other" })));
+    expect(controller.result.current.dialog?.target.identity).toBe("@cursor");
+    act(() => controller.result.current.setChangeIntent({ operation: "rename-class", newName: "Renamed" }));
+    await act(() => controller.result.current.preview());
+    expect(fixture.harness.previewRefactoring).toHaveBeenLastCalledWith(expect.objectContaining({
+      operation: "rename-class", expectedSelectionHash: selectionHash, editorMutationMode: "durable-editor-owned",
+    }));
+  });
+
+  it("refuses a rename selection if managed capability is withdrawn while the provider responds", async () => {
+    const { controller, fixture, original } = await editorMutationHarness(true);
+    const pending = deferred<{ operation: "rename-class"; selectionHash: string }>();
+    fixture.harness.refactorKit.selectJavaEditorRename = vi.fn(() => pending.promise);
+    act(() => controller.result.current.cancel());
+    let selection!: Promise<void>;
+    act(() => {
+      selection = controller.result.current.openRenameAtCursor(
+        { path: target().path, text: original }, { line: 1, column: 7 }, () => true,
+      );
+    });
+    const withdrawn = structuredClone(fixture.harness.capabilities);
+    withdrawn.methods!.find((method) => method.name === "intelligence.query")!
+      .features!.javaUnifiedEditorRenameSelection = false;
+    fixture.harness.capabilities = withdrawn;
+    act(() => controller.rerender());
+    await act(async () => {
+      pending.resolve({ operation: "rename-class", selectionHash: "b".repeat(64) });
+      await expect(selection).rejects.toThrow("rename context changed");
+    });
+    expect(controller.result.current.dialog).toBeNull();
+  });
+
+  it("refuses a rename selection if editor transaction support disappears before the reply", async () => {
+    const { controller, fixture, original } = await editorMutationHarness(true);
+    const pending = deferred<{ operation: "rename-class"; selectionHash: string }>();
+    fixture.harness.refactorKit.selectJavaEditorRename = vi.fn(() => pending.promise);
+    act(() => controller.result.current.cancel());
+    let selection!: Promise<void>;
+    act(() => {
+      selection = controller.result.current.openRenameAtCursor(
+        { path: target().path, text: original }, { line: 1, column: 7 }, () => true,
+      );
+    });
+    fixture.harness.refactorKit.editorTransaction = undefined;
+    await act(async () => {
+      pending.resolve({ operation: "rename-class", selectionHash: "b".repeat(64) });
+      await expect(selection).rejects.toThrow("rename context changed");
+    });
+    expect(controller.result.current.dialog).toBeNull();
+  });
 
   it("applies and undoes dirty editor plans without source Apply, Save or stopping the SDK session", async () => {
     const h = await editorMutationHarness(),

@@ -319,6 +319,14 @@ impl RefactorKitChangeIntent {
     /// per-operation required parameters. Returns an honest refusal reason when
     /// the intent is absent, mismatched, or incomplete; never fabricates intent.
     pub(super) fn validate(&self, operation: RefactoringOperation) -> Result<(), String> {
+        self.validate_for_source(operation, false)
+    }
+
+    pub(super) fn validate_editor(&self, operation: RefactoringOperation) -> Result<(), String> {
+        self.validate_for_source(operation, true)
+    }
+
+    fn validate_for_source(&self, operation: RefactoringOperation, editor: bool) -> Result<(), String> {
         if self.operation != operation {
             return Err(format!(
                 "change intent operation {} does not match request operation {}.",
@@ -450,7 +458,13 @@ impl RefactorKitChangeIntent {
                 require_intent_field(&self.new_name, "newName")
             }
             RefactoringOperation::RenameLocalVariable => {
-                require_intent_field(&self.from_name, "fromName")?;
+                if editor {
+                    if self.from_name.is_some() {
+                        return Err("Editor rename derives the variable from the cursor.".into());
+                    }
+                } else {
+                    require_intent_field(&self.from_name, "fromName")?;
+                }
                 require_intent_field(&self.new_name, "newName")
             }
             RefactoringOperation::MoveClass => {

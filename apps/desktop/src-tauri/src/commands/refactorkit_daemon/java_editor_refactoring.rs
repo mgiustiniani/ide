@@ -15,16 +15,88 @@ pub(super) struct Request {
     pub formatter_profile: Option<crate::commands::java_language::JavaLanguageFormatterProfile>,
     pub selection_generation: u64,
     pub mutation_mode: Option<String>,
+    pub expected_selection_hash: Option<String>,
 }
 
 fn operation(value: RefactoringOperation) -> Result<&'static str, String> {
     match value {
         RefactoringOperation::RenameClass => Ok("renameClass"),
         RefactoringOperation::RenameMember => Ok("renameMember"),
+        RefactoringOperation::RenameLocalVariable => Ok("renameLocalVariable"),
         RefactoringOperation::FormatFile => Ok("formatFile"),
         RefactoringOperation::OrganizeImports => Ok("organizeImports"),
         _ => Err("RefactorKit does not offer this operation on Java drafts.".into()),
     }
+}
+
+pub(super) fn rename_selector_flag(
+    request: &JavaNavigationRequest,
+    capabilities: &Value,
+) -> Result<Option<&'static str>, String> {
+    let unified = request.kind == "mutationSelection" && request.editor_refactoring.is_none()
+        || request.editor_refactoring.as_ref().is_some_and(|spec| spec.expected_selection_hash.is_some());
+    if unified {
+        if !capabilities["methods"].as_array().is_some_and(|methods| methods.iter().any(|method|
+            method["name"] == "intelligence.query" && method["features"]["javaUnifiedEditorRenameSelection"] == true))
+        {
+            return Err("RefactorKit does not advertise unified Java rename selection.".into());
+        }
+        if request.editor_refactoring.as_ref().is_some_and(|spec| {
+            spec.mutation_mode.as_deref() != Some("durable-editor-owned")
+                || spec.target.identity != "@cursor" || spec.target.selection.is_some()
+                || !hash(&json!(spec.expected_selection_hash))
+        }) {
+            return Err("Java rename requires the exact cursor selection and durable review.".into());
+        }
+        return Ok(Some("javaEditorRenameTargetSelection"));
+    }
+    let Some(spec) = request.editor_refactoring.as_ref().filter(|spec|
+        spec.operation == RefactoringOperation::RenameLocalVariable) else {
+        return Ok(None);
+    };
+    if spec.target.kind != "local-binding" || spec.target.identity != "@cursor"
+        || spec.target.selection.is_some()
+        || spec.mutation_mode.as_deref() != Some("durable-editor-owned")
+    {
+        return Err("Local variable rename requires a bound cursor and durable editor review.".into());
+    }
+    let advertised = &capabilities["javaContextRefactoring"];
+    if !["editorPreviewOperations", "editorMutationOperations"].iter().all(|key|
+        advertised[*key].as_array().is_some_and(|ops| ops.iter().any(|op| op == "renameLocalVariable")))
+    {
+        return Err("RefactorKit does not advertise durable editor local variable rename.".into());
+    }
+    Ok(Some("javaLocalVariableSelection"))
+}
+
+fn rename_target(selection: &Value) -> Option<(RefactoringOperation, &'static str)> {
+    match selection["selection"]["symbolKind"].as_str()? {
+        "class" => Some((RefactoringOperation::RenameClass, "class")),
+        "method" | "field" => Some((RefactoringOperation::RenameMember, "member")),
+        "variable" => Some((RefactoringOperation::RenameLocalVariable, "local-binding")),
+        _ => None,
+    }
+}
+
+pub(super) fn selected_rename(request: &JavaNavigationRequest, raw: &Value) -> Value {
+    let selection = &raw["selection"];
+    let Some((operation, _)) = rename_target(selection) else {
+        return super::java_navigation::result(request, "refused", "RefactorKit did not bind a supported Java rename target.");
+    };
+    let mut reply = super::java_navigation::result(request, "ready", "");
+    reply["operation"] = json!(operation);
+    reply["selectionHash"] = selection["selectorHash"].clone();
+    reply
+}
+
+pub(super) fn expected_rename_matches(request: &JavaNavigationRequest, raw: &Value) -> bool {
+    let Some(spec) = request.editor_refactoring.as_ref() else { return true; };
+    let Some(expected) = &spec.expected_selection_hash else { return true; };
+    let selection = &raw["selection"];
+    selection["selectorHash"].as_str() == Some(expected.as_str())
+        && rename_target(selection).is_some_and(|(operation, kind)| {
+            operation == spec.operation && kind == spec.target.kind
+        })
 }
 fn hash(value: &Value) -> bool {
     value.as_str().is_some_and(|v| {
@@ -67,6 +139,9 @@ pub(super) fn validate_selection(
         || selected["schemaVersion"] != "java-mutation-selection-v1"
         || selected["snapshotHash"] != raw["providerSnapshotHash"]
         || selected["contextHash"] != context.context_hash
+        || request.editor_refactoring.as_ref().is_some_and(|spec|
+            spec.operation == RefactoringOperation::RenameLocalVariable
+                && selected["symbolKind"] != "variable")
         || selected["path"] != request.document.path
         || selected["position"]
             != json!({"line":request.position.line,"character":request.position.character})
@@ -79,6 +154,12 @@ pub(super) fn validate_selection(
         return Err("RefactorKit returned a stale Java draft selection.".into());
     }
     let declaration = &selected["declaration"];
+    if request.editor_refactoring.as_ref().is_some_and(|spec|
+        spec.operation == RefactoringOperation::RenameLocalVariable)
+        && declaration["path"] != request.document.path
+    {
+        return Err("The Java local declaration must be in the selected document.".into());
+    }
     let document = request
         .editor_overlay
         .as_ref()
@@ -155,14 +236,16 @@ pub(super) fn preview(
         return Err("Invalid Java editor preview authority.".into());
     }
     if let Some(intent) = &spec.change_intent {
-        intent.validate(spec.operation)?;
+        intent.validate_editor(spec.operation)?;
     }
     if spec.formatter_profile.is_some() && spec.operation != RefactoringOperation::FormatFile {
         return Err("Eclipse formatter profiles apply only to format-file previews.".into());
     }
     let arguments = if matches!(
         spec.operation,
-        RefactoringOperation::RenameClass | RefactoringOperation::RenameMember
+        RefactoringOperation::RenameClass
+            | RefactoringOperation::RenameMember
+            | RefactoringOperation::RenameLocalVariable
     ) {
         let intent = spec
             .change_intent
@@ -193,20 +276,38 @@ pub(super) fn preview(
     if mutating {
         params["editorMutationMode"] = json!("durable-editor-owned");
     }
-    let raw = session_call_detailed(session, "refactor.editor.preview", params, REQUEST_TIMEOUT)
-        .map_err(|error| {
+    let raw = match session_call_detailed(session, "refactor.editor.preview", params, REQUEST_TIMEOUT) {
+        Ok(raw) => raw,
+        Err(error) => {
             super::java_project_context::trace_snapshot(
                 "java.editor.preview.refused",
-                json!({"kind": format!("{:?}", error.kind), "rpcCode": error.rpc_code, "message": error.rpc_message}),
+                json!({"kind": format!("{:?}", error.kind), "rpcCode": error.rpc_code,
+                    "refusalCode": error.rpc_refusal_code, "message": error.rpc_message}),
             );
             const REFUSAL: &str = "RefactorKit refused this Java draft preview.";
-            match (error.kind, error.rpc_code, error.rpc_message.as_deref()) {
+            if provider_operation == "renameLocalVariable"
+                && matches!(error.kind, SessionCallErrorKind::Rejected)
+                && error.rpc_code == Some(-32001)
+                && matches!(error.rpc_refusal_code.as_deref(), Some(
+                    "java.renameLocalVariable.capture" |
+                    "java.renameLocalVariable.invalidName" |
+                    "java.renameLocalVariable.selectionUnavailable"))
+            {
+                let message = error.rpc_message.as_deref().unwrap_or("Select a bound local variable and enter a valid new name.");
+                let mut refusal = super::java_navigation::result(
+                    request, "refused", &format!("{REFUSAL} {message}"),
+                );
+                refusal["refusalCode"] = json!(error.rpc_refusal_code);
+                return Ok(refusal);
+            }
+            return Err(match (error.kind, error.rpc_code, error.rpc_message.as_deref()) {
                 (SessionCallErrorKind::Rejected, Some(-32001), Some(reason)) => {
                     format!("{REFUSAL} {reason}")
                 }
                 _ => format!("{REFUSAL} Check compilation diagnostics and the selected project context before trying again."),
-            }
-        })?;
+            });
+        }
+    };
     if raw["schemaVersion"] != "java-editor-refactoring-v1"
         || raw["status"] != "preview"
         || raw["editOwnership"] != "editor"
@@ -342,7 +443,9 @@ pub(super) fn preview(
     }
     if matches!(
         spec.operation,
-        RefactoringOperation::FormatFile | RefactoringOperation::OrganizeImports
+        RefactoringOperation::FormatFile
+            | RefactoringOperation::OrganizeImports
+            | RefactoringOperation::RenameLocalVariable
     ) && files
         .iter()
         .any(|f| f["change"] != "edit" || f["path"] != spec.target.path)

@@ -11,6 +11,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { useColorScheme } from "../../styles/color-scheme";
 import { createPortal } from "react-dom";
 import type {
   JavaCodeActionGenerationSelection,
@@ -33,6 +34,7 @@ import { registerJavaSemanticProviders, registerJavaOnTypeFormattingProvider } f
 import { registerJavaTemplates } from "./javaTemplates";
 import { registerKotlinTemplates } from "./kotlinTemplates";
 import { getMonacoLanguage, getMonacoModelPath } from "./monacoLanguage";
+import { scheduleRevealFrame } from "./scheduleRevealFrame";
 
 export { getMonacoLanguage, getMonacoModelPath } from "./monacoLanguage";
 
@@ -126,14 +128,6 @@ class MonacoErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySta
   render(): React.ReactNode {
     return this.state.error ? null : this.props.children;
   }
-}
-
-function detectTheme(): "ide-java-dark" | "ide-java-light" {
-  if (typeof document !== "undefined" && document.documentElement.classList.contains("dark"))
-    return "ide-java-dark";
-  if (typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: dark)").matches)
-    return "ide-java-dark";
-  return "ide-java-light";
 }
 
 function describeFailure(error: unknown): string {
@@ -418,6 +412,7 @@ export function MonacoCodeEditor({
   diagnosticText,
   workspaceEditorPreferences,
 }: MonacoCodeEditorProps): JSX.Element {
+  const theme = useColorScheme() === "dark" ? "ide-java-dark" : "ide-java-light";
   const hostRef = useRef<HTMLDivElement | null>(null);
   const editorRef = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null);
   const syncingExternalContentRef = useRef(false);
@@ -731,7 +726,7 @@ export function MonacoCodeEditor({
     let modelChange: Monaco.IDisposable | undefined;
     let modelContentChange: Monaco.IDisposable | undefined;
     let observedModel: Monaco.editor.ITextModel | null = null;
-    let revealFrame: number | undefined;
+    let cancelRevealFrame: (() => void) | undefined;
     let revealAttempts = 0;
     let stableFrames = 0;
     let revealApplied = false;
@@ -806,6 +801,8 @@ export function MonacoCodeEditor({
     };
 
     const finishReveal = () => {
+      cancelRevealFrame?.();
+      cancelRevealFrame = undefined;
       const host = hostRef.current;
       const currentPosition = editor!.getPosition();
       if (host) {
@@ -824,6 +821,8 @@ export function MonacoCodeEditor({
       cursorChange = undefined;
     };
     const failReveal = () => {
+      cancelRevealFrame?.();
+      cancelRevealFrame = undefined;
       hostRef.current?.setAttribute("data-reveal-failed-request-id", String(requestId));
       recordRevealState("failed");
       modelChange?.dispose();
@@ -834,9 +833,9 @@ export function MonacoCodeEditor({
       cursorChange = undefined;
     };
     const verifyReveal = () => {
-      if (revealFrame !== undefined) cancelAnimationFrame(revealFrame);
-      revealFrame = requestAnimationFrame(() => {
-        revealFrame = undefined;
+      cancelRevealFrame?.();
+      cancelRevealFrame = scheduleRevealFrame(() => {
+        cancelRevealFrame = undefined;
         if (positionMatches()) {
           stableFrames += 1;
           if (stableFrames >= 12) finishReveal();
@@ -854,9 +853,9 @@ export function MonacoCodeEditor({
       // models. Wait for the controlled buffer to match before applying and
       // confirming the location; content synchronization and saved-view restoration
       // can follow attachment. Keep checking until the position remains stable.
-      if (revealFrame !== undefined) cancelAnimationFrame(revealFrame);
-      revealFrame = requestAnimationFrame(() => {
-        revealFrame = undefined;
+      cancelRevealFrame?.();
+      cancelRevealFrame = scheduleRevealFrame(() => {
+        cancelRevealFrame = undefined;
         const model = observeCurrentModel();
         if (!modelIsReady(model)) {
           const attached = editor?.getModel();
@@ -901,7 +900,7 @@ export function MonacoCodeEditor({
     const model = observeCurrentModel();
     if (modelIsReady(model)) scheduleReveal();
     return () => {
-      if (revealFrame !== undefined) cancelAnimationFrame(revealFrame);
+      cancelRevealFrame?.();
       modelChange?.dispose();
       modelContentChange?.dispose();
       cursorChange?.dispose();
@@ -1665,7 +1664,7 @@ export function MonacoCodeEditor({
           path={modelPath}
           language={monacoLanguage}
           value={content}
-          theme={detectTheme()}
+          theme={theme}
           saveViewState
           keepCurrentModel={
             !/^(?:refactorkit-java-source|refactorkit-java-platform-source|refactorkit-kotlin-source):\/\//.test(filePath)

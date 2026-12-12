@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { invokeJavaEditorTransaction } from "./java-editor-transaction-tauri";
 import {
   javaEditorPreviewWire,
+  javaEditorSelectionWire,
   normalizeJavaEditorPreviewAuthority,
   verifyJavaEditorPreview,
 } from "./java-editor-refactoring-tauri";
@@ -22,9 +23,16 @@ import {
   javaRefactoringMutationAuthorized,
   javaEditorRefactoringPreviewOffered,
   javaEditorMutationOffered,
+  javaUnifiedEditorRenameOffered,
   javaProjectContextAttestationMatches,
+  SEMANTIC_SNAPSHOT_STALE,
+  SEMANTIC_SESSION_ENDED,
+  isSemanticSessionEnded,
+  isSemanticSnapshotStale,
 } from "@ide/contracts";
 import type {
+  JavaEditorRenameSelection,
+  JavaEditorRenameSelectionRequest,
   RefactorKitRuntimePreference,
   JavaEditorTransactionRequest,
   JavaEditorTransactionResult,
@@ -268,6 +276,8 @@ export class TauriRefactorKitUpdateRequiredError extends TauriRefactorKitManaged
 export type TauriRefactorKitSymbolNavigationErrorCode =
   | "REFACTORKIT_SYMBOL_SEARCH_FAILED"
   | "REFACTORKIT_DEFINITION_FAILED"
+  | typeof SEMANTIC_SNAPSHOT_STALE
+  | typeof SEMANTIC_SESSION_ENDED
   | "REFACTORKIT_SYMBOL_SEARCH_RESPONSE_REJECTED"
   | "REFACTORKIT_DEFINITION_RESPONSE_REJECTED";
 
@@ -747,6 +757,8 @@ function symbolNavigationError(
   code: TauriRefactorKitSymbolNavigationErrorCode,
 ): TauriRefactorKitSymbolNavigationError {
   const messages: Record<TauriRefactorKitSymbolNavigationErrorCode, string> = {
+    [SEMANTIC_SNAPSHOT_STALE]: "The semantic session is no longer current. Run the search again.",
+    [SEMANTIC_SESSION_ENDED]: "The semantic session ended. Run the search again.",
     REFACTORKIT_SYMBOL_SEARCH_FAILED: "RefactorKit could not search the authorized saved snapshot.",
     REFACTORKIT_DEFINITION_FAILED:
       "RefactorKit could not resolve the selected saved-snapshot definition.",
@@ -1663,7 +1675,14 @@ async function invokeSymbolNavigation(
 ): Promise<unknown> {
   try {
     return await invoke<unknown>(command, { request });
-  } catch {
+  } catch (error) {
+    const stage = failureCode === "REFACTORKIT_SYMBOL_SEARCH_FAILED" ? "symbol-search" : "symbol-definition";
+    if (isRecord(error) && plainRecord(error) && error.code === SEMANTIC_SNAPSHOT_STALE &&
+        error.stage === stage && error.rpcCode === -32002)
+      throw symbolNavigationError(command, SEMANTIC_SNAPSHOT_STALE);
+    if (isRecord(error) && plainRecord(error) && error.stage === stage && error.rpcCode === undefined &&
+        (error.code === SEMANTIC_SESSION_ENDED || error.code === "REFACTORKIT_SEMANTIC_SESSION_INACTIVE"))
+      throw symbolNavigationError(command, SEMANTIC_SESSION_ENDED);
     throw symbolNavigationError(command, failureCode);
   }
 }
@@ -3132,7 +3151,9 @@ function validatePreviewRefactoringRequest(
   // incomplete is honestly refused here (never fabricated, never an empty change
   // descriptor), so the daemon never sees a rename/move/signature preview without
   // its required intent. safe-delete needs no intent and is passed without one.
-  const refusal = validateRefactorChangeIntent(request.operation, request.changeIntent);
+  const refusal = validateRefactorChangeIntent(
+    request.operation, request.changeIntent, request.editorOverlay ? "editor" : "saved",
+  );
   if (refusal !== undefined) {
     throw new TauriAdapterError(command, refusal);
   }
@@ -4070,10 +4091,18 @@ export class TauriRefactorKitAdapter implements RefactorKitPort {
     );
     if (!selectedSymbol) throw invalidSymbolNavigationRequest(command);
 
-    const candidate = parseDefinitionCandidate(
-      command,
-      await invokeSymbolNavigation(command, exactRequest, "REFACTORKIT_DEFINITION_FAILED"),
-    );
+    let response: unknown;
+    try {
+      response = await invokeSymbolNavigation(command, exactRequest, "REFACTORKIT_DEFINITION_FAILED");
+    } catch (error) {
+      if ((isSemanticSnapshotStale(error) || isSemanticSessionEnded(error)) &&
+          this.currentSavedSnapshotSymbolSearchResult === currentSearchResult) {
+        this.currentSavedSnapshotSymbolSearchResult = undefined;
+        ++this.savedSnapshotSearchSequence;
+      }
+      throw error;
+    }
+    const candidate = parseDefinitionCandidate(command, response);
     const decision = normalizeSavedSnapshotDefinitionResult({
       request: exactRequest,
       currentSearchResult,
@@ -4360,7 +4389,32 @@ export class TauriRefactorKitAdapter implements RefactorKitPort {
       );
   }
 
+  async selectJavaEditorRename(request: JavaEditorRenameSelectionRequest): Promise<JavaEditorRenameSelection> {
+    const command = "query_refactorkit_java_navigation";
+    if (!javaUnifiedEditorRenameOffered(await this.getCapabilities()))
+      throw new TauriAdapterError(command, "RefactorKit does not advertise unified Java rename selection.");
+    const wire = javaEditorSelectionWire(request);
+    const response = protocolRecord(command, await invokeTauri<unknown>(command, { request: wire }));
+    if (response.workspaceId !== wire.workspaceId || response.generation !== wire.generation ||
+        response.requestId !== wire.requestId || response.kind !== wire.kind ||
+        response.documentPath !== wire.document.path || response.documentVersion !== wire.document.version)
+      throw invalidProtocolShape(command, "uncorrelated Java rename selection");
+    if (response.status === "refused" || response.status === "unavailable") {
+      const message = protocolString(command, response, "message", 4096, false);
+      if (response.projectContextRetired === true) throw new JavaProjectContextRetiredError(message);
+      throw new TauriAdapterError(command, message);
+    }
+    const operation = enumValue(command, response, "operation",
+      ["rename-class", "rename-member", "rename-local-variable"] as const);
+    const selectionHash = protocolString(command, response, "selectionHash", 64, false);
+    if (response.status !== "ready" || !/^[a-f0-9]{64}$/.test(selectionHash))
+      throw invalidProtocolShape(command, "invalid Java rename selection");
+    return { operation, selectionHash };
+  }
+
   async previewRefactoring(request: RefactorPreviewRequest): Promise<RefactorPreviewResult> {
+    if (request.expectedSelectionHash !== undefined && !request.editorOverlay)
+      throw new Error("Java rename selection requires the captured editor overlay.");
     if (request.operation === "batch-cleanup" &&
         (!request.projectContext || request.editorOverlay || request.target.selection ||
          request.changeIntent?.operation !== "batch-cleanup" ||

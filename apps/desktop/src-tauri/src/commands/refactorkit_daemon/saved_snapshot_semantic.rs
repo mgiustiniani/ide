@@ -28,6 +28,7 @@ use super::transport::{
 const PROVIDER: &str = "refactorkit";
 const PROVIDER_NAME: &str = "RefactorKit";
 const PROVIDER_VERSION: &str = "0.7.0-SNAPSHOT";
+const PROVIDER_VERSION_080: &str = "0.8.0";
 const BACKEND: &str = "typescript-lsp-explicit-v1";
 const ADAPTER_BACKEND: &str = "tree-sitter-jni-0.25.3+typescript-lsp-explicit-v1";
 const MAX_QUERY_BYTES: usize = 1_024;
@@ -39,6 +40,8 @@ const REQUEST_TIMEOUT_MILLIS: u64 = 10_000;
 const MAX_INPUT_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_OUTPUT_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_PROCESSES: u64 = 8;
+const SNAPSHOT_STALE: &str = "REFACTORKIT_SEMANTIC_SNAPSHOT_STALE";
+const SESSION_ENDED: &str = "REFACTORKIT_SEMANTIC_SESSION_ENDED";
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -51,6 +54,15 @@ pub struct SavedSnapshotSemanticError {
 }
 
 impl SavedSnapshotSemanticError {
+    fn session_ended(stage: &'static str) -> Self {
+        Self {
+            code: SESSION_ENDED,
+            stage,
+            message: "The semantic session ended. Run the search again.",
+            rpc_code: None,
+        }
+    }
+
     fn request(code: &'static str, stage: &'static str) -> Self {
         Self {
             code,
@@ -70,6 +82,18 @@ impl SavedSnapshotSemanticError {
     }
 
     fn transport(code: &'static str, stage: &'static str, error: SessionCallError) -> Self {
+        if matches!(stage, "symbol-search" | "symbol-definition")
+            && error.kind == SessionCallErrorKind::Rejected
+            && error.rpc_code == Some(-32002)
+            && error.rpc_refusal_code.as_deref() == Some("typescript.snapshotQueryStale")
+        {
+            return Self {
+                code: SNAPSHOT_STALE,
+                stage,
+                message: "The semantic session is no longer current. Run the search again.",
+                rpc_code: error.rpc_code,
+            };
+        }
         let message = match error.kind {
             SessionCallErrorKind::Rejected => "RefactorKit refused the semantic operation.",
             SessionCallErrorKind::Protocol => {
@@ -278,7 +302,7 @@ pub fn start(
                 "server-capabilities",
             )
         })?;
-        verify_v070_capabilities(&raw_capabilities, &capabilities, &request)?;
+        verify_navigation_capabilities(&raw_capabilities, &capabilities, &request)?;
         session.capabilities = Some(capabilities);
 
         let opened = call_start(
@@ -335,6 +359,7 @@ pub fn start(
             &snapshot_identity,
             &upstream.semantic_lease,
             &upstream.snapshot_hash,
+            &request.provider_version,
             &request.runtime,
             &request.extensions,
             &toolchain,
@@ -440,9 +465,9 @@ pub fn search(
     )?;
     let symbols = match normalize_symbol_search(&raw, &root) {
         Ok(symbols) => symbols,
-        Err(error) => {
+        Err(_) => {
             reset(&mut manager, false);
-            return Err(error);
+            return Err(SavedSnapshotSemanticError::session_ended("symbol-search"));
         }
     };
     let retained_symbols = symbols
@@ -539,9 +564,9 @@ pub fn resolve_definition(
     )?;
     let definition = match normalize_definition(&raw, &root, &request.symbol_id, &selected) {
         Ok(definition) => definition,
-        Err(error) => {
+        Err(_) => {
             reset(&mut manager, false);
-            return Err(error);
+            return Err(SavedSnapshotSemanticError::session_ended("symbol-definition"));
         }
     };
 
@@ -641,15 +666,22 @@ fn call_active(
             session_call_detailed(session, method, params, REQUEST_TIMEOUT)
                 .map_err(|error| SavedSnapshotSemanticError::transport(code, stage, error))
         });
-    if result.as_ref().is_err_and(|error| {
+    let ended = result.as_ref().is_err_and(|error| {
         error.rpc_code.is_none()
             && matches!(
                 error.message,
                 "The RefactorKit semantic session ended safely."
                     | "RefactorKit returned invalid saved-snapshot semantic evidence."
             )
+    });
+    // An authorized stop is terminal even if the upstream session is already gone.
+    if result.as_ref().is_err_and(|error| {
+        method == "typescript.semantic.stop" || error.code == SNAPSHOT_STALE || ended
     }) {
         reset(manager, false);
+    }
+    if ended && matches!(stage, "symbol-search" | "symbol-definition") {
+        return Err(SavedSnapshotSemanticError::session_ended(stage));
     }
     result
 }
@@ -865,7 +897,7 @@ fn validate_start_contract(
 ) -> SemanticResult<()> {
     validate_language(&request.language_id, "start-contract")?;
     if request.provider != PROVIDER
-        || request.provider_version != PROVIDER_VERSION
+        || !supported_navigation_provider(&request.provider_version)
         || request.backend != BACKEND
         || !runtime_request_is_v062(&request.runtime)
         || request.extensions != expected_extensions(&request.language_id)
@@ -882,13 +914,21 @@ fn validate_start_contract(
     Ok(())
 }
 
-fn verify_v070_capabilities(
+fn supported_navigation_provider(version: &str) -> bool {
+    matches!(version, PROVIDER_VERSION | PROVIDER_VERSION_080)
+}
+
+fn verify_navigation_capabilities(
     raw: &Value,
     capabilities: &ManagedCapabilityMetadata,
     request: &StartSavedSnapshotSemanticSessionRequest,
 ) -> SemanticResult<()> {
-    let object = exact_object(
-        raw,
+    let fields = if request.provider_version == PROVIDER_VERSION_080 {
+        &[
+            "name", "version", "apiVersion", "protocol", "transport", "methods",
+            "languageKernel", "safety", "javaContextRefactoring",
+        ][..]
+    } else {
         &[
             "name",
             "version",
@@ -898,13 +938,14 @@ fn verify_v070_capabilities(
             "methods",
             "languageKernel",
             "safety",
-        ],
-        "server-capabilities",
-    )?;
+        ][..]
+    };
+    let object = exact_object(raw, fields, "server-capabilities")?;
     if object.get("name").and_then(Value::as_str) != Some(PROVIDER_NAME)
-        || object.get("version").and_then(Value::as_str) != Some(PROVIDER_VERSION)
+        || !supported_navigation_provider(&request.provider_version)
+        || object.get("version").and_then(Value::as_str) != Some(request.provider_version.as_str())
         || object.get("apiVersion").and_then(Value::as_str) != Some(API_VERSION)
-        || capabilities.provider_version != PROVIDER_VERSION
+        || capabilities.provider_version != request.provider_version
     {
         return Err(SavedSnapshotSemanticError::response(
             "REFACTORKIT_SEMANTIC_SESSION_START_RESPONSE_REJECTED",
@@ -1062,7 +1103,11 @@ fn verify_language_capabilities(
             "language-capabilities",
         ));
     }
-    for operation in ["workspaceSymbols", "definition"] {
+    let mut operations = vec!["workspaceSymbols", "definition"];
+    if request.provider_version == PROVIDER_VERSION_080 {
+        operations.push("snapshotSymbolSearch");
+    }
+    for operation in operations {
         let matches: Vec<_> = adapter
             .capabilities
             .iter()
@@ -1311,6 +1356,7 @@ fn assemble_start_result(
     snapshot_identity: &str,
     semantic_lease: &str,
     start_snapshot_hash: &str,
+    provider_version: &str,
     runtime: &SemanticRuntimeRequest,
     extensions: &[String],
     toolchain: &AuthorizedToolchain,
@@ -1327,7 +1373,7 @@ fn assemble_start_result(
         "semanticLease": semantic_lease,
         "startSnapshotHash": format!("sha256:{start_snapshot_hash}"),
         "provider": PROVIDER,
-        "providerVersion": PROVIDER_VERSION,
+        "providerVersion": provider_version,
         "backend": BACKEND,
         "toolchain": {
             "backend": BACKEND,
@@ -1581,7 +1627,7 @@ fn validate_search_request(request: &SearchSavedSnapshotSymbolsRequest) -> Seman
         || request.query.len() > MAX_QUERY_BYTES
         || request.query.trim() != request.query
         || request.query.chars().any(char::is_control)
-        || request.provider_version != PROVIDER_VERSION
+        || !supported_navigation_provider(&request.provider_version)
         || request.backend != BACKEND
         || request.toolchain.allow_path_node_discovery
         || request.toolchain.allow_workspace_local_toolchain
@@ -1604,7 +1650,7 @@ fn validate_definition_request(
     validate_snapshot_identity(&request.snapshot_identity, "definition-request")?;
     if !valid_semantic_lease(&request.semantic_lease)
         || !symbol_id(&request.symbol_id)
-        || request.provider_version != PROVIDER_VERSION
+        || !supported_navigation_provider(&request.provider_version)
         || request.backend != BACKEND
     {
         return Err(SavedSnapshotSemanticError::request(
@@ -1962,6 +2008,669 @@ mod tests {
     use super::*;
     use std::env;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn stale_snapshot_refusal_is_bounded_and_requires_the_exact_provider_evidence() {
+        let error = |rpc_code, refusal: &str| SessionCallError {
+            kind: SessionCallErrorKind::Rejected,
+            rpc_code: Some(rpc_code),
+            rpc_message: Some("private provider detail".into()),
+            rpc_refusal_code: Some(refusal.into()),
+        };
+        let exact = SavedSnapshotSemanticError::transport(
+            "REFACTORKIT_SYMBOL_SEARCH_FAILED",
+            "symbol-search",
+            error(-32002, "typescript.snapshotQueryStale"),
+        );
+        assert_eq!(exact.code, SNAPSHOT_STALE);
+        assert!(!exact.message.contains("private"));
+        for candidate in [
+            error(-32001, "typescript.snapshotQueryStale"),
+            error(-32002, "typescript.other"),
+        ] {
+            let result = SavedSnapshotSemanticError::transport(
+                "REFACTORKIT_SYMBOL_SEARCH_FAILED",
+                "symbol-search",
+                candidate,
+            );
+            assert_ne!(result.code, SNAPSHOT_STALE);
+        }
+        let unrelated = SavedSnapshotSemanticError::transport(
+            "REFACTORKIT_SEMANTIC_SESSION_START_FAILED",
+            "semantic-start",
+            error(-32002, "typescript.snapshotQueryStale"),
+        );
+        assert_ne!(unrelated.code, SNAPSHOT_STALE);
+    }
+
+    #[cfg(unix)]
+    fn manager_with_peer(script: &str) -> SemanticManager {
+        use std::os::unix::process::CommandExt;
+        use std::process::{Command, Stdio};
+        let mut child = Command::new("python3")
+            .arg("-u")
+            .arg("-c")
+            .arg(script)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let session = Session {
+            workspace_id: "workspace".into(),
+            generation: 1,
+            root: env::temp_dir(),
+            executable: PathBuf::from("python3"),
+            executable_sha256: None,
+            child,
+            stdin,
+            responses: super::super::rpc_responses::RpcResponses::read_from(stdout),
+            next_id: 0,
+            capabilities: None,
+            scratch: None,
+        };
+        SemanticManager {
+            session: Some(session),
+            authority: None,
+            search: Some(RetainedSearch {
+                language_id: "typescript".into(),
+                query: "x".into(),
+                workspace_id: "workspace".into(),
+                workspace_generation: 1,
+                session_id: "session".into(),
+                semantic_lease: "lease".into(),
+                snapshot_identity: "snapshot".into(),
+                provider_version: "version".into(),
+                backend: "backend".into(),
+                symbols: HashMap::new(),
+            }),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stale_snapshot_reply_retires_the_native_session_and_retained_results() {
+        let mut manager = manager_with_peer(r#"
+import json, sys
+for line in sys.stdin:
+    request = json.loads(line)
+    error = {'code': -32002, 'message': 'private detail',
+             'data': {'refusalCode': 'typescript.snapshotQueryStale'}}
+    print(json.dumps({'jsonrpc': '2.0', 'id': request['id'], 'error': error}), flush=True)
+"#);
+        let result = call_active(
+            &mut manager,
+            "symbol.search",
+            json!({}),
+            "REFACTORKIT_SYMBOL_SEARCH_FAILED",
+            "symbol-search",
+        );
+        assert_eq!(result.unwrap_err().code, SNAPSHOT_STALE);
+        assert!(manager.session.is_none());
+        assert!(manager.search.is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn broken_transport_retires_session_but_provider_refusal_does_not() {
+        let mut broken = manager_with_peer("import sys\nfor line in sys.stdin:\n print('not-json',flush=True)");
+        let error = call_active(
+            &mut broken,
+            "symbol.search",
+            json!({}),
+            "SEARCH_FAILED",
+            "symbol-search",
+        )
+        .unwrap_err();
+        assert_eq!(error.code, SESSION_ENDED);
+        assert_eq!(error.stage, "symbol-search");
+        assert!(broken.session.is_none());
+        assert!(broken.search.is_none());
+
+        let mut refused = manager_with_peer(r#"
+import json, sys
+for line in sys.stdin:
+    request = json.loads(line)
+    error = {'code': -32001, 'message': 'private detail'}
+    print(json.dumps({'jsonrpc': '2.0', 'id': request['id'], 'error': error}), flush=True)
+"#);
+        let error = call_active(
+            &mut refused,
+            "symbol.definition",
+            json!({}),
+            "DEFINITION_FAILED",
+            "symbol-definition",
+        )
+        .unwrap_err();
+        assert_eq!(error.code, "DEFINITION_FAILED");
+        assert_eq!(error.rpc_code, Some(-32001));
+        assert!(refused.session.is_some());
+        assert!(refused.search.is_some());
+        reset(&mut refused, false);
+
+        let mut stop = manager_with_peer("import sys\nfor line in sys.stdin:\n print('not-json',flush=True)");
+        let error = call_active(
+            &mut stop,
+            "typescript.semantic.stop",
+            json!({}),
+            "STOP_FAILED",
+            "typescript-semantic-stop",
+        )
+        .unwrap_err();
+        assert_eq!(error.code, "STOP_FAILED");
+        assert!(stop.session.is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refused_semantic_stop_retires_owned_process_and_search_authority() {
+        let mut manager = manager_with_peer(r#"
+import json, sys
+for line in sys.stdin:
+    request = json.loads(line)
+    print(json.dumps({'jsonrpc': '2.0', 'id': request['id'],
+                      'error': {'code': -32001, 'message': 'session already stopped'}}), flush=True)
+"#);
+        let pid = i32::try_from(manager.session.as_ref().unwrap().child.id()).unwrap();
+        assert!(pid > 1);
+        let error = call_active(
+            &mut manager,
+            "typescript.semantic.stop",
+            json!({"languageId": "typescript"}),
+            "REFACTORKIT_SEMANTIC_SESSION_STOP_FAILED",
+            "typescript-semantic-stop",
+        ).unwrap_err();
+        assert_eq!(error.code, "REFACTORKIT_SEMANTIC_SESSION_STOP_FAILED");
+        assert_eq!(error.rpc_code, Some(-32001));
+        assert!(manager.session.is_none());
+        assert!(manager.search.is_none());
+        assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
+        assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(libc::ESRCH));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn exited_peer_retires_session_and_preserves_no_search_authority() {
+        let mut manager = manager_with_peer("import sys\nsys.stdin.readline()\n");
+        let error = call_active(
+            &mut manager,
+            "symbol.definition",
+            json!({}),
+            "DEFINITION_FAILED",
+            "symbol-definition",
+        )
+        .unwrap_err();
+        assert_eq!(error.code, SESSION_ENDED);
+        assert_eq!(error.stage, "symbol-definition");
+        assert_eq!(serde_json::to_value(&error).unwrap(), json!({
+            "code": SESSION_ENDED,
+            "stage": "symbol-definition",
+            "message": "The semantic session ended. Run the search again."
+        }));
+        assert!(manager.session.is_none());
+        assert!(manager.search.is_none());
+        let inactive = ensure_live(&mut manager, "symbol-definition").unwrap_err();
+        assert_eq!(inactive.code, "REFACTORKIT_SEMANTIC_SESSION_INACTIVE");
+        assert!(inactive.rpc_code.is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "requires IDE_REAL_REFACTORKIT_DAEMON; run with --test-threads=1"]
+    fn real_daemon_exit_retires_saved_snapshot_transport() {
+        let daemon = env::var_os("IDE_REAL_REFACTORKIT_DAEMON").expect("select an isolated daemon");
+        let root = temp_root("real-daemon-exit");
+        let previous_home = env::var_os("IDE_HOME");
+        let previous_daemon = env::var_os("IDE_REFACTORKIT_DAEMON");
+        env::set_var("IDE_HOME", root.join("ide-home"));
+        env::set_var("IDE_REFACTORKIT_DAEMON", &daemon);
+        let mut session = super::super::transport::spawn_session("workspace", 1, &root).unwrap();
+        assert_eq!(session.executable, fs::canonicalize(daemon).unwrap());
+        assert!(super::super::transport::session_call(
+            &mut session,
+            "server.version",
+            json!({}),
+            std::time::Duration::from_secs(30),
+        ).is_ok());
+        session.child.kill().unwrap();
+        session.child.wait().unwrap();
+        let mut manager = SemanticManager {
+            session: Some(session),
+            authority: None,
+            search: None,
+        };
+        let error = call_active(
+            &mut manager,
+            "symbol.search",
+            json!({}),
+            "SEARCH_FAILED",
+            "symbol-search",
+        ).unwrap_err();
+        assert_eq!(error.code, SESSION_ENDED);
+        assert!(manager.session.is_none());
+        match previous_home {
+            Some(value) => env::set_var("IDE_HOME", value),
+            None => env::remove_var("IDE_HOME"),
+        }
+        match previous_daemon {
+            Some(value) => env::set_var("IDE_REFACTORKIT_DAEMON", value),
+            None => env::remove_var("IDE_REFACTORKIT_DAEMON"),
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires isolated RefactorKit daemon and explicit Node/TypeScript toolchain; run with --test-threads=1"]
+    fn real_typescript_server_exit_retires_saved_snapshot_transport() {
+        use std::time::{Duration, Instant};
+        let daemon = env::var_os("IDE_REAL_REFACTORKIT_DAEMON").expect("select an isolated daemon");
+        let node = env::var("IDE_REAL_REFACTORKIT_NODE").expect("select Node");
+        let server =
+            env::var("IDE_REAL_REFACTORKIT_TSLSP").expect("select typescript-language-server");
+        let typescript = env::var("IDE_REAL_REFACTORKIT_TYPESCRIPT").expect("select TypeScript");
+        let root = temp_root("real-typescript-exit");
+        let workspace = root.join("workspace");
+        fs::create_dir_all(workspace.join("src")).unwrap();
+        let source = workspace.join("src/sample.ts");
+        let source_text = "export class Sample { value = 42; }\n";
+        fs::write(&source, source_text).unwrap();
+        fs::write(
+            workspace.join("tsconfig.json"),
+            r#"{"compilerOptions":{"strict":true},"include":["src/**/*.ts"]}"#,
+        )
+        .unwrap();
+        let tree_before = tree_fingerprint(&workspace);
+
+        let previous_home = env::var_os("IDE_HOME");
+        let previous_daemon = env::var_os("IDE_REFACTORKIT_DAEMON");
+        env::set_var("IDE_HOME", root.join("ide-home"));
+        env::set_var("IDE_REFACTORKIT_DAEMON", &daemon);
+        let mut session =
+            super::super::transport::spawn_session("workspace", 1, &workspace).unwrap();
+        assert_eq!(session.executable, fs::canonicalize(daemon).unwrap());
+        let request = |session: &mut Session, method, params| {
+            super::super::transport::session_call(session, method, params, Duration::from_secs(40))
+                .unwrap()
+        };
+        request(&mut session, "project.open", json!({"root": workspace}));
+        let started = request(&mut session, "typescript.semantic.start", json!({
+            "languageId": "typescript",
+            "nodeExecutable": node,
+            "languageServerPackageRoot": server,
+            "typeScriptPackageRoot": typescript,
+            "allowPathNodeDiscovery": false,
+            "allowWorkspaceLocalToolchain": false
+        }));
+        assert_eq!(started["status"], "started");
+        let pid = libc::pid_t::try_from(started["processId"].as_i64().unwrap()).unwrap();
+        assert!(pid > 1);
+        assert_eq!(
+            unsafe { libc::getpgid(pid) },
+            session.child.id() as libc::pid_t
+        );
+        let params = json!({"languageId": "typescript", "query": "Sample"});
+        let search_before = request(&mut session, "symbol.search", params.clone());
+        assert!(search_before
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["name"] == "Sample"));
+        assert_eq!(unsafe { libc::kill(pid, libc::SIGKILL) }, 0);
+
+        let mut manager = SemanticManager {
+            session: Some(session),
+            authority: None,
+            search: None,
+        };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut refused = false;
+        while Instant::now() < deadline {
+            match call_active(
+                &mut manager,
+                "symbol.search",
+                params.clone(),
+                "SEARCH_FAILED",
+                "symbol-search",
+            ) {
+                Err(error) if error.code == SNAPSHOT_STALE => {
+                    refused = true;
+                    break;
+                }
+                Err(error) => {
+                    assert!(manager.session.is_some(), "unexpected session failure: {error:?}");
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Ok(_) => std::thread::sleep(Duration::from_millis(50)),
+            }
+        }
+        assert!(refused, "the provider did not report the failed language-server session");
+        assert!(manager.session.is_none());
+        assert!(manager.search.is_none());
+        assert_eq!(fs::read_to_string(source).unwrap(), source_text);
+        assert_eq!(tree_fingerprint(&workspace), tree_before);
+        match previous_home {
+            Some(value) => env::set_var("IDE_HOME", value),
+            None => env::remove_var("IDE_HOME"),
+        }
+        match previous_daemon {
+            Some(value) => env::set_var("IDE_REFACTORKIT_DAEMON", value),
+            None => env::remove_var("IDE_REFACTORKIT_DAEMON"),
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires isolated RefactorKit 0.8.0 and explicit Node/TypeScript toolchain; run with --test-threads=1"]
+    fn real_v080_saved_snapshot_navigation() {
+        let daemon = env::var_os("IDE_REAL_REFACTORKIT_DAEMON").expect("select an isolated daemon");
+        let canonical = |name| {
+            fs::canonicalize(env::var(name).unwrap())
+                .unwrap()
+                .to_string_lossy()
+                .to_string()
+        };
+        let toolchain = ExternalToolchainRequest {
+            node_executable: canonical("IDE_REAL_REFACTORKIT_NODE"),
+            language_server_package_root: canonical("IDE_REAL_REFACTORKIT_TSLSP"),
+            type_script_package_root: canonical("IDE_REAL_REFACTORKIT_TYPESCRIPT"),
+            allow_path_node_discovery: false,
+            allow_workspace_local_toolchain: false,
+        };
+        let root = temp_root("real-v080-navigation");
+        let workspace = root.join("workspace");
+        fs::create_dir_all(workspace.join("src")).unwrap();
+        fs::write(
+            workspace.join("tsconfig.json"),
+            r#"{"compilerOptions":{"allowJs":true},"include":["src/**/*"]}"#,
+        )
+        .unwrap();
+        fs::write(
+            workspace.join("src/example.ts"),
+            "/* 😀 */ export class TypeSample {}\n",
+        )
+        .unwrap();
+        fs::write(
+            workspace.join("src/example.js"),
+            "/* 😀 */ export class JsSample {}\n",
+        )
+        .unwrap();
+        let before = tree_fingerprint(&workspace);
+        let previous_home = env::var_os("IDE_HOME");
+        let previous_daemon = env::var_os("IDE_REFACTORKIT_DAEMON");
+        env::set_var("IDE_HOME", root.join("ide-home"));
+        env::set_var("IDE_REFACTORKIT_DAEMON", daemon);
+        crate::workspace::set_workspace_root_override(workspace.clone()).unwrap();
+        let workspace_id = workspace_id_for_path(&workspace);
+        let state = SavedSnapshotSemanticState::default();
+        let mut previous_session = None;
+        for (iteration, (language, name, extensions, completeness, file)) in [
+            (
+                "typescript",
+                "TypeSample",
+                vec!["ts", "tsx"],
+                vec!["full-typescript"],
+                "src/example.ts",
+            ),
+            (
+                "typescript",
+                "TypeSample",
+                vec!["ts", "tsx"],
+                vec!["full-typescript"],
+                "src/example.ts",
+            ),
+            (
+                "javascript",
+                "JsSample",
+                vec!["js", "jsx"],
+                vec!["dynamic-javascript", "mixed-javascript"],
+                "src/example.js",
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let started = start(
+                StartSavedSnapshotSemanticSessionRequest {
+                    language_id: language.into(),
+                    workspace_root: workspace.to_str().unwrap().into(),
+                    workspace_id: workspace_id.clone(),
+                    workspace_generation: 1,
+                    provider: PROVIDER.into(),
+                    provider_version: PROVIDER_VERSION_080.into(),
+                    backend: BACKEND.into(),
+                    runtime: runtime(),
+                    extensions: extensions.into_iter().map(str::to_string).collect(),
+                    toolchain: toolchain.clone(),
+                    accepted_semantic_completeness: completeness
+                        .into_iter()
+                        .map(str::to_string)
+                        .collect(),
+                },
+                &state,
+            )
+            .unwrap();
+            assert_eq!(started["providerVersion"], PROVIDER_VERSION_080);
+            let session_id = started["sessionId"].as_str().unwrap().to_string();
+            if iteration == 1 {
+                assert_ne!(previous_session.as_deref(), Some(session_id.as_str()));
+            }
+            previous_session = Some(session_id.clone());
+            let lease = started["semanticLease"].as_str().unwrap().to_string();
+            let snapshot = started["providerProjectSnapshotIdentity"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            let wrong_version = search(
+                SearchSavedSnapshotSymbolsRequest {
+                    language_id: language.into(),
+                    query: name.into(),
+                    workspace_id: workspace_id.clone(),
+                    workspace_generation: 1,
+                    session_id: session_id.clone(),
+                    semantic_lease: lease.clone(),
+                    snapshot_identity: snapshot.clone(),
+                    provider_version: PROVIDER_VERSION.into(),
+                    backend: BACKEND.into(),
+                    toolchain: toolchain.clone(),
+                },
+                &state,
+            );
+            assert!(wrong_version.is_err());
+            let searched = search(
+                SearchSavedSnapshotSymbolsRequest {
+                    language_id: language.into(),
+                    query: name.into(),
+                    workspace_id: workspace_id.clone(),
+                    workspace_generation: 1,
+                    session_id: session_id.clone(),
+                    semantic_lease: lease.clone(),
+                    snapshot_identity: snapshot.clone(),
+                    provider_version: PROVIDER_VERSION_080.into(),
+                    backend: BACKEND.into(),
+                    toolchain: toolchain.clone(),
+                },
+                &state,
+            )
+            .unwrap();
+            assert_eq!(searched["providerVersion"], PROVIDER_VERSION_080);
+            let symbol_id = searched["symbols"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|symbol| symbol["name"] == name)
+                .unwrap()["id"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            let definition = resolve_definition(
+                ResolveSavedSnapshotDefinitionRequest {
+                    language_id: language.into(),
+                    symbol_id,
+                    workspace_id: workspace_id.clone(),
+                    workspace_generation: 1,
+                    session_id: session_id.clone(),
+                    semantic_lease: lease,
+                    snapshot_identity: snapshot,
+                    provider_version: PROVIDER_VERSION_080.into(),
+                    backend: BACKEND.into(),
+                },
+                &state,
+            )
+            .unwrap();
+            assert_eq!(definition["providerVersion"], PROVIDER_VERSION_080);
+            assert_eq!(definition["file"], file);
+            assert_eq!(definition["point"], json!({"line": 0, "character": 22}));
+            assert_eq!(tree_fingerprint(&workspace), before);
+            if iteration == 0 {
+                let mut manager = state.0.lock().unwrap();
+                let authority = manager.authority.as_ref().unwrap();
+                let start_hash = authority.start_snapshot_hash.clone();
+                let request = json!({
+                    "requestId": "v080-diagnostics-probe",
+                    "languageId": "typescript",
+                    "expectedSnapshotHash": &start_hash,
+                    "semanticLease": authority.semantic_lease,
+                    "sourceAuthority": {"kind": "immutable-editor-overlay", "documents": [{
+                        "path": "src/example.ts", "version": 9,
+                        "content": "/* 😀 */ export class TypeSample { amount: number = \"wrong\"; }\n"
+                    }]}
+                });
+                let diagnostics = diagnostics_call_active(&mut manager, "diagnostics.v2", request,
+                    "PROBE_FAILED", "diagnostics-probe").unwrap();
+                assert_eq!(diagnostics["provider"]["version"], PROVIDER_VERSION_080);
+                assert_eq!(diagnostics["status"], "ready");
+                assert_eq!(diagnostics["diagnosticsTotal"], 1);
+                assert_eq!(diagnostics["diagnostics"][0]["code"], "TS2322");
+                assert_eq!(diagnostics["sourceAuthority"]["documents"][0]["version"], 9);
+                let stale_probe = json!({
+                    "requestId": "v080-stale-lease-probe", "languageId": "typescript",
+                    "expectedSnapshotHash": &start_hash,
+                    "semanticLease": "semantic-00000000-0000-4000-8000-000000000000",
+                    "sourceAuthority": {"kind": "immutable-editor-overlay", "documents": [{
+                        "path": "src/example.ts", "version": 9,
+                        "content": "/* 😀 */ export class TypeSample { amount: number = \"wrong\"; }\n"
+                    }]}
+                });
+                let stale = diagnostics_call_active(
+                    &mut manager, "diagnostics.v2", stale_probe, "PROBE_FAILED", "diagnostics-probe"
+                ).unwrap();
+                assert_eq!(stale["status"], "refused");
+                assert_eq!(stale["failure"]["code"], "diagnostics.semanticLeaseStale");
+                assert_eq!(stale["diagnostics"], json!([]));
+                drop(manager);
+                let mut bridge_request = json!({
+                    "schemaVersion": 2, "operation": "diagnostics.v2",
+                    "requestId": "v080-diagnostics-bridge", "languageId": "typescript",
+                    "workspaceId": workspace_id, "workspaceGeneration": 1,
+                    "sessionId": session_id,
+                    "expectedSnapshotHash": started["startSnapshotHash"].as_str().unwrap()
+                        .strip_prefix("sha256:").unwrap(),
+                    "semanticLease": started["semanticLease"],
+                    "sourceAuthority": {"kind": "immutable-editor-overlay", "documents": [{
+                        "path": "src/example.ts", "version": 9,
+                        "content": "/* 😀 */ export class TypeSample { amount: number = \"wrong\"; }\n"
+                    }]}
+                });
+                let wrong = serde_json::from_value(bridge_request.clone()).unwrap();
+                assert!(crate::commands::refactorkit_daemon::run_saved_snapshot_diagnostics(wrong, &state).is_err());
+                bridge_request["providerVersion"] = json!(PROVIDER_VERSION_080);
+                let request = serde_json::from_value(bridge_request).unwrap();
+                let response = crate::commands::refactorkit_daemon::run_saved_snapshot_diagnostics(request, &state).unwrap();
+                let response = serde_json::to_value(response).unwrap();
+                assert_eq!(response["provider"]["version"], PROVIDER_VERSION_080);
+                assert_eq!(response["diagnostics"][0]["code"], "TS2322");
+                assert_eq!(response["sourceAuthority"]["documents"][0]["version"], 9);
+                assert_eq!(tree_fingerprint(&workspace), before);
+                let pid = libc::pid_t::try_from(
+                    started["processProvenance"]["processId"].as_i64().unwrap(),
+                )
+                .unwrap();
+                let group =
+                    state.0.lock().unwrap().session.as_ref().unwrap().child.id() as libc::pid_t;
+                assert!(pid > 1);
+                assert_eq!(unsafe { libc::getpgid(pid) }, group);
+                assert_eq!(unsafe { libc::kill(pid, libc::SIGKILL) }, 0);
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                let mut stale = false;
+                while std::time::Instant::now() < deadline {
+                    let result = search(
+                        SearchSavedSnapshotSymbolsRequest {
+                            language_id: language.into(),
+                            query: name.into(),
+                            workspace_id: workspace_id.clone(),
+                            workspace_generation: 1,
+                            session_id: session_id.clone(),
+                            semantic_lease: started["semanticLease"].as_str().unwrap().into(),
+                            snapshot_identity: started["providerProjectSnapshotIdentity"]
+                                .as_str()
+                                .unwrap()
+                                .into(),
+                            provider_version: PROVIDER_VERSION_080.into(),
+                            backend: BACKEND.into(),
+                            toolchain: toolchain.clone(),
+                        },
+                        &state,
+                    );
+                    if let Err(error) = result {
+                        if error.code == SNAPSHOT_STALE {
+                            stale = true;
+                            break;
+                        }
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                assert!(
+                    stale,
+                    "the provider did not refuse the failed language-server session"
+                );
+                assert!(state.0.lock().unwrap().session.is_none());
+                assert_eq!(tree_fingerprint(&workspace), before);
+                continue;
+            }
+            let wrong_session = format!("refactorkit-semantic-session-v1:{}", "0".repeat(64));
+            assert_ne!(session_id, wrong_session);
+            let rejected = stop(
+                StopSavedSnapshotSemanticSessionRequest {
+                    language_id: language.into(),
+                    workspace_id: workspace_id.clone(),
+                    workspace_generation: 1,
+                    session_id: wrong_session,
+                },
+                &state,
+            );
+            assert!(rejected.is_err());
+            {
+                let manager = state.0.lock().unwrap();
+                assert!(manager.session.is_some());
+                assert!(manager.search.is_some());
+            }
+            let stopped = stop(
+                StopSavedSnapshotSemanticSessionRequest {
+                    language_id: language.into(),
+                    workspace_id: workspace_id.clone(),
+                    workspace_generation: 1,
+                    session_id,
+                },
+                &state,
+            )
+            .unwrap();
+            assert_eq!(stopped["stopped"], true);
+        }
+        assert_eq!(tree_fingerprint(&workspace), before);
+        match previous_home {
+            Some(value) => env::set_var("IDE_HOME", value),
+            None => env::remove_var("IDE_HOME"),
+        }
+        match previous_daemon {
+            Some(value) => env::set_var("IDE_REFACTORKIT_DAEMON", value),
+            None => env::remove_var("IDE_REFACTORKIT_DAEMON"),
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
 
     fn temp_root(label: &str) -> PathBuf {
         let unique = SystemTime::now()
@@ -2638,14 +3347,14 @@ mod tests {
     fn immutable_v070_capability_evidence_is_required_exactly() {
         let raw = v070_capabilities();
         let normalized = normalize_server_capabilities(&raw).unwrap();
-        verify_v070_capabilities(&raw, &normalized, &start_request()).unwrap();
+        verify_navigation_capabilities(&raw, &normalized, &start_request()).unwrap();
 
         for wrong_version in ["0.6.2", "0.6.3"] {
             let mut wrong_provider = raw.clone();
             wrong_provider["version"] = json!(wrong_version);
             let normalized = normalize_server_capabilities(&wrong_provider).unwrap();
             assert!(
-                verify_v070_capabilities(&wrong_provider, &normalized, &start_request()).is_err(),
+                verify_navigation_capabilities(&wrong_provider, &normalized, &start_request()).is_err(),
                 "v{wrong_version} capability evidence must be rejected"
             );
         }
@@ -2654,7 +3363,50 @@ mod tests {
         structural["languageKernel"]["adapters"][0]["capabilities"][1]["evidence"] =
             json!("native-ast");
         let normalized = normalize_server_capabilities(&structural).unwrap();
-        assert!(verify_v070_capabilities(&structural, &normalized, &start_request()).is_err());
+        assert!(verify_navigation_capabilities(&structural, &normalized, &start_request()).is_err());
+    }
+
+    #[test]
+    fn v080_navigation_requires_snapshot_search_evidence_and_matching_version() {
+        let mut raw = v070_capabilities();
+        raw["version"] = json!("0.8.0");
+        raw["javaContextRefactoring"] = json!({
+            "schemaVersion": 1,
+            "operations": [],
+            "requiresExplicitContext": true,
+            "sourceAuthority": "saved-snapshot",
+            "rollbackAuthority": false
+        });
+        let capabilities = raw["languageKernel"]["adapters"][0]["capabilities"]
+            .as_array_mut()
+            .unwrap();
+        let mut snapshot_search = capabilities[1].clone();
+        snapshot_search["operation"] = json!("snapshotSymbolSearch");
+        capabilities.push(snapshot_search);
+        let mut request = start_request();
+        request.provider_version = "0.8.0".into();
+        let normalized = normalize_server_capabilities(&raw).unwrap();
+        assert!(validate_start_contract(&request).is_ok());
+        assert!(verify_navigation_capabilities(&raw, &normalized, &request).is_ok());
+
+        let mut no_evidence = raw.clone();
+        no_evidence["languageKernel"]["adapters"][0]["capabilities"][3]["evidence"] = json!("none");
+        let normalized = normalize_server_capabilities(&no_evidence).unwrap();
+        assert!(verify_navigation_capabilities(&no_evidence, &normalized, &request).is_err());
+        let mut missing_search = raw.clone();
+        missing_search["languageKernel"]["adapters"][0]["capabilities"]
+            .as_array_mut().unwrap().pop();
+        let normalized = normalize_server_capabilities(&missing_search).unwrap();
+        assert!(verify_navigation_capabilities(&missing_search, &normalized, &request).is_err());
+        let mut extra_field = raw.clone();
+        extra_field["unexpectedAuthority"] = json!(true);
+        let normalized = normalize_server_capabilities(&extra_field).unwrap();
+        assert!(verify_navigation_capabilities(&extra_field, &normalized, &request).is_err());
+        request.provider_version = "0.7.0-SNAPSHOT".into();
+        let normalized = normalize_server_capabilities(&raw).unwrap();
+        assert!(verify_navigation_capabilities(&raw, &normalized, &request).is_err());
+        request.provider_version = "0.8.1".into();
+        assert!(validate_start_contract(&request).is_err());
     }
 
     #[test]
@@ -2805,6 +3557,7 @@ mod tests {
             &snapshot_identity,
             &upstream.semantic_lease,
             &upstream.snapshot_hash,
+            &request.provider_version,
             &request.runtime,
             &request.extensions,
             &toolchain,

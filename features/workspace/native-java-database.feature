@@ -4,6 +4,7 @@ Feature: Inspect and query a Java database
   run an explicitly submitted SQL statement. Credentials remain in memory, and result and schema
   views are bounded.
 
+  @database-workbench-catalog
   Scenario: Connect to H2, change data explicitly, and inspect the updated schema
     Given the native Java database tool has an isolated workspace and H2 driver
     When the person connects to the empty H2 database and inspects its schema
@@ -24,6 +25,7 @@ Feature: Inspect and query a Java database
     When the person closes the database IDE window
     Then the database IDE exits cleanly and the workspace remains unchanged
 
+  @database-workbench-catalog @database-workbench-transaction
   Scenario: Keep a transaction across panel changes and protect pending work on close and workspace switch
     Given the native Java database tool has an isolated workspace and H2 driver
     When the person connects to the empty H2 database and inspects its schema

@@ -7,7 +7,6 @@ import {
   chmod,
   mkdir,
   readFile,
-  readlink,
   realpath,
   rm,
   stat,
@@ -18,6 +17,8 @@ import path from "node:path";
 import { promisify } from "node:util";
 
 import { remote } from "webdriverio";
+import { nativeArtifactEvidence } from "./native-artifact-evidence.js";
+import { ownedApplicationDescendant } from "./native-desktop-application.js";
 import { NativeEditorSurface } from "./native-editor-surface.js";
 
 import {
@@ -66,7 +67,7 @@ const CUSTOM_ENVIRONMENT_VARIABLES = [
 ] as const;
 
 // Only holds a selected real Git invocation; successful calls execute the system Git unchanged.
-const DELAYED_GIT_SOURCE = String.raw`#!/usr/bin/python3
+const DELAYED_GIT_SOURCE = String.raw`#!/usr/bin/python3 -E
 import json, os, sys, time
 control = os.path.join(os.path.dirname(__file__), "git-delay.json")
 if "diff" in sys.argv[1:]:
@@ -82,7 +83,7 @@ if "diff" in sys.argv[1:]:
 os.execv("/usr/bin/git", ["git", *sys.argv[1:]])
 `;
 
-const PROVIDER_SOURCE = String.raw`#!/usr/bin/python3
+const PROVIDER_SOURCE = String.raw`#!/usr/bin/python3 -E
 import base64
 import json
 import os
@@ -331,10 +332,10 @@ interface NativePiEvidence {
   readonly declaredStatus: "implemented-and-validated";
   readonly target: "desktop/tauri-webdriver";
   readonly kind: "tauri-webdriver";
-  readonly artifactKind: "release-no-bundle";
+  readonly artifactKind: "release-no-bundle" | "appimage";
   readonly nativeGui: true;
   readonly e2e: true;
-  readonly packagedApplication: false;
+  readonly packagedApplication: boolean;
   scenarioEnvironment?: Readonly<NativeScenarioEnvironmentEvidence>;
   artifactDirectory?: string;
   application?: {
@@ -474,49 +475,6 @@ async function processRunning(processId: number): Promise<boolean> {
   }
 }
 
-async function childProcessIds(processId: number): Promise<number[]> {
-  try {
-    return (await readFile(`/proc/${processId}/task/${processId}/children`, "utf8"))
-      .trim()
-      .split(/\s+/u)
-      .filter(Boolean)
-      .map(Number)
-      .filter(Number.isInteger);
-  } catch {
-    return [];
-  }
-}
-
-async function descendants(processId: number): Promise<number[]> {
-  const result: number[] = [];
-  const pending = [processId];
-  const visited = new Set<number>();
-  while (pending.length > 0) {
-    const current = pending.shift();
-    if (current === undefined || visited.has(current)) continue;
-    visited.add(current);
-    for (const child of await childProcessIds(current)) {
-      result.push(child);
-      pending.push(child);
-    }
-  }
-  return result;
-}
-
-async function findExecutableDescendant(
-  processId: number,
-  executablePath: string,
-): Promise<number | undefined> {
-  for (const descendant of await descendants(processId)) {
-    try {
-      if ((await readlink(`/proc/${descendant}/exe`)) === executablePath) return descendant;
-    } catch {
-      // A process may exit between discovery and inspection.
-    }
-  }
-  return undefined;
-}
-
 async function stopProcess(processId: number): Promise<void> {
   if (!(await processRunning(processId))) return;
   try {
@@ -540,7 +498,7 @@ function decodedEventData(event: ProviderEvent): Buffer {
 }
 
 /**
- * Linux release/no-bundle Story driver. It controls the production Tauri WebViews only;
+ * Linux native Story driver. It controls the production Tauri WebViews only;
  * the deterministic executable substitutes Pi/provider behavior, never IDE/controller/IPC/PTY state.
  */
 export class NativePiWorkspaceAgentStorySession implements PiWorkspaceAgentStoryDriver {
@@ -555,10 +513,10 @@ export class NativePiWorkspaceAgentStorySession implements PiWorkspaceAgentStory
     declaredStatus: "implemented-and-validated",
     target: "desktop/tauri-webdriver",
     kind: "tauri-webdriver",
-    artifactKind: "release-no-bundle",
+    ...nativeArtifactEvidence(),
     nativeGui: true,
     e2e: true,
-    packagedApplication: false,
+
     processes: {},
     ui: {
       registryAndFiles: false,
@@ -575,9 +533,9 @@ export class NativePiWorkspaceAgentStorySession implements PiWorkspaceAgentStory
     screenshots: [],
     limits: [
       "deterministic Pi test provider",
-      "release/no-bundle Tauri executable",
+      `Tauri application artifact: ${nativeArtifactEvidence().artifactKind}`,
       "Linux X11 WebKit target",
-      "not an application package or installer",
+
       "not a real external Pi provider",
       "not cross-platform evidence",
       "not manual accessibility or IME evidence",
@@ -1252,6 +1210,11 @@ export class NativePiWorkspaceAgentStorySession implements PiWorkspaceAgentStory
       await this.#domText(await this.#agentScreen("workspace-a")),
       /Running · ide-workspace-a/u,
     );
+    await this.#clickAgentTab("Pi");
+    await this.browser().waitUntil(async () =>
+      this.#logicalTerminalText(await this.#terminalText()).includes("A-DISTINCTIVE"),
+    { timeout: UI_TIMEOUT_MS, interval: 50,
+      timeoutMsg: "The reopened terminal did not show the earlier workspace A output" });
   }
 
   async requestStopA(): Promise<void> {
@@ -1485,7 +1448,7 @@ export class NativePiWorkspaceAgentStorySession implements PiWorkspaceAgentStory
       };
       await this.#writeEvidence().catch(() => undefined);
     }
-    assert.equal(applicationExited, true, "release/no-bundle application survived Story cleanup");
+    assert.equal(applicationExited, true, "native application survived Story cleanup");
     assert.equal(driverExited, true, "tauri-driver survived Story cleanup");
     assert.deepEqual(providerSurvivors, [], "deterministic Pi processes survived Story cleanup");
     assert.equal(environmentRestored, true);
@@ -1798,7 +1761,10 @@ export class NativePiWorkspaceAgentStorySession implements PiWorkspaceAgentStory
         interval: 50,
         timeoutMsg: `${workspaceId} Agent did not reach ${state}`,
       },
-    );
+    ).catch(async (cause: unknown) => {
+      const output = (await this.#terminalText()).slice(-1200);
+      throw new Error(`${workspaceId} Agent did not reach ${state}. Terminal output: ${output}`, { cause });
+    });
     if (state === "Running") await this.#terminalHost();
   }
 
@@ -2216,11 +2182,11 @@ export class NativePiWorkspaceAgentStorySession implements PiWorkspaceAgentStory
     assert.ok(driverProcessId, "tauri-driver process ID is unavailable");
     const deadline = Date.now() + SESSION_START_TIMEOUT_MS;
     while (Date.now() < deadline) {
-      const processId = await findExecutableDescendant(driverProcessId, this.#applicationPath);
-      if (processId !== undefined) return processId;
+      const application = await ownedApplicationDescendant(driverProcessId, this.#applicationPath);
+      if (application) return application.pid;
       await wait(50);
     }
-    throw new Error("release/no-bundle executable process was not observed under tauri-driver");
+    throw new Error("the selected native application process was not observed under tauri-driver");
   }
 
   workspace(id: PiWorkspaceAgentWorkspaceId): WorkspaceFixture {

@@ -210,6 +210,8 @@ export function availableJavaRefactoringOperations(
         javaMutationSelectionOffered(capabilities) &&
         javaContextRefactoringOffered(capabilities, operation, "preview")
       );
+    if (operation === "rename-local-variable" && options.editorSelection)
+      return javaEditorMutationOffered(capabilities, operation);
     return operation === "extract-interface" ||
       operation === "extract-superclass" ||
       operation === "pull-up-member" ||

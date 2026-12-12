@@ -1,7 +1,7 @@
 // ---------------------------------------------------------------------------
 // @ide/tauri-adapters – TauriAiAgentAdapter
 // ---------------------------------------------------------------------------
-// Implements AiAgentPort by invoking Tauri Rust commands:
+// Implements PiRpcAgentPort by invoking Tauri Rust commands:
 //   get_pi_agent_status, get_pi_agent_settings,
 //   update_pi_agent_settings, install_pi_agent,
 //   list_pi_agent_commands, get_pi_agent_session_messages,
@@ -27,7 +27,7 @@ import type {
   PiAgentStatus,
   PiAgentTraceEvent,
 } from "@ide/contracts";
-import type { AiAgentPort } from "@ide/web-core/ports";
+import type { PiRpcAgentPort } from "@ide/web-core/ports";
 
 const PI_AGENT_PROVIDER: AiAgentProvider = "pi";
 // Runtime policy is RPC-only. CLI/SDK remain contract literals for compatibility,
@@ -608,7 +608,7 @@ function normalizeSessionMessages(command: string, response: unknown): PiAgentSe
   return result;
 }
 
-export class TauriAiAgentAdapter implements AiAgentPort {
+export class TauriAiAgentAdapter implements PiRpcAgentPort {
   /** Return Pi agent availability/status from the Tauri backend. */
   async getStatus(): Promise<PiAgentStatus> {
     const command = "get_pi_agent_status";

@@ -92,7 +92,7 @@ async function appImageDesktopDescendant(
   return undefined;
 }
 
-async function ownedApplicationDescendant(
+export async function ownedApplicationDescendant(
   pid: number,
   executable: string,
 ): Promise<{ pid: number; executable: string } | undefined> {
@@ -320,6 +320,12 @@ export class NativeDesktopApplication {
     });
   }
   async assertRunning(): Promise<void> {
+    await this.ownedIdentity();
+    assert.ok(
+      (await bounded(this.browser().getWindowHandles(), 2_000, "native window handles")).length > 0,
+    );
+  }
+  async ownedIdentity(): Promise<OwnedApplicationIdentity> {
     assert.ok(this.#identity, "owned process identity unavailable");
     const observed = await captureOwnedApplication(this.#identity.pid, this.#identity);
     assert.equal(
@@ -327,9 +333,7 @@ export class NativeDesktopApplication {
       this.#identity.startTime,
       "owned application identity changed",
     );
-    assert.ok(
-      (await bounded(this.browser().getWindowHandles(), 2_000, "native window handles")).length > 0,
-    );
+    return observed;
   }
   /** Drive the owned native export chooser with X11 keys, confined to this test sandbox. */
   async chooseSqlResultExport(destination: string | null, replaceExisting = false) {

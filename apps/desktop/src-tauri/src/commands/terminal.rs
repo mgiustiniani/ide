@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 use tauri::{Manager, Runtime};
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
+mod harness;
 
 #[derive(Clone, Default)]
 pub struct WorkspaceTerminalState {
@@ -33,8 +35,18 @@ pub struct StartRequest {
     trusted: bool,
     cwd: String,
     shell: Option<String>,
+    harness: Option<TerminalHarness>,
+    launch_id: Option<String>,
+    recovery_id: Option<String>,
     cols: u16,
     rows: u16,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CancelLaunchRequest {
+    context: Context,
+    launch_id: String,
+    recovery_id: String,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -56,6 +68,16 @@ pub struct ResizeRequest {
     cols: u16,
     rows: u16,
 }
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum TerminalHarness {
+    Codex,
+}
+#[derive(Serialize)]
+struct HarnessCapability {
+    id: TerminalHarness,
+    label: &'static str,
+}
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Capabilities {
@@ -64,6 +86,7 @@ pub struct Capabilities {
     client_id: String,
     available: bool,
     default_shell: Option<String>,
+    harnesses: Vec<HarnessCapability>,
     reason: Option<String>,
 }
 #[derive(Clone, Serialize)]
@@ -76,6 +99,8 @@ pub struct Snapshot {
     state: String,
     pid: u32,
     shell: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    harness: Option<TerminalHarness>,
     cwd: String,
     cols: u16,
     rows: u16,
@@ -126,16 +151,27 @@ pub async fn get_workspace_terminal_capabilities<R: Runtime>(
             window
                 .state::<WorkspaceTerminalState>()
                 .sessions
-                .claim(binding, &request)?;
+                .claim(binding.clone(), &request)?;
             #[cfg(not(target_os = "linux"))]
             let _ = binding;
             #[cfg(target_os = "linux")]
-            let shell = if linux::process_handles_available() { linux::default_shell().ok() } else { None };
+            let process_handles = linux::process_handles_available();
+            #[cfg(target_os = "linux")]
+            let shell = if process_handles { linux::default_shell().ok() } else { None };
             #[cfg(not(target_os = "linux"))]
             let shell: Option<String> = None;
-            let reason = if shell.is_none() {
+            #[cfg(target_os = "linux")]
+            let harnesses = if process_handles {
+                harness::available(&binding.canonical_root)
+            } else {
+                Vec::new()
+            };
+            #[cfg(not(target_os = "linux"))]
+            let harnesses = Vec::new();
+            let available = shell.is_some() || !harnesses.is_empty();
+            let reason = if !available {
                 Some(
-                    "Interactive workspace terminals require Linux process handles and an executable shell.".into(),
+                    "Interactive workspace terminals require Linux process handles and an available shell or supported agent harness.".into(),
                 )
             } else {
                 None
@@ -144,8 +180,9 @@ pub async fn get_workspace_terminal_capabilities<R: Runtime>(
                 workspace_id: request.workspace_id,
                 generation: request.generation,
                 client_id: request.client_id,
-                available: shell.is_some(),
+                available,
                 default_shell: shell,
+                harnesses,
                 reason,
             })
         })
@@ -165,6 +202,28 @@ pub async fn start_workspace_terminal<R: Runtime>(
                 .state::<WorkspaceTerminalState>()
                 .sessions
                 .start(binding, request);
+            #[cfg(not(target_os = "linux"))]
+            {
+                let _ = (binding, request);
+                Err("Interactive workspace terminals are unavailable on this platform.".into())
+            }
+        })
+    })
+    .await
+}
+#[tauri::command]
+pub async fn cancel_workspace_terminal_launch<R: Runtime>(
+    window: tauri::WebviewWindow<R>,
+    request: CancelLaunchRequest,
+) -> Result<(), String> {
+    super::blocking::run(move || {
+        with_root_activation(|| {
+            let binding = authorize(&window, &request.context)?;
+            #[cfg(target_os = "linux")]
+            return window
+                .state::<WorkspaceTerminalState>()
+                .sessions
+                .cancel_launch(&binding, &request);
             #[cfg(not(target_os = "linux"))]
             {
                 let _ = (binding, request);

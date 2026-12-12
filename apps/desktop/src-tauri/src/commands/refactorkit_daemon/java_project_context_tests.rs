@@ -319,8 +319,6 @@ fn a_dead_selected_session_is_retired_and_requires_explicit_synchronization() {
         .spawn()
         .unwrap();
     let stdin = child.stdin.take().unwrap();
-    let (response_sender, responses) = std::sync::mpsc::channel();
-    drop(response_sender);
     let session = Session {
         workspace_id: fixture.binding.workspace_id.clone(),
         generation: 1,
@@ -329,7 +327,7 @@ fn a_dead_selected_session_is_retired_and_requires_explicit_synchronization() {
         executable_sha256: None,
         child,
         stdin,
-        responses,
+        responses: super::super::rpc_responses::RpcResponses::default(),
         next_id: 0,
         capabilities: None,
         scratch: None,
@@ -4770,3 +4768,5 @@ fn gradle_preview_targets_require_complete_uniform_options_matching_the_selected
 
     let _ = fs::remove_dir_all(root);
 }
+#[path = "java_signature_help_real_tests.rs"]
+mod signature_help;

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal as XtermTerminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
+import { terminalTheme, useTerminalTheme } from "./terminal-theme";
 
 import type { RawTerminalFeed } from "@ide/contracts";
 export interface RawTerminalProps {
@@ -42,28 +43,7 @@ export function RawTerminal({ feed, isRunning, onData, onResize }: RawTerminalPr
       fontSize: 13,
       scrollback: 10_000,
       screenReaderMode: true,
-      theme: {
-        background: "#0f1117",
-        foreground: "#d7dae0",
-        cursor: "#f5f7fa",
-        selectionBackground: "#264f78",
-        black: "#161922",
-        red: "#ef6b73",
-        green: "#80c77b",
-        yellow: "#e5c07b",
-        blue: "#61afef",
-        magenta: "#c678dd",
-        cyan: "#56b6c2",
-        white: "#d7dae0",
-        brightBlack: "#707784",
-        brightRed: "#ff7b83",
-        brightGreen: "#98d893",
-        brightYellow: "#f0d18f",
-        brightBlue: "#78bdff",
-        brightMagenta: "#d993ee",
-        brightCyan: "#70cbd6",
-        brightWhite: "#ffffff",
-      },
+      theme: terminalTheme(host),
     });
     const fitAddon = new FitAddon();
     terminal.loadAddon(fitAddon);
@@ -108,8 +88,10 @@ export function RawTerminal({ feed, isRunning, onData, onResize }: RawTerminalPr
     if (terminalRef.current) terminalRef.current.options.disableStdin = !isRunning;
   }, [isRunning]);
 
+  useTerminalTheme(terminalRef, hostRef);
+
   return (
-    <div className="relative h-full min-h-0 w-full overflow-hidden bg-[#0f1117]">
+    <div className="relative h-full min-h-0 w-full overflow-hidden bg-[var(--surface-editor)]">
       <div
         ref={hostRef}
         className="h-full min-h-0 w-full overflow-hidden px-1 py-1"
@@ -118,7 +100,7 @@ export function RawTerminal({ feed, isRunning, onData, onResize }: RawTerminalPr
       />
       {!isReady ? (
         <div
-          className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#0f1117]/90 text-xs text-[var(--text-secondary)]"
+          className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[var(--surface-editor)]/90 text-xs text-[var(--text-secondary)]"
           role="status"
         >
           Opening terminal…

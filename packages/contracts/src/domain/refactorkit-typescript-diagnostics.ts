@@ -8,6 +8,9 @@ export const TYPESCRIPT_DIAGNOSTICS_SCHEMA_VERSION = 2 as const;
 export const TYPESCRIPT_DIAGNOSTICS_OPERATION = "diagnostics.v2" as const;
 export const TYPESCRIPT_DIAGNOSTICS_COMPILER_BACKEND = "typescript-compiler-exact-v1" as const;
 export const TYPESCRIPT_DIAGNOSTICS_PROVIDER_VERSION = "0.7.0-SNAPSHOT" as const;
+export const TYPESCRIPT_DIAGNOSTICS_PROVIDER_VERSION_080 = "0.8.0" as const;
+type TypeScriptDiagnosticsProviderVersion = typeof TYPESCRIPT_DIAGNOSTICS_PROVIDER_VERSION |
+  typeof TYPESCRIPT_DIAGNOSTICS_PROVIDER_VERSION_080;
 
 /** The semantic toolchain evidence that was qualified for one live language session. */
 export interface TypeScriptDiagnosticsToolchainEvidence {
@@ -66,6 +69,7 @@ export interface TypeScriptDiagnosticsPolicyInput {
 export interface TypeScriptDiagnosticsRequest {
   readonly schemaVersion: typeof TYPESCRIPT_DIAGNOSTICS_SCHEMA_VERSION;
   readonly operation: typeof TYPESCRIPT_DIAGNOSTICS_OPERATION;
+  readonly providerVersion?: typeof TYPESCRIPT_DIAGNOSTICS_PROVIDER_VERSION_080;
   readonly requestId: string;
   readonly languageId: "typescript";
   readonly workspaceId: string;
@@ -198,7 +202,7 @@ interface TypeScriptDiagnosticsResponseAuthority {
   readonly sessionId: string;
   readonly provider: {
     readonly name: "refactorkit";
-    readonly version: typeof TYPESCRIPT_DIAGNOSTICS_PROVIDER_VERSION;
+    readonly version: TypeScriptDiagnosticsProviderVersion;
     readonly apiVersion: "0.2";
   };
   readonly backend: typeof TYPESCRIPT_DIAGNOSTICS_COMPILER_BACKEND;
@@ -320,7 +324,9 @@ export function decideTypeScriptDiagnosticsRequest(
   ) {
     return refused("workspace-generation-stale");
   }
-  if (!validIdentity(input.snapshotHash)) return refused("snapshot-identity-absent");
+  const snapshotDigest = input.snapshotHash.startsWith("sha256:")
+    ? input.snapshotHash.slice("sha256:".length) : input.snapshotHash;
+  if (!SHA256.test(snapshotDigest)) return refused("snapshot-identity-absent");
   if (!SOURCE_EXTENSION.test(input.sourceExtension)) {
     return refused("capability-extensions-unauthorized");
   }
@@ -391,7 +397,8 @@ export function decideTypeScriptDiagnosticsRequest(
   if (!providerVersion || !validMetadata(providerVersion)) {
     return refused("provider-version-unavailable");
   }
-  if (providerVersion !== TYPESCRIPT_DIAGNOSTICS_PROVIDER_VERSION) {
+  if (providerVersion !== TYPESCRIPT_DIAGNOSTICS_PROVIDER_VERSION &&
+      providerVersion !== TYPESCRIPT_DIAGNOSTICS_PROVIDER_VERSION_080) {
     return refused("provider-version-mismatch");
   }
   if (!validMetadata(session.providerVersion) || session.providerVersion !== providerVersion) {
@@ -409,12 +416,13 @@ export function decideTypeScriptDiagnosticsRequest(
   const request: Readonly<TypeScriptDiagnosticsRequest> = Object.freeze({
     schemaVersion: TYPESCRIPT_DIAGNOSTICS_SCHEMA_VERSION,
     operation: TYPESCRIPT_DIAGNOSTICS_OPERATION,
+    ...(providerVersion === TYPESCRIPT_DIAGNOSTICS_PROVIDER_VERSION_080 ? { providerVersion } : {}),
     requestId: input.requestId,
     languageId: "typescript",
     workspaceId: input.workspaceId,
     workspaceGeneration: input.workspaceGeneration,
     sessionId: session.sessionId,
-    expectedSnapshotHash: input.snapshotHash,
+    expectedSnapshotHash: snapshotDigest,
     semanticLease: session.semanticLease,
     sourceAuthority: freezeSourceAuthorityRequest(input.sourceAuthority),
   });
@@ -450,8 +458,10 @@ export function normalizeTypeScriptDiagnosticsResponse(
 
   if (!validProvider(candidate.provider)) return rejected("response-schema-invalid");
   if (
+    (request.providerVersion !== undefined &&
+      request.providerVersion !== TYPESCRIPT_DIAGNOSTICS_PROVIDER_VERSION_080) ||
     candidate.provider.name !== "refactorkit" ||
-    candidate.provider.version !== TYPESCRIPT_DIAGNOSTICS_PROVIDER_VERSION ||
+    candidate.provider.version !== (request.providerVersion ?? TYPESCRIPT_DIAGNOSTICS_PROVIDER_VERSION) ||
     candidate.provider.apiVersion !== "0.2"
   ) {
     return rejected("response-provider-mismatch");
@@ -624,7 +634,7 @@ function freezeResponseAuthority(
 ): TypeScriptDiagnosticsResponseAuthority {
   const provider = candidate.provider as {
     name: "refactorkit";
-    version: "0.7.0-SNAPSHOT";
+    version: TypeScriptDiagnosticsProviderVersion;
     apiVersion: "0.2";
   };
   return {

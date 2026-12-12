@@ -30,6 +30,20 @@ function integer(value: unknown, min: number, max: number): value is number {
 function nullableText(value: unknown, max: number) {
   return value === null || (typeof value === "string" && value.length <= max);
 }
+function harnessId(value: unknown): value is string {
+  return typeof value === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(value);
+}
+function validHarnesses(value: unknown): boolean {
+  if (!Array.isArray(value) || value.length > 16) return false;
+  const ids = new Set<string>();
+  for (const item of value) {
+    if (!item || !harnessId(item.id) || ids.has(item.id) ||
+        typeof item.label !== "string" || !item.label.trim() || item.label.length > 64 ||
+        /[\u0000-\u001f\u007f]/.test(item.label)) return false;
+    ids.add(item.id);
+  }
+  return true;
+}
 function snapshot(
   value: unknown,
   request: WorkspaceTerminalContext & { sessionId?: string },
@@ -44,6 +58,7 @@ function snapshot(
     typeof data.shell !== "string" ||
     !data.shell ||
     data.shell.length > 4096 ||
+    (data.harness !== undefined && !harnessId(data.harness)) ||
     typeof data.cwd !== "string" ||
     !data.cwd ||
     data.cwd.length > 4096 ||
@@ -76,7 +91,11 @@ function nativeSession(request: WorkspaceTerminalSession) {
     cursor: request.cursor,
   };
 }
+function sessionKey(session: WorkspaceTerminalSession): string {
+  return JSON.stringify([session.workspaceId, session.generation, session.clientId, session.sessionId]);
+}
 export class TauriTerminalAdapter implements WorkspaceTerminalPort {
+  private readonly sessions = new Set<string>();
   async capabilities(request: WorkspaceTerminalContext): Promise<WorkspaceTerminalCapabilities> {
     const data = correlated(
       await invokeTauri("get_workspace_terminal_capabilities", { request }),
@@ -86,23 +105,47 @@ export class TauriTerminalAdapter implements WorkspaceTerminalPort {
       typeof data.available !== "boolean" ||
       !nullableText(data.defaultShell, 4096) ||
       !nullableText(data.reason, 4096) ||
-      (data.available && (typeof data.defaultShell !== "string" || !data.defaultShell))
+      (data.harnesses !== undefined && !validHarnesses(data.harnesses)) ||
+      (data.available && !data.defaultShell && !(Array.isArray(data.harnesses) && data.harnesses.length > 0))
     )
       throw new Error("Invalid terminal capabilities.");
     return data as unknown as WorkspaceTerminalCapabilities;
   }
   async start(request: WorkspaceTerminalStart) {
     const { workspaceId, generation, clientId, ...settings } = request;
-    return snapshot(
-      await invokeTauri("start_workspace_terminal", {
+    const launchId = crypto.randomUUID();
+    const recoveryId = crypto.randomUUID();
+    if (launchId === recoveryId) throw new Error("Terminal launch recovery is unavailable.");
+    const session = { workspaceId, generation, clientId, sessionId: `terminal-launch-${launchId}`, cursor: 0 };
+    if (this.sessions.has(sessionKey(session)))
+      throw new Error("The terminal launch identity is already in use.");
+    try {
+      const response = await invokeTauri("start_workspace_terminal", {
         request: {
           context: { workspaceId, generation, clientId },
           ...settings,
           shell: settings.shell ?? null,
+          launchId,
+          recoveryId,
         },
-      }),
-      request,
-    );
+      });
+      const started = snapshot(response, session);
+      if (!started.reset && started.firstCursor !== 0)
+        throw new Error("Terminal output arrived out of order.");
+      if (started.harness !== request.harness) throw new Error("Unexpected terminal program.");
+      if (this.sessions.has(sessionKey(started))) throw new Error("Duplicate terminal session.");
+      this.sessions.add(sessionKey(started));
+      return started;
+    } catch (error) {
+      try {
+        await invokeTauri("cancel_workspace_terminal_launch", {
+          request: { context: { workspaceId, generation, clientId }, launchId, recoveryId },
+        });
+      } catch {
+        throw new Error("The terminal launch could not be canceled. Restart the IDE to retry cleanup.");
+      }
+      throw error;
+    }
   }
   async read(request: WorkspaceTerminalSession) {
     return snapshot(
@@ -140,5 +183,6 @@ export class TauriTerminalAdapter implements WorkspaceTerminalPort {
   }
   async close(request: WorkspaceTerminalSession) {
     await invokeTauri("close_workspace_terminal", { request: nativeSession(request) });
+    this.sessions.delete(sessionKey(request));
   }
 }

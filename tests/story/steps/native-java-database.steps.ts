@@ -1,5 +1,6 @@
 import { After, Given, Then, When } from "@cucumber/cucumber";
 import { NativeJavaDatabaseSession } from "../support/native-java-database.js";
+import { matchesNativeArtifactEvidence } from "../support/native-artifact-evidence.js";
 import type { StoryWorld } from "../support/world.js";
 
 const sessions = new WeakMap<StoryWorld, NativeJavaDatabaseSession>();
@@ -14,11 +15,12 @@ Given<StoryWorld>(
   "the native Java database tool has an isolated workspace and H2 driver",
   { timeout: 15_000 },
   async function () {
+    if (!matchesNativeArtifactEvidence(this.targetEvidence))
+      throw new Error("Database acceptance requires the artifact selected by the native runner.");
     const value = new NativeJavaDatabaseSession();
     sessions.set(this, value);
     await value.prepare({
       driver: this.targetProfile.driver,
-      packagedApplication: this.targetEvidence?.packagedApplication ?? true,
     });
   },
 );
@@ -32,6 +34,7 @@ When<StoryWorld>(
       await value.connectAndInspect();
     } catch (error) {
       value.setFailure(error);
+      await value.captureFailure();
       throw error;
     }
   },
@@ -123,7 +126,7 @@ Then<StoryWorld>(
   },
 );
 
-After<StoryWorld>({ tags: "@REQ-IDE-JAVA-DATABASE-001" }, async function () {
+After<StoryWorld>({ tags: "@REQ-IDE-JAVA-DATABASE-001", timeout: 30_000 }, async function () {
   await sessions.get(this)?.dispose();
 });
 

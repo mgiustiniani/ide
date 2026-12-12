@@ -198,12 +198,12 @@ export function JavaDatabasePanel({
 
   return (
     <section
-      aria-label="Java database"
+      aria-label="SQL database"
       className="flex h-full min-h-0 flex-col gap-3 overflow-auto p-3 text-sm"
     >
       <header className="flex shrink-0 flex-wrap items-start justify-between gap-2">
         <div>
-          <h2 className="font-semibold text-[var(--text-primary)]">Java Database</h2>
+          <h2 className="font-semibold text-[var(--text-primary)]">SQL database</h2>
           <p className="text-xs text-[var(--text-secondary)]">
             JDBC connection, schema inspection and explicit SQL execution.
           </p>

@@ -2,8 +2,10 @@ import { useMemo, useRef } from "react";
 import type { JavaLspRefactoringCapabilities, RefactorKitCapabilities } from "@ide/contracts";
 import {
   javaContextRefactoringOffered,
+  javaEditorMutationOffered,
   javaEditorRefactoringPreviewOffered,
   javaMutationSelectionOffered,
+  javaUnifiedEditorRenameOffered,
 } from "@ide/contracts";
 import type { JavaEditorFileActions } from "@ide/ui";
 import type { EditorViewModel } from "@ide/web-core";
@@ -21,8 +23,9 @@ export function useJavaFileActions(dependencies: {
   getCursorPosition(path: string): { line: number; column: number } | null;
   getContext(): { workspaceId: string | null; generation: number; isSwitching: boolean };
   getEditorState(): { activeFilePath: string | null; contents: Record<string, string> };
+  subscribeEditor(listener: () => void): () => void;
   editor: Pick<EditorViewModel, "reviewSavedBuffers">;
-  refactoring: Pick<JavaRefactoringController, "open" | "isWriting">;
+  refactoring: Pick<JavaRefactoringController, "open" | "isWriting" | "openRenameAtCursor">;
   reviewLsp?(
     operation: "lsp-change-visibility" | "lsp-extract-parameter" | "lsp-extract-superclass",
     document: { path: string; text: string; version?: number },
@@ -48,6 +51,8 @@ export function useJavaFileActions(dependencies: {
       dependencies.projectContextAvailable &&
       javaEditorRefactoringPreviewOffered(dependencies.capabilities, operation),
   );
+  const localRenameOffered = dependencies.sdkSelected && dependencies.projectContextAvailable &&
+    javaEditorMutationOffered(dependencies.capabilities, "rename-local-variable");
   const savedCursorOperations = (
     [
       "add-method-parameter",
@@ -99,6 +104,9 @@ export function useJavaFileActions(dependencies: {
   const key = [
     ...operations,
     ...cursorOperations,
+    ...(dependencies.sdkSelected && dependencies.projectContextAvailable &&
+      javaUnifiedEditorRenameOffered(dependencies.capabilities) ? ["rename-symbol" as const] : []),
+    ...(localRenameOffered ? ["rename-local-variable" as const] : []),
     ...savedCursorOperations,
     ...selectionOperations,
     ...lspOperations,
@@ -110,38 +118,7 @@ export function useJavaFileActions(dependencies: {
     const root = rootPath.replace(/\\/g, "/").replace(/\/$/, "");
     return {
       context,
-      operations: key.split(",") as (
-        | "format-file"
-        | "organize-imports"
-        | "rename-class"
-        | "rename-member"
-        | "add-method-parameter"
-        | "remove-method-parameter"
-        | "change-method-signature"
-        | "reorder-method-parameters"
-        | "change-method-parameter-type"
-        | "make-static"
-        | "make-public"
-        | "change-field-type"
-        | "inline-variable"
-        | "inline-method"
-        | "introduce-parameter-object"
-        | "extract-delegate"
-        | "inline-constant"
-        | "extract-constant"
-        | "extract-variable"
-        | "extract-method"
-        | "extract-parameter"
-        | "extract-field"
-        | "extract-interface"
-        | "extract-superclass"
-        | "pull-up-member"
-        | "push-down-member"
-        | "move-member"
-        | "lsp-change-visibility"
-        | "lsp-extract-parameter"
-        | "lsp-extract-superclass"
-      )[],
+      operations: key.split(",") as JavaEditorFileActions["operations"],
       review(operation, document, cursor, selection) {
         const current = latest.current,
           workspace = current.getContext(),
@@ -166,6 +143,44 @@ export function useJavaFileActions(dependencies: {
           path.split("/").some((part) => !part || part === "." || part === "..")
         )
           throw new Error("The Java file must be inside the current workspace.");
+        if (operation === "rename-symbol") {
+          if (!cursor || !current.sdkSelected || !current.projectContextAvailable ||
+              !javaUnifiedEditorRenameOffered(current.capabilities))
+            throw new Error("RefactorKit Java rename is unavailable at this cursor.");
+          const isCurrent = () => {
+            const latestState = latest.current;
+            const authority = latestState.getContext();
+            const active = latestState.getEditorState();
+            const live = latestState.getCursorPosition(document.path);
+            return !authority.isSwitching && authority.workspaceId === context.workspaceId &&
+              authority.generation === context.generation && latestState.rootPath === rootPath &&
+              active.activeFilePath === document.path && active.contents[document.path] === document.text &&
+              live?.line === cursor.line && live.column === cursor.column;
+          };
+          if (!isCurrent()) throw new Error("The Java editor changed. Invoke Rename again.");
+          let invalidated = false;
+          const unsubscribe = current.subscribeEditor(() => {
+            if (!isCurrent()) invalidated = true;
+          });
+          try {
+            return Promise.resolve(current.refactoring.openRenameAtCursor(
+              { path, text: document.text }, cursor, () => !invalidated && isCurrent(),
+            )).finally(unsubscribe);
+          } catch (error) {
+            unsubscribe();
+            throw error;
+          }
+        }
+        if (operation === "rename-local-variable") {
+          const live = current.getCursorPosition(document.path);
+          if (!current.sdkSelected || !current.projectContextAvailable ||
+              !javaEditorMutationOffered(current.capabilities, operation) || !cursor ||
+              !live || live.line !== cursor.line || live.column !== cursor.column)
+            throw new Error("RefactorKit local variable rename is unavailable at this cursor.");
+          current.refactoring.open(operation, { kind: "local-binding", path, identity: "@cursor" },
+            { path, ...cursor }, undefined, { path, text: document.text });
+          return;
+        }
         if (operation === "inline-variable" || operation === "inline-constant") {
           if (
             !current.sdkSelected ||

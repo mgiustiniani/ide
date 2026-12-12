@@ -562,7 +562,7 @@ fn reset(active: &mut Option<ActiveSession>) {
     }
 }
 
-fn result(request: &JavaNavigationRequest, status: &str, message: &str) -> Value {
+pub(super) fn result(request: &JavaNavigationRequest, status: &str, message: &str) -> Value {
     json!({
         "workspaceId": request.workspace_id, "generation": request.generation,
         "requestId": request.request_id, "kind": request.kind,
@@ -605,7 +605,7 @@ fn saved_inputs_refusal(request: &JavaNavigationRequest, message: &str) -> Resul
 pub(super) fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
-fn sha256(value: Option<&Value>) -> Option<&str> {
+pub(super) fn sha256(value: Option<&Value>) -> Option<&str> {
     value.and_then(Value::as_str).filter(|value| {
         value.len() == 64
             && value
@@ -693,9 +693,12 @@ fn validate_request(request: &JavaNavigationRequest, root: &Path) -> Result<Stri
             | "implementations"
             | "mutationSelection"
             | "diagnostics"
-    ) || (request.kind == "mutationSelection") != request.editor_refactoring.is_some()
-        || request.editor_refactoring.is_some()
+            | "signatureHelp"
+    ) || request.editor_refactoring.is_some() && request.kind != "mutationSelection"
+        || request.kind == "mutationSelection"
             && (request.project_context.is_none() || request.editor_overlay.is_none())
+        || request.kind == "signatureHelp"
+            && (request.project_context.is_none() || request.editor_overlay.is_none() || request.limit != 1)
         || request.kind == "diagnostics"
             && (request.project_context.is_none()
                 || request.editor_overlay.is_none()
@@ -788,7 +791,12 @@ fn advertised(capabilities: &Value, kind: &str) -> bool {
         return false;
     }
     let method = query[0];
-    if kind == "diagnostics" {
+    if matches!(kind, "diagnostics" | "signatureHelp") {
+        let capability = if kind == "diagnostics" {
+            "javaImmutableEditorOverlayDiagnostics"
+        } else {
+            super::java_signature_help::FEATURE
+        };
         return method["requiresProject"] == true
             && method["writesWorkspace"] == false
             && open[0]["writesWorkspace"] == false
@@ -797,7 +805,7 @@ fn advertised(capabilities: &Value, kind: &str) -> bool {
                 Some("experimental" | "beta-contract" | "stable")
             )
             && [
-                "javaImmutableEditorOverlayDiagnostics",
+                capability,
                 "snapshotBound",
                 "typedRefusal",
                 "bounded",
@@ -1060,6 +1068,9 @@ fn normalize(
     }
     if request.kind == "diagnostics" {
         return super::java_editor_diagnostics::normalize(raw, request, root, hash, version);
+    }
+    if request.kind == "signatureHelp" {
+        return super::java_signature_help::normalize(&raw, request, hash, version);
     }
     let jvm_static_references =
         request.kind == "references" && has_kotlin_jvm_static_identity(&raw);
@@ -2211,6 +2222,10 @@ fn query_session(
             "The Java navigation request was canceled.",
         ));
     }
+    let rename_selector_flag = match super::java_editor_refactoring::rename_selector_flag(request, capabilities) {
+        Ok(enabled) => enabled,
+        Err(message) => return Ok(result(original_request, "refused", &message)),
+    };
     if !advertised(capabilities, &request.kind) {
         return Ok(result(
             &original_request,
@@ -2431,10 +2446,13 @@ fn query_session(
                 }
             }
         }
+        if let Some(flag) = rename_selector_flag {
+            params[flag] = json!(true);
+        }
         if let Some(overlay) = &request.editor_overlay {
             params["sourceAuthority"] = json!({"kind":"immutable-editor-overlay","documents":overlay.documents.iter()
                 .map(|document|json!({"path":document.path,"version":document.version,"content":document.text})).collect::<Vec<_>>()});
-            if (kotlin_jvm_static_draft_definition || kotlin_named_draft_definition
+            if request.kind == "signatureHelp" || (kotlin_jvm_static_draft_definition || kotlin_named_draft_definition
                 || kotlin_jvm_static_references || java_method_references || named_function_references || java_test_navigation
                 || kotlin_downstream_draft_method_references)
                 && params.get("kotlinDefinitionToolchain").is_some()
@@ -2708,14 +2726,13 @@ fn query_session(
                 _ => normalized,
             };
             if request.editor_refactoring.is_some() && normalized["status"] == "ready" {
-                super::java_editor_refactoring::preview(
-                    session,
-                    &request,
-                    Some(&normalized),
-                    root,
-                    &version,
-                    generation,
-                )?
+                if super::java_editor_refactoring::expected_rename_matches(request, &normalized) {
+                    super::java_editor_refactoring::preview(
+                        session, request, Some(&normalized), root, &version, generation,
+                    )?
+                } else {
+                    result(original_request, "refused", "The Java rename target changed. Invoke Rename again.")
+                }
             } else {
                 normalized
             }
@@ -2789,6 +2806,9 @@ fn query_session(
     match resolved {
         Ok(mut value) => {
             value["documentPath"] = json!(original_request.document.path);
+            if request.kind == "mutationSelection" && request.editor_refactoring.is_none() && value["status"] == "ready" {
+                return Ok(super::java_editor_refactoring::selected_rename(original_request, &value));
+            }
             if let Some(context) = &request.project_context {
                 if value["status"] == "ready" && request.editor_refactoring.is_none() {
                     qualify_project_paths(&mut value, context);

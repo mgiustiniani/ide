@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 
 import { Given, Then, When } from "@cucumber/cucumber";
+import { expect } from "@playwright/test";
 
 import type { StoryWorld } from "../support/world.js";
 
@@ -44,3 +45,35 @@ Then<StoryWorld>("desktop-only XCOM tooling is not offered", async function () {
     false,
   );
 });
+
+When<StoryWorld>("the person creates and edits a Java file with the terminal open", async function () {
+  const page = this.standaloneWebApp().page();
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.getByPlaceholder("File name").fill("Theme.java");
+  await page.getByRole("button", { name: "Create File" }).click();
+  await page.locator(".monaco-editor .view-lines").click();
+  await page.keyboard.insertText("class Theme {}");
+  await page.getByRole("tab", { name: "Terminal" }).click();
+});
+
+Then<StoryWorld>(
+  "the editor and terminal follow light and dark appearance changes without losing the draft",
+  async function () {
+    const page = this.standaloneWebApp().page();
+    const palette = [
+      { scheme: "light", foreground: "rgb(30, 30, 30)", monaco: "vs" },
+      { scheme: "dark", foreground: "rgb(212, 212, 212)", monaco: "vs-dark" },
+    ] as const;
+    const terminal = page.locator(".xterm-rows");
+    const mountedRows = await terminal.elementHandle();
+    assert.ok(mountedRows);
+    for (const { scheme, foreground, monaco } of palette) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await expect(page.locator("body")).toHaveCSS("color", foreground);
+      await expect(page.locator(`.monaco-editor.${monaco} .view-lines`)).toHaveText("class Theme {}");
+      await expect(terminal).toHaveCSS("color", foreground);
+      assert.equal(await mountedRows.evaluate((element) => element.isConnected), true);
+    }
+    await mountedRows.dispose();
+  },
+);

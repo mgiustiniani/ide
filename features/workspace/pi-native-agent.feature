@@ -42,3 +42,19 @@ Business Need: Workspace-bound native Pi Agent continuity
     When Pi is started again for workspace A
     Then the same deterministic Pi session identifier restores Pi-owned session history
     And the IDE still has not created a parallel workspace, file, editor, chat, tool, extension, model, or history authority
+
+  @REQ-PI-WORKSPACE-AGENT-001 @desktop @native-gui @native-real-pi @functional-requirement @resilience @partial
+  Scenario: Keep an unsent input in the installed Pi terminal when the Agent activity is reopened
+    Given an isolated workspace and an explicitly selected installed Pi executable
+    When the person opens Pi in the native Agent activity and types without submitting
+    Then the same Pi process and unsent input remain when the Agent activity is reopened
+    When the person confirms stopping the real Pi process and closes the IDE
+    Then the workspace remains unchanged and both processes have exited
+
+  @REQ-PI-WORKSPACE-AGENT-001 @desktop @native-gui @native-real-pi @native-synthetic-lie @functional-requirement @resilience @partial
+  Scenario: Use a synthetic Synapse-LIE endpoint through the installed Pi terminal
+    Given an isolated workspace with installed Pi and an explicitly selected synthetic LIE server
+    When the person completes a synthetic LIE read round trip in the native Pi terminal
+    Then the same Pi process and unsent input remain when the Agent activity is reopened
+    When the person confirms stopping the real Pi process and closes the IDE
+    Then the workspace and synthetic LIE server are left intact and stopped

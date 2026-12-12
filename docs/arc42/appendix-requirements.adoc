@@ -61,7 +61,7 @@ Declared tags are not proof of native GUI, external provider, packaging, or oper
 
 |`REQ-IDE-REFACTORKIT-JAVA-REFACTORING-001`
 |link:../../features/refactorkit/java-refactoring.feature[`features/refactorkit/java-refactoring.feature`]
-|5
+|6
 |`@not-implemented`
 
 |`REQ-IDE-KOTLIN-LANGUAGE-001`
@@ -211,7 +211,7 @@ Declared tags are not proof of native GUI, external provider, packaging, or oper
 
 |`REQ-WEB-001`
 |link:../../features/workspace/startup-tooling.feature[`features/workspace/startup-tooling.feature`]
-|1
+|2
 |`@implemented-and-validated`
 
 |`REQ-XCOM2-MACHINE-SETTINGS-MISSING-STEAM-001`

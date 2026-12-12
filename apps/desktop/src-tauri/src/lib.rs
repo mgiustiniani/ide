@@ -110,6 +110,7 @@ pub fn run() {
             commands::editor_recovery::stop_editor_recovery,
             commands::terminal::get_workspace_terminal_capabilities,
             commands::terminal::start_workspace_terminal,
+            commands::terminal::cancel_workspace_terminal_launch,
             commands::terminal::read_workspace_terminal,
             commands::terminal::write_workspace_terminal,
             commands::terminal::resize_workspace_terminal,

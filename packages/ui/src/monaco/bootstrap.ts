@@ -1,3 +1,5 @@
+// Story-only TypeScript projects import this file without including the ambient declaration.
+// eslint-disable-next-line @typescript-eslint/triple-slash-reference
 /// <reference path="./kotlinLanguage.d.ts" />
 
 import { loader } from "@monaco-editor/react";

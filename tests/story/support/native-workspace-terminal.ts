@@ -6,7 +6,9 @@ import { promisify } from "node:util";
 import { pasteNativeText } from "./native-text-input.js";
 import { textKeySequence } from "./native-editor-surface.js";
 import { NativeDesktopApplication } from "./native-desktop-application.js";
+import { nativeArtifactEvidence } from "./native-artifact-evidence.js";
 import { NativeScenarioEnvironmentLease } from "./native-scenario-environment.js";
+import { verifyNativeLaunchRecovery } from "./native-terminal-launch-recovery.js";
 const SOURCE = `class Main {
  public static void main(String[] args) throws Exception {
   if (args.length > 0) { java.nio.file.Files.writeString(java.nio.file.Path.of("java-pid.txt"), "" + ProcessHandle.current().pid()); Thread.sleep(60000); }
@@ -30,8 +32,9 @@ export class NativeWorkspaceTerminalSession {
     requirement: "REQ-IDE-WORKSPACE-TERMINAL-001",
     nativeGui: true,
     e2e: true,
-    artifactKind: "release-no-bundle",
-    packagedApplication: false,
+    ...nativeArtifactEvidence(),
+    codexStartedFromDiscoveredExecutable: false,
+    codexStopped: false,
     trustRequired: false,
     terminalCommands: [] as string[],
     commandRootVerified: false,
@@ -44,6 +47,9 @@ export class NativeWorkspaceTerminalSession {
     selectedJobsExited: false,
     reloadRevoked: false,
     nativeCloseExited: false,
+    launchRecoveryIpcVerified: false,
+    workbenchHarnessStarted: false,
+    workbenchPiSessionPreserved: false,
   };
   private lease() {
     assert.ok(this.#lease);
@@ -167,6 +173,125 @@ export class NativeWorkspaceTerminalSession {
     assert.equal((await this.panel().$$('[role="tab"]').getElements()).length, 0);
     this.#proof.trustRequired = true;
   }
+  async verifyLaunchRecovery() {
+    await this.untrusted();
+    const pids = await verifyNativeLaunchRecovery(this.browser());
+    for (const pid of pids) await this.gone(pid);
+    assert.equal(await readFile(this.file("Main.java"), "utf8"), SOURCE);
+    this.#proof.launchRecoveryIpcVerified = true;
+  }
+  async startAndStopCodex() {
+    const label = "Start Codex in Workspace Terminal";
+    const option = this.browser().$('[role="option"][aria-label^="Start Codex in Workspace Terminal"]');
+    const search = async () => {
+      await this.browser().$("button=Commands").click();
+      const input = this.browser().$('[role="dialog"][aria-label="Command palette"] input[aria-label="Search commands"]');
+      await input.waitForDisplayed({ timeout: 5000 });
+      await input.setValue(label);
+      assert.equal(await input.getValue(), label);
+    };
+    await this.untrusted();
+    await this.expandTerminal();
+    await search();
+    assert.equal(await option.isExisting(), false);
+    await this.browser().keys("Escape");
+    await this.panel().$('input[type="checkbox"]').click();
+    await search();
+    await option.waitForDisplayed({ timeout: 5000 });
+    await option.click();
+    await this.verifyAndStopCodex();
+  }
+  private async expandTerminal() {
+    const separator = this.browser().$('[role="separator"][aria-label="Resize bottom panel"]');
+    await separator.click();
+    await this.browser().performActions([{ type: "key", id: "expand-agent-terminal", actions: textKeySequence("\uE013".repeat(22)) }]);
+    await this.browser().releaseActions();
+  }
+  async startAndStopCodexFromWorkbench() {
+    await this.untrusted();
+    await this.browser().$('button[aria-label="Agent"]').click();
+    const workbench = this.browser().$('[aria-label="AI Workbench"]');
+    await workbench.waitForDisplayed({ timeout: 10_000 });
+    const pi = workbench.$('[aria-label^="Pi Agent for "]');
+    await pi.waitForExist({ timeout: 10_000 });
+    const workspaceId = await pi.getAttribute("data-workspace-id");
+    assert.ok(workspaceId);
+    await this.browser().waitUntil(async () => {
+      try {
+        const current = await this.piIdentity(workspaceId);
+        return current.processState === "running" && Number.isSafeInteger(current.processId);
+      } catch {
+        return false;
+      }
+    }, { timeout: 10_000, interval: 100 });
+    const before = await this.piIdentity(workspaceId);
+    assert.ok(before.processId);
+    await this.alive(before.processId);
+    const trust = workbench.$('button=Open terminal to trust Codex');
+    await trust.waitForDisplayed({ timeout: 10_000 });
+    await trust.click();
+    await this.expandTerminal();
+    assert.equal((await this.panel().$$('[role="tab"]').getElements()).length, 0);
+    await this.panel().$('input[type="checkbox"]').click();
+    const start = workbench.$('button=Start Codex');
+    await start.waitForDisplayed({ timeout: 5_000 });
+    if (process.env.IDE_STORY_NATIVE_GUI_DISPLAY_BACKEND !== "wayland") {
+      await this.browser().saveScreenshot(path.join(this.lease().runnerArtifactPath, "agent-workbench.png"));
+    }
+    await start.click();
+    await pi.waitForExist({ timeout: 5_000 });
+    const after = await this.piIdentity(workspaceId);
+    assert.deepEqual(after, before);
+    await this.alive(before.processId);
+    this.#proof.workbenchHarnessStarted = true;
+    this.#proof.workbenchPiSessionPreserved = true;
+    await this.verifyAndStopCodex();
+    await this.gone(before.processId);
+  }
+  private async piIdentity(workspaceId: string) {
+    return this.browser().execute(async (id) => {
+      const bridge = (window as unknown as {
+        __TAURI_INTERNALS__: { invoke(command: string, args: object): Promise<unknown> };
+      }).__TAURI_INTERNALS__;
+      const result = await bridge.invoke("get_pi_workspace_agent_snapshot", { workspaceId: id }) as {
+        session: { processId?: number; processGeneration: number; processState: string };
+      };
+      return {
+        processId: result.session.processId,
+        processGeneration: result.session.processGeneration,
+        processState: result.session.processState,
+      };
+    }, workspaceId);
+  }
+  private async verifyAndStopCodex() {
+    const pid = await this.selectedPid();
+    const discovered = await promisify(execFile)("which", ["codex"]);
+    assert.equal(await realpath(`/proc/${pid}/exe`), await realpath(discovered.stdout.trim()));
+    assert.equal(await realpath(`/proc/${pid}/cwd`), await realpath(this.lease().paths.workspace));
+    const argv = (await readFile(`/proc/${pid}/cmdline`, "utf8")).split("\0").filter(Boolean);
+    assert.deepEqual(argv.slice(1), ["--no-daemon"]);
+    await this.panel().$(".xterm-screen").click();
+    await this.browser().waitUntil(async () => {
+      const rendered = await this.browser().execute(() =>
+        document.querySelector("[data-workspace-terminal] .xterm-rows")?.textContent ?? "");
+      return /Welcome to Codex|OpenAI Codex|Sign in with ChatGPT/iu.test(rendered + await this.text());
+    }, {
+      timeout: 20000, interval: 100, timeoutMsg: "Codex did not display its startup screen in the terminal",
+    });
+    this.#proof.codexStartedFromDiscoveredExecutable = true;
+    await this.click("Stop terminal");
+    await this.gone(pid);
+    await this.click("Close terminal");
+    await this.browser().waitUntil(async () =>
+      (await this.panel().$$('[role="tab"]').getElements()).length === 0,
+    { timeout: 5000, interval: 50, timeoutMsg: "The stopped terminal did not close" });
+    assert.equal(await readFile(this.file("Main.java"), "utf8"), SOURCE);
+    this.#proof.codexStopped = true;
+    await this.app().closeNativeWindow();
+    await this.app().assertExited();
+    assert.equal(this.app().evidence().forcedTermination, false);
+    await this.lease().assertConfiguredPathsConfined();
+  }
   async compile() {
     await this.panel().$('input[type="checkbox"]').click();
     await this.panel().$('[aria-label="Terminal directory"]').setValue("nested");
@@ -188,6 +313,11 @@ export class NativeWorkspaceTerminalSession {
     await access(this.file("Main.class"));
     this.#initialSize = (await readFile(this.file("size-before.txt"), "utf8")).trim();
     assert.match(this.#initialSize, /^\d+ \d+$/);
+    const colors = await this.browser().execute(() => ({
+      foreground: getComputedStyle(document.body).color,
+      terminal: getComputedStyle(document.querySelector("[data-workspace-terminal] .xterm-rows")!).color,
+    }));
+    assert.equal(colors.terminal, colors.foreground);
     this.#proof.realJavaAndShellState = true;
   }
   async hideResize() {

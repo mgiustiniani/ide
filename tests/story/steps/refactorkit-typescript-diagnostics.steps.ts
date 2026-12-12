@@ -70,7 +70,7 @@ Then<StoryWorld>(
 );
 
 Then<StoryWorld>(
-  "stale or mismatched status and diagnostic results are rejected before they can replace current IDE state",
+  "mismatched status and diagnostic results are rejected before they can replace current IDE state",
   function () {
     this.refactorKit070SnapshotDiagnosticsFixture().assertStaleAuthorityRejected();
   },
@@ -110,4 +110,8 @@ Then<StoryWorld>("no fallback diagnostic output is shown", function () {
 
 Then<StoryWorld>("no TypeScript-specific panel is introduced", function () {
   this.refactorKit070SnapshotDiagnosticsFixture().assertNoTypeScriptSpecificPanel();
+});
+
+Then<StoryWorld>("a stale semantic lease retires the previous compiler diagnostics", async function () {
+  await this.refactorKit070SnapshotDiagnosticsFixture().assertStaleLeaseRetiresDiagnostics();
 });

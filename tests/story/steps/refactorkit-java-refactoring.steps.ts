@@ -1,7 +1,7 @@
 // -----------------------------------------------------------------------------
 // tests/story/steps/refactorkit-java-refactoring.steps.ts
 // Story BDD steps for REQ-IDE-REFACTORKIT-JAVA-REFACTORING-001
-// (features/refactorkit/java-refactoring.feature, 5 scenarios / 42 steps).
+// (features/refactorkit/java-refactoring.feature).
 //
 // GREEN: the operational RefactorKit Java refactoring slice is implemented on the
 // production surface. These steps drive the REAL TauriRefactorKitAdapter through

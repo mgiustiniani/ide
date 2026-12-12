@@ -21,19 +21,62 @@ const OUTPUT_LIMIT: usize = 1024 * 1024;
 const READ_LIMIT: usize = 64 * 1024;
 const INPUT_LIMIT: usize = 4096;
 const MAX_SESSIONS: usize = 8;
+const MAX_LAUNCH_IDS: usize = 65_536;
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+fn validate_launch_uuid(value: &str) -> Result<(), String> {
+    let id = uuid::Uuid::parse_str(value).map_err(|_| "Invalid terminal launch identity.")?;
+    if id.to_string() != value
+        || id.get_version_num() != 4
+        || id.get_variant() != uuid::Variant::RFC4122
+    {
+        return Err("Invalid terminal launch identity.".into());
+    }
+    Ok(())
+}
+fn launch_session_id(launch_id: Option<&str>) -> Result<String, String> {
+    match launch_id {
+        None => Ok(format!(
+            "terminal-{}-{}",
+            std::process::id(),
+            NEXT_ID.fetch_add(1, Ordering::Relaxed)
+        )),
+        Some(value) => {
+            validate_launch_uuid(value)?;
+            Ok(format!("terminal-launch-{value}"))
+        }
+    }
+}
 #[derive(Clone, Default)]
 pub(super) struct Sessions(Arc<Mutex<Registry>>);
 #[derive(Default)]
 struct Registry {
     sessions: HashMap<String, Arc<Session>>,
+    used_launch_ids: HashMap<String, Option<String>>,
     owner: Option<(CurrentWorkspaceBinding, Context)>,
+}
+fn reserve_session_id(
+    registry: &mut Registry,
+    id: &str,
+    tracked: bool,
+    recovery_id: Option<&str>,
+) -> Result<(), String> {
+    if registry.sessions.contains_key(id) || registry.used_launch_ids.contains_key(id) {
+        return Err("This terminal launch identity is already in use.".into());
+    }
+    if tracked {
+        if registry.used_launch_ids.len() >= MAX_LAUNCH_IDS {
+            return Err("Reopen the workspace to renew terminal launch authority.".into());
+        }
+        registry.used_launch_ids.insert(id.into(), recovery_id.map(str::to_owned));
+    }
+    Ok(())
 }
 struct Session {
     binding: CurrentWorkspaceBinding,
     context: Context,
     id: String,
     shell: String,
+    harness: Option<super::TerminalHarness>,
     cwd: String,
     owner: ProcessIdentity,
     runtime: Mutex<RuntimeState>,
@@ -218,6 +261,7 @@ impl Session {
             state: state.state.clone(),
             pid: self.owner.pid as u32,
             shell: self.shell.clone(),
+            harness: self.harness,
             cwd: self.cwd.clone(),
             cols: state.cols,
             rows: state.rows,
@@ -309,6 +353,7 @@ impl Sessions {
             session.stop()?;
         }
         registry.sessions.clear();
+        registry.used_launch_ids.clear();
         registry.owner = Some((binding, context.clone()));
         Ok(())
     }
@@ -319,7 +364,7 @@ impl Sessions {
         request: StartRequest,
     ) -> Result<Snapshot, String> {
         if !request.trusted {
-            return Err("Trust this workspace before starting its shell.".into());
+            return Err("Trust this workspace before starting a terminal process.".into());
         }
         if request.context.generation == 0
             || request.context.generation > 9_007_199_254_740_991
@@ -350,9 +395,11 @@ impl Sessions {
             .to_str()
             .ok_or("The terminal directory is not UTF-8.")?
             .to_owned();
-        let shell = match request.shell {
-            Some(path) => shell_path(&path)?,
-            None => default_shell()?,
+        let shell = match (request.harness, request.shell.as_deref()) {
+            (Some(_), Some(_)) => return Err("Choose a shell or an agent harness.".into()),
+            (Some(id), None) => super::harness::resolve(id, &binding.canonical_root)?,
+            (None, Some(path)) => shell_path(path)?,
+            (None, None) => default_shell()?,
         };
         let mut sessions = self
             .0
@@ -373,23 +420,39 @@ impl Sessions {
                     .into(),
             );
         }
+        if let Some(recovery_id) = request.recovery_id.as_deref() {
+            validate_launch_uuid(recovery_id)?;
+            if request.launch_id.as_deref().is_none_or(|id| id == recovery_id) {
+                return Err("Invalid terminal launch recovery identity.".into());
+            }
+        }
+        let id = launch_session_id(request.launch_id.as_deref())?;
+        reserve_session_id(
+            &mut sessions,
+            &id,
+            request.launch_id.is_some(),
+            request.recovery_id.as_deref(),
+        )?;
         let pair = native_pty_system()
             .openpty(dimensions)
             .map_err(|_| "Cannot open a native PTY.")?;
         let mut command = CommandBuilder::new(&shell);
-        command.arg("-i");
+        match request.harness {
+            Some(id) => command.args(id.arguments()),
+            None => command.arg("-i"),
+        }
         command.cwd(&cwd);
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");
         let mut child = pair
             .slave
             .spawn_command(command)
-            .map_err(|_| "Cannot start the selected shell.")?;
+            .map_err(|_| "Cannot start the selected terminal program.")?;
         drop(pair.slave);
         let setup = (|| {
             let pid = child
                 .process_id()
-                .ok_or("The shell process identity is unavailable.")? as i32;
+                .ok_or("The terminal process identity is unavailable.")? as i32;
             let deadline = Instant::now() + Duration::from_millis(300);
             let owner = loop {
                 if let Some(owner) =
@@ -398,7 +461,7 @@ impl Sessions {
                     break owner;
                 }
                 if Instant::now() >= deadline {
-                    return Err("The shell did not create an owned OS session.");
+                    return Err("The terminal program did not create an owned OS session.");
                 }
                 thread::sleep(Duration::from_millis(5));
             };
@@ -425,16 +488,12 @@ impl Sessions {
                 return Err(error.into());
             }
         };
-        let id = format!(
-            "terminal-{}-{}",
-            std::process::id(),
-            NEXT_ID.fetch_add(1, Ordering::Relaxed)
-        );
         let session = Arc::new(Session {
             binding,
             context: request.context,
             id: id.clone(),
             shell,
+            harness: request.harness,
             cwd: cwd_text,
             owner,
             runtime: Mutex::new(RuntimeState {
@@ -455,6 +514,34 @@ impl Sessions {
         let background = session.clone();
         thread::spawn(move || monitor(background, reader));
         session.snapshot(0)
+    }
+    pub(super) fn cancel_launch(
+        &self,
+        binding: &CurrentWorkspaceBinding,
+        request: &CancelLaunchRequest,
+    ) -> Result<(), String> {
+        let id = launch_session_id(Some(&request.launch_id))?;
+        validate_launch_uuid(&request.recovery_id)?;
+        if request.launch_id == request.recovery_id {
+            return Err("Invalid terminal launch recovery identity.".into());
+        }
+        let mut registry = self.0.lock().map_err(|_| "Terminal sessions are unavailable.")?;
+        if !registry.owner.as_ref().is_some_and(|(root, owner)| root == binding && owner == &request.context) {
+            return Err("The terminal renderer authority is stale. Refresh the terminal provider.".into());
+        }
+        match registry.used_launch_ids.get(&id) {
+            Some(Some(recovery)) if recovery == &request.recovery_id => {}
+            Some(_) => return Err("Terminal launch recovery is unavailable.".into()),
+            None => reserve_session_id(&mut registry, &id, true, Some(&request.recovery_id))?,
+        }
+        if let Some(session) = registry.sessions.get(&id) {
+            if session.binding != *binding || session.context != request.context {
+                return Err("Terminal launch recovery is unavailable.".into());
+            }
+            session.stop()?;
+            registry.sessions.remove(&id);
+        }
+        Ok(())
     }
     fn get(
         &self,
@@ -586,6 +673,7 @@ impl Sessions {
         let sessions = match self.0.lock() {
             Ok(mut sessions) => {
                 sessions.owner = None;
+                sessions.used_launch_ids.clear();
                 std::mem::take(&mut sessions.sessions)
             }
             Err(_) => return,
@@ -736,6 +824,9 @@ mod tests {
                         trusted: true,
                         cwd: ".".into(),
                         shell: Some("/bin/bash".into()),
+                        harness: None,
+                        launch_id: None,
+                        recovery_id: None,
                         cols: 91,
                         rows: 27,
                     },
@@ -834,6 +925,9 @@ mod tests {
                         trusted,
                         cwd: cwd.into(),
                         shell: Some("/bin/bash".into()),
+                        harness: None,
+                        launch_id: None,
+                        recovery_id: None,
                         cols,
                         rows: 24
                     }
@@ -866,10 +960,173 @@ mod tests {
     fn native_requests_have_closed_nested_contexts() {
         let valid = serde_json::json!({"context":{"workspaceId":"pty","generation":1,"clientId":"test-client"},"trusted":true,"cwd":".","shell":null,"cols":80,"rows":24});
         assert!(serde_json::from_value::<StartRequest>(valid.clone()).is_ok());
+        let mut identified = valid.clone();
+        identified["launchId"] = "00000000-0000-4000-8000-000000000001".into();
+        identified["recoveryId"] = "00000000-0000-4000-8000-000000000002".into();
+        assert!(serde_json::from_value::<StartRequest>(identified).is_ok());
+        let cancel = serde_json::json!({"context":{"workspaceId":"pty","generation":1,"clientId":"test-client"},"launchId":"00000000-0000-4000-8000-000000000001","recoveryId":"00000000-0000-4000-8000-000000000002"});
+        assert!(serde_json::from_value::<CancelLaunchRequest>(cancel.clone()).is_ok());
+        let mut bad_cancel = cancel;
+        bad_cancel["extra"] = true.into();
+        assert!(serde_json::from_value::<CancelLaunchRequest>(bad_cancel).is_err());
         let mut invalid = valid;
         invalid["context"]["unexpected"] = true.into();
         assert!(serde_json::from_value::<StartRequest>(invalid).is_err());
     }
+    #[test]
+    fn launch_identity_requires_a_canonical_random_uuid() {
+        let id = "00000000-0000-4000-8000-000000000001";
+        assert_eq!(launch_session_id(Some(id)).unwrap(), format!("terminal-launch-{id}"));
+        for invalid in [
+            "../escape",
+            "00000000-0000-1000-8000-000000000001",
+            "00000000000040008000000000000001",
+        ] {
+            assert!(launch_session_id(Some(invalid)).is_err());
+        }
+        assert!(launch_session_id(None).unwrap().starts_with("terminal-"));
+    }
+    #[test]
+    fn launch_reservations_are_bounded_and_cannot_be_reused() {
+        let mut registry = Registry::default();
+        reserve_session_id(&mut registry, "first", true, None).unwrap();
+        assert!(reserve_session_id(&mut registry, "first", true, None).is_err());
+        registry.used_launch_ids.extend((1..MAX_LAUNCH_IDS).map(|id| (id.to_string(), None)));
+        assert_eq!(registry.used_launch_ids.len(), MAX_LAUNCH_IDS);
+        assert!(reserve_session_id(&mut registry, "next", true, None).is_err());
+        assert!(reserve_session_id(&mut registry, "legacy", false, None).is_ok());
+    }
+    #[test]
+    fn cancellation_before_launch_reserves_only_the_authorized_identity() {
+        let fixture = Fixture::new();
+        let launch_id = "00000000-0000-4000-8000-000000000001";
+        let recovery_id = "00000000-0000-4000-8000-000000000002";
+        let request = CancelLaunchRequest {
+            context: fixture.request("").context,
+            launch_id: launch_id.into(),
+            recovery_id: recovery_id.into(),
+        };
+        fixture.sessions.cancel_launch(&fixture.binding, &request).unwrap();
+        fixture.sessions.cancel_launch(&fixture.binding, &request).unwrap();
+        let wrong = CancelLaunchRequest {
+            context: fixture.request("").context,
+            launch_id: launch_id.into(),
+            recovery_id: "00000000-0000-4000-8000-000000000003".into(),
+        };
+        assert!(fixture.sessions.cancel_launch(&fixture.binding, &wrong).is_err());
+        let stale = CancelLaunchRequest {
+            context: Context { generation: 2, ..fixture.request("").context },
+            launch_id: launch_id.into(),
+            recovery_id: recovery_id.into(),
+        };
+        assert!(fixture.sessions.cancel_launch(&fixture.binding, &stale).is_err());
+        let mut registry = fixture.sessions.0.lock().unwrap();
+        let id = launch_session_id(Some(launch_id)).unwrap();
+        assert!(reserve_session_id(&mut registry, &id, true, Some(recovery_id)).is_err());
+        let legacy = "00000000-0000-4000-8000-000000000004";
+        let legacy_id = launch_session_id(Some(legacy)).unwrap();
+        reserve_session_id(&mut registry, &legacy_id, true, None).unwrap();
+        drop(registry);
+        let legacy_request = CancelLaunchRequest {
+            context: fixture.request("").context,
+            launch_id: legacy.into(),
+            recovery_id: recovery_id.into(),
+        };
+        assert!(fixture.sessions.cancel_launch(&fixture.binding, &legacy_request).is_err());
+    }
+    #[test]
+    #[ignore = "Runs real Linux PTYs to check cancellation ownership and cleanup"]
+    fn real_pty_cancel_launch_stops_only_its_matching_process() {
+        let fixture = Fixture::new();
+        let first = "00000000-0000-4000-8000-000000000011";
+        let second = "00000000-0000-4000-8000-000000000012";
+        let first_recovery = "00000000-0000-4000-8000-000000000013";
+        let second_recovery = "00000000-0000-4000-8000-000000000014";
+        let delayed = "00000000-0000-4000-8000-000000000015";
+        let delayed_recovery = "00000000-0000-4000-8000-000000000016";
+        let start = |id: &str, recovery: &str| StartRequest {
+            context: fixture.request("").context,
+            trusted: true,
+            cwd: ".".into(),
+            shell: Some("/bin/bash".into()),
+            harness: None,
+            launch_id: Some(id.into()),
+            recovery_id: Some(recovery.into()),
+            cols: 80,
+            rows: 24,
+        };
+        let preempt = CancelLaunchRequest {
+            context: fixture.request("").context,
+            launch_id: delayed.into(),
+            recovery_id: delayed_recovery.into(),
+        };
+        fixture.sessions.cancel_launch(&fixture.binding, &preempt).unwrap();
+        assert!(fixture.sessions.start(fixture.binding.clone(), start(delayed, delayed_recovery)).is_err());
+        let one = fixture.sessions.start(fixture.binding.clone(), start(first, first_recovery)).unwrap();
+        let two = fixture.sessions.start(fixture.binding.clone(), start(second, second_recovery)).unwrap();
+        let cancel = |recovery: &str| CancelLaunchRequest {
+            context: fixture.request("").context,
+            launch_id: first.into(),
+            recovery_id: recovery.into(),
+        };
+        assert!(fixture.sessions.cancel_launch(&fixture.binding, &cancel(second_recovery)).is_err());
+        fixture.input(&one.session_id, "printf 'FIRST_%s\\n' ALIVE\r");
+        fixture.wait_text(&one.session_id, "FIRST_ALIVE");
+        fixture.sessions.cancel_launch(&fixture.binding, &cancel(first_recovery)).unwrap();
+        fixture.sessions.cancel_launch(&fixture.binding, &cancel(first_recovery)).unwrap();
+        gone(one.pid as i32);
+        fixture.input(&two.session_id, "printf 'SECOND_%s\\n' ALIVE\r");
+        fixture.wait_text(&two.session_id, "SECOND_ALIVE");
+        assert!(fixture.sessions.start(fixture.binding.clone(), start(first, first_recovery)).is_err());
+        fixture.sessions.close(&fixture.binding, &fixture.request(&two.session_id)).unwrap();
+        gone(two.pid as i32);
+    }
+    #[test]
+    #[ignore = "Runs a real Linux PTY to check launch identity and collision protection"]
+    fn real_pty_rejects_duplicate_launch_identity_without_stopping_the_existing_session() {
+        let fixture = Fixture::new();
+        let token = "00000000-0000-4000-8000-000000000001";
+        let request = || StartRequest {
+            context: fixture.request("").context,
+            trusted: true,
+            cwd: ".".into(),
+            shell: Some("/bin/bash".into()),
+            harness: None,
+            launch_id: Some(token.into()),
+            recovery_id: None,
+            cols: 80,
+            rows: 24,
+        };
+        let first = fixture.sessions.start(fixture.binding.clone(), request()).unwrap();
+        assert_eq!(first.session_id, format!("terminal-launch-{token}"));
+        assert!(fixture.sessions.start(fixture.binding.clone(), request()).is_err());
+        fixture.input(&first.session_id, "printf 'IDENTITY_%s\\n' ALIVE\r");
+        fixture.wait_text(&first.session_id, "IDENTITY_ALIVE");
+        fixture.sessions.close(&fixture.binding, &fixture.request(&first.session_id)).unwrap();
+        gone(first.pid as i32);
+        fixture.sessions.claim(fixture.binding.clone(), &fixture.request("").context).unwrap();
+        assert!(fixture.sessions.start(fixture.binding.clone(), request()).is_err());
+    }
+    #[test]
+    #[ignore = "requires an installed Codex CLI, a fresh home and offline Linux PTY"]
+    fn real_codex_terminal_launch_displays_the_sign_in_screen_and_stops() {
+        let fixture = Fixture::new();
+        let start = fixture.sessions.start(fixture.binding.clone(), StartRequest {
+            context: fixture.request("").context,
+            trusted: true,
+            cwd: ".".into(),
+            shell: None,
+            harness: Some(super::super::TerminalHarness::Codex),
+            launch_id: None,
+            recovery_id: None,
+            cols: 80,
+            rows: 24,
+        }).unwrap();
+        fixture.wait_text(&start.session_id, "Sign in with ChatGPT");
+        fixture.sessions.stop(&fixture.binding, &fixture.request(&start.session_id)).unwrap();
+        gone(start.pid as i32);
+    }
+
     #[test]
     #[ignore = "Runs a real Linux PTY, shell, JDK, and owned process signals"]
     fn real_pty_preserves_shell_state_java_resize_ctrl_c_and_owned_job_cleanup() {

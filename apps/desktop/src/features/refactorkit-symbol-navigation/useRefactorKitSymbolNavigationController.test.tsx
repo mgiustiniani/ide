@@ -62,14 +62,14 @@ function runtime(): RefactorKitLanguageAdapterRuntime {
   };
 }
 
-function capabilities(): RefactorKitCapabilities {
+function capabilities(providerVersion = "0.6.2"): RefactorKitCapabilities {
   const semanticRuntime = runtime();
   const adapter = (languageId: "typescript" | "javascript", extensions: string[]) => ({
     languageId,
     extensions,
     backend: "typescript-language-server-4.3.4",
     runtime: semanticRuntime,
-    capabilities: ["workspaceSymbols", "definition"].map((operation) => ({
+    capabilities: ["workspaceSymbols", "definition", ...(providerVersion === "0.8.0" ? ["snapshotSymbolSearch"] : [])].map((operation) => ({
       operation,
       stability: "experimental" as const,
       evidence: "language-server" as const,
@@ -83,7 +83,7 @@ function capabilities(): RefactorKitCapabilities {
     api: "refactorkit",
     apiVersion: "0.2",
     provider: "refactorkit",
-    providerVersion: "0.6.2",
+    providerVersion,
     javaImportExternalClass: {
       supported: false,
       targetDirectory: false,
@@ -207,6 +207,7 @@ function stopResult(
 }
 
 interface HarnessOptions {
+  capabilities?: RefactorKitCapabilities;
   buffers?: SemanticNavigationEditorBuffer[];
   start?: (
     request: SavedSnapshotSemanticSessionStartRequest,
@@ -283,7 +284,7 @@ function createHarness(options: HarnessOptions = {}) {
   const dependencies: UseRefactorKitSymbolNavigationControllerDependencies = {
     refactorKit,
     status: { available: true },
-    capabilities: capabilities(),
+    capabilities: options.capabilities ?? capabilities(),
     isCheckingCapabilities: false,
     workspaceInfo: WORKSPACE,
     workspaceGeneration: 7,
@@ -510,6 +511,204 @@ describe("useRefactorKitSymbolNavigationController", () => {
     expect(harness.mocks.legacyReferences).not.toHaveBeenCalled();
     expect(localStorageWrite).not.toHaveBeenCalled();
     for (const spy of consoleSpies) expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("keeps the selected 0.8.0 provider identity through saved search and definition", async () => {
+    const harness = createHarness({ capabilities: capabilities("0.8.0") });
+    await submitSuccessfully(harness);
+    await act(() => harness.result.current.selectResult(harness.result.current.results[0]!));
+    expect(harness.mocks.startSavedSnapshotSemanticSession).toHaveBeenCalledWith(
+      expect.objectContaining({ providerVersion: "0.8.0" }),
+    );
+    expect(harness.mocks.searchSavedSnapshotSymbols).toHaveBeenCalledWith(
+      expect.objectContaining({ providerVersion: "0.8.0" }),
+    );
+    expect(harness.mocks.resolveSavedSnapshotDefinition).toHaveBeenCalledWith(
+      expect.objectContaining({ providerVersion: "0.8.0" }),
+    );
+    expect(harness.mocks.navigateToPoint).toHaveBeenCalledOnce();
+  });
+
+  it("retains the session for diagnostics when a saved buffer becomes dirty, while invalidating search", async () => {
+    const harness = createHarness({ capabilities: capabilities("0.8.0") });
+    await submitSuccessfully(harness);
+    const priorResult = harness.result.current.results[0]!;
+    harness.buffers[0]!.dirty = true;
+    harness.rerender();
+    await act(async () => Promise.resolve());
+
+    expect(harness.result.current.acceptedSession).not.toBeNull();
+    expect(harness.result.current.results).toEqual([]);
+    expect(harness.result.current.canSubmit).toBe(false);
+    await act(() => harness.result.current.selectResult(priorResult));
+    expect(harness.mocks.resolveSavedSnapshotDefinition).not.toHaveBeenCalled();
+    expect(harness.mocks.stopSavedSnapshotSemanticSession).not.toHaveBeenCalled();
+
+    harness.buffers[0]!.dirty = false;
+    harness.rerender();
+    await act(async () => Promise.resolve());
+    expect(harness.result.current.acceptedSession).toBeNull();
+    expect(harness.mocks.stopSavedSnapshotSemanticSession).toHaveBeenCalledOnce();
+  });
+
+  it("retires the diagnostics session when the participating buffer set changes", async () => {
+    const harness = createHarness({ capabilities: capabilities("0.8.0") });
+    await submitSuccessfully(harness);
+    harness.buffers[0]!.dirty = true;
+    harness.rerender();
+    await act(async () => Promise.resolve());
+    harness.buffers.push({ path: "/workspace/authorized/src/other.ts", savedState: "saved", dirty: false });
+    harness.rerender();
+    await act(async () => Promise.resolve());
+    expect(harness.result.current.acceptedSession).toBeNull();
+    expect(harness.mocks.stopSavedSnapshotSemanticSession).toHaveBeenCalledOnce();
+  });
+
+  it("withholds 0.8.0 navigation when snapshot search evidence is absent", async () => {
+    const evidence = capabilities("0.8.0");
+    if (!evidence.languageKernel?.available) throw new Error("missing test capabilities");
+    evidence.languageKernel.schema.adapters[0]!.capabilities =
+      evidence.languageKernel.schema.adapters[0]!.capabilities.filter(
+        ({ operation }) => operation !== "snapshotSymbolSearch",
+      );
+    const harness = createHarness({ capabilities: evidence });
+    await configureApprovedSearch(harness);
+    expect(harness.result.current.canSubmit).toBe(false);
+    await act(() => harness.result.current.submit());
+    expect(harness.mocks.startSavedSnapshotSemanticSession).not.toHaveBeenCalled();
+  });
+
+  it("withholds 0.8.0 navigation when snapshot search has no language-server evidence", async () => {
+    const evidence = capabilities("0.8.0");
+    if (!evidence.languageKernel?.available) throw new Error("missing test capabilities");
+    const snapshot = evidence.languageKernel.schema.adapters[0]!.capabilities.find(
+      ({ operation }) => operation === "snapshotSymbolSearch",
+    );
+    if (!snapshot) throw new Error("missing snapshot search");
+    snapshot.evidence = "none";
+    const harness = createHarness({ capabilities: evidence });
+    await configureApprovedSearch(harness);
+    expect(harness.result.current.canSubmit).toBe(false);
+    await act(() => harness.result.current.submit());
+    expect(harness.mocks.startSavedSnapshotSemanticSession).not.toHaveBeenCalled();
+  });
+
+  it("retires an active 0.8.0 session when snapshot search evidence is withdrawn", async () => {
+    const evidence = capabilities("0.8.0");
+    const harness = createHarness({ capabilities: evidence });
+    await submitSuccessfully(harness);
+    if (!evidence.languageKernel?.available) throw new Error("missing test capabilities");
+    evidence.languageKernel.schema.adapters[0]!.capabilities =
+      evidence.languageKernel.schema.adapters[0]!.capabilities.filter(
+        ({ operation }) => operation !== "snapshotSymbolSearch",
+      );
+    await act(() => harness.result.current.selectResult(harness.result.current.results[0]!));
+    expect(harness.mocks.resolveSavedSnapshotDefinition).not.toHaveBeenCalled();
+    expect(harness.mocks.stopSavedSnapshotSemanticSession).toHaveBeenCalledOnce();
+    expect(harness.result.current.results).toEqual([]);
+    expect(harness.result.current.hasActiveSession).toBe(false);
+    expect(harness.mocks.navigateToPoint).not.toHaveBeenCalled();
+  });
+
+  it("retires and stops the exact session invalidated by diagnostics", async () => {
+    const harness = createHarness({ capabilities: capabilities("0.8.0") });
+    await submitSuccessfully(harness);
+    const session = harness.result.current.acceptedSession!;
+    act(() => harness.result.current.retireDiagnosticsSession(session));
+    expect(harness.result.current.acceptedSession).toBeNull();
+    expect(harness.result.current.results).toEqual([]);
+    await waitFor(() => expect(harness.mocks.stopSavedSnapshotSemanticSession).toHaveBeenCalledOnce());
+    expect(harness.mocks.stopSavedSnapshotSemanticSession).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId: session.sessionId, workspaceId: session.workspaceId }),
+    );
+  });
+
+  it("ignores a diagnostics invalidation with a different lease or workspace root", async () => {
+    const harness = createHarness({ capabilities: capabilities("0.8.0") });
+    await submitSuccessfully(harness);
+    const session = harness.result.current.acceptedSession!;
+    act(() => harness.result.current.retireDiagnosticsSession({ ...session, semanticLease: `semantic-${"b".repeat(36)}` }));
+    act(() => harness.result.current.retireDiagnosticsSession({ ...session, workspaceRoot: "/workspace/other" }));
+    expect(harness.result.current.acceptedSession).toBe(session);
+    expect(harness.result.current.results).toHaveLength(1);
+    expect(harness.mocks.stopSavedSnapshotSemanticSession).not.toHaveBeenCalled();
+  });
+
+  it("does not stop a diagnostics session while workspace switching has begun", async () => {
+    const harness = createHarness({ capabilities: capabilities("0.8.0") });
+    await submitSuccessfully(harness);
+    const session = harness.result.current.acceptedSession!;
+    harness.context.isSwitching = true;
+    act(() => harness.result.current.retireDiagnosticsSession(session));
+    expect(harness.result.current.acceptedSession).toBe(session);
+    expect(harness.mocks.stopSavedSnapshotSemanticSession).not.toHaveBeenCalled();
+  });
+
+  it("does not retire a newer session after an old diagnostics response", async () => {
+    let starts = 0;
+    const harness = createHarness({ capabilities: capabilities("0.8.0"), start: async (request) => {
+      starts += 1;
+      return startResult(request, starts === 1 ? {} : {
+        sessionId: `refactorkit-semantic-session-v1:${"b".repeat(64)}`,
+        semanticLease: `semantic-${"b".repeat(36)}`,
+      });
+    } });
+    await submitSuccessfully(harness);
+    const oldSession = harness.result.current.acceptedSession!;
+    await act(() => harness.result.current.submit());
+    const newSession = harness.result.current.acceptedSession!;
+    expect(newSession.sessionId).not.toBe(oldSession.sessionId);
+    act(() => harness.result.current.retireDiagnosticsSession(oldSession));
+    expect(harness.result.current.acceptedSession).toBe(newSession);
+    expect(harness.result.current.results).toHaveLength(1);
+    expect(harness.mocks.stopSavedSnapshotSemanticSession).toHaveBeenCalledOnce();
+  });
+
+  it("clears a pending definition when diagnostics invalidates its session", async () => {
+    const pending = deferred<SavedSnapshotDefinitionResult>();
+    let captured: SavedSnapshotDefinitionRequest | undefined;
+    const harness = createHarness({ capabilities: capabilities("0.8.0"), definition: (request) => {
+      captured = request;
+      return pending.promise;
+    } });
+    await submitSuccessfully(harness);
+    const session = harness.result.current.acceptedSession!;
+    let selection!: Promise<void>;
+    act(() => { selection = harness.result.current.selectResult(harness.result.current.results[0]!); });
+    await waitFor(() => expect(captured).toBeDefined());
+    act(() => harness.result.current.retireDiagnosticsSession(session));
+    expect(harness.result.current.isBusy).toBe(false);
+    pending.resolve(definitionResult(captured!));
+    await act(async () => selection);
+    expect(harness.mocks.navigateToPoint).not.toHaveBeenCalled();
+  });
+
+  it("keeps a queued newer search busy when diagnostics invalidates the old session", async () => {
+    const pending = deferred<SavedSnapshotDefinitionResult>();
+    let captured: SavedSnapshotDefinitionRequest | undefined;
+    let starts = 0;
+    const harness = createHarness({ capabilities: capabilities("0.8.0"),
+      start: async (request) => startResult(request, ++starts === 1 ? {} : {
+        sessionId: `refactorkit-semantic-session-v1:${"b".repeat(64)}`,
+        semanticLease: `semantic-${"b".repeat(36)}`,
+      }),
+      definition: (request) => { captured = request; return pending.promise; },
+    });
+    await submitSuccessfully(harness);
+    const oldSession = harness.result.current.acceptedSession!;
+    let selection!: Promise<void>;
+    act(() => { selection = harness.result.current.selectResult(harness.result.current.results[0]!); });
+    await waitFor(() => expect(captured).toBeDefined());
+    let replacement!: Promise<void>;
+    act(() => { replacement = harness.result.current.submit(); });
+    act(() => harness.result.current.retireDiagnosticsSession(oldSession));
+    expect(harness.result.current.isBusy).toBe(true);
+    pending.resolve(definitionResult(captured!));
+    await act(async () => { await selection; await replacement; });
+    expect(harness.result.current.acceptedSession?.sessionId).not.toBe(oldSession.sessionId);
+    expect(harness.result.current.results).toHaveLength(1);
+    expect(harness.result.current.refusal).toBeNull();
+    expect(harness.mocks.navigateToPoint).not.toHaveBeenCalled();
   });
 
   it("requires explicit per-session approval before any provider invocation", async () => {
@@ -781,4 +980,69 @@ describe("useRefactorKitSymbolNavigationController", () => {
       expect(consoleWarn).not.toHaveBeenCalled();
     },
   );
+
+  it.each(["search", "definition"] as const)(
+    "retires a stale saved-snapshot session after a %s refusal and permits a fresh search",
+    async (stage) => {
+      const harness = createHarness();
+      const stale = Object.assign(new Error("private provider detail"), { code: "REFACTORKIT_SEMANTIC_SNAPSHOT_STALE" });
+      await configureApprovedSearch(harness);
+      if (stage === "search") harness.mocks.searchSavedSnapshotSymbols.mockRejectedValueOnce(stale);
+      await act(() => harness.result.current.submit());
+      if (stage === "definition") {
+        harness.mocks.resolveSavedSnapshotDefinition.mockRejectedValueOnce(stale);
+        await act(() => harness.result.current.selectResult(harness.result.current.results[0]!));
+      }
+      expect(harness.result.current.refusal).toBe("The semantic session is no longer current. Run the search again.");
+      expect(harness.result.current.hasActiveSession).toBe(false);
+      expect(harness.result.current.acceptedSession).toBeNull();
+      expect(harness.result.current.results).toEqual([]);
+      expect(harness.mocks.navigateToPoint).not.toHaveBeenCalled();
+      expect(harness.mocks.stopSavedSnapshotSemanticSession).not.toHaveBeenCalled();
+      await act(() => harness.result.current.submit());
+      expect(harness.result.current.hasActiveSession).toBe(true);
+      expect(harness.result.current.results).toHaveLength(1);
+    },
+  );
+
+  it.each(["search", "definition"] as const)(
+    "retires a terminated semantic session after %s and allows retry",
+    async (stage) => {
+      const harness = createHarness();
+      const ended = Object.assign(new Error("private detail"), {
+        code: "REFACTORKIT_SEMANTIC_SESSION_ENDED",
+      });
+      await configureApprovedSearch(harness);
+      if (stage === "search") harness.mocks.searchSavedSnapshotSymbols.mockRejectedValueOnce(ended);
+      await act(() => harness.result.current.submit());
+      if (stage === "definition") {
+        harness.mocks.resolveSavedSnapshotDefinition.mockRejectedValueOnce(ended);
+        await act(() => harness.result.current.selectResult(harness.result.current.results[0]!));
+      }
+      expect(harness.result.current.hasActiveSession).toBe(false);
+      expect(harness.result.current.acceptedSession).toBeNull();
+      expect(harness.result.current.results).toEqual([]);
+      expect(harness.result.current.refusal).toBe("The semantic session ended. Run the search again.");
+      expect(harness.mocks.navigateToPoint).not.toHaveBeenCalled();
+      await act(() => harness.result.current.submit());
+      expect(harness.result.current.hasActiveSession).toBe(true);
+      expect(harness.result.current.results).toHaveLength(1);
+    },
+  );
+
+  it("ignores a stale refusal received after workspace switching begins", async () => {
+    const harness = createHarness();
+    await submitSuccessfully(harness);
+    const pending = deferred<SavedSnapshotDefinitionResult>();
+    harness.mocks.resolveSavedSnapshotDefinition.mockReturnValueOnce(pending.promise);
+    let selection!: Promise<void>;
+    act(() => { selection = harness.result.current.selectResult(harness.result.current.results[0]!); });
+    await waitFor(() => expect(harness.mocks.resolveSavedSnapshotDefinition).toHaveBeenCalledOnce());
+    harness.context.isSwitching = true;
+    pending.reject(Object.assign(new Error("private detail"), { code: "REFACTORKIT_SEMANTIC_SNAPSHOT_STALE" }));
+    await act(async () => selection);
+    expect(harness.result.current.refusal).toBeNull();
+    expect(harness.result.current.error).toBeNull();
+    expect(harness.mocks.navigateToPoint).not.toHaveBeenCalled();
+  });
 });

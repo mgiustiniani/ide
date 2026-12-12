@@ -1,4 +1,4 @@
-import type { RefactorPreviewRequest, RefactorPreviewResult } from "@ide/contracts";
+import type { JavaEditorRenameSelectionRequest, RefactorPreviewRequest, RefactorPreviewResult } from "@ide/contracts";
 import { isJavaProjectOperationContext } from "@ide/contracts";
 import { isNormalizedWorkspaceRelativePath } from "@ide/web-core/editor-open-coordinator";
 
@@ -8,14 +8,40 @@ const hash = (value: unknown): value is string =>
 
 /** Use the same native session as immutable Java queries; no saved-source fallback. */
 export function javaEditorPreviewWire(request: RefactorPreviewRequest) {
-  const overlay = request.editorOverlay;
-  const paths = new Set<string>();
   if (
     (request.editorMutationMode !== undefined &&
       request.editorMutationMode !== "durable-editor-owned") ||
-    !request.projectContext ||
-    !isJavaProjectOperationContext(request.projectContext) ||
-    !overlay ||
+    (request.expectedSelectionHash !== undefined &&
+      (!hash(request.expectedSelectionHash) || request.editorMutationMode !== "durable-editor-owned")) ||
+    !request.projectContext || !request.editorOverlay
+  ) throw new Error(INVALID);
+  return {
+    ...javaEditorSelectionWire({
+      path: request.target.path,
+      authority: request.authority,
+      requestId: request.requestId,
+      projectContext: request.projectContext,
+      editorOverlay: request.editorOverlay,
+    }),
+    editorRefactoring: {
+      ...(request.editorMutationMode ? { mutationMode: request.editorMutationMode } : {}),
+      ...(request.expectedSelectionHash ? { expectedSelectionHash: request.expectedSelectionHash } : {}),
+      operation: request.operation,
+      target: { ...request.target },
+      changeIntent: request.changeIntent,
+      ...(request.formatterProfile
+        ? { formatterProfile: structuredClone(request.formatterProfile) }
+        : {}),
+      selectionGeneration: request.selectionGeneration,
+    },
+  };
+}
+
+export function javaEditorSelectionWire(request: JavaEditorRenameSelectionRequest) {
+  const overlay = request.editorOverlay;
+  const paths = new Set<string>();
+  if (
+    !isJavaProjectOperationContext(request.projectContext) || !overlay ||
     !Array.isArray(overlay.documents) ||
     !overlay.documents.length ||
     overlay.documents.length > 128 ||
@@ -39,7 +65,7 @@ export function javaEditorPreviewWire(request: RefactorPreviewRequest) {
     overlay.position.character < 0
   )
     throw new Error(INVALID);
-  const document = overlay.documents.find((d) => d.path === request.target.path);
+  const document = overlay.documents.find((d) => d.path === request.path);
   if (!document) throw new Error("Open the Java source before reviewing its draft.");
   return {
     workspaceId: request.authority.workspaceId,
@@ -52,16 +78,6 @@ export function javaEditorPreviewWire(request: RefactorPreviewRequest) {
     position: { ...overlay.position },
     includeDeclaration: true,
     limit: 1,
-    editorRefactoring: {
-      ...(request.editorMutationMode ? { mutationMode: request.editorMutationMode } : {}),
-      operation: request.operation,
-      target: { ...request.target },
-      changeIntent: request.changeIntent,
-      ...(request.formatterProfile
-        ? { formatterProfile: structuredClone(request.formatterProfile) }
-        : {}),
-      selectionGeneration: request.selectionGeneration,
-    },
   };
 }
 
@@ -134,6 +150,7 @@ export async function verifyJavaEditorPreview(
     !receipt ||
     !documents ||
     receipt.baseSnapshotHash !== request.projectContext?.snapshotHash ||
+    (request.expectedSelectionHash !== undefined && receipt.selectionHash !== request.expectedSelectionHash) ||
     (request.editorMutationMode
       ? receipt.mutationMode !== request.editorMutationMode
       : result.applyEligibility.eligible || receipt.mutationMode !== undefined) ||

@@ -12,6 +12,7 @@ import { render, screen } from "@testing-library/react";
 // Mock xterm.js to avoid Canvas/matchMedia issues in jsdom
 vi.mock("@xterm/xterm", () => ({
   Terminal: vi.fn(() => ({
+    options: {},
     loadAddon: vi.fn(),
     open: vi.fn(),
     write: vi.fn(),

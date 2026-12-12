@@ -8,7 +8,7 @@ import type {
   PiAgentStatus,
   WorkspaceInfo,
 } from "@ide/contracts";
-import type { AiAgentPort } from "@ide/web-core/ports";
+import type { PiRpcAgentPort } from "@ide/web-core/ports";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useAiAgentController } from "./useAiAgentController";
@@ -76,7 +76,7 @@ function createHarness() {
     text: `response:${prompt}`,
   }));
 
-  const aiAgent: AiAgentPort = {
+  const aiAgent: PiRpcAgentPort = {
     getSettings,
     getStatus,
     listCommands,
@@ -193,8 +193,8 @@ describe("useAiAgentController", () => {
 
   it("keeps command loading workspace-scoped and accepts only the newest request", async () => {
     const harness = createHarness();
-    (harness.aiAgent as Partial<AiAgentPort>).getSessionMessages = undefined;
-    (harness.aiAgent as Partial<AiAgentPort>).listAgentRuns = undefined;
+    (harness.aiAgent as Partial<PiRpcAgentPort>).getSessionMessages = undefined;
+    (harness.aiAgent as Partial<PiRpcAgentPort>).listAgentRuns = undefined;
     const controller = renderController(harness);
     await waitForBootstrap(controller);
     harness.listCommands.mockClear();

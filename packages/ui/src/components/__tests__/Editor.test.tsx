@@ -570,6 +570,81 @@ describe("Editor", () => {
     expect(monacoHarness.focus).toHaveBeenCalledOnce();
   });
 
+  it("reveals and acknowledges a location when animation frames stop arriving", async () => {
+    const initial = {
+      ...baseProps,
+      language: "typescript" as const,
+      filePath: "example.ts",
+      content: "/* 😀 */ export class TypeSample {}",
+    };
+    const { rerender } = render(<Editor {...initial} />);
+    await waitFor(() => expect(screen.getByTestId("editor-monaco-layer")).toBeDefined());
+    await giveMonacoHostPositiveSize();
+
+    vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    const onRevealHandled = vi.fn();
+    rerender(
+      <Editor {...initial}
+        revealRequest={{ filePath: "example.ts", line: 1, column: 23, requestId: "paused" }}
+        onRevealHandled={onRevealHandled} />,
+    );
+
+    await waitFor(() => expect(onRevealHandled).toHaveBeenCalledWith("paused"), { timeout: 2500 });
+    expect(monacoHarness.currentPosition).toEqual({ lineNumber: 1, column: 23 });
+  });
+
+  it("cancels a pending timed reveal when a newer location replaces it", async () => {
+    const initial = {
+      ...baseProps,
+      language: "typescript" as const,
+      filePath: "example.ts",
+      content: "/* 😀 */ export class TypeSample {}",
+    };
+    const { rerender } = render(<Editor {...initial} />);
+    await waitFor(() => expect(screen.getByTestId("editor-monaco-layer")).toBeDefined());
+    await giveMonacoHostPositiveSize();
+
+    vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    const onRevealHandled = vi.fn();
+    rerender(<Editor {...initial} onRevealHandled={onRevealHandled}
+      revealRequest={{ filePath: "example.ts", line: 1, column: 2, requestId: "old" }} />);
+    rerender(<Editor {...initial} onRevealHandled={onRevealHandled}
+      revealRequest={{ filePath: "example.ts", line: 1, column: 23, requestId: "new" }} />);
+
+    await waitFor(() => expect(onRevealHandled).toHaveBeenCalledWith("new"), { timeout: 2500 });
+    expect(onRevealHandled).not.toHaveBeenCalledWith("old");
+    expect(monacoHarness.setPosition).not.toHaveBeenCalledWith({ lineNumber: 1, column: 2 });
+    expect(monacoHarness.currentPosition).toEqual({ lineNumber: 1, column: 23 });
+  });
+
+  it("keeps a user's cursor movement after a timed reveal", async () => {
+    const initial = {
+      ...baseProps,
+      language: "typescript" as const,
+      filePath: "example.ts",
+      content: "/* 😀 */ export class TypeSample {}",
+    };
+    const { rerender } = render(<Editor {...initial} />);
+    await waitFor(() => expect(screen.getByTestId("editor-monaco-layer")).toBeDefined());
+    await giveMonacoHostPositiveSize();
+    vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    const onRevealHandled = vi.fn();
+    rerender(<Editor {...initial} onRevealHandled={onRevealHandled}
+      revealRequest={{ filePath: "example.ts", line: 1, column: 23, requestId: "user" }} />);
+
+    await waitFor(() => expect(monacoHarness.currentPosition.column).toBe(23), { interval: 10 });
+    await act(async () => {
+      monacoHarness.currentPosition = { lineNumber: 1, column: 5 };
+      monacoHarness.cursorChangeListeners.forEach((listener) => listener({ source: "keyboard" }));
+    });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
+    expect(onRevealHandled).toHaveBeenCalledOnce();
+    expect(monacoHarness.currentPosition).toEqual({ lineNumber: 1, column: 5 });
+  });
+
   it("waits for target buffer synchronization before revealing and acknowledging a location", async () => {
     const initial = {
       ...baseProps,

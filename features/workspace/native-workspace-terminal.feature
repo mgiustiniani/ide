@@ -1,9 +1,10 @@
 @REQ-IDE-WORKSPACE-TERMINAL-001 @desktop @native-gui @functional-requirement @resilience @partial @native-workspace-terminal
 Business Need: Use an owned interactive shell for saved workspace files
   Java developers need a real terminal for compiler commands, interactive programs and long-running jobs.
-  This focused Linux release/no-bundle scenario exercises the production PTY and real GUI keyboard input.
-  It qualifies workspace trust, shell state, Java compilation, Ctrl+C, terminal resize, hidden-panel reattachment,
-  two independent sessions, renderer reload and normal application close. Other operating systems and packages remain unavailable or unqualified.
+  These Linux scenarios exercise the production PTY, native launch recovery and real GUI keyboard input.
+  They cover workspace trust, shell state, Java compilation, Ctrl+C, terminal resize, hidden-panel reattachment,
+  independent sessions, renderer reload and normal application close. The tested AppImage and display scope is recorded in ARC42;
+  other operating systems and packages remain unqualified.
 
   Scenario: Compile Java and stop only processes belonging to the selected terminal
     Given the native workspace terminal has an isolated Java source and two working directories
@@ -19,3 +20,21 @@ Business Need: Use an owned interactive shell for saved workspace files
     Then Stop preserves the other session and terminates the selected shell and its background job
     When the person reloads the interface with a running terminal and then closes a fresh active session
     Then renderer reload revokes the old terminal and normal application close terminates the final owned jobs
+
+  @native-codex-terminal
+  Scenario: Start and stop the installed Codex terminal harness with workspace trust
+    Given the native workspace terminal has an isolated Java source and two working directories
+    When the production desktop opens its integrated terminal
+    And the person trusts the workspace starts Codex from Commands and stops it
+
+  @native-agent-workbench
+  Scenario: Start a discovered terminal agent from the AI Workbench
+    Given the native workspace terminal has an isolated Java source and two working directories
+    When the production desktop opens its integrated terminal
+    And the person starts Codex from the AI Workbench after granting workspace trust
+
+  @native-terminal-launch-recovery
+  Scenario: Recover an uncertain terminal launch without affecting another session
+    Given the native workspace terminal has an isolated Java source and two working directories
+    When the production desktop opens its integrated terminal
+    Then native launch cancellation prevents a delayed start and stops only its own session

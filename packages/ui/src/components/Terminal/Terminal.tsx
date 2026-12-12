@@ -11,6 +11,7 @@ import { Terminal as XtermTerminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import type { TerminalOutput } from "@ide/contracts";
 import "@xterm/xterm/css/xterm.css";
+import { terminalTheme, useTerminalTheme } from "./terminal-theme";
 import { Icon } from "../ui/Icon";
 
 export interface TerminalProps {
@@ -35,26 +36,6 @@ export interface TerminalProps {
   /** Called to clear the terminal output. */
   onClear?: () => void;
 }
-
-/** ANSI colour codes for 16-colour palette (matches VS Code theme). */
-const ANSI_COLORS: Record<number, string> = {
-  0: "#1e1e1e", // black
-  1: "#ef4444", // red
-  2: "#22c55e", // green
-  3: "#eab308", // yellow
-  4: "#3b82f6", // blue
-  5: "#a855f7", // magenta
-  6: "#22d3ee", // cyan
-  7: "#d4d4d4", // white
-  8: "#6a6a6a", // bright black
-  9: "#ff6b6b", // bright red
-  10: "#4ade80", // bright green
-  11: "#facc15", // bright yellow
-  12: "#60a5fa", // bright blue
-  13: "#c084fc", // bright magenta
-  14: "#67e8f9", // bright cyan
-  15: "#ffffff", // bright white
-};
 
 export function Terminal({
   output,
@@ -109,28 +90,7 @@ export function Terminal({
       cursorStyle: "block",
       fontSize: 14,
       fontFamily: '"JetBrains Mono", "Fira Code", monospace',
-      theme: {
-        background: "#1e1e1e",
-        foreground: "#d4d4d4",
-        selectionBackground: "#264f78",
-        cursor: "#d4d4d4",
-        black: ANSI_COLORS[0],
-        red: ANSI_COLORS[1],
-        green: ANSI_COLORS[2],
-        yellow: ANSI_COLORS[3],
-        blue: ANSI_COLORS[4],
-        magenta: ANSI_COLORS[5],
-        cyan: ANSI_COLORS[6],
-        white: ANSI_COLORS[7],
-        brightBlack: ANSI_COLORS[8],
-        brightRed: ANSI_COLORS[9],
-        brightGreen: ANSI_COLORS[10],
-        brightYellow: ANSI_COLORS[11],
-        brightBlue: ANSI_COLORS[12],
-        brightMagenta: ANSI_COLORS[13],
-        brightCyan: ANSI_COLORS[14],
-        brightWhite: ANSI_COLORS[15],
-      },
+      theme: terminalTheme(xtermRef.current),
       allowTransparency: false,
       convertEol: true,
       // Enable input handling
@@ -289,10 +249,12 @@ export function Terminal({
     onClear?.();
   }, [onClear]);
 
+  useTerminalTheme(terminalRef, xtermRef);
+
   return (
-    <div className="h-full w-full flex flex-col bg-[#1e1e1e] glass-panel">
+    <div className="h-full w-full flex flex-col bg-[var(--surface-editor)]">
       {/* Terminal tab header with clear button */}
-      <div className="flex items-center justify-between px-2 py-1 text-xs text-[var(--text-muted)] border-b border-[var(--border-default)] bg-[var(--surface-header)] glass-header">
+      <div className="flex items-center justify-between px-2 py-1 text-xs text-[var(--text-muted)] border-b border-[var(--border-default)] bg-[var(--surface-header)]">
         <div className="flex items-center gap-2">
           {/* Session status dot with gradient */}
           <span
@@ -321,13 +283,13 @@ export function Terminal({
       {/* xterm.js container with glass effect */}
       <div
         ref={xtermRef}
-        className="flex-1 overflow-hidden px-2 py-1 glass-panel-inner"
+        className="flex-1 overflow-hidden px-2 py-1"
         style={{ minHeight: 0 }}
       />
 
       {/* Loading overlay (shown during initialisation) */}
       {!xtermReady && isLoading && (
-        <div className="absolute inset-0 flex items-center justify-center bg-[#1e1e1e] z-10">
+        <div className="absolute inset-0 flex items-center justify-center bg-[var(--surface-editor)] z-10">
           <div className="shimmer-lines">
             <div className="shimmer-line shimmer-line--short" />
             <div className="shimmer-line shimmer-line--medium" />

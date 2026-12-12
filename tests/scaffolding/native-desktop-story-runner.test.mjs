@@ -1782,6 +1782,8 @@ test("runtime PATH includes explicitly configured build tools and owned executab
     IDE_REFACTORKIT_DAEMON: "/home/developer/.local/bin/refactorkit",
     IDE_ALLOW_REFACTORKIT_DAEMON_OVERRIDE: "1",
     IDE_JAVA_CONTEXT_TEST_GRADLE: "/tools/gradle/bin/gradle",
+    IDE_JAVA_CONTEXT_TEST_JDK: "/tools/jdk",
+    IDE_STORY_NATIVE_AGENT_EXECUTABLE: "/tools/harness/bin/agent",
   };
   const prerequisites = {
     IDE_STORY_NATIVE_GUI_TAURI_DRIVER_PATH: "/owned/tauri/bin/tauri-driver",
@@ -1801,6 +1803,8 @@ test("runtime PATH includes explicitly configured build tools and owned executab
       "/usr/bin",
       "/owned/application",
       "/tools/gradle/bin",
+      "/tools/harness/bin",
+      "/tools/jdk/bin",
       "/bin",
     ].join(path.delimiter),
   );
@@ -1809,6 +1813,10 @@ test("runtime PATH includes explicitly configured build tools and owned executab
   assert.equal(sandboxEnvironment.PATH, "/home/developer/.local/bin:/usr/local/bin");
   assert.equal(sandboxEnvironment.IDE_REFACTORKIT_DAEMON, "/home/developer/.local/bin/refactorkit");
   assert.equal(Object.isFrozen(runtime), true);
+  const relativeJdk = createNativeDesktopRuntimeEnvironment(
+    { ...sandboxEnvironment, IDE_JAVA_CONTEXT_TEST_JDK: "relative-jdk" }, prerequisites,
+  );
+  assert.equal(relativeJdk.PATH.includes("relative-jdk"), false);
 });
 
 test("Java 27 Maven and Gradle native profiles isolate the matching context story", async () => {
@@ -2204,6 +2212,8 @@ test("implemented desktop discovery selects the exact harness and native require
       "@REQ-REFACTORKIT-JAVA-IMPORT-001",
       "@REQ-REFACTORKIT-TS-001",
       "@REQ-REFACTORKIT-TS-002",
+      "@REQ-REFACTORKIT-TS-002",
+      "@REQ-REFACTORKIT-TS-002",
       "@REQ-XCOM2-MACHINE-SETTINGS-001",
       "@REQ-XCOM2-PROJECT-BUILD-RECIPE-001",
       "@REQ-XCOM2-PROJECT-FOUNDRY-001",
@@ -2212,7 +2222,7 @@ test("implemented desktop discovery selects the exact harness and native require
       "@REQ-XCOM2-PROJECT-FOUNDRY-004",
     ],
   );
-  assertAuthoredSelection("implementedDesktopTauriHarness", 13, 347, harnessSelection);
+  assertAuthoredSelection("implementedDesktopTauriHarness", 15, 361, harnessSelection);
 });
 
 test("process scanning matches only the exact native sandbox environment value", async () => {

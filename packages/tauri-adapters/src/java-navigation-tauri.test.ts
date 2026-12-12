@@ -899,3 +899,39 @@ describe("saved-source Java navigation adapter", () => {
     expect(browserResult).not.toHaveProperty("locations");
   });
 });
+
+it("decodes the compiler signature only for the correlated immutable Java query", async () => {
+  const { kind: _kind, includeDeclaration: _declaration, limit: _limit, ...cursor } = request;
+  const query = {
+    ...cursor,
+    editorOverlay: { documents: [cursor.document] },
+    projectContext: {
+      projectPath: "", sdkHome: "/jdk", mavenRepository: "",
+      activeMavenProfiles: [], inactiveMavenProfiles: [],
+      snapshotHash: "a".repeat(64), contextHash: "b".repeat(64),
+      platformIdentities: ["c".repeat(64)],
+    },
+  };
+  const response = {
+    ...ready(), kind: "signatureHelp", activeSignature: 0, activeParameter: 1,
+    signatures: [{ label: "int sum(int a, int b)", parameters: [
+      { labelStart: 8, labelEnd: 13 }, { labelStart: 15, labelEnd: 20 },
+    ] }],
+    editorOverlay: {
+      baseSnapshotHash: query.projectContext.snapshotHash,
+      providerSnapshotHash: "d".repeat(64), overlayHash: "e".repeat(64),
+      documents: [{ path: cursor.document.path, version: cursor.document.version, contentSha256: "f".repeat(64) }],
+    },
+  };
+  const native = vi.mocked(invoke);
+  native.mockResolvedValueOnce(response);
+  const adapter = new TauriJavaNavigationAdapter();
+  await expect(adapter.querySignatureHelp(query)).resolves.toEqual({
+    status: "ready", label: "int sum(int a, int b)", activeParameter: { start: 15, end: 20 },
+  });
+  expect(native).toHaveBeenLastCalledWith("query_refactorkit_java_navigation", {
+    request: { ...query, kind: "signatureHelp", limit: 1, includeDeclaration: false },
+  });
+  native.mockResolvedValueOnce({ ...response, documentVersion: cursor.document.version - 1 });
+  await expect(adapter.querySignatureHelp(query)).rejects.toThrow("uncorrelated");
+});

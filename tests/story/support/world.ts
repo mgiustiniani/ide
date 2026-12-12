@@ -1,3 +1,4 @@
+import { matchesNativeArtifactEvidence } from "./native-artifact-evidence.js";
 import { After, setWorldConstructor, World, type IWorldOptions } from "@cucumber/cucumber";
 
 import {
@@ -650,12 +651,9 @@ export class StoryWorld extends World<StoryWorldParameters> {
         this.targetEvidence?.kind !== "tauri-webdriver" ||
         this.targetEvidence.nativeGui !== true ||
         this.targetEvidence.e2e !== true ||
-        this.targetEvidence.packagedApplication !== false ||
-        this.targetEvidence.artifactKind !== "release-no-bundle"
+        !matchesNativeArtifactEvidence(this.targetEvidence)
       ) {
-        throw new TypeError(
-          "The native Pi workspace Agent Story requires explicit release/no-bundle tauri-webdriver evidence",
-        );
+        throw new TypeError("The native Pi workspace Agent Story requires matching native runner artifact evidence");
       }
       session = new NativePiWorkspaceAgentStorySession();
     } else {

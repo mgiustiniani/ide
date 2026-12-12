@@ -415,6 +415,8 @@ export class RefactorKit070SnapshotProtocolFixture {
   #toolchainApproved = false;
   #searchRequested = false;
   #selectionRequested = false;
+  #refuseNextDefinitionAsStale = false;
+  #endNextDefinitionSession = false;
   #disposed = false;
 
   constructor() {
@@ -484,6 +486,22 @@ export class RefactorKit070SnapshotProtocolFixture {
             "The fixture received definition lookup without the current saved-snapshot search",
           );
           assert.deepEqual(args, { request: DEFINITION_REQUEST });
+          if (this.#endNextDefinitionSession) {
+            this.#endNextDefinitionSession = false;
+            this.#nativeSemanticSessionActive = false;
+            this.#nativeSearchAvailable = false;
+            throw { code: "REFACTORKIT_SEMANTIC_SESSION_ENDED", stage: "symbol-definition" };
+          }
+          if (this.#refuseNextDefinitionAsStale) {
+            this.#refuseNextDefinitionAsStale = false;
+            this.#nativeSemanticSessionActive = false;
+            this.#nativeSearchAvailable = false;
+            throw {
+              code: "REFACTORKIT_SEMANTIC_SNAPSHOT_STALE",
+              stage: "symbol-definition",
+              rpcCode: -32002,
+            };
+          }
           this.#definition = structuredClone(DEFINITION_RESULT);
           return structuredClone(DEFINITION_RESULT);
         }
@@ -681,6 +699,31 @@ export class RefactorKit070SnapshotProtocolFixture {
     );
     await waitFor(() => assert.equal(this.#navigations.length, 1));
     this.#selectionRequested = true;
+  }
+
+  async refuseStaleDefinition(): Promise<void> {
+    this.#refuseNextDefinitionAsStale = true;
+    fireEvent.click(this.#symbolSurface().getByRole("button", {
+      name: "Resolve definition for Service, CLASS",
+    }));
+    await waitFor(() => assert.match(
+      this.#symbolNavigation().refusal ?? "",
+      /semantic session is no longer current/i,
+    ));
+  }
+
+  async endDefinitionSession(): Promise<void> {
+    this.#endNextDefinitionSession = true;
+    fireEvent.click(this.#symbolSurface().getByRole("button", {
+      name: "Resolve definition for Service, CLASS",
+    }));
+    await waitFor(() => assert.match(this.#symbolNavigation().refusal ?? "", /session ended/i));
+  }
+
+  assertStaleDefinitionRetired(): void {
+    assert.equal(this.#symbolNavigation().hasActiveSession, false);
+    assert.deepEqual(this.#symbolNavigation().results, []);
+    assert.deepEqual(this.#navigations, []);
   }
 
   async assertSemanticDefinitionOpenedAtProviderPoint(): Promise<void> {

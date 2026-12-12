@@ -1,3 +1,4 @@
+import type { JavaEditorFileActions } from "./javaReviewCommands";
 import type { KotlinTestTemplateFramework } from "./kotlinTemplates";
 import type {
   EditorTab as EditorTabType,
@@ -212,81 +213,6 @@ export interface JavaEditorKotlinRenameActions {
   readonly context: { workspaceId: string; generation: number };
   readonly items: readonly { kind: JavaKotlinReviewKind; label: string }[];
   review(kind: JavaKotlinReviewKind, path: string, position: { line: number; column: number }): void;
-}
-
-export interface JavaEditorFileActions {
-  readonly context: { workspaceId: string; generation: number };
-  readonly operations: readonly (
-    | "format-file"
-    | "organize-imports"
-    | "rename-class"
-    | "rename-member"
-    | "add-method-parameter"
-    | "remove-method-parameter"
-    | "change-method-signature"
-    | "reorder-method-parameters"
-    | "make-static"
-    | "make-public"
-    | "change-field-type"
-    | "change-method-parameter-type"
-    | "inline-variable"
-    | "inline-method"
-    | "introduce-parameter-object"
-    | "extract-delegate"
-    | "inline-constant"
-    | "extract-constant"
-    | "extract-variable"
-    | "extract-method"
-    | "extract-parameter"
-    | "extract-field"
-    | "extract-interface"
-    | "extract-superclass"
-    | "pull-up-member"
-    | "push-down-member"
-    | "move-member"
-    | "lsp-change-visibility"
-    | "lsp-extract-parameter"
-    | "lsp-extract-superclass"
-  )[];
-  review(
-    operation:
-      | "format-file"
-      | "organize-imports"
-      | "rename-class"
-      | "rename-member"
-      | "add-method-parameter"
-      | "remove-method-parameter"
-      | "change-method-signature"
-      | "reorder-method-parameters"
-      | "make-static"
-      | "make-public"
-      | "change-field-type"
-      | "change-method-parameter-type"
-      | "inline-variable"
-      | "inline-method"
-      | "introduce-parameter-object"
-      | "extract-delegate"
-      | "inline-constant"
-      | "extract-constant"
-      | "extract-variable"
-      | "extract-method"
-      | "extract-parameter"
-      | "extract-field"
-      | "extract-interface"
-      | "extract-superclass"
-      | "pull-up-member"
-      | "push-down-member"
-      | "move-member",
-    document: { path: string; text: string; version?: number },
-    cursor?: CursorPosition,
-    selection?: { start: number; end: number },
-  ): void;
-  reviewLsp?(
-    operation: "lsp-change-visibility" | "lsp-extract-parameter" | "lsp-extract-superclass",
-    document: { path: string; text: string; version?: number },
-    cursor?: CursorPosition,
-    selection?: { start: number; end: number },
-  ): void;
 }
 
 export interface EditorProps {

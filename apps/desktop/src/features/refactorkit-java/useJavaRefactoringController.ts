@@ -30,6 +30,7 @@ import {
   javaEditorRefactoringPreviewOffered,
   javaEditorMutationOffered,
   javaMutationSelectionOffered,
+  javaUnifiedEditorRenameOffered,
 } from "@ide/contracts";
 import type { RefactorKitPort, EditorViewModel, JavaEditorRefactoringOutcome } from "@ide/web-core";
 import {
@@ -74,6 +75,7 @@ export const JAVA_SAFE_DELETE_REFERENCE_ANALYSIS_UNAVAILABLE =
 
 /** Internal workspace/request context carried by every live Java refactoring dialog. */
 export interface JavaRefactoringSelection {
+  expectedSelectionHash?: string;
   editorMutationMode?: "durable-editor-owned";
   editorDirtyPaths?: string[];
   editorOverlay?: RefactorPreviewRequest["editorOverlay"];
@@ -89,6 +91,7 @@ export interface JavaRefactoringSelection {
 }
 
 export interface JavaRefactoringDialogState {
+  editorRename?: { selectionHash: string; projectContext: JavaProjectOperationContext };
   status: JavaRefactoringDialogStatus;
   operation: RefactoringOperation;
   target: RefactoringTarget;
@@ -152,6 +155,11 @@ export interface JavaRefactoringController {
   canReopenApplied: boolean;
   /** Reopens the last closed saved-source result; it grants no new mutation authority. */
   reopenApplied(): boolean;
+  openRenameAtCursor(
+    document: { path: string; text: string },
+    cursor: { line: number; column: number },
+    isCurrent: () => boolean,
+  ): Promise<void>;
   open(
     operation: RefactoringOperation,
     target: RefactoringTarget,
@@ -199,6 +207,7 @@ function previewRequest(selection: JavaRefactoringSelection): RefactorPreviewReq
     ...(selection.formatterProfile ? { formatterProfile: selection.formatterProfile } : {}),
     ...(selection.editorOverlay ? { editorOverlay: selection.editorOverlay } : {}),
     ...(selection.editorMutationMode ? { editorMutationMode: selection.editorMutationMode } : {}),
+    ...(selection.expectedSelectionHash ? { expectedSelectionHash: selection.expectedSelectionHash } : {}),
   };
 }
 
@@ -272,6 +281,20 @@ function captureOperationProjectContext(
   return captureJavaProjectOperationContext(selected, {
     allowPartialContext: allowPartialMavenContext || allowPartialGradleContext,
   });
+}
+
+type CapturedJavaBuffers = ReturnType<NonNullable<UseJavaRefactoringControllerDependencies["captureEditorBuffers"]>>["documents"];
+
+function projectJavaBuffers(documents: CapturedJavaBuffers, context?: JavaProjectOperationContext) {
+  return documents.filter(({ path }) => path.endsWith(".java") &&
+    (!context?.projectPath || path.startsWith(`${context.projectPath}/`)));
+}
+
+function javaCursorOverlay(documents: CapturedJavaBuffers, cursor?: { line: number; column: number } | null) {
+  return {
+    documents: documents.map(({ path, text, version }) => ({ path, text, version })),
+    position: cursor ? { line: cursor.line - 1, character: cursor.column - 1 } : { line: 0, character: 0 },
+  };
 }
 
 /**
@@ -417,6 +440,7 @@ export function useJavaRefactoringController(
       editorCursor?: { path: string; line: number; column: number },
       changeIntent?: RefactorKitChangeIntent,
       editorSelectionSnapshot?: { path: string; text: string },
+      editorRename?: JavaRefactoringDialogState["editorRename"],
     ): void => {
       invalidate(true);
       dialogProviderRef.current = editorDependenciesRef.current.refactorKit;
@@ -431,20 +455,62 @@ export function useJavaRefactoringController(
         result: null,
         rollback: null,
         ...(editorSelectionSnapshot ? { editorSelectionSnapshot } : {}),
+        ...(editorRename ? { editorRename } : {}),
         ...(editorCursor && editorCursor.path === target.path ? { editorCursor } : {}),
       });
     },
     [invalidate],
   );
 
+  const openRenameAtCursor = useCallback<JavaRefactoringController["openRenameAtCursor"]>(
+    async (document, cursor, isCurrent) => {
+      const current = editorDependenciesRef.current;
+      if (dialogRef.current)
+        throw new Error("Close the current Java review before starting a new rename.");
+      const provider = current.refactorKit;
+      const workspaceId = workspaceIdRef.current;
+      const workspaceGeneration = currentWorkspaceGeneration();
+      const projectContext = captureJavaProjectOperationContext(current.getProjectContext?.());
+      const capture = current.captureEditorBuffers?.();
+      if (!workspaceId || !projectContext || !capture || !provider.selectJavaEditorRename ||
+          !current.beginEditorTransaction || !provider.editorTransaction ||
+          !javaUnifiedEditorRenameOffered(capabilitiesRef.current) || writeInFlightRef.current)
+        throw new Error("Synchronize the Java project before starting a managed rename.");
+      const documents = projectJavaBuffers(capture.documents, projectContext);
+      if (!documents.some(item => item.path === document.path && item.text === document.text))
+        throw new Error("The Java editor changed. Invoke Rename again.");
+      const operation = ++operationRef.current;
+      const selection = await provider.selectJavaEditorRename({
+        path: document.path,
+        projectContext,
+        editorOverlay: javaCursorOverlay(documents, cursor),
+        authority: { workspaceId, workspaceGeneration },
+        requestId: `desktop-java-rename-selection-${++requestSequenceRef.current}`,
+      });
+      if (operation !== operationRef.current || !mountedRef.current) return;
+      if (provider !== editorDependenciesRef.current.refactorKit || writeInFlightRef.current ||
+          !javaUnifiedEditorRenameOffered(capabilitiesRef.current) || !provider.editorTransaction ||
+          !editorDependenciesRef.current.beginEditorTransaction || !editorDependenciesRef.current.captureEditorBuffers ||
+          workspaceId !== workspaceIdRef.current || workspaceGeneration !== currentWorkspaceGeneration() ||
+          !isCurrent() || !sameJavaProjectOperationContext(projectContext,
+            captureJavaProjectOperationContext(editorDependenciesRef.current.getProjectContext?.())))
+        throw new Error("The Java rename context changed. Invoke Rename again.");
+      capture.verify();
+      const target = { path: document.path, identity: "@cursor", kind: javaRefactoringTargetKind(selection.operation) };
+      open(selection.operation, target, { path: document.path, ...cursor }, undefined, document,
+        { projectContext, selectionHash: selection.selectionHash });
+    }, [currentWorkspaceGeneration, open],
+  );
+
   const setOperation = useCallback((operation: RefactoringOperation): void => {
     setDialog((current) => {
-      if (!current || current.status !== "idle") return current;
+      if (!current || current.status !== "idle" || current.editorRename) return current;
       const targetKind = javaRefactoringTargetKind(operation);
       const isCursorRename =
         current.target.identity === "@cursor" &&
         (operation === "rename-class" ||
           operation === "rename-member" ||
+          operation === "rename-local-variable" ||
           operation === "add-method-parameter" ||
           operation === "remove-method-parameter" ||
           operation === "change-method-signature" ||
@@ -479,7 +545,7 @@ export function useJavaRefactoringController(
 
   const setTarget = useCallback((target: RefactoringTarget): void => {
     setDialog((current) => {
-      if (!current || current.status !== "idle") return current;
+      if (!current || current.status !== "idle" || current.editorRename) return current;
       if (!supportsJavaRefactoringTarget(current.operation, target.kind)) return current;
       return { ...current, target, message: undefined };
     });
@@ -517,6 +583,9 @@ export function useJavaRefactoringController(
         capabilitiesRef.current,
         editorDependenciesRef.current.getProjectContext?.(),
       );
+      if (current.editorRename && (!javaUnifiedEditorRenameOffered(capabilitiesRef.current) ||
+          !sameJavaProjectOperationContext(current.editorRename.projectContext, projectContext)))
+        throw new Error("The Java rename context changed. Invoke Rename again.");
       if (
         [
           "batch-cleanup",
@@ -567,12 +636,16 @@ export function useJavaRefactoringController(
       const capture = projectContext
         ? editorDependenciesRef.current.captureEditorBuffers?.()
         : undefined;
-      const documents = capture?.documents.filter(
-        (d) =>
-          d.path.endsWith(".java") &&
-          (!projectContext?.projectPath || d.path.startsWith(`${projectContext.projectPath}/`)),
-      );
+      const documents = capture && projectJavaBuffers(capture.documents, projectContext);
       const cursorSelection = current.target.identity === "@cursor";
+      if (current.editorRename || current.operation === "rename-local-variable" && cursorSelection) {
+        const snapshot = current.editorSelectionSnapshot;
+        const document = documents?.find((item) => item.path === current.target.path);
+        const live = editorDependenciesRef.current.getCursorPosition?.(current.target.path);
+        if (!snapshot || !document || snapshot.path !== document.path || snapshot.text !== document.text ||
+            !live || live.line !== current.editorCursor?.line || live.column !== current.editorCursor?.column)
+          throw new Error("The Java cursor or draft changed. Invoke Rename again.");
+      }
       const savedMemberRename =
         current.operation === "rename-member" &&
         cursorSelection &&
@@ -707,12 +780,7 @@ export function useJavaRefactoringController(
           throw new Error("Place the cursor on the Java element before reviewing its draft.");
         if (cursorSelection && !documents.some((document) => document.path === current.target.path))
           throw new Error("Open the Java source in the editor before reviewing a cursor action.");
-        editorOverlay = {
-          documents: documents.map(({ path, text, version }) => ({ path, text, version })),
-          position: cursor
-            ? { line: cursor.line - 1, character: cursor.column - 1 }
-            : { line: 0, character: 0 },
-        };
+        editorOverlay = javaCursorOverlay(documents, cursor);
         capturedReview = capture.verify;
         editorDirtyPaths = documents.filter((d) => d.isDirty).map((d) => d.path);
       }
@@ -721,6 +789,7 @@ export function useJavaRefactoringController(
       return;
     }
     const selection: JavaRefactoringSelection = {
+      ...(current.editorRename ? { expectedSelectionHash: current.editorRename.selectionHash } : {}),
       ...(editorOverlay &&
       editorDependenciesRef.current.beginEditorTransaction &&
       dependencies.refactorKit.editorTransaction &&
@@ -822,7 +891,9 @@ export function useJavaRefactoringController(
     }
 
     let state: RefactorPreviewResult;
-    const intentError = validateRefactorChangeIntent(selection.operation, selection.changeIntent);
+    const intentError = validateRefactorChangeIntent(
+      selection.operation, selection.changeIntent, selection.editorOverlay ? "editor" : "saved",
+    );
     if (intentError) {
       setDialog({ ...current, message: intentError });
       return;
@@ -1627,6 +1698,7 @@ export function useJavaRefactoringController(
     canReopenApplied: dialog === null && !isWriting && retainedIsCurrent(),
     reopenApplied,
     open,
+    openRenameAtCursor,
     setOperation,
     setTarget,
     setChangeIntent,

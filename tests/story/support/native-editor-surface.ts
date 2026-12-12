@@ -115,6 +115,16 @@ export class NativeEditorSurface {
       return input !== undefined && document.activeElement === input;
     }, file);
   }
+  async focusFromTab(file: string): Promise<void> {
+    if (await this.hasFocus(file)) return;
+    await this.tab(file).click();
+    for (let attempt = 0; attempt < 20; attempt++) {
+      await this.browser().keys("Tab");
+      if (await this.hasFocus(file)) return;
+    }
+    throw new Error(`The editor for ${file} was not reachable through native keyboard focus.`);
+  }
+
   async focus(file: string): Promise<void> {
     // Monaco paints input overlays above tokens, and long lines extend beyond
     // the viewport. Observe a visible point inside the rendered editor, then use

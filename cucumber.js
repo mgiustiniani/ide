@@ -161,8 +161,25 @@ const javaFailsafeReactorAppImageNativeGui = {
 };
 const workspaceTerminalNativeGui = {
   ...common,
-  tags: "@REQ-IDE-WORKSPACE-TERMINAL-001 and @desktop and @native-gui and not @web",
+  tags: "@REQ-IDE-WORKSPACE-TERMINAL-001 and @desktop and @native-gui and not @native-codex-terminal and not @native-terminal-launch-recovery and not @native-agent-workbench and not @web",
   worldParameters: targets.desktopTauriWebdriver,
+};
+const workspaceTerminalAppImageNativeGui = {
+  ...workspaceTerminalNativeGui,
+  worldParameters: targets.desktopTauriAppImageWebdriver,
+};
+const workspaceTerminalRecoveryAppImageNativeGui = {
+  ...workspaceTerminalAppImageNativeGui,
+  tags: "@REQ-IDE-WORKSPACE-TERMINAL-001 and @native-terminal-launch-recovery and @desktop and @native-gui and not @web",
+};
+const workspaceAgentWorkbenchAppImageNativeGui = {
+  ...workspaceTerminalAppImageNativeGui,
+  tags: "@REQ-IDE-WORKSPACE-TERMINAL-001 and @native-agent-workbench and @desktop and @native-gui and not @web",
+};
+const workspaceCodexTerminalAppImageNativeGui = {
+  ...workspaceTerminalNativeGui,
+  tags: "@REQ-IDE-WORKSPACE-TERMINAL-001 and @native-codex-terminal and @desktop and @native-gui and not @web",
+  worldParameters: targets.desktopTauriAppImageWebdriver,
 };
 const javaDebuggerNativeGui = {
   ...common,
@@ -625,6 +642,15 @@ const javaProjectTextSearchNativeGui = {
   ...common,
   tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-java-text-search and @desktop and @native-gui and not @web",
   worldParameters: targets.desktopTauriWebdriver,
+};
+const typeScriptSymbolNavigationNativeGui = {
+  ...common,
+  tags: "(@REQ-REFACTORKIT-TS-001 or @REQ-REFACTORKIT-TS-002) and @native-ts-symbols and @desktop and @native-gui and not @web",
+  worldParameters: targets.desktopTauriWebdriver,
+};
+const typeScriptSymbolNavigationAppImageNativeGui = {
+  ...typeScriptSymbolNavigationNativeGui,
+  worldParameters: targets.desktopTauriAppImageWebdriver,
 };
 
 const javaEntryPointsNativeGui = {
@@ -2667,6 +2693,11 @@ const javaDraftImportsRenameNativeGui = {
   worldParameters: targets.desktopTauriWebdriver,
 };
 
+const javaDraftLocalRenameNativeGui = {
+  ...javaDraftRefactoringNativeGui,
+  tags: "@REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001 and @native-java-draft-local-rename and @desktop and @native-gui and not @web",
+};
+
 const javaProjectModelClassRefactoringNativeGui = {
   ...common,
   tags: "@REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001 and @native-java-project-model-class-refactoring and @desktop and @native-gui and not @web",
@@ -2731,6 +2762,16 @@ const javaDatabaseNativeGui = {
   ...common,
   tags: "@REQ-IDE-JAVA-DATABASE-001 and @java-database-native and not @native-java-database-plans and @desktop and @native-gui and not @web",
   worldParameters: targets.desktopTauriWebdriver,
+};
+const javaDatabaseWorkbenchAppImageNativeGui = {
+  ...common,
+  tags: "@REQ-IDE-JAVA-DATABASE-001 and @database-workbench-catalog and @desktop and @native-gui and not @web",
+  worldParameters: targets.desktopTauriAppImageWebdriver,
+};
+const javaDatabaseTransactionAppImageNativeGui = {
+  ...common,
+  tags: "@REQ-IDE-JAVA-DATABASE-001 and @database-workbench-transaction and @desktop and @native-gui and not @web",
+  worldParameters: targets.desktopTauriAppImageWebdriver,
 };
 const javaProjectModelPackageMoveNativeGui = {
   ...common,
@@ -2802,6 +2843,26 @@ const javaGradleDraftRecoveryAppImageNativeGui = {
   tags: "@REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001 and @native-java-gradle-draft-restart and @desktop and @native-gui and not @web",
   worldParameters: targets.desktopTauriAppImageWebdriver,
 };
+const javaDraftMemberRenameAppImageNativeGui = {
+  ...javaDraftRefactoringNativeGui,
+  worldParameters: targets.desktopTauriAppImageWebdriver,
+};
+const javaDraftLocalRenameAppImageNativeGui = {
+  ...javaDraftLocalRenameNativeGui,
+  worldParameters: targets.desktopTauriAppImageWebdriver,
+};
+const javaSignatureInspectionAppImageNativeGui = {
+  ...javaDraftLocalRenameAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001 and @native-java-signature-inspection and @desktop and @native-gui and not @web",
+};
+const javaUnifiedRenameAppImageNativeGui = {
+  ...javaDraftLocalRenameAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001 and @native-java-unified-rename and @desktop and @native-gui and not @web",
+};
+const javaUnifiedRenameRaceAppImageNativeGui = {
+  ...javaDraftLocalRenameAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001 and @native-java-unified-rename-race and @desktop and @native-gui and not @web",
+};
 const javaDraftRefactoringAppImageNativeGui = {
   ...javaDraftRefactoringNativeGui,
   tags: [javaDraftRefactoringNativeGui, javaDraftImportsRenameNativeGui, javaDraftRecoveryNativeGui]
@@ -2849,7 +2910,7 @@ const xcom2ProjectBuildRecipeTauriHarness = {
 
 const piWorkspaceAgentTauriHarness = {
   ...common,
-  tags: "@REQ-PI-WORKSPACE-AGENT-001",
+  tags: "@REQ-PI-WORKSPACE-AGENT-001 and not @native-real-pi",
   worldParameters: targets.desktopTauriHarness,
 };
 
@@ -3025,8 +3086,25 @@ const idePackagingTauriHarness = {
 
 const piWorkspaceAgentNativeGui = {
   ...common,
-  tags: "@REQ-PI-WORKSPACE-AGENT-001 and @desktop and @native-gui and not @web",
+  tags: "@REQ-PI-WORKSPACE-AGENT-001 and @desktop and @native-gui and not @web and not @native-real-pi",
   worldParameters: targets.desktopTauriWebdriver,
+};
+
+const piWorkspaceAgentAppImageNativeGui = {
+  ...piWorkspaceAgentNativeGui,
+  worldParameters: targets.desktopTauriAppImageWebdriver,
+};
+
+const piRealAgentAppImageNativeGui = {
+  ...common,
+  tags: "@REQ-PI-WORKSPACE-AGENT-001 and @native-real-pi and not @native-synthetic-lie",
+  worldParameters: targets.desktopTauriAppImageWebdriver,
+};
+
+const piSyntheticLieAppImageNativeGui = {
+  ...common,
+  tags: "@REQ-PI-WORKSPACE-AGENT-001 and @native-synthetic-lie",
+  worldParameters: targets.desktopTauriAppImageWebdriver,
 };
 
 const xcom2ProjectFoundryApplyTauriHarness = {
@@ -3113,6 +3191,10 @@ export {
   javaDebuggerNativeGui,
   javaDebuggerAppImageNativeGui,
   workspaceTerminalNativeGui,
+  workspaceTerminalAppImageNativeGui,
+  workspaceTerminalRecoveryAppImageNativeGui,
+  workspaceAgentWorkbenchAppImageNativeGui,
+  workspaceCodexTerminalAppImageNativeGui,
   javaJdiDebuggerNativeGui,
   javaJdiDebuggerAppImageNativeGui,
   javaJdiRunToCursorNativeGui,
@@ -3195,6 +3277,8 @@ export {
   java27V7OwnerOnlySourceOwnershipNativeGui,
   java27V7JdtlsDefinitionNativeGui,
   javaProjectTextSearchNativeGui,
+  typeScriptSymbolNavigationNativeGui,
+  typeScriptSymbolNavigationAppImageNativeGui,
   javaEntryPointsNativeGui,
   javaDeclaredProjectNativeGui,
   javaDeclaredProjectTestsNativeGui,
@@ -3654,6 +3738,7 @@ export {
   javaParameterTypeAppImageNativeGui,
   javaCursorParameterRemovalNativeGui,
   javaDraftRefactoringNativeGui,
+  javaDraftLocalRenameNativeGui,
   javaDraftImportsRenameNativeGui,
   javaProjectModelClassRefactoringNativeGui,
   httpClientNativeGui,
@@ -3667,6 +3752,8 @@ export {
   javaGradleProjectContextGitRebaseNativeGui,
   httpRequestFilesNativeGui,
   javaDatabaseNativeGui,
+  javaDatabaseWorkbenchAppImageNativeGui,
+  javaDatabaseTransactionAppImageNativeGui,
   javaDatabasePlansNativeGui,
   javaProjectModelPackageMoveNativeGui,
   javaProjectModelPackageMoveCommandPaletteNativeGui,
@@ -3682,6 +3769,11 @@ export {
   javaDraftRecoveryNativeGui,
   javaGradleDraftRecoveryAppImageNativeGui,
   javaDraftRefactoringAppImageNativeGui,
+  javaDraftLocalRenameAppImageNativeGui,
+  javaUnifiedRenameAppImageNativeGui,
+  javaUnifiedRenameRaceAppImageNativeGui,
+  javaSignatureInspectionAppImageNativeGui,
+  javaDraftMemberRenameAppImageNativeGui,
   javaMethodRefactoringAppImageNativeGui,
   javaGradleExtractMethodAppImageNativeGui,
   refactorKitJavaImportNativeGui,
@@ -3707,6 +3799,9 @@ export {
   refactorKitJavaProjectModelTauriHarness,
   refactorKitJavaBuildRunTauriHarness,
   piWorkspaceAgentNativeGui,
+  piWorkspaceAgentAppImageNativeGui,
+  piRealAgentAppImageNativeGui,
+  piSyntheticLieAppImageNativeGui,
   idePackagingTauriHarness,
   xcom2ProjectFoundryApplyTauriHarness,
   xcom2ProjectFoundryDestinationConflictTauriHarness,

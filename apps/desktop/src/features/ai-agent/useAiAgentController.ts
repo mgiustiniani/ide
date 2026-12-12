@@ -16,7 +16,7 @@ import type {
   AiAgentMessage as AiAgentPanelMessage,
   AiAgentResponseMessage,
 } from "@ide/ui";
-import type { AiAgentPort } from "@ide/web-core/ports";
+import type { PiRpcAgentPort } from "@ide/web-core/ports";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 type AiAgentChangedFile = NonNullable<AiAgentActivityEvent["changedFiles"]>[number];
@@ -679,7 +679,7 @@ export interface AiAgentWorkspaceCollaborator {
 }
 
 export interface UseAiAgentControllerDependencies {
-  aiAgent: AiAgentPort;
+  aiAgent: PiRpcAgentPort;
   workspaceInfo: WorkspaceInfo | null;
   isWorkspaceLoading: boolean;
   /** Desktop composition delegates workspace activation to useWorkspaceController. */

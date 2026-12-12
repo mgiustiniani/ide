@@ -50,6 +50,7 @@ const AUTHORITY = {
   projectSnapshotHash: `sha256:${"b".repeat(64)}`,
   providerSnapshotHash: "c".repeat(64),
 } as const;
+const SNAPSHOT_DIGEST = AUTHORITY.projectSnapshotHash.slice("sha256:".length);
 
 const DIAGNOSTICS_RUNTIME = {
   executionMode: "external-process",
@@ -310,7 +311,7 @@ const SOURCE_AUTHORITY_REQUEST = {
 
 const SOURCE_AUTHORITY_RESPONSE = {
   kind: "immutable-editor-overlay",
-  baseSnapshotHash: AUTHORITY.projectSnapshotHash,
+  baseSnapshotHash: SNAPSHOT_DIGEST,
   overlayHash: "3".repeat(64),
   providerSnapshotHash: AUTHORITY.providerSnapshotHash,
   documents: [
@@ -330,7 +331,7 @@ const DIAGNOSTICS_REQUEST = {
   workspaceId: AUTHORITY.workspaceId,
   workspaceGeneration: AUTHORITY.workspaceGeneration,
   sessionId: AUTHORITY.sessionId,
-  expectedSnapshotHash: AUTHORITY.projectSnapshotHash,
+  expectedSnapshotHash: SNAPSHOT_DIGEST,
   semanticLease: AUTHORITY.semanticLease,
   sourceAuthority: SOURCE_AUTHORITY_REQUEST,
 } as const;
@@ -419,7 +420,7 @@ function envelope(
     provider: { name: "refactorkit", version: PROVIDER_VERSION, apiVersion: "0.2" },
     backend: COMPILER_BACKEND,
     semanticLease: options.semanticLease ?? AUTHORITY.semanticLease,
-    projectSnapshotHash: AUTHORITY.projectSnapshotHash,
+    projectSnapshotHash: SNAPSHOT_DIGEST,
     providerSnapshotHash: AUTHORITY.providerSnapshotHash,
     sourceAuthority: SOURCE_AUTHORITY_RESPONSE,
     rangeEncoding: "utf-16",
@@ -877,6 +878,7 @@ export class RefactorKit070SnapshotDiagnosticsFixture {
       },
       {
         ...AUTHORITY,
+        projectSnapshotHash: SNAPSHOT_DIGEST,
         sourceAuthority: SOURCE_AUTHORITY_RESPONSE,
       },
     );
@@ -886,7 +888,7 @@ export class RefactorKit070SnapshotDiagnosticsFixture {
     const refused = this.#requireRefusedDiagnostics();
     const stale = this.#requireStaleDiagnostics();
     assert.equal(refused.status, "refused");
-    assert.equal(refused.failure?.code, "diagnostics.semanticLeaseStale");
+    assert.equal(refused.failure?.code, "diagnostics.unavailable");
     assert.deepEqual(refused.diagnostics, []);
     assert.equal(refused.semanticLease, AUTHORITY.semanticLease);
     assert.equal(stale.status, "refused");
@@ -955,7 +957,7 @@ export class RefactorKit070SnapshotDiagnosticsFixture {
     );
     assert.match(
       refused ?? "",
-      /refused:Refused.*Request refused.*Semantic session lease is stale/u,
+      /refused:Refused.*Request refused.*Diagnostics are temporarily unavailable/u,
     );
     assert.match(
       error ?? "",
@@ -1006,6 +1008,21 @@ export class RefactorKit070SnapshotDiagnosticsFixture {
     );
   }
 
+  async assertStaleLeaseRetiresDiagnostics(): Promise<void> {
+    const surface = this.#requireSurface();
+    const settings = surface.getByRole("dialog", { name: "Settings" });
+    fireEvent.click(within(settings).getByRole("button", { name: "Request diagnostics" }));
+    await waitFor(() => assert.equal(this.#diagnosticRequests.length, 5));
+    await waitFor(() => assert.equal(this.#nativeSemanticSessionActive, false));
+    await waitFor(() => {
+      const tab = surface.container.querySelector('#bottom-panel-tab-problems');
+      assert.ok(!tab || tab.getAttribute("aria-label")?.includes("0 problems"));
+    });
+    await waitFor(() => assert.equal([...this.#monacoMarkerCalls].reverse().find(
+      ({ owner }) => owner === "refactorkit-typescript-compiler",
+    )?.markers.length, 0));
+  }
+
   async dispose(): Promise<void> {
     if (this.#disposed) return;
     this.#disposed = true;
@@ -1035,9 +1052,14 @@ export class RefactorKit070SnapshotDiagnosticsFixture {
     const surface = this.#requireSurface();
     const file = await waitFor(() => surface.getByRole("treeitem", { name: "broken.ts" }));
     fireEvent.click(file);
-    await waitFor(() =>
-      assert.ok(surface.getByRole("textbox", { name: "Code editor for src/broken.ts" })),
-    );
+    try {
+      await waitFor(() =>
+        assert.ok(surface.getByRole("textbox", { name: "Code editor for src/broken.ts" })),
+      );
+    } catch (error) {
+      const alerts = surface.queryAllByRole("alert").map((alert) => alert.textContent).join("; ");
+      throw new Error(`The diagnostics story could not open the editor: ${alerts}`, { cause: error });
+    }
   }
 
   async #establishProductionSemanticSession(): Promise<void> {
@@ -1347,8 +1369,8 @@ export class RefactorKit070SnapshotDiagnosticsFixture {
       this.#refusedDiagnostics = envelope(request.requestId, "refused", {
         compilerAttestation: null,
         failure: {
-          code: "diagnostics.semanticLeaseStale",
-          message: "Semantic session lease is stale or belongs to another snapshot",
+          code: "diagnostics.unavailable",
+          message: "Diagnostics are temporarily unavailable",
         },
       });
       return structuredClone(this.#refusedDiagnostics);
@@ -1373,6 +1395,15 @@ export class RefactorKit070SnapshotDiagnosticsFixture {
         semanticLease: "semantic-00000000-0000-4000-8000-000000000000",
       });
       return structuredClone(this.#staleDiagnostics);
+    }
+    if (this.#diagnosticRequests.length === 5) {
+      return envelope(request.requestId, "refused", {
+        compilerAttestation: null,
+        failure: {
+          code: "diagnostics.semanticLeaseStale",
+          message: "Semantic session lease is stale or belongs to another snapshot",
+        },
+      });
     }
     assert.fail("The production App emitted an unexpected extra diagnostics.v2 request");
   }

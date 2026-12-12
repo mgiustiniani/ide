@@ -8,6 +8,8 @@ import {
   normalizeSavedSnapshotSemanticSessionStartResult,
   normalizeSavedSnapshotSemanticSessionStopResult,
   normalizeSavedSnapshotSymbolSearchResult,
+  isSemanticSnapshotStale,
+  isSemanticSessionEnded,
   type EditorPoint,
   type RefactorKitCapabilities,
   type RefactorKitCommandResult,
@@ -33,11 +35,14 @@ import type {
   SemanticSymbolSearchResult,
 } from "@ide/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { sameSemanticSession } from "./semanticSessionIdentity";
 
 const MAX_VISIBLE_RESULTS = 100;
 const MAX_SAFE_MESSAGE_LENGTH = 180;
 const SEARCH_ERROR = "Semantic symbol search could not be completed.";
 const DEFINITION_ERROR = "The semantic definition could not be opened.";
+const STALE_SNAPSHOT = "The semantic session is no longer current. Run the search again.";
+const SESSION_ENDED = "The semantic session ended. Run the search again.";
 const UNAUTHORIZED_REASON = "Authorize a desktop workspace before using semantic search.";
 const CAPABILITY_REASON = "Accepted experimental language-server evidence is unavailable.";
 const JAVA_DEFINITION_ERROR = "The Java definition could not be resolved.";
@@ -106,6 +111,8 @@ export interface RefactorKitSymbolNavigationController {
   hasActiveSession: boolean;
   /** Current normalized session authority; consumed only by desktop diagnostics orchestration. */
   acceptedSession: Readonly<SavedSnapshotSemanticSessionStartResult> | null;
+  /** Retire only the session whose diagnostics identified a stale lease. */
+  retireDiagnosticsSession(session: Readonly<SavedSnapshotSemanticSessionStartResult>): void;
   setLanguage(language: TypeScriptJavaScriptLanguageId): void;
   setQuery(query: string): void;
   setToolchainPath(field: SemanticSearchToolchainPathField, value: string): void;
@@ -133,6 +140,17 @@ type SessionOperation = () => Promise<void>;
 
 function boundedMessage(message: string): string {
   return message.slice(0, MAX_SAFE_MESSAGE_LENGTH);
+}
+
+function onlyBecameDirty(
+  previous: readonly SemanticNavigationEditorBuffer[],
+  current: readonly SemanticNavigationEditorBuffer[],
+): boolean {
+  return previous.length === current.length && previous.every((buffer, index) => {
+    const next = current[index];
+    return next?.path === buffer.path && next.savedState === "saved" &&
+      buffer.savedState === "saved" && (!buffer.dirty || next.dirty);
+  });
 }
 
 function refusalMessage(reason: string): string {
@@ -290,7 +308,14 @@ function hasAcceptedEvidence(
     return false;
   }
   const operations = [symbols[0]!.operation, definitions[0]!.operation];
-  const [symbolOperation, definitionOperation] = operations;
+  if (capabilities.providerVersion === "0.8.0") {
+    const snapshotSearch = symbols[0]!.adapter.capabilities.filter(
+      ({ operation }) => operation === "snapshotSymbolSearch",
+    );
+    if (snapshotSearch.length !== 1) return false;
+    operations.push(snapshotSearch[0]!);
+  }
+  const symbolOperation = symbols[0]!.operation;
   return (
     operations.every(
       (operation) =>
@@ -303,10 +328,12 @@ function hasAcceptedEvidence(
         operation.runtime.usesWorkspaceOverlay &&
         operation.runtime.recordsProcessProvenance,
     ) &&
-    symbolOperation!.backend === definitionOperation!.backend &&
-    JSON.stringify(symbolOperation!.runtime) === JSON.stringify(definitionOperation!.runtime) &&
-    [...symbolOperation!.extensions].sort().join("\u0000") ===
-      [...definitionOperation!.extensions].sort().join("\u0000")
+    operations.every((operation) =>
+      operation.backend === symbolOperation.backend &&
+      JSON.stringify(operation.runtime) === JSON.stringify(symbolOperation.runtime) &&
+      [...operation.extensions].sort().join("\u0000") ===
+        [...symbolOperation.extensions].sort().join("\u0000"),
+    )
   );
 }
 
@@ -390,6 +417,7 @@ export function useRefactorKitSymbolNavigationController(
   const requestRef = useRef(0);
   const operationQueueRef = useRef<Promise<void>>(Promise.resolve());
   const activeSessionRef = useRef<Readonly<SavedSnapshotSemanticSessionStartResult> | null>(null);
+  const busySessionRef = useRef<Readonly<SavedSnapshotSemanticSessionStartResult> | null>(null);
   const currentSearchRef = useRef<Readonly<SavedSnapshotSymbolSearchResult> | null>(null);
 
   const [language, setLanguageState] = useState<TypeScriptJavaScriptLanguageId>("typescript");
@@ -429,6 +457,15 @@ export function useRefactorKitSymbolNavigationController(
     setResults([]);
   }, []);
 
+  const retireSession = useCallback((session: Readonly<SavedSnapshotSemanticSessionStartResult>, reason: string): void => {
+    if (activeSessionRef.current !== session) return;
+    activeSessionRef.current = null;
+    setHasActiveSession(false);
+    setAcceptedSession(null);
+    clearSearch();
+    setRefusal(reason);
+  }, [clearSearch]);
+
   const stopExactSession = useCallback(
     async (session: Readonly<SavedSnapshotSemanticSessionStartResult>): Promise<void> => {
       const decision = decideSavedSnapshotSemanticSessionStopRequest({
@@ -456,6 +493,7 @@ export function useRefactorKitSymbolNavigationController(
   const detachActiveSession = useCallback(async (): Promise<void> => {
     const session = activeSessionRef.current;
     activeSessionRef.current = null;
+    if (busySessionRef.current === session) busySessionRef.current = null;
     currentSearchRef.current = null;
     if (mountedRef.current) {
       setHasActiveSession(false);
@@ -464,6 +502,23 @@ export function useRefactorKitSymbolNavigationController(
     }
     if (session) await stopExactSession(session);
   }, [stopExactSession]);
+
+  const retireDiagnosticsSession = useCallback((session: Readonly<SavedSnapshotSemanticSessionStartResult>): void => {
+    const active = activeSessionRef.current;
+    const current = dependenciesRef.current;
+    const context = current.getWorkspaceContext();
+    if (!mountedRef.current || !active || !sameSemanticSession(active, session) || context.isSwitching ||
+        context.isMetadataLoading || context.workspaceId !== active.workspaceId ||
+        context.generation !== active.workspaceGeneration ||
+        current.workspaceInfo?.id !== active.workspaceId || current.workspaceInfo.rootPath !== active.workspaceRoot ||
+        current.workspaceGeneration !== active.workspaceGeneration) return;
+    if (busySessionRef.current === active) {
+      busySessionRef.current = null;
+      setIsBusy(false);
+    }
+    retireSession(active, STALE_SNAPSHOT);
+    void enqueue(() => stopExactSession(active));
+  }, [enqueue, retireSession, stopExactSession]);
 
   const invalidate = useCallback((): number => {
     requestRef.current += 1;
@@ -612,6 +667,7 @@ export function useRefactorKitSymbolNavigationController(
   const submit = useCallback(async (): Promise<void> => {
     const requestId = requestRef.current + 1;
     requestRef.current = requestId;
+    busySessionRef.current = null;
     const selectedLanguage = language;
     const selectedQuery = query;
     const selectedPaths = { ...toolchainPaths };
@@ -624,6 +680,8 @@ export function useRefactorKitSymbolNavigationController(
     await enqueue(async () => {
       await detachActiveSession();
       if (!mountedRef.current || requestRef.current !== requestId) return;
+      setError(null);
+      setRefusal(null);
 
       const currentDependencies = dependenciesRef.current;
       const workspace = currentDependencies.workspaceInfo;
@@ -639,6 +697,14 @@ export function useRefactorKitSymbolNavigationController(
       ) {
         if (mountedRef.current && requestRef.current === requestId) {
           setRefusal(boundedMessage(!workspace ? UNAUTHORIZED_REASON : CAPABILITY_REASON));
+          setIsBusy(false);
+        }
+        return;
+      }
+
+      if (!hasAcceptedEvidence(capabilities, selectedLanguage)) {
+        if (isRequestCurrent(requestId, workspace.id, context.generation)) {
+          setRefusal(CAPABILITY_REASON);
           setIsBusy(false);
         }
         return;
@@ -707,6 +773,7 @@ export function useRefactorKitSymbolNavigationController(
         return;
       }
       activeSessionRef.current = started;
+      busySessionRef.current = started;
       setAcceptedSession(started);
       setHasActiveSession(true);
 
@@ -771,7 +838,7 @@ export function useRefactorKitSymbolNavigationController(
           })),
         );
         setIsBusy(false);
-      } catch {
+      } catch (error) {
         if (
           isCleanRequestCurrent(
             requestId,
@@ -781,7 +848,9 @@ export function useRefactorKitSymbolNavigationController(
             started.providerProjectSnapshotIdentity,
           )
         ) {
-          setError(SEARCH_ERROR);
+          if (isSemanticSnapshotStale(error)) retireSession(started, STALE_SNAPSHOT);
+          else if (isSemanticSessionEnded(error)) retireSession(started, SESSION_ENDED);
+          else setError(SEARCH_ERROR);
           setIsBusy(false);
         }
       }
@@ -797,6 +866,7 @@ export function useRefactorKitSymbolNavigationController(
     language,
     query,
     stopExactSession,
+    retireSession,
     toolchainPaths,
   ]);
 
@@ -804,6 +874,7 @@ export function useRefactorKitSymbolNavigationController(
     async (selected: SemanticSymbolSearchResult): Promise<void> => {
       const requestId = requestRef.current + 1;
       requestRef.current = requestId;
+      busySessionRef.current = activeSessionRef.current;
       const selectedLanguage = language;
       const selectedQuery = query;
       const selectedPaths = { ...toolchainPaths };
@@ -831,6 +902,15 @@ export function useRefactorKitSymbolNavigationController(
         ) {
           if (mountedRef.current && requestRef.current === requestId) {
             setRefusal("The selected result is stale. Run the search again.");
+            setIsBusy(false);
+          }
+          return;
+        }
+
+        if (!hasAcceptedEvidence(capabilities, selectedLanguage)) {
+          await detachActiveSession();
+          if (isRequestCurrent(requestId, workspace.id, context.generation)) {
+            setRefusal(CAPABILITY_REASON);
             setIsBusy(false);
           }
           return;
@@ -870,10 +950,12 @@ export function useRefactorKitSymbolNavigationController(
           return;
         }
 
+        let providerReturned = false;
         try {
           const candidate = await currentDependencies.refactorKit.resolveSavedSnapshotDefinition(
             definitionDecision.request,
           );
+          providerReturned = true;
           const normalized = normalizeSavedSnapshotDefinitionResult({
             request: definitionDecision.request,
             currentSearchResult: searchResult,
@@ -909,9 +991,11 @@ export function useRefactorKitSymbolNavigationController(
           if (isCleanRequestCurrent(requestId, workspace.id, context.generation, session)) {
             setIsBusy(false);
           }
-        } catch {
+        } catch (error) {
           if (isCleanRequestCurrent(requestId, workspace.id, context.generation, session)) {
-            setError(DEFINITION_ERROR);
+            if (!providerReturned && isSemanticSnapshotStale(error)) retireSession(session, STALE_SNAPSHOT);
+            else if (!providerReturned && isSemanticSessionEnded(error)) retireSession(session, SESSION_ENDED);
+            else setError(DEFINITION_ERROR);
             setIsBusy(false);
           }
         }
@@ -920,9 +1004,11 @@ export function useRefactorKitSymbolNavigationController(
     [
       approvedForSession,
       buildSearchAuthorization,
+      detachActiveSession,
       enqueue,
       isCleanRequestCurrent,
       isRequestCurrent,
+      retireSession,
       language,
       query,
       toolchainPaths,
@@ -1170,15 +1256,19 @@ export function useRefactorKitSymbolNavigationController(
     .map(({ path, savedState, dirty }) => `${path.length}:${path}:${savedState}:${dirty ? 1 : 0}`)
     .join("|");
   const previousBufferAuthorityRef = useRef(bufferAuthority);
+  const previousBuffersRef = useRef(buffers.map((buffer) => ({ ...buffer })));
   useEffect(() => {
     if (previousBufferAuthorityRef.current === bufferAuthority) return;
+    const retainForDiagnostics = activeSessionRef.current !== null &&
+      onlyBecameDirty(previousBuffersRef.current, buffers);
     previousBufferAuthorityRef.current = bufferAuthority;
+    previousBuffersRef.current = buffers.map((buffer) => ({ ...buffer }));
     requestRef.current += 1;
     setIsBusy(false);
     setError(null);
     setRefusal(null);
     clearSearch();
-    void enqueue(detachActiveSession);
+    if (!retainForDiagnostics) void enqueue(detachActiveSession);
   }, [bufferAuthority, clearSearch, detachActiveSession, enqueue]);
 
   const renderedWorkspaceContext = dependencies.getWorkspaceContext();
@@ -1249,6 +1339,7 @@ export function useRefactorKitSymbolNavigationController(
       refusal,
       hasActiveSession,
       acceptedSession,
+      retireDiagnosticsSession,
       setLanguage,
       setQuery,
       setToolchainPath,
@@ -1272,6 +1363,7 @@ export function useRefactorKitSymbolNavigationController(
     }),
     [
       acceptedSession,
+      retireDiagnosticsSession,
       approvedForSession,
       availability,
       availabilityReason,

@@ -3,7 +3,7 @@ Business Need: Review Java drafts and restore saved changes with the selected pr
   A Java developer needs a complete preview, explicit Apply and protected rollback using the original project context.
   Maven scenarios use the real native application and RefactorKit daemon. Saved-source operations use a six-module project with Java 17 sources, while module rename and creation use a compact offline reactor. The source-root cases use separate Maven and Gradle projects with an additional root in one module. A cross-module class move also selects a destination module when creating a package that does not yet exist. The saved format-file case selects a workspace Eclipse formatter XML profile and checks the provider-attested profile identity, formatted output, offline Maven verification and rollback.
   Maven compiles and tests copies of the applied sources so build output does not change the live rollback snapshot.
-  Draft-only member rename, formatting, import organization and class rename use explicit Apply and Undo without saving source content.
+  Draft-only member and local variable rename, formatting, import organization and class rename use explicit Apply and Undo without saving source content.
   The saved Extract Constant scenario exercises a compile-time integer expression selected in Monaco when the synchronized RefactorKit runtime advertises the project-context operation; preview, Apply, offline Maven verification on a copied source tree and exact rollback are checked separately.
   The saved Extract Variable scenario exercises a primitive-int subexpression within a return expression when the synchronized RefactorKit runtime advertises the project-context operation; preview, Apply, offline Maven verification on a copied source tree and exact rollback are checked separately.
   The saved Extract Variable initializer scenario exercises a primitive-int subexpression in a single-fragment local initializer directly in a method body, including explicit-type insertion, when the synchronized RefactorKit runtime advertises the project-context operation; preview, Apply, offline Maven verification on a copied source tree and exact rollback are checked separately.
@@ -498,10 +498,28 @@ Business Need: Review Java drafts and restore saved changes with the selected pr
     Then the SDK refactoring IDE exits cleanly with the original sources preserved
 
   @native-java-draft-refactoring
-  Scenario: Apply and undo a draft member rename from the Monaco keyboard shortcut and formatting
+  Scenario: Review draft member rename from the palette and apply and undo it with the editor shortcut
     Given the SDK refactoring GUI has a real Maven reference project and a capable daemon
     When the person opens a saved Java source and synchronizes its selected project JDK
-    And the person applies and undoes draft member rename from the editor shortcut and formatting without saving
+    And the person reviews draft member rename from the palette and applies and undoes it from the editor shortcut before formatting without saving
+    Then the original dirty Java drafts and every saved input are restored
+    When the person closes the SDK refactoring IDE
+    Then the SDK refactoring IDE exits cleanly with the original sources preserved
+
+  @native-java-draft-local-rename
+  Scenario: Review a Java draft local variable by its declaration
+    Given the SDK refactoring GUI has a real Maven reference project and a capable daemon
+    When the person opens the Java source with Go to File and synchronizes the project context
+    And the person reviews applies and undoes draft local variable rename from the declaration
+    Then the original dirty Java drafts and every saved input are restored
+    When the person closes the SDK refactoring IDE
+    Then the SDK refactoring IDE exits cleanly with the original sources preserved
+
+  @native-java-draft-local-rename
+  Scenario: Review a Java draft local variable by its use in an evaluated Gradle project
+    Given the SDK refactoring GUI has a real Gradle reference project for draft recovery
+    When the person opens the Java source with Go to File and synchronizes the project context
+    And the person reviews applies and undoes draft local variable rename from a use
     Then the original dirty Java drafts and every saved input are restored
     When the person closes the SDK refactoring IDE
     Then the SDK refactoring IDE exits cleanly with the original sources preserved
@@ -511,6 +529,42 @@ Business Need: Review Java drafts and restore saved changes with the selected pr
     Given the SDK refactoring GUI has a real Maven reference project and a capable daemon
     When the person opens a saved Java source and synchronizes its selected project JDK
     And the person applies and undoes draft import organization and class rename through the editor shortcut without saving
+    Then the original dirty Java drafts and every saved input are restored
+    When the person closes the SDK refactoring IDE
+    Then the SDK refactoring IDE exits cleanly with the original sources preserved
+
+  @native-java-signature-inspection
+  Scenario: Inspect the resolved signature and current parameter of a dirty Java call
+    Given the SDK refactoring GUI has a real Maven project with a two-parameter method and a capable daemon
+    When the person opens the Java source with Go to File and synchronizes the project context
+    And the person inspects the compiler-resolved signature of a dirty Java call
+    And the person closes the SDK refactoring IDE
+    Then the SDK refactoring IDE exits cleanly with the original sources preserved
+
+  @native-java-unified-rename
+  Scenario: F2 selects Java locals members and classes in an open draft
+    Given the SDK refactoring GUI has a real Maven reference project and a capable daemon
+    When the person opens the Java source with Go to File and synchronizes the project context
+    And the person renames a local variable through F2 and undoes the reviewed draft
+    And the person renames a member and a class through F2 and undoes the reviewed drafts
+    Then the original dirty Java drafts and every saved input are restored
+    When the person closes the SDK refactoring IDE
+    Then the SDK refactoring IDE exits cleanly with the original sources preserved
+
+  @native-java-unified-rename-race
+  Scenario: A delayed F2 selection cannot open after the caret moves and returns
+    Given the SDK refactoring GUI has a real Maven reference project and a capable daemon
+    And the daemon holds the first Java rename selection response
+    When the person opens the Java source with Go to File and synchronizes the project context
+    And the person moves the caret away and back while the rename selection is delayed
+    When the person closes the SDK refactoring IDE
+    Then the SDK refactoring IDE exits cleanly with the original sources preserved
+
+  @native-java-unified-rename
+  Scenario: F2 binds a local variable use in an evaluated Gradle draft
+    Given the SDK refactoring GUI has a real Gradle reference project for draft recovery
+    When the person opens the Java source with Go to File and synchronizes the project context
+    And the person renames a local variable use through F2 and undoes the reviewed draft
     Then the original dirty Java drafts and every saved input are restored
     When the person closes the SDK refactoring IDE
     Then the SDK refactoring IDE exits cleanly with the original sources preserved

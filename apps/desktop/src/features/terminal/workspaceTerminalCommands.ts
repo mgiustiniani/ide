@@ -12,7 +12,7 @@ export function workspaceTerminalCommands(
   const commands: CommandPaletteCommand[] = [{
     id: "terminal.open", label: "Show workspace terminal", category: "Terminal", run: open,
   }];
-  if (state.trusted && context?.available && !state.pending && state.sessions.length < 8)
+  if (state.trusted && context?.available && context.defaultShell && !state.pending && state.sessions.length < 8)
     commands.push({
       id: "terminal.new", label: "New terminal at workspace root", category: "Terminal",
       description: "Starts the provider's default shell in the workspace root. Requires workspace shell trust.",
@@ -22,6 +22,17 @@ export function workspaceTerminalCommands(
         return controller.start(".");
       },
     });
+  if (state.trusted && context?.available && !state.pending && state.sessions.length < 8) {
+    for (const harness of context.harnesses ?? []) commands.push({
+      id: `terminal.harness.${harness.id}`, label: `Start ${harness.label} in Workspace Terminal`,
+      category: "Agent",
+      run: () => {
+        if (!currentContext()) return;
+        open();
+        return controller.startHarness(".", harness.id);
+      },
+    });
+  }
   const active = state.sessions.find(item => item.snapshot.sessionId === state.activeSessionId);
   if (active) {
     const currentSelection = () => currentContext() &&

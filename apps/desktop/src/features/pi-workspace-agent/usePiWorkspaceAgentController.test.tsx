@@ -12,6 +12,7 @@ import type {
 } from "@ide/contracts";
 import type { PiWorkspaceAgentPort } from "@ide/web-core/ports";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { StrictMode, type ReactNode } from "react";
 
 import { usePiWorkspaceAgentController } from "./usePiWorkspaceAgentController";
 
@@ -173,12 +174,13 @@ describe("usePiWorkspaceAgentController", () => {
       { initialProps: { workspace: WORKSPACE_A } },
     );
     const feedEvents: Array<{ workspaceId: string; text: string }> = [];
-    const unsubscribeFeed = result.current.terminalFeed.subscribe((event) => {
+    const record = (event: { workspaceId: string; data: Uint8Array }) => {
       feedEvents.push({
         workspaceId: event.workspaceId,
         text: new TextDecoder().decode(event.data),
       });
-    });
+    };
+    let unsubscribeFeed = result.current.terminalFeed.subscribe(record);
 
     await waitFor(() => expect(result.current.session?.workspaceId).toBe("workspace-a"));
     act(() => port.emitOutput("workspace-a", "A-live", 2));
@@ -186,6 +188,8 @@ describe("usePiWorkspaceAgentController", () => {
     const processA = result.current.session?.processId;
 
     rerender({ workspace: WORKSPACE_B });
+    unsubscribeFeed();
+    unsubscribeFeed = result.current.terminalFeed.subscribe(record);
     await waitFor(() => expect(result.current.session?.workspaceId).toBe("workspace-b"));
     act(() => {
       port.emitOutput("workspace-a", "A-must-not-leak", 3);
@@ -195,6 +199,8 @@ describe("usePiWorkspaceAgentController", () => {
     expect(feedEvents.map((event) => event.text)).not.toContain("A-must-not-leak");
 
     rerender({ workspace: WORKSPACE_A });
+    unsubscribeFeed();
+    unsubscribeFeed = result.current.terminalFeed.subscribe(record);
     await waitFor(() => expect(result.current.session?.workspaceId).toBe("workspace-a"));
     expect(result.current.session?.processId).toBe(processA);
     expect(result.current.session?.sessionId).toBe("ide-workspace-a");
@@ -209,6 +215,301 @@ describe("usePiWorkspaceAgentController", () => {
       "workspace-b",
       "workspace-a",
     ]);
+  });
+
+  it("does not replay the previous workspace while a new attachment is pending", async () => {
+    const { result, rerender, unmount } = renderHook(
+      ({ workspace }) => usePiWorkspaceAgentController({ port, workspace, viewKind: "docked" }),
+      { initialProps: { workspace: WORKSPACE_A } },
+    );
+    await waitFor(() => expect(result.current.session?.workspaceId).toBe("workspace-a"));
+    const oldFeed = result.current.terminalFeed;
+    port.attach.mockImplementationOnce(() => new Promise<PiWorkspaceAgentAttachment>(() => {}));
+    rerender({ workspace: WORKSPACE_B });
+    const nextFeed = result.current.terminalFeed;
+    const received = vi.fn();
+    const unsubscribe = nextFeed.subscribe(received);
+    expect(nextFeed === oldFeed).toBe(false);
+    expect(received).not.toHaveBeenCalled();
+    act(() => port.emitOutput("workspace-a", "old workspace", 2));
+    expect(received).not.toHaveBeenCalled();
+    unsubscribe();
+    unmount();
+  });
+
+  it("replays output received before a terminal view mounts", async () => {
+    const { result } = renderHook(() =>
+      usePiWorkspaceAgentController({ port, workspace: WORKSPACE_A, viewKind: "docked" }),
+    );
+    await waitFor(() => expect(result.current.session?.workspaceId).toBe("workspace-a"));
+    act(() => port.emitOutput("workspace-a", "later", 2));
+    const received = vi.fn();
+    const unsubscribe = result.current.terminalFeed.subscribe(received);
+    expect(new TextDecoder().decode(received.mock.calls[0]![0].data)).toBe("A-initial\r\nlater");
+    unsubscribe();
+  });
+
+  it("replaces the feed when a provider or workspace root changes", async () => {
+    const nextPort = new FakePiWorkspaceAgentPort();
+    const { result, rerender, unmount } = renderHook(
+      ({ provider, workspace }) => usePiWorkspaceAgentController({ port: provider, workspace, viewKind: "docked" }),
+      { initialProps: { provider: port, workspace: WORKSPACE_A } },
+    );
+    await waitFor(() => expect(result.current.session).not.toBeNull());
+    const first = result.current.terminalFeed;
+    nextPort.attach.mockImplementationOnce(() => new Promise<PiWorkspaceAgentAttachment>(() => {}));
+    rerender({ provider: nextPort, workspace: WORKSPACE_A });
+    const second = result.current.terminalFeed;
+    expect(second === first).toBe(false);
+    const received = vi.fn();
+    const unsubscribe = second.subscribe(received);
+    expect(received).not.toHaveBeenCalled();
+    nextPort.attach.mockImplementationOnce(() => new Promise<PiWorkspaceAgentAttachment>(() => {}));
+    rerender({ provider: nextPort, workspace: { ...WORKSPACE_A, rootPath: "/workspace/replaced" } });
+    expect(result.current.terminalFeed === second).toBe(false);
+    const rootReceived = vi.fn();
+    const unsubscribeRoot = result.current.terminalFeed.subscribe(rootReceived);
+    expect(rootReceived).not.toHaveBeenCalled();
+    unsubscribe();
+    unsubscribeRoot();
+    unmount();
+  });
+
+  it.each(["workspace", "root", "provider", "closed"] as const)(
+    "does not expose the old attachment during the first %s render",
+    async (change) => {
+      const nextPort = new FakePiWorkspaceAgentPort();
+      const observed: Array<{ session: string | null; attaching: boolean }> = [];
+      const { result, rerender, unmount } = renderHook(
+        ({ provider, workspace }: { provider: FakePiWorkspaceAgentPort; workspace: WorkspaceInfo | null }) => {
+          const value = usePiWorkspaceAgentController({ port: provider, workspace, viewKind: "docked" });
+          observed.push({ session: value.session?.workspaceId ?? null, attaching: value.isAttaching });
+          return value;
+        },
+        { initialProps: { provider: port, workspace: WORKSPACE_A as WorkspaceInfo | null } },
+      );
+      await waitFor(() => expect(result.current.session?.workspaceId).toBe("workspace-a"));
+      const start = observed.length;
+      const provider = change === "provider" ? nextPort : port;
+      const workspace = change === "closed" ? null : change === "workspace" ? WORKSPACE_B :
+        change === "root" ? { ...WORKSPACE_A, rootPath: "/workspace/replaced" } : WORKSPACE_A;
+      provider.attach.mockImplementationOnce(() => new Promise<PiWorkspaceAgentAttachment>(() => {}));
+      rerender({ provider, workspace });
+      expect(observed[start]).toEqual({ session: null, attaching: workspace !== null });
+      unmount();
+    },
+  );
+
+  it("does not run captured terminal actions after the renderer unmounts", async () => {
+    const { result, unmount } = renderHook(() =>
+      usePiWorkspaceAgentController({ port, workspace: WORKSPACE_A, viewKind: "docked" }),
+    );
+    await waitFor(() => expect(result.current.session).not.toBeNull());
+    const old = result.current;
+    port.start.mockClear(); port.stop.mockClear(); port.snapshot.mockClear();
+    port.write.mockClear(); port.resize.mockClear(); port.openDetached.mockClear();
+    unmount();
+    await act(async () => {
+      old.write("obsolete");
+      old.resize(120, 40);
+      await Promise.all([old.start(), old.stop(), old.refresh(), old.openDetached()]);
+    });
+    expect(port.write).not.toHaveBeenCalled();
+    expect(port.resize).not.toHaveBeenCalled();
+    expect(port.start).not.toHaveBeenCalled();
+    expect(port.stop).not.toHaveBeenCalled();
+    expect(port.snapshot).not.toHaveBeenCalled();
+    expect(port.openDetached).not.toHaveBeenCalled();
+  });
+
+  it("keeps the active attachment usable through StrictMode's effect replay", async () => {
+    const wrapper = ({ children }: { children: ReactNode }) => <StrictMode>{children}</StrictMode>;
+    const { result, unmount } = renderHook(() =>
+      usePiWorkspaceAgentController({ port, workspace: WORKSPACE_A, viewKind: "docked" }), { wrapper });
+    await waitFor(() => expect(result.current.session?.workspaceId).toBe("workspace-a"));
+    const received = vi.fn();
+    const unsubscribe = result.current.terminalFeed.subscribe(received);
+    act(() => port.emitOutput("workspace-a", "live", 2));
+    expect(new TextDecoder().decode(received.mock.calls.at(-1)![0].data)).toBe("live");
+    act(() => result.current.write("input"));
+    await waitFor(() => expect(port.write).toHaveBeenCalledOnce());
+    unsubscribe();
+    unmount();
+    await waitFor(() => expect(port.detach).toHaveBeenCalledOnce());
+    expect(port.stop).not.toHaveBeenCalled();
+  });
+
+  it("does not apply an obsolete resize to a later workspace attachment", async () => {
+    const { result, rerender } = renderHook(
+      ({ workspace }) => usePiWorkspaceAgentController({ port, workspace, viewKind: "docked" }),
+      { initialProps: { workspace: WORKSPACE_A } },
+    );
+    await waitFor(() => expect(result.current.session?.workspaceId).toBe("workspace-a"));
+    const oldResize = result.current.resize;
+    const originalAttach = port.attach.getMockImplementation()!;
+    let finish!: () => void;
+    port.attach.mockImplementationOnce((request) => new Promise((resolve) => {
+      finish = () => { void originalAttach(request).then(resolve); };
+    }));
+    port.resize.mockClear();
+    rerender({ workspace: WORKSPACE_B });
+    await waitFor(() => expect(finish).toBeTypeOf("function"));
+    act(() => oldResize(120, 40));
+    await act(async () => finish());
+    await waitFor(() => expect(result.current.session?.workspaceId).toBe("workspace-b"));
+    expect(port.resize).not.toHaveBeenCalled();
+  });
+
+  it("keeps the active attachment when an earlier attach finishes after A to B to A", async () => {
+    const attached = new Set<string>();
+    const originalAttach = port.attach.getMockImplementation()!;
+    let finishFirst!: () => void;
+    port.attach.mockImplementationOnce((request) => new Promise((resolve) => {
+      finishFirst = () => { void originalAttach(request).then((value) => {
+        attached.add(request.workspaceId);
+        resolve(value);
+      }); };
+    }));
+    port.attach.mockImplementation(async (request) => {
+      const value = await originalAttach(request);
+      attached.add(request.workspaceId);
+      return value;
+    });
+    port.detach.mockImplementation(async (request) => { attached.delete(request.workspaceId); });
+    const { result, rerender, unmount } = renderHook(
+      ({ workspace }) => usePiWorkspaceAgentController({ port, workspace, viewKind: "docked" }),
+      { initialProps: { workspace: WORKSPACE_A } },
+    );
+    await waitFor(() => expect(finishFirst).toBeTypeOf("function"));
+    rerender({ workspace: WORKSPACE_B });
+    await waitFor(() => expect(result.current.session?.workspaceId).toBe("workspace-b"));
+    rerender({ workspace: WORKSPACE_A });
+    expect(result.current.session).toBeNull();
+    expect(result.current.isAttaching).toBe(true);
+    await act(async () => finishFirst());
+    await waitFor(() => expect(result.current.session?.workspaceId).toBe("workspace-a"));
+    await waitFor(() => expect(attached.has("workspace-a")).toBe(true));
+    unmount();
+  });
+
+  it("orders an old attachment cleanup before a remounted view reattaches", async () => {
+    const attached = new Set<string>();
+    const originalAttach = port.attach.getMockImplementation()!;
+    let finishFirst!: () => void;
+    port.attach.mockImplementationOnce((request) => new Promise((resolve) => {
+      finishFirst = () => { void originalAttach(request).then((value) => {
+        attached.add(request.workspaceId);
+        resolve(value);
+      }); };
+    }));
+    port.attach.mockImplementation(async (request) => {
+      const value = await originalAttach(request);
+      attached.add(request.workspaceId);
+      return value;
+    });
+    port.detach.mockImplementation(async (request) => { attached.delete(request.workspaceId); });
+    const first = renderHook(() =>
+      usePiWorkspaceAgentController({ port, workspace: WORKSPACE_A, viewKind: "docked" }));
+    await waitFor(() => expect(finishFirst).toBeTypeOf("function"));
+    first.unmount();
+    const reopened = renderHook(() =>
+      usePiWorkspaceAgentController({ port, workspace: WORKSPACE_A, viewKind: "docked" }));
+    expect(reopened.result.current.session).toBeNull();
+    await act(async () => finishFirst());
+    await waitFor(() => expect(reopened.result.current.session?.workspaceId).toBe("workspace-a"));
+    expect(attached.has("workspace-a")).toBe(true);
+    reopened.unmount();
+  });
+
+  it("does not block a detached view behind a delayed docked attachment", async () => {
+    let finishFirst!: () => void;
+    const originalAttach = port.attach.getMockImplementation()!;
+    port.attach.mockImplementationOnce((request) => new Promise((resolve) => {
+      finishFirst = () => { void originalAttach(request).then(resolve); };
+    }));
+    const docked = renderHook(() =>
+      usePiWorkspaceAgentController({ port, workspace: WORKSPACE_A, viewKind: "docked" }));
+    await waitFor(() => expect(finishFirst).toBeTypeOf("function"));
+    const detached = renderHook(() =>
+      usePiWorkspaceAgentController({ port, workspace: WORKSPACE_A, viewKind: "detached" }));
+    await waitFor(() => expect(detached.result.current.session?.workspaceId).toBe("workspace-a"));
+    await act(async () => finishFirst());
+    await waitFor(() => expect(docked.result.current.session?.workspaceId).toBe("workspace-a"));
+    docked.unmount();
+    detached.unmount();
+  });
+
+  it("can attach again after a failed attachment or cleanup", async () => {
+    port.attach.mockRejectedValueOnce(new Error("first attach failed"));
+    const { result, rerender, unmount } = renderHook(
+      ({ workspace }) => usePiWorkspaceAgentController({ port, workspace, viewKind: "docked" }),
+      { initialProps: { workspace: WORKSPACE_A } },
+    );
+    await waitFor(() => expect(result.current.error).toBe("first attach failed"));
+    rerender({ workspace: { ...WORKSPACE_A } });
+    await waitFor(() => expect(result.current.session?.workspaceId).toBe("workspace-a"));
+    port.detach.mockRejectedValueOnce(new Error("cleanup failed"));
+    rerender({ workspace: WORKSPACE_B });
+    await waitFor(() => expect(result.current.session?.workspaceId).toBe("workspace-b"));
+    rerender({ workspace: WORKSPACE_A });
+    await waitFor(() => expect(result.current.session?.workspaceId).toBe("workspace-a"));
+    unmount();
+  });
+
+  it("drops queued terminal input when the renderer changes workspace", async () => {
+    const { result, rerender } = renderHook(
+      ({ workspace }) => usePiWorkspaceAgentController({ port, workspace, viewKind: "docked" }),
+      { initialProps: { workspace: WORKSPACE_A } },
+    );
+    await waitFor(() => expect(result.current.session?.workspaceId).toBe("workspace-a"));
+    let finishWrite!: () => void;
+    port.write.mockReturnValueOnce(new Promise<undefined>((resolve) => {
+      finishWrite = () => resolve(undefined);
+    }));
+    act(() => {
+      result.current.write("A-first");
+      result.current.write("A-queued");
+    });
+    await waitFor(() => expect(port.write).toHaveBeenCalledOnce());
+    rerender({ workspace: WORKSPACE_B });
+    await waitFor(() => expect(result.current.session?.workspaceId).toBe("workspace-b"));
+    await act(async () => finishWrite());
+    expect(port.write).toHaveBeenCalledOnce();
+    act(() => result.current.write("B-current"));
+    await waitFor(() => expect(port.write).toHaveBeenLastCalledWith(
+      "workspace-b", new TextEncoder().encode("B-current"),
+    ));
+  });
+
+  it("rejects a snapshot from a replaced terminal provider in the same workspace", async () => {
+    const nextPort = new FakePiWorkspaceAgentPort();
+    nextPort.transcripts.set("workspace-a", "replacement");
+    const { result, rerender } = renderHook(
+      ({ provider }) => usePiWorkspaceAgentController({ port: provider, workspace: WORKSPACE_A, viewKind: "docked" }),
+      { initialProps: { provider: port } },
+    );
+    await waitFor(() => expect(result.current.session).not.toBeNull());
+    const previous = result.current.attachment!;
+    let finish!: (value: PiWorkspaceAgentAttachment) => void;
+    port.snapshot.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    const refresh = result.current.refresh();
+    rerender({ provider: nextPort });
+    await waitFor(() => expect(result.current.attachment?.transcriptBase64).toBe(encode("replacement")));
+    await act(async () => {
+      finish({ ...previous, transcriptSequence: previous.transcriptSequence + 1 });
+      await refresh;
+    });
+    expect(result.current.attachment?.transcriptBase64).toBe(encode("replacement"));
+  });
+
+  it("releases the other event subscription when attachment setup fails", async () => {
+    vi.spyOn(port, "subscribeStatus").mockRejectedValueOnce(new Error("status unavailable"));
+    const { result } = renderHook(() =>
+      usePiWorkspaceAgentController({ port, workspace: WORKSPACE_A, viewKind: "docked" }),
+    );
+    await waitFor(() => expect(result.current.error).toBe("status unavailable"));
+    expect(port.attach).not.toHaveBeenCalled();
+    expect(port.outputListeners.size).toBe(0);
   });
 
   it("retains exactly seven rootless summary fields after a full status event", async () => {

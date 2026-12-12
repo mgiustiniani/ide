@@ -312,7 +312,7 @@ export function App(): JSX.Element {
   // ── Render ──────────────────────────────────────────────────────────
 
   return (
-    <div className="h-full w-full dark" style={{ background: "var(--surface-background)" }}>
+    <div className="h-full w-full" style={{ background: "var(--surface-background)" }}>
       <PanelLayout
         layout={panelState.layout}
         onResizeLeft={handleResizeLeft}

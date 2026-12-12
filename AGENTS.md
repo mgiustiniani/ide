@@ -23,6 +23,8 @@
 
 ## Development
 
+- Apply the [Definition of Done](ARC42.md#103-definition-of-done) as a mandatory rule for every change, roadmap item, milestone, upstream request and goal. It applies to all agents and subagents.
+
 - Preserve the ports-and-adapters boundary: UI and web core must not import Tauri APIs.
 - Keep RefactorKit responsible for its project analysis and refactoring; do not duplicate its semantic project model in an unrelated IDE subsystem. Build tools and the JDK own compilation, test execution, application execution, and debugging.
 - Protect unsaved edits, reject stale workspace operations, and never substitute fabricated success for an unavailable provider.

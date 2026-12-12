@@ -6,7 +6,7 @@ import { workspaceTerminalCommands } from "./workspaceTerminalCommands";
 
 const controllers: WorkspaceTerminalController[] = [];
 afterEach(() => { for (const controller of controllers.splice(0)) controller.dispose(); });
-async function setup() {
+async function setup(harnesses: { id: string; label: string }[] = [], defaultShell: string | null = "/bin/bash") {
   let sequence = 0;
   const snapshot = (request: { workspaceId: string; generation: number; clientId: string; sessionId?: string }): WorkspaceTerminalSnapshot => ({
     ...request, sessionId: request.sessionId ?? `pty-${++sequence}`, state: "running", pid: 42,
@@ -14,7 +14,7 @@ async function setup() {
     firstCursor: 0, nextCursor: 0, endCursor: 0, reset: false, exitCode: null, error: null,
   });
   const port: WorkspaceTerminalPort = {
-    capabilities: vi.fn(async context => ({ ...context, available: true, defaultShell: "/bin/bash", reason: null })),
+    capabilities: vi.fn(async context => ({ ...context, available: true, defaultShell, reason: null, harnesses })),
     start: vi.fn(async request => snapshot(request)),
     read: vi.fn(async request => snapshot(request)),
     write: vi.fn(), resize: vi.fn(),
@@ -83,4 +83,26 @@ it("clears only display data and keeps the shell running", async () => {
   expect(h.port.stop).not.toHaveBeenCalled();
   expect(h.port.close).not.toHaveBeenCalled();
   unsubscribe();
+});
+
+it("opens only a discovered harness under current workspace trust", async () => {
+  const h = await setup([{ id: "codex", label: "Codex" }]);
+  expect(h.commands().some(command => command.id === "terminal.harness.codex")).toBe(false);
+  await h.controller.startHarness(".", "codex");
+  h.controller.trust(true);
+  await h.controller.startHarness(".", "unavailable");
+  expect(h.port.start).not.toHaveBeenCalled();
+  await h.run("terminal.harness.codex");
+  expect(h.port.start).toHaveBeenCalledWith(expect.objectContaining({
+    workspaceId: "one", generation: 1, cwd: ".", harness: "codex", trusted: true,
+  }));
+  expect(h.port.start).toHaveBeenCalledOnce();
+});
+
+it("offers a discovered harness without inventing a default shell", async () => {
+  const h = await setup([{ id: "codex", label: "Codex" }], null);
+  h.controller.trust(true);
+  expect(h.commands().some(command => command.id === "terminal.new")).toBe(false);
+  await h.run("terminal.harness.codex");
+  expect(h.port.start).toHaveBeenCalledWith(expect.objectContaining({ harness: "codex" }));
 });

@@ -36,11 +36,12 @@ async function harness(initialContent = "class Sample {}") {
     sdkSelected: false,
     projectContextAvailable: false,
     javaWorkspaceSymbolsAvailable: false,
-    getCursorPosition: vi.fn(() => ({ line: 1, column: 7 })),
+    getCursorPosition: vi.fn((_path: string): { line: number; column: number } | null => ({ line: 1, column: 7 })),
     getContext: () => context,
     getEditorState: store.getState,
+    subscribeEditor: store.subscribe,
     editor,
-    refactoring: { open: vi.fn(), isWriting: false },
+    refactoring: { open: vi.fn(), openRenameAtCursor: vi.fn(), isWriting: false },
   };
   return {
     dependencies,
@@ -131,6 +132,100 @@ function extractMethodCapabilities(): RefactorKitCapabilities {
     ],
   } as RefactorKitCapabilities;
 }
+
+function unifiedRenameCapabilities(): RefactorKitCapabilities {
+  const operations = ["renameClass", "renameMember", "renameLocalVariable"];
+  const methods = [
+    { name: "project.context", features: { immutableJavaEditorOverlays: true } },
+    { name: "intelligence.query", features: { javaUnifiedEditorRenameSelection: true } },
+    { name: "refactor.editor.preview", features: { durableEditorMutationMode: true, qualifiedDirtyApply: true } },
+    ...["prepare", "confirm", "undo.prepare", "undo.confirm", "recover", "transactions"].map((phase) => ({
+      name: `refactor.editor.${phase}`,
+      features: { [phase === "transactions" ? "durableDiscovery" : "durableRecovery"]: true },
+    })),
+  ].map((method) => ({ ...method, requiresProject: true, writesWorkspace: false }));
+  return {
+    javaContextRefactoring: {
+      dirtyEditorPreview: true,
+      editorPreviewMethod: "refactor.editor.preview",
+      editorPreviewSchemaVersion: "java-editor-refactoring-v1",
+      editorSelectionSchemaVersion: "java-editor-mutation-selection-v1",
+      editorPreviewOperations: operations,
+      dirtyEditorMutationAuthority: true,
+      durableEditorRecovery: true,
+      editorTransactionSchemaVersion: "java-editor-transaction-v1",
+      editorMutationOperations: operations,
+    },
+    methods,
+  } as unknown as RefactorKitCapabilities;
+}
+
+it.each(["cursor", "active file"])("retires a pending unified rename after the %s changes and returns", async (change) => {
+  const h = await harness();
+  const other = "/workspace/src/main/java/Other.java";
+  await h.editor.openFile(other);
+  h.store.getState().setActiveFile(h.file);
+  h.store.getState().setCursorPosition(h.file, { line: 1, column: 7 });
+  h.dependencies.sdkSelected = true;
+  h.dependencies.projectContextAvailable = true;
+  h.dependencies.capabilities = unifiedRenameCapabilities();
+  h.dependencies.getCursorPosition.mockImplementation((path: string) => h.editor.cursorPosition(path));
+  const released = vi.fn();
+  h.dependencies.subscribeEditor = (listener) => {
+    const unsubscribe = h.store.subscribe(listener);
+    return () => { unsubscribe(); released(); };
+  };
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  h.dependencies.refactoring.openRenameAtCursor.mockImplementation(async (_document, _cursor, isCurrent) => {
+    await pending;
+    if (!isCurrent()) throw new Error("The Java rename context changed.");
+  });
+  const hook = renderHook(() => useJavaFileActions(h.dependencies));
+  expect(hook.result.current?.operations).toContain("rename-symbol");
+  const document = { path: h.file, text: h.store.getState().contents[h.file] };
+  const request = Promise.resolve(hook.result.current!.review("rename-symbol", document, { line: 1, column: 7 }));
+  act(() => {
+    if (change === "cursor") {
+      h.store.getState().setCursorPosition(h.file, { line: 1, column: 8 });
+      h.store.getState().setCursorPosition(h.file, { line: 1, column: 7 });
+    } else {
+      h.store.getState().setActiveFile(other);
+      h.store.getState().setActiveFile(h.file);
+    }
+  });
+  await act(async () => {
+    release();
+    await expect(request).rejects.toThrow("rename context changed");
+  });
+  expect(released).toHaveBeenCalledOnce();
+});
+
+it("keeps a pending rename current for an unchanged caret and releases its observer", async () => {
+  const h = await harness();
+  h.store.getState().setCursorPosition(h.file, { line: 1, column: 7 });
+  h.dependencies.sdkSelected = true;
+  h.dependencies.projectContextAvailable = true;
+  h.dependencies.capabilities = unifiedRenameCapabilities();
+  h.dependencies.getCursorPosition.mockImplementation((path: string) => h.editor.cursorPosition(path));
+  const released = vi.fn();
+  h.dependencies.subscribeEditor = (listener) => {
+    const unsubscribe = h.store.subscribe(listener);
+    return () => { unsubscribe(); released(); };
+  };
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  h.dependencies.refactoring.openRenameAtCursor.mockImplementation(async (_document, _cursor, isCurrent) => {
+    await pending;
+    if (!isCurrent()) throw new Error("The Java rename context changed.");
+  });
+  const hook = renderHook(() => useJavaFileActions(h.dependencies));
+  const request = Promise.resolve(hook.result.current!.review("rename-symbol",
+    { path: h.file, text: h.store.getState().contents[h.file] }, { line: 1, column: 7 }));
+  act(() => h.store.getState().setCursorPosition(h.file, { line: 1, column: 7 }));
+  await act(async () => { release(); await request; });
+  expect(released).toHaveBeenCalledOnce();
+});
 
 describe("Java saved-file review controller", () => {
   it("uses the active source path rather than guessing a semantic symbol and refuses unsaved changes", async () => {

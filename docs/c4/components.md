@@ -20,7 +20,11 @@ flowchart TB
         OAuthHelper --> Ports
         HttpClient --> OAuthBrowserHelper[Browser authorization and token review]
         OAuthBrowserHelper --> Ports
-        App --> Database[Java database feature]
+        App --> DatabaseWorkbench[Database workbench]
+        DatabaseWorkbench --> DatabaseCatalog[Database provider catalog]
+        DatabaseWorkbench --> Database[SQL database feature]
+        DatabaseController --> DatabaseGuard[Per-provider database transition guard]
+        DatabaseGuard --> WorkspaceLifecycle
         App --> GitController[Workspace-bound Git source-control controller]
         GitController --> UI
         GitController -->|Holds editor write guard and reloads disk snapshots| EditorVM[Editor view model and saved-buffer lifecycle]
@@ -48,7 +52,10 @@ flowchart TB
         DebugSource --> Choices[Workspace saved source breakpoint preferences]
         Choices --> LocalStorage[Bounded local application storage]
         DebugSource --> Ports
-        Controllers --> Terminal[Workspace terminal byte transport and bounded replay]
+        Controllers --> Terminal[Workspace shell and Codex terminal transport and bounded replay]
+        App --> AgentWorkbench[Agent workbench and discovered terminal harnesses]
+        AgentWorkbench --> Terminal
+        AgentWorkbench --> PiView[Existing Pi workspace agent view]
         Terminal --> RawTerminal[Raw xterm renderer]
         Terminal --> Ports
         Controllers --> ProjectContext[Java project context and source ownership view]
@@ -57,7 +64,10 @@ flowchart TB
         ProjectContext --> LibraryViews[Dependency source controller and immutable library documents]
         LibraryViews --> UI
         LibraryViews --> Ports
-        ProjectContext --> Refactoring[Saved Java refactoring review]
+        ProjectContext --> Refactoring[Managed Java refactoring review]
+        App --> JavaReviewCommands[Java review command contributions]
+        UI --> JavaReviewCommands
+        JavaReviewCommands --> Refactoring
         Refactoring --> Ports
         Navigation --> Ports
         App --> Monitor[Passive active-file disk monitor]

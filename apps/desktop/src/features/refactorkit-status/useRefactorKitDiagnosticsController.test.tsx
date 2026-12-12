@@ -229,13 +229,15 @@ function response(
   } as TypeScriptDiagnosticsResponse;
 }
 
-function setup() {
+function setup(options: { capabilities?: RefactorKitCapabilities;
+  acceptedSession?: SavedSnapshotSemanticSessionStartResult } = {}) {
   let document: Readonly<TypeScriptDiagnosticsEditorDocument> | null = {
     path: "src/broken.ts",
     version: 9,
     content: 'const amount: number = "wrong";\n',
   };
-  let acceptedSession: Readonly<SavedSnapshotSemanticSessionStartResult> | null = session;
+  let acceptedSession: Readonly<SavedSnapshotSemanticSessionStartResult> | null = options.acceptedSession ?? session;
+  let currentWorkspace = workspace;
   let context = {
     generation: 7,
     workspaceId: workspace.id,
@@ -243,15 +245,17 @@ function setup() {
     isMetadataLoading: false,
   };
   const diagnostics = vi.fn<RefactorKitPort["diagnostics"]>(async (request) => response(request));
+  const retireDiagnosticsSession = vi.fn();
   const refactorKit = { diagnostics } as unknown as RefactorKitPort;
   const dependencies = (): UseRefactorKitDiagnosticsControllerDependencies => ({
     refactorKit,
     status,
-    capabilities,
+    capabilities: options.capabilities ?? capabilities,
     isCheckingCapabilities: false,
-    workspaceInfo: workspace,
+    workspaceInfo: currentWorkspace,
     workspaceGeneration: 7,
     acceptedSession,
+    retireDiagnosticsSession,
     getWorkspaceContext: () => context,
     getCurrentDocument: () => document,
   });
@@ -259,6 +263,7 @@ function setup() {
   return {
     controller,
     diagnostics,
+    retireDiagnosticsSession,
     dependencies,
     setDocument(value: Readonly<TypeScriptDiagnosticsEditorDocument> | null) {
       document = value;
@@ -266,6 +271,10 @@ function setup() {
     },
     setAcceptedSession(value: Readonly<SavedSnapshotSemanticSessionStartResult> | null) {
       acceptedSession = value;
+      controller.rerender();
+    },
+    setWorkspaceInfo(value: WorkspaceInfo) {
+      currentWorkspace = value;
       controller.rerender();
     },
     setContext(value: typeof context) {
@@ -276,6 +285,21 @@ function setup() {
 }
 
 describe("useRefactorKitDiagnosticsController", () => {
+  it("publishes diagnostics from the selected 0.8 session and rejects an older provider response", async () => {
+    const newerCapabilities = { ...capabilities, providerVersion: "0.8.0" };
+    const newerSession = { ...session, providerVersion: "0.8.0" };
+    const fixture = setup({ capabilities: newerCapabilities, acceptedSession: newerSession });
+    fixture.diagnostics.mockImplementationOnce(async (request) => ({
+      ...response(request), provider: { name: "refactorkit", version: "0.8.0", apiVersion: "0.2" },
+    }));
+    await act(() => fixture.controller.result.current.request());
+    expect(fixture.diagnostics.mock.calls[0]![0]).toMatchObject({ providerVersion: "0.8.0" });
+    expect(fixture.controller.result.current.presentation).toEqual({ state: "ready", diagnosticCount: 1 });
+    const priorProblems = fixture.controller.result.current.problemItems;
+    await act(() => fixture.controller.result.current.request());
+    expect(fixture.controller.result.current.presentation?.state).toBe("error");
+    expect(fixture.controller.result.current.problemItems).toBe(priorProblems);
+  });
   it("refuses before transport when no current accepted semantic session exists", async () => {
     const fixture = setup();
     fixture.setAcceptedSession(null);
@@ -285,8 +309,7 @@ describe("useRefactorKitDiagnosticsController", () => {
     expect(fixture.diagnostics).not.toHaveBeenCalled();
     expect(fixture.controller.result.current.presentation).toEqual({
       state: "refused",
-      message:
-        "Compiler diagnostics require a current authorized TypeScript snapshot and qualified semantic session.",
+      message: "Start a TypeScript semantic session in Workspace Symbols before requesting diagnostics.",
     });
   });
 
@@ -307,7 +330,7 @@ describe("useRefactorKitDiagnosticsController", () => {
       workspaceId: workspace.id,
       workspaceGeneration: 7,
       sessionId: session.sessionId,
-      expectedSnapshotHash: session.startSnapshotHash,
+      expectedSnapshotHash: "c".repeat(64),
       semanticLease: session.semanticLease,
       sourceAuthority: {
         kind: "immutable-editor-overlay",
@@ -386,6 +409,40 @@ describe("useRefactorKitDiagnosticsController", () => {
     expect(fixture.controller.result.current.problemItems).toBe(priorProblems);
   });
 
+  it("retires prior diagnostics when the provider reports a stale semantic lease", async () => {
+    const fixture = setup();
+    await act(() => fixture.controller.result.current.request());
+    expect(fixture.controller.result.current.problemItems).toHaveLength(1);
+    fixture.diagnostics.mockImplementationOnce(async (request) => {
+      const refused = response(request, { status: "refused" });
+      if (refused.status !== "refused") throw new Error("Expected a refusal");
+      return {
+        ...refused,
+        failure: { code: "diagnostics.semanticLeaseStale", message: "The semantic lease is stale." },
+      };
+    });
+    await act(() => fixture.controller.result.current.request());
+    expect(fixture.controller.result.current.presentation?.state).toBe("refused");
+    expect(fixture.controller.result.current.problemItems).toHaveLength(0);
+    expect(fixture.controller.result.current.activeDiagnosticDocument).toBeUndefined();
+    expect(fixture.retireDiagnosticsSession).toHaveBeenCalledOnce();
+    expect(fixture.retireDiagnosticsSession).toHaveBeenCalledWith(session);
+  });
+
+  it("does not retire the session for a refusal with a mismatched lease", async () => {
+    const fixture = setup();
+    await act(() => fixture.controller.result.current.request());
+    fixture.diagnostics.mockImplementationOnce(async (request) => {
+      const refused = response(request, { status: "refused" });
+      if (refused.status !== "refused") throw new Error("Expected a refusal");
+      return { ...refused, semanticLease: "semantic-00000000-0000-4000-8000-000000000000",
+        failure: { code: "diagnostics.semanticLeaseStale", message: "The semantic lease is stale." } };
+    });
+    await act(() => fixture.controller.result.current.request());
+    expect(fixture.retireDiagnosticsSession).not.toHaveBeenCalled();
+    expect(fixture.controller.result.current.problemItems).toHaveLength(1);
+  });
+
   it("rejects a mismatched typed completion before it can replace prior diagnostics", async () => {
     const fixture = setup();
     await act(() => fixture.controller.result.current.request());
@@ -446,12 +503,107 @@ describe("useRefactorKitDiagnosticsController", () => {
     await waitFor(() =>
       expect(fixture.controller.result.current.presentation?.state).toBe("refused"),
     );
-    sourceGate.resolve(response(sourceSubmitted, { diagnosticMessage: "Source-stale diagnostic" }));
+    const sourceRefusal = response(sourceSubmitted, { status: "refused" });
+    if (sourceRefusal.status !== "refused") throw new Error("Expected a refusal");
+    sourceGate.resolve({ ...sourceRefusal, failure: {
+      code: "diagnostics.semanticLeaseStale", message: "The semantic lease is stale.",
+    } });
     await act(async () => sourceRequest);
-    expect(fixture.controller.result.current.problemItems[0]?.message).toBe("Current diagnostic");
+    expect(fixture.retireDiagnosticsSession).not.toHaveBeenCalled();
+    expect(fixture.controller.result.current.problemItems).toHaveLength(0);
+    expect(fixture.controller.result.current.activeDiagnostics).toHaveLength(0);
+    expect(fixture.controller.result.current.activeDiagnosticDocument).toBeUndefined();
   });
 
-  it("clears diagnostics only when workspace authority changes", async () => {
+  it("retires an accepted diagnostic immediately when the editor document changes", async () => {
+    const fixture = setup();
+    await act(() => fixture.controller.result.current.request());
+    expect(fixture.controller.result.current.problemItems).toHaveLength(1);
+    fixture.setDocument({ path: "src/broken.ts", version: 10, content: "const amount: number = 1;\n" });
+    await waitFor(() => expect(fixture.controller.result.current.problemItems).toHaveLength(0));
+    expect(fixture.controller.result.current.activeDiagnostics).toHaveLength(0);
+    expect(fixture.controller.result.current.activeDiagnosticDocument).toBeUndefined();
+    expect(fixture.controller.result.current.presentation).toEqual({
+      state: "refused", message: "The source authority changed. Request compiler diagnostics again.",
+    });
+  });
+
+  it("does not retire a changed session when an older diagnostics refusal arrives", async () => {
+    const pending = deferred<TypeScriptDiagnosticsResponse>();
+    const fixture = setup();
+    fixture.diagnostics.mockImplementationOnce(() => pending.promise);
+    let request!: Promise<void>;
+    act(() => { request = fixture.controller.result.current.request(); });
+    const submitted = fixture.diagnostics.mock.calls[0]![0];
+    fixture.setAcceptedSession({ ...session, providerVersion: "0.8.0" });
+    const refusal = response(submitted, { status: "refused" });
+    if (refusal.status !== "refused") throw new Error("Expected a refusal");
+    pending.resolve({ ...refusal, failure: {
+      code: "diagnostics.semanticLeaseStale", message: "The semantic lease is stale.",
+    } });
+    await act(async () => request);
+    expect(fixture.retireDiagnosticsSession).not.toHaveBeenCalled();
+  });
+
+  it.each(["ready", "refused"] as const)("rejects an in-flight %s response if the session authority changes in place", async (result) => {
+    const mutableSession = { ...session };
+    const pending = deferred<TypeScriptDiagnosticsResponse>();
+    const fixture = setup({ acceptedSession: mutableSession });
+    fixture.diagnostics.mockImplementationOnce(() => pending.promise);
+    let request!: Promise<void>;
+    act(() => { request = fixture.controller.result.current.request(); });
+    const submitted = fixture.diagnostics.mock.calls[0]![0];
+    mutableSession.providerProjectSnapshotIdentity = `sha256:${"1".repeat(64)}`;
+    const reply = response(submitted, { status: result });
+    pending.resolve(reply.status === "refused" ? { ...reply, failure: {
+      code: "diagnostics.semanticLeaseStale", message: "The semantic lease is stale.",
+    } } : reply);
+    await act(async () => request);
+    expect(fixture.retireDiagnosticsSession).not.toHaveBeenCalled();
+    expect(fixture.controller.result.current.problemItems).toHaveLength(0);
+  });
+
+  it("does not retain or restore diagnostics after an in-place session authority change", async () => {
+    const mutableSession = { ...session };
+    const fixture = setup({ acceptedSession: mutableSession });
+    await act(() => fixture.controller.result.current.request());
+    expect(fixture.controller.result.current.problemItems).toHaveLength(1);
+    mutableSession.providerProjectSnapshotIdentity = `sha256:${"1".repeat(64)}`;
+    fixture.setAcceptedSession(mutableSession);
+    expect(fixture.controller.result.current.problemItems).toHaveLength(0);
+    mutableSession.providerProjectSnapshotIdentity = session.providerProjectSnapshotIdentity;
+    fixture.setAcceptedSession(mutableSession);
+    expect(fixture.controller.result.current.problemItems).toHaveLength(0);
+  });
+
+  it("retires accepted diagnostics when the semantic session ends", async () => {
+    const fixture = setup();
+    await act(() => fixture.controller.result.current.request());
+    expect(fixture.controller.result.current.problemItems).toHaveLength(1);
+    fixture.setAcceptedSession(null);
+    await waitFor(() => expect(fixture.controller.result.current.problemItems).toHaveLength(0));
+    expect(fixture.controller.result.current.activeDiagnosticDocument).toBeUndefined();
+  });
+
+  it("retires diagnostics when the workspace root changes under the same identity", async () => {
+    const fixture = setup();
+    await act(() => fixture.controller.result.current.request());
+    expect(fixture.controller.result.current.problemItems).toHaveLength(1);
+    fixture.setWorkspaceInfo({ ...workspace, rootPath: "/workspace/replaced" });
+    await waitFor(() => expect(fixture.controller.result.current.problemItems).toHaveLength(0));
+    fixture.setWorkspaceInfo(workspace);
+    expect(fixture.controller.result.current.problemItems).toHaveLength(0);
+  });
+
+  it("keeps accepted diagnostics when the same session authority is re-rendered", async () => {
+    const fixture = setup();
+    await act(() => fixture.controller.result.current.request());
+    fixture.setAcceptedSession({ ...session });
+    expect(fixture.controller.result.current.problemItems).toHaveLength(1);
+    expect(fixture.controller.result.current.presentation?.state).toBe("ready");
+  });
+
+  it("clears diagnostics when workspace authority changes", async () => {
     const fixture = setup();
     await act(() => fixture.controller.result.current.request());
     expect(fixture.controller.result.current.problemItems).toHaveLength(1);

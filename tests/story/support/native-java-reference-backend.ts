@@ -494,7 +494,7 @@ export class NativeJavaReferenceBackendSession {
     await this.browser().$("button=Disconnect").click();
     await this.browser().waitUntil(
       async () =>
-        (await this.browser().$('[aria-label="Java database"]').getText()).includes(
+        (await this.browser().$('[aria-label="SQL database"]').getText()).includes(
           "Database disconnected.",
         ),
       { timeout: 10000 },

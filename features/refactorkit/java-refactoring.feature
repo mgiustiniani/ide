@@ -78,3 +78,9 @@ Feature: Read-only preview, exact-plan apply, and conditional rollback for Refac
     And contracts, shells, import Stories, diagnostics, or hard-coded/fake plans do not promote this status
     And deterministic fixture orchestration, real-engine semantic transformation, rollback restoration, live editor or native GUI wiring, packaging, and platform coverage are reported separately
     And live e2e may remain unvalidated headless without silently upgrading the declared status
+
+  @REQ-IDE-REFACTORKIT-JAVA-REFACTORING-001 @java @desktop @story-bdd @functional-requirement
+  Scenario: The palette starts the managed Java rename review at the editor cursor
+    Given a Java editor contribution offers managed member rename at a current cursor
+    When the person chooses the member rename review in the command palette
+    Then the palette forwards the current document and cursor to managed review without applying a change

@@ -1408,3 +1408,18 @@ function stringSetEquals(left: readonly string[], right: readonly string[]): boo
     right.every((value) => left.includes(value))
   );
 }
+/** A saved semantic session was retired because its project snapshot no longer matches. */
+export const SEMANTIC_SNAPSHOT_STALE = "REFACTORKIT_SEMANTIC_SNAPSHOT_STALE" as const;
+
+export function isSemanticSnapshotStale(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "code" in error &&
+    error.code === SEMANTIC_SNAPSHOT_STALE;
+}
+
+/** A saved semantic session was retired after its transport or process failed. */
+export const SEMANTIC_SESSION_ENDED = "REFACTORKIT_SEMANTIC_SESSION_ENDED" as const;
+
+export function isSemanticSessionEnded(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "code" in error &&
+    error.code === SEMANTIC_SESSION_ENDED;
+}

@@ -1,11 +1,13 @@
 import {
   decideTypeScriptDiagnosticsRequest,
+  TYPESCRIPT_DIAGNOSTICS_PROVIDER_VERSION,
   type RefactorKitCapabilities,
   type RefactorKitStatus,
   type SavedSnapshotSemanticSessionStartResult,
   type TypeScriptDiagnosticsSemanticSession,
   type TypeScriptDiagnosticsSourceAuthorityRequest,
   type TypeScriptDiagnosticsResponse,
+  type TypeScriptDiagnosticsRequest,
   type WorkspaceInfo,
 } from "@ide/contracts";
 import type { RefactorKitPort } from "@ide/web-core/ports";
@@ -16,6 +18,7 @@ import type {
   ProblemItem,
 } from "@ide/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { sameSemanticSession } from "../refactorkit-symbol-navigation/semanticSessionIdentity";
 
 const DIAGNOSTIC_OWNER = "refactorkit-typescript-compiler";
 const MAX_PRESENTATION_MESSAGE_LENGTH = 180;
@@ -46,6 +49,7 @@ export interface UseRefactorKitDiagnosticsControllerDependencies {
   readonly workspaceInfo: WorkspaceInfo | null;
   readonly workspaceGeneration: number;
   readonly acceptedSession: Readonly<SavedSnapshotSemanticSessionStartResult> | null;
+  retireDiagnosticsSession(session: Readonly<SavedSnapshotSemanticSessionStartResult>): void;
   getWorkspaceContext(): TypeScriptDiagnosticsWorkspaceContext;
   getCurrentDocument(): Readonly<TypeScriptDiagnosticsEditorDocument> | null;
 }
@@ -53,6 +57,9 @@ export interface UseRefactorKitDiagnosticsControllerDependencies {
 interface DiagnosticsProjection {
   readonly workspaceId: string;
   readonly workspaceGeneration: number;
+  readonly workspaceRoot: string;
+  readonly sourceDocument: Readonly<TypeScriptDiagnosticsEditorDocument>;
+  readonly session: Readonly<SavedSnapshotSemanticSessionStartResult>;
   readonly document: Readonly<LanguageDocumentIdentity>;
   readonly diagnostics: readonly Readonly<LanguageDiagnostic>[];
   readonly problemItems: readonly Readonly<ProblemItem>[];
@@ -73,13 +80,11 @@ export interface RefactorKitDiagnosticsController {
 }
 
 interface RequestAuthority {
+  readonly session: Readonly<SavedSnapshotSemanticSessionStartResult>;
   readonly workspaceId: string;
   readonly workspaceRoot: string;
   readonly workspaceGeneration: number;
   readonly status: RefactorKitStatus;
-  readonly sessionId: string;
-  readonly semanticLease: string;
-  readonly snapshotHash: string;
   readonly capabilities: RefactorKitCapabilities;
   readonly document: Readonly<TypeScriptDiagnosticsEditorDocument>;
 }
@@ -130,6 +135,23 @@ function refusalMessage(reason: string): string {
     case "source-authority-invalid":
     case "source-authority-bounds-exceeded":
       return "The current editor snapshot cannot be submitted within the advertised diagnostics bounds.";
+    case "capability-absent":
+    case "capability-ambiguous":
+    case "semantic-toolchain-unavailable":
+      return "The selected provider does not advertise an unambiguous TypeScript diagnostics capability.";
+    case "provider-version-unavailable":
+    case "provider-version-mismatch":
+      return "The selected diagnostics provider and semantic session versions do not match.";
+    case "capability-proposal-inappropriate":
+    case "capability-mutation-authority-inappropriate":
+    case "capability-stability-inappropriate":
+    case "capability-evidence-unqualified":
+    case "capability-backend-unauthorized":
+    case "capability-runtime-unauthorized":
+      return "The selected provider has not qualified compiler diagnostics for this workspace.";
+    case "semantic-toolchain-unqualified":
+    case "semantic-toolchain-mismatch":
+      return "The semantic session does not match the qualified diagnostics toolchain.";
     case "semantic-session-hash-unbound":
     case "semantic-session-snapshot-mismatch":
     case "semantic-session-lease-invalid":
@@ -190,6 +212,7 @@ function responseCorrelates(
   response: Readonly<TypeScriptDiagnosticsResponse>,
   request: Readonly<{
     requestId: string;
+    providerVersion?: TypeScriptDiagnosticsRequest["providerVersion"];
     workspaceId: string;
     workspaceGeneration: number;
     sessionId: string;
@@ -200,6 +223,7 @@ function responseCorrelates(
   return (
     response.schemaVersion === 2 &&
     response.operation === "diagnostics.v2" &&
+    response.provider.version === (request.providerVersion ?? TYPESCRIPT_DIAGNOSTICS_PROVIDER_VERSION) &&
     response.requestId === request.requestId &&
     response.workspaceId === request.workspaceId &&
     response.workspaceGeneration === request.workspaceGeneration &&
@@ -212,6 +236,7 @@ function responseCorrelates(
 function mapProjection(
   response: Extract<TypeScriptDiagnosticsResponse, { status: "ready" }>,
   workspace: WorkspaceInfo,
+  authority: Readonly<RequestAuthority>,
 ): DiagnosticsProjection {
   const diagnostics: readonly Readonly<LanguageDiagnostic>[] = Object.freeze(
     response.diagnostics.map((diagnostic) =>
@@ -249,6 +274,9 @@ function mapProjection(
   return Object.freeze({
     workspaceId: response.workspaceId,
     workspaceGeneration: response.workspaceGeneration,
+    workspaceRoot: authority.workspaceRoot,
+    sourceDocument: Object.freeze({ ...authority.document }),
+    session: Object.freeze({ ...authority.session }),
     document: Object.freeze({
       workspaceId: response.workspaceId,
       path,
@@ -270,11 +298,14 @@ export function useRefactorKitDiagnosticsController(
   const previousWorkspaceRef = useRef({
     workspaceId: dependencies.getWorkspaceContext().workspaceId,
     generation: dependencies.getWorkspaceContext().generation,
+    authorizedWorkspaceId: dependencies.workspaceInfo?.id ?? null,
+    authorizedGeneration: dependencies.workspaceGeneration,
+    rootPath: dependencies.workspaceInfo?.rootPath ?? null,
   });
   const authorityTokenRef = useRef({
     status: dependencies.status,
     checking: dependencies.isCheckingCapabilities,
-    session: dependencies.acceptedSession,
+    session: dependencies.acceptedSession ? { ...dependencies.acceptedSession } : null,
     capabilities: dependencies.capabilities,
     document: dependencies.getCurrentDocument(),
   });
@@ -301,9 +332,7 @@ export function useRefactorKitDiagnosticsController(
       current.status.available &&
       !current.isCheckingCapabilities &&
       current.capabilities === authority.capabilities &&
-      session?.sessionId === authority.sessionId &&
-      session.semanticLease === authority.semanticLease &&
-      session.startSnapshotHash === authority.snapshotHash &&
+      sameSemanticSession(session, authority.session) &&
       sameDocument(current.getCurrentDocument(), authority.document)
     );
   }, []);
@@ -334,7 +363,13 @@ export function useRefactorKitDiagnosticsController(
       if (mountedRef.current && requestRef.current === requestId) {
         setState((previous) => ({
           ...previous,
-          presentation: { state: "refused", message: UNAVAILABLE_MESSAGE },
+          presentation: { state: "refused", message: current.isCheckingCapabilities
+            ? "Wait for language provider discovery to finish before requesting diagnostics."
+            : !current.status?.available ? "The selected language provider is unavailable."
+            : !session
+            ? "Start a TypeScript semantic session in Workspace Symbols before requesting diagnostics."
+            : !document ? "Open a TypeScript source document before requesting diagnostics."
+              : UNAVAILABLE_MESSAGE },
         }));
       }
       return;
@@ -372,13 +407,11 @@ export function useRefactorKitDiagnosticsController(
     }
 
     const authority: RequestAuthority = {
+      session: { ...session },
       workspaceId: workspace.id,
       workspaceRoot: workspace.rootPath,
       workspaceGeneration: context.generation,
       status: current.status,
-      sessionId: session.sessionId,
-      semanticLease: session.semanticLease,
-      snapshotHash: session.startSnapshotHash,
       capabilities,
       document: { ...document },
     };
@@ -394,15 +427,22 @@ export function useRefactorKitDiagnosticsController(
         return;
       }
       if (response.status === "ready") {
-        const projection = mapProjection(response, workspace);
+        const projection = mapProjection(response, workspace, authority);
         setState({
           presentation: { state: "ready", diagnosticCount: projection.problemItems.length },
           projection,
         });
         return;
       }
+      if (response.status === "refused" && response.failure.code === "diagnostics.semanticLeaseStale") {
+        current.retireDiagnosticsSession(authority.session);
+      }
       setState((previous) => ({
         ...previous,
+        projection:
+          response.status === "refused" && response.failure.code === "diagnostics.semanticLeaseStale"
+            ? null
+            : previous.projection,
         presentation: {
           state: response.status,
           message: boundedSafeMessage(response.failure.message, FAILED_MESSAGE),
@@ -419,27 +459,48 @@ export function useRefactorKitDiagnosticsController(
 
   const renderedContext = dependencies.getWorkspaceContext();
   const renderedDocument = dependencies.getCurrentDocument();
+  const session = dependencies.acceptedSession;
+  const projection =
+    state.projection && session && dependencies.workspaceInfo && !renderedContext.isSwitching &&
+    !renderedContext.isMetadataLoading &&
+    state.projection.workspaceId === renderedContext.workspaceId &&
+    state.projection.workspaceGeneration === renderedContext.generation &&
+    state.projection.workspaceId === dependencies.workspaceInfo.id &&
+    state.projection.workspaceRoot === dependencies.workspaceInfo.rootPath &&
+    state.projection.workspaceGeneration === dependencies.workspaceGeneration &&
+    sameSemanticSession(state.projection.session, session) &&
+    sameDocument(state.projection.sourceDocument, renderedDocument)
+      ? state.projection
+      : null;
   useEffect(() => {
     const previousWorkspace = previousWorkspaceRef.current;
     const workspaceChanged =
       previousWorkspace.workspaceId !== renderedContext.workspaceId ||
-      previousWorkspace.generation !== renderedContext.generation;
+      previousWorkspace.generation !== renderedContext.generation ||
+      previousWorkspace.authorizedWorkspaceId !== (dependencies.workspaceInfo?.id ?? null) ||
+      previousWorkspace.authorizedGeneration !== dependencies.workspaceGeneration ||
+      previousWorkspace.rootPath !== (dependencies.workspaceInfo?.rootPath ?? null);
     previousWorkspaceRef.current = {
       workspaceId: renderedContext.workspaceId,
       generation: renderedContext.generation,
+      authorizedWorkspaceId: dependencies.workspaceInfo?.id ?? null,
+      authorizedGeneration: dependencies.workspaceGeneration,
+      rootPath: dependencies.workspaceInfo?.rootPath ?? null,
     };
 
     const previousAuthority = authorityTokenRef.current;
+    const documentChanged = !sameDocument(previousAuthority.document, renderedDocument);
+    const sessionChanged = !sameSemanticSession(previousAuthority.session, dependencies.acceptedSession);
     const authorityChanged =
       previousAuthority.status !== dependencies.status ||
       previousAuthority.checking !== dependencies.isCheckingCapabilities ||
-      previousAuthority.session !== dependencies.acceptedSession ||
+      sessionChanged ||
       previousAuthority.capabilities !== dependencies.capabilities ||
-      !sameDocument(previousAuthority.document, renderedDocument);
+      documentChanged;
     authorityTokenRef.current = {
       status: dependencies.status,
       checking: dependencies.isCheckingCapabilities,
-      session: dependencies.acceptedSession,
+      session: dependencies.acceptedSession ? { ...dependencies.acceptedSession } : null,
       capabilities: dependencies.capabilities,
       document: renderedDocument,
     };
@@ -449,15 +510,34 @@ export function useRefactorKitDiagnosticsController(
     setState((current) =>
       workspaceChanged
         ? { presentation: null, projection: null }
-        : current.presentation?.state === "checking"
-          ? { ...current, presentation: { state: "refused", message: STALE_MESSAGE } }
-          : current,
+        : documentChanged || sessionChanged
+          ? {
+              presentation: current.presentation ? { state: "refused", message: STALE_MESSAGE } : null,
+              projection: null,
+            }
+          : current.presentation?.state === "checking"
+            ? { ...current, presentation: { state: "refused", message: STALE_MESSAGE } }
+            : current,
     );
   }, [
     dependencies.acceptedSession,
+    session?.languageId,
+    session?.workspaceRoot,
+    session?.workspaceId,
+    session?.workspaceGeneration,
+    session?.sessionId,
+    session?.semanticLease,
+    session?.startSnapshotHash,
+    session?.providerProjectSnapshotIdentity,
+    session?.provider,
+    session?.providerVersion,
+    session?.backend,
     dependencies.capabilities,
     dependencies.isCheckingCapabilities,
     dependencies.status,
+    dependencies.workspaceInfo?.id,
+    dependencies.workspaceInfo?.rootPath,
+    dependencies.workspaceGeneration,
     renderedContext.generation,
     renderedContext.workspaceId,
     renderedDocument?.content,
@@ -475,13 +555,14 @@ export function useRefactorKitDiagnosticsController(
 
   return useMemo(
     () => ({
-      presentation: state.presentation,
-      activeDiagnostics: state.projection?.diagnostics ?? [],
-      activeDiagnosticDocument: state.projection?.document,
+      presentation: state.presentation?.state === "ready" && !projection
+        ? { state: "refused", message: STALE_MESSAGE } : state.presentation,
+      activeDiagnostics: projection?.diagnostics ?? [],
+      activeDiagnosticDocument: projection?.document,
       activeDiagnosticOwner: DIAGNOSTIC_OWNER,
-      problemItems: state.projection?.problemItems ?? [],
+      problemItems: projection?.problemItems ?? [],
       request,
     }),
-    [request, state],
+    [request, state, projection],
   );
 }

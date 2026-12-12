@@ -7,6 +7,8 @@ import type {
   JavaNavigationLocation,
   JavaNavigationRequest,
   JavaNavigationResult,
+  JavaSignatureQuery,
+  JavaSignatureQueryResult,
   JavaProjectOperationContext,
   JavaProjectContextAttestation,
 } from "@ide/contracts";
@@ -632,6 +634,33 @@ function recordJavaNavigationResponseShape(value: unknown, request: JavaNavigati
   }
 }
 
+function normalizeJavaSignatureHelp(value: unknown, request: JavaSignatureQuery): JavaSignatureQueryResult {
+  const response = object(value);
+  if (response.kind !== "signatureHelp" || response.requestId !== request.requestId ||
+      response.workspaceId !== request.workspaceId || response.generation !== request.generation ||
+      response.documentPath !== request.document.path || response.documentVersion !== request.document.version)
+    throw new Error(INVALID);
+  if (response.status === "refused" || response.status === "unavailable") {
+    if (!boundedText(response.message, 4096) || response.signatures !== undefined) throw new Error(INVALID);
+    return { status: response.status, message: response.message,
+      ...(response.projectContextRetired === true ? { projectContextRetired: true } : {}) };
+  }
+  if (response.status !== "ready" || response.snapshotHash !== request.projectContext.snapshotHash ||
+      response.activeSignature !== 0 || !Array.isArray(response.signatures) || response.signatures.length !== 1)
+    throw new Error(INVALID);
+  normalizeJavaEditorOverlayAttestation(response.editorOverlay, request.editorOverlay.documents, request.projectContext.snapshotHash);
+  const { label, parameters } = object(response.signatures[0]);
+  if (!boundedText(label, 8192) || typeof label !== "string" || !Array.isArray(parameters) || parameters.length > 64)
+    throw new Error(INVALID);
+  if (parameters.length === 0 && response.activeParameter === null)
+    return { status: "ready", label, activeParameter: null };
+  if (!integer(response.activeParameter) || response.activeParameter >= parameters.length) throw new Error(INVALID);
+  const { labelStart: start, labelEnd: end } = object(parameters[response.activeParameter]);
+  if (!integer(start) || !integer(end) || start >= end || end > label.length)
+    throw new Error(INVALID);
+  return { status: "ready", label, activeParameter: { start, end } };
+}
+
 export class TauriJavaNavigationAdapter implements JavaNavigationPort {
   #activeRequests = new Map<
     string,
@@ -653,7 +682,20 @@ export class TauriJavaNavigationAdapter implements JavaNavigationPort {
     });
   }
 
+  async querySignatureHelp(request: JavaSignatureQuery): Promise<JavaSignatureQueryResult> {
+    const query = { ...request, kind: "signatureHelp", limit: 1, includeDeclaration: false } as const;
+    return normalizeJavaSignatureHelp(await this.#read(query), request);
+  }
+
   async query(request: JavaNavigationRequest): Promise<JavaNavigationResult> {
+    const response = await this.#read(request);
+    recordJavaNavigationResponseShape(response, request);
+    return normalizeJavaNavigation(response, request);
+  }
+
+  async #read(request: JavaNavigationRequest | (JavaSignatureQuery & {
+    kind: "signatureHelp"; limit: 1; includeDeclaration: false; direction?: never;
+  })): Promise<unknown> {
     if (
       !path(request.document.path) ||
       !request.document.path.endsWith(".java") ||
@@ -682,6 +724,7 @@ export class TauriJavaNavigationAdapter implements JavaNavigationPort {
         "typeHierarchy",
         "callHierarchy",
         "implementations",
+        "signatureHelp",
       ].includes(request.kind) ||
       (request.kind === "typeHierarchy" &&
         !["supertypes", "subtypes", "both"].includes(request.direction ?? "")) ||
@@ -732,9 +775,7 @@ export class TauriJavaNavigationAdapter implements JavaNavigationPort {
     };
     this.#activeRequests.set(request.requestId, active);
     try {
-      const response = await invokeTauri("query_refactorkit_java_navigation", { request });
-      recordJavaNavigationResponseShape(response, request);
-      return normalizeJavaNavigation(response, request);
+      return await invokeTauri("query_refactorkit_java_navigation", { request });
     } finally {
       if (this.#activeRequests.get(request.requestId) === active)
         this.#activeRequests.delete(request.requestId);

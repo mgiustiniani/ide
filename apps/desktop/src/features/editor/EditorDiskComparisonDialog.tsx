@@ -102,13 +102,13 @@ export function EditorTextComparisonDialog({
         <div className="my-3 grid grid-cols-2 gap-3">
           <section aria-label="Current editor buffer">
             <h3>Current editor buffer</h3>
-            <pre tabIndex={0} className="max-h-[50vh] overflow-auto whitespace-pre border p-2">
+            <pre tabIndex={0} className="max-h-[50vh] overflow-auto whitespace-pre border bg-[var(--surface-editor)] p-2">
               {before}
             </pre>
           </section>
           <section aria-label={selectedLabel}>
             <h3>{selectedLabel}</h3>
-            <pre tabIndex={0} className="max-h-[50vh] overflow-auto whitespace-pre border p-2">
+            <pre tabIndex={0} className="max-h-[50vh] overflow-auto whitespace-pre border bg-[var(--surface-editor)] p-2">
               {after}
             </pre>
           </section>

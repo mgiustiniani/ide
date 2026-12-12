@@ -60,6 +60,10 @@ const supportedProfiles = new Set([
   "javaDebuggerNativeGui",
   "javaDebuggerAppImageNativeGui",
   "workspaceTerminalNativeGui",
+  "workspaceTerminalAppImageNativeGui",
+  "workspaceTerminalRecoveryAppImageNativeGui",
+  "workspaceAgentWorkbenchAppImageNativeGui",
+  "workspaceCodexTerminalAppImageNativeGui",
   "javaJdiDebuggerNativeGui",
   "javaJdiDebuggerAppImageNativeGui",
   "javaClassChangeReviewNativeGui",
@@ -158,6 +162,8 @@ const supportedProfiles = new Set([
   "java27V7JdtlsDefinitionNativeGui",
   "java27PreviewImportNativeGui",
   "javaProjectTextSearchNativeGui",
+  "typeScriptSymbolNavigationNativeGui",
+  "typeScriptSymbolNavigationAppImageNativeGui",
   "javaEntryPointsNativeGui",
   "javaDeclaredProjectNativeGui",
   "javaDeclaredProjectTestsNativeGui",
@@ -604,7 +610,13 @@ const supportedProfiles = new Set([
   "javaCursorParameterTypeChangeNativeGui",
   "javaParameterTypeAppImageNativeGui",
   "javaDraftRefactoringNativeGui",
+  "javaDraftLocalRenameNativeGui",
+  "javaDraftLocalRenameAppImageNativeGui",
+  "javaUnifiedRenameAppImageNativeGui",
+  "javaUnifiedRenameRaceAppImageNativeGui",
+  "javaSignatureInspectionAppImageNativeGui",
   "javaDraftRefactoringAppImageNativeGui",
+  "javaDraftMemberRenameAppImageNativeGui",
   "javaGradleDraftRecoveryAppImageNativeGui",
   "javaMethodRefactoringAppImageNativeGui",
   "javaGradleExtractMethodAppImageNativeGui",
@@ -621,6 +633,8 @@ const supportedProfiles = new Set([
   "javaGradleProjectContextGitRebaseNativeGui",
   "httpRequestFilesNativeGui",
   "javaDatabaseNativeGui",
+  "javaDatabaseWorkbenchAppImageNativeGui",
+  "javaDatabaseTransactionAppImageNativeGui",
   "javaDatabasePlansNativeGui",
   "javaProjectModelPackageMoveNativeGui",
   "javaProjectModelPackageMoveCommandPaletteNativeGui",
@@ -637,6 +651,9 @@ const supportedProfiles = new Set([
   "refactorKitJavaImportNativeGui",
   "desktopLayoutNativeGui",
   "piWorkspaceAgentNativeGui",
+  "piWorkspaceAgentAppImageNativeGui",
+  "piRealAgentAppImageNativeGui",
+  "piSyntheticLieAppImageNativeGui",
   "xcom2MachineSettingsMissingSteamNativeGui",
   "xcom2ModuleActivationNativeGui",
   "xcom2ModuleConfigurationActivationNativeGui",
@@ -705,6 +722,7 @@ const waylandClipboardPrerequisites = [
 
 // The value states whether the profile uses the Wayland clipboard tools.
 export const waylandAppImageProfiles = new Map([
+  ["javaDatabaseTransactionAppImageNativeGui", false],
   ["kotlinJvmScaffoldNativeGui", true],
   ["kotlinJvmScaffoldRunNativeGui", true],
   ["kotlinJvmScaffoldRunAppImageNativeGui", true],
@@ -1074,6 +1092,16 @@ export const waylandAppImageProfiles = new Map([
   ["javaMavenAggregatorDiscoveryAppImageNativeGui", true],
   ["javaProjectWorkingDirectoryAppImageNativeGui", true],
   ["javaDraftRefactoringAppImageNativeGui", true],
+  ["javaDraftLocalRenameAppImageNativeGui", true],
+  ["javaUnifiedRenameAppImageNativeGui", true],
+  ["javaUnifiedRenameRaceAppImageNativeGui", true],
+  ["javaSignatureInspectionAppImageNativeGui", true],
+  ["workspaceCodexTerminalAppImageNativeGui", true],
+  ["workspaceAgentWorkbenchAppImageNativeGui", false],
+  ["typeScriptSymbolNavigationAppImageNativeGui", true],
+  ["piRealAgentAppImageNativeGui", false],
+  ["piSyntheticLieAppImageNativeGui", false],
+  ["javaDraftMemberRenameAppImageNativeGui", true],
   ["javaGradleDraftRecoveryAppImageNativeGui", true],
   ["javaMethodRefactoringAppImageNativeGui", true],
   ["javaExtractExpressionAppImageNativeGui", true],
@@ -1364,8 +1392,12 @@ export function createNativeDesktopRuntimeEnvironment(sandboxEnvironment, prereq
   const buildToolDirectories = [
     sandboxEnvironment.IDE_JAVA_CONTEXT_TEST_GRADLE,
     sandboxEnvironment.IDE_JAVA_CONTEXT_TEST_MAVEN,
+    sandboxEnvironment.IDE_STORY_NATIVE_AGENT_EXECUTABLE,
   ].filter((executable) => typeof executable === "string" && path.isAbsolute(executable))
     .map((executable) => path.dirname(executable));
+  const jdkHome = sandboxEnvironment.IDE_JAVA_CONTEXT_TEST_JDK;
+  if (typeof jdkHome === "string" && path.isAbsolute(jdkHome))
+    buildToolDirectories.push(path.join(jdkHome, "bin"));
   const runtimePath = [
     ...new Set([...ownedExecutableDirectories, ...buildToolDirectories, "/usr/bin", "/bin"]),
   ].join(path.delimiter);
@@ -1706,7 +1738,7 @@ export async function runNativeDesktopStory(
     artifactKind = "release-no-bundle",
     displayBackend = "x11",
     buildTimeoutMs = NATIVE_DESKTOP_BUILD_TIMEOUT_MS,
-    executionTimeoutMs = profile === "javaReferenceBackendNativeGui" ? 300_000 : profile === "javaGradleCompactSourceNativeGui" || profile === "java26ProjectContextNativeGui" || profile === "javaSelectedTestDebuggerNativeGui" || profile === "javaFailedTestDebuggerNativeGui" || profile === "javaFrameworkTestDebuggerNativeGui" || profile === "javaGradleCompositeExecutionNativeGui"
+    executionTimeoutMs = profile === "javaReferenceBackendNativeGui" ? 300_000 : profile === "typeScriptSymbolNavigationNativeGui" ? 180_000 : profile === "javaGradleCompactSourceNativeGui" || profile === "java26ProjectContextNativeGui" || profile === "javaSelectedTestDebuggerNativeGui" || profile === "javaFailedTestDebuggerNativeGui" || profile === "javaFrameworkTestDebuggerNativeGui" || profile === "javaGradleCompositeExecutionNativeGui"
       ? 360_000
       : profile === "javaProjectModelSourceRootRefactoringNativeGui" ||
     profile === "javaGradleProjectModelPackageMoveNativeGui" ||
@@ -1912,6 +1944,8 @@ export async function runNativeDesktopStory(
     ...createRuntimeEnvironment(sandbox.environment, prerequisites),
     IDE_STORY_NATIVE_GUI_PACKAGED_APPLICATION: packagedApplication ? "1" : "0",
     IDE_STORY_NATIVE_GUI_ARTIFACT_KIND: artifactKind,
+    ...(["javaDatabaseWorkbenchAppImageNativeGui", "javaDatabaseTransactionAppImageNativeGui"].includes(profile)
+      ? { IDE_STORY_JDBC_PATH_ONLY: "1" } : {}),
     ...(profile === "kotlinDependencyGenericReceiverAppImageNativeGui" ||
       profile === "kotlinImportBinaryStaticFunctionsAppImageNativeGui" ? { IDE_JAVA_CONTEXT_TRACE: "1" } : {}),
     ...(packagedApplication ? { APPIMAGE_EXTRACT_AND_RUN: "1" } : {}),

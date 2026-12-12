@@ -81,6 +81,32 @@ async function running() {
   return item;
 }
 describe("interactive workspace terminal transport", () => {
+  it("replays only the most recent raw output after wrapping and clears it on request", async () => {
+    const { controller, port } = await running();
+    const block = "x".repeat(65_536);
+    const suffix = "\xf0\x9f\x98\x80";
+    let remaining = 17;
+    vi.mocked(port.read).mockImplementation(async (request) => {
+      const data = remaining-- > 1 ? block : suffix;
+      return snapshot(request, {
+        dataBase64: btoa(data), firstCursor: request.cursor,
+        nextCursor: request.cursor + data.length, endCursor: request.cursor + data.length,
+      });
+    });
+    for (let index = 0; index < 17; index += 1) await vi.advanceTimersByTimeAsync(100);
+    const feed = controller.getState().sessions[0].feed;
+    let replay: Uint8Array = new Uint8Array();
+    feed.subscribe((event) => { replay = event.data; })();
+    expect(replay).toHaveLength(1_048_576);
+    expect([...replay.slice(-5)]).toEqual([120, 0xf0, 0x9f, 0x98, 0x80]);
+    replay.fill(0);
+    feed.subscribe((event) => { replay = event.data; })();
+    expect([...replay.slice(-4)]).toEqual([0xf0, 0x9f, 0x98, 0x80]);
+    controller.clear();
+    feed.subscribe((event) => { replay = event.data; })();
+    expect(replay).toHaveLength(0);
+  });
+
   it("requires trust and native capabilities, then retains a real session when no view subscribes", async () => {
     const { controller, port } = setup();
     controllers.push(controller);
@@ -194,6 +220,14 @@ describe("interactive workspace terminal transport", () => {
     );
     expect(controller.getState().trusted).toBe(false);
     expect(controller.getState().sessions).toHaveLength(0);
+  });
+  it("keeps existing sessions visible and reports a failed launch cleanup", async () => {
+    const { controller, port } = await running();
+    vi.mocked(port.start).mockRejectedValueOnce(new Error("The terminal process could not be closed."));
+    await controller.start(".");
+    expect(controller.getState().error).toContain("could not be closed");
+    expect(controller.getState().sessions.map(({ snapshot }) => snapshot.sessionId)).toEqual(["pty-1"]);
+    expect(controller.getState().pending).toBe(false);
   });
   it("serializes resize and applies the latest dimensions after an in-flight resize", async () => {
     const { controller, port } = await running();

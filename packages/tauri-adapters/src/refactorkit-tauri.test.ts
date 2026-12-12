@@ -761,6 +761,20 @@ describe("TauriRefactorKitAdapter", () => {
     expect((argumentsValue as { request: unknown }).request).toBe(DIAGNOSTICS_REQUEST);
   });
 
+  it("correlates a 0.8 diagnostics response to the selected session version", async () => {
+    const adapter = new TauriRefactorKitAdapter();
+    const request = { ...DIAGNOSTICS_REQUEST, providerVersion: "0.8.0" } as const;
+    const candidate = diagnosticsResponse();
+    (candidate.provider as { version: string }).version = "0.8.0";
+    setDiagnosticsResponseBytes(candidate);
+    invokeMock.mockResolvedValueOnce(candidate);
+    await expect(adapter.diagnostics(request)).resolves.toMatchObject({ provider: { version: "0.8.0" } });
+    expect(invokeMock).toHaveBeenLastCalledWith("run_refactorkit_diagnostics", { request });
+
+    invokeMock.mockResolvedValueOnce(diagnosticsResponse());
+    await expect(adapter.diagnostics(request)).rejects.toMatchObject({ reason: "response-provider-mismatch" });
+  });
+
   it.each(["refused", "error"] as const)(
     "accepts one correlated structured diagnostics %s response without fallback output",
     async (status) => {
@@ -3734,6 +3748,34 @@ describe("TauriRefactorKitAdapter saved-snapshot symbol search boundary", () => 
     expect(JSON.stringify(error)).not.toContain(PRIVATE_NATIVE_DETAIL);
     expect(JSON.stringify(error)).not.toContain(request.toolchain.nodeExecutable);
   });
+
+  it("preserves only the correlated stale-snapshot refusal without provider details", async () => {
+    const adapter = new TauriRefactorKitAdapter();
+    invokeMock.mockRejectedValueOnce({ code: "REFACTORKIT_SEMANTIC_SNAPSHOT_STALE", stage: "symbol-search", rpcCode: -32002, message: PRIVATE_NATIVE_DETAIL });
+    const error = await adapter.searchSavedSnapshotSymbols(savedSnapshotSearchRequest()).catch((value) => value);
+    expect(error).toMatchObject({ code: "REFACTORKIT_SEMANTIC_SNAPSHOT_STALE", cause: undefined });
+    expect(error.message).toContain("Run the search again");
+    expect(JSON.stringify(error)).not.toContain(PRIVATE_NATIVE_DETAIL);
+    invokeMock.mockRejectedValueOnce({ code: "REFACTORKIT_SEMANTIC_SNAPSHOT_STALE", stage: "symbol-definition", rpcCode: -32002 });
+    await expect(adapter.searchSavedSnapshotSymbols(savedSnapshotSearchRequest())).rejects.toMatchObject({
+      code: "REFACTORKIT_SYMBOL_SEARCH_FAILED",
+    });
+  });
+
+  it.each(["REFACTORKIT_SEMANTIC_SESSION_ENDED", "REFACTORKIT_SEMANTIC_SESSION_INACTIVE"])(
+    "recognizes the correlated %s without exposing native details",
+    async (code) => {
+      const adapter = new TauriRefactorKitAdapter();
+      invokeMock.mockRejectedValueOnce({ code, stage: "symbol-search", message: PRIVATE_NATIVE_DETAIL });
+      const error = await adapter.searchSavedSnapshotSymbols(savedSnapshotSearchRequest()).catch((value) => value);
+      expect(error.code).toBe("REFACTORKIT_SEMANTIC_SESSION_ENDED");
+      expect(error.message).not.toContain(PRIVATE_NATIVE_DETAIL);
+      invokeMock.mockRejectedValueOnce({ code, stage: "symbol-definition" });
+      await expect(adapter.searchSavedSnapshotSymbols(savedSnapshotSearchRequest())).rejects.toMatchObject({
+        code: "REFACTORKIT_SYMBOL_SEARCH_FAILED",
+      });
+    },
+  );
 });
 
 describe("TauriRefactorKitAdapter saved-snapshot definition boundary", () => {
@@ -3853,6 +3895,44 @@ describe("TauriRefactorKitAdapter saved-snapshot definition boundary", () => {
     });
     expect(JSON.stringify(error)).not.toContain(PRIVATE_NATIVE_DETAIL);
     expect(JSON.stringify(error)).not.toContain(request.symbolId);
+  });
+
+  it("retires the retained search after a correlated stale definition refusal", async () => {
+    const adapter = await adapterWithCurrentSearch();
+    invokeMock.mockRejectedValueOnce({ code: "REFACTORKIT_SEMANTIC_SNAPSHOT_STALE", stage: "symbol-definition", rpcCode: -32002 });
+    await expect(adapter.resolveSavedSnapshotDefinition(savedSnapshotDefinitionRequest())).rejects.toMatchObject({
+      code: "REFACTORKIT_SEMANTIC_SNAPSHOT_STALE",
+    });
+    invokeMock.mockClear();
+    await expect(adapter.resolveSavedSnapshotDefinition(savedSnapshotDefinitionRequest())).rejects.toThrow();
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  it("retires the retained search after a terminated definition session", async () => {
+    const adapter = await adapterWithCurrentSearch();
+    invokeMock.mockRejectedValueOnce({ code: "REFACTORKIT_SEMANTIC_SESSION_ENDED", stage: "symbol-definition" });
+    await expect(adapter.resolveSavedSnapshotDefinition(savedSnapshotDefinitionRequest())).rejects.toMatchObject({
+      code: "REFACTORKIT_SEMANTIC_SESSION_ENDED",
+    });
+    invokeMock.mockClear();
+    await expect(adapter.resolveSavedSnapshotDefinition(savedSnapshotDefinitionRequest())).rejects.toThrow();
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { code: "REFACTORKIT_SEMANTIC_SNAPSHOT_STALE", rpcCode: -32002 },
+    { code: "REFACTORKIT_SEMANTIC_SESSION_ENDED", rpcCode: undefined },
+  ])("does not retire a newer search after a late $code", async ({ code, rpcCode }) => {
+    const adapter = await adapterWithCurrentSearch();
+    let reject!: (reason: unknown) => void;
+    invokeMock.mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail; }));
+    const pending = adapter.resolveSavedSnapshotDefinition(savedSnapshotDefinitionRequest()).catch((value) => value);
+    invokeMock.mockResolvedValueOnce(savedSnapshotSearchResponse());
+    await adapter.searchSavedSnapshotSymbols(savedSnapshotSearchRequest());
+    reject({ code, stage: "symbol-definition", rpcCode });
+    expect(await pending).toMatchObject({ code });
+    invokeMock.mockResolvedValueOnce(savedSnapshotDefinitionResponse());
+    await expect(adapter.resolveSavedSnapshotDefinition(savedSnapshotDefinitionRequest())).resolves.toBeTruthy();
   });
 
   it("invalidates the correlated current search after a successful stop", async () => {

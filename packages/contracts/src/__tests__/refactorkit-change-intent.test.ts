@@ -70,6 +70,14 @@ describe("validateRefactorChangeIntent", () => {
     expect(validateRefactorChangeIntent("rename-local-variable", intent)).toBeDefined();
   });
 
+  it("uses the bound cursor for editor local rename and requires a name for saved rename", () => {
+    const intent = { operation: "rename-local-variable", newName: "total" } as const;
+    expect(validateRefactorChangeIntent(intent.operation, intent, "editor")).toBeUndefined();
+    expect(validateRefactorChangeIntent(intent.operation, intent)).toMatch(/fromName/u);
+    expect(validateRefactorChangeIntent(intent.operation, { ...intent, fromName: "count" }, "editor"))
+      .toMatch(/cursor/u);
+  });
+
   it("refuses absent intent for rename-class", () => {
     expect(validateRefactorChangeIntent("rename-class", undefined)).toBeDefined();
   });

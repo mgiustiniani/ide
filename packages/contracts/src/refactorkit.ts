@@ -768,8 +768,8 @@ export type RefactorKitChangeIntent =
   | { operation: "rename-member"; newName: string }
   | {
       operation: "rename-local-variable";
-      /** Current local binding name (engine requires fromName + newName). */
-      fromName: string;
+      /** Required by the saved-source operation. Editor plans derive it from a bound cursor. */
+      fromName?: string;
       newName: string;
     }
   | {
@@ -920,6 +920,7 @@ export function javaRefactoringFormatsFiles(
 export function validateRefactorChangeIntent(
   operation: RefactoringOperation,
   intent: RefactorKitChangeIntent | undefined,
+  sourceAuthority: "saved" | "editor" = "saved",
 ): string | undefined {
   if (!refactorOperationRequiresIntent(operation)) {
     // Deletion and file operations accept no additional mutation parameters.
@@ -1027,7 +1028,11 @@ export function validateRefactorChangeIntent(
         ? `${intent.operation} requires a non-empty newName`
         : undefined;
     case "rename-local-variable":
-      return isWhitespaceOnly(intent.fromName) || isWhitespaceOnly(intent.newName)
+      if (sourceAuthority === "editor")
+        return isWhitespaceOnly(intent.newName)
+          ? "Enter the new variable name."
+          : intent.fromName !== undefined ? "Editor rename derives the variable from the cursor." : undefined;
+      return typeof intent.fromName !== "string" || isWhitespaceOnly(intent.fromName) || isWhitespaceOnly(intent.newName)
         ? "rename-local-variable requires non-empty fromName and newName"
         : undefined;
     case "move-class": {
@@ -1168,6 +1173,8 @@ export function validateRefactorChangeIntent(
 
 /** Request one read-only Java refactoring preview for an exact operation + target. */
 export interface RefactorPreviewRequest {
+  /** Receipt hash from the unified Java cursor selection, if this review was opened from it. */
+  expectedSelectionHash?: string;
   editorMutationMode?: "durable-editor-owned";
   /** Read-only draft review; every affected existing Java source must be captured. */
   editorOverlay?: {
@@ -1189,6 +1196,22 @@ export interface RefactorPreviewRequest {
    * requires intent but has none is honestly refused, never fabricated.
    */
   changeIntent?: RefactorKitChangeIntent;
+}
+
+export type JavaEditorRenameOperation =
+  | "rename-class" | "rename-member" | "rename-local-variable";
+
+export interface JavaEditorRenameSelectionRequest {
+  path: string;
+  projectContext: JavaProjectOperationContext;
+  editorOverlay: NonNullable<RefactorPreviewRequest["editorOverlay"]>;
+  authority: RefactorWorkspaceAuthority;
+  requestId: string;
+}
+
+export interface JavaEditorRenameSelection {
+  operation: JavaEditorRenameOperation;
+  selectionHash: string;
 }
 
 export interface RefactorKitSafeDeleteReferenceAnalysis {

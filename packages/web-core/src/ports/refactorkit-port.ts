@@ -28,6 +28,8 @@ import type {
   TypeScriptDiagnosticsResponse,
   JavaEditorTransactionRequest,
   JavaEditorTransactionResult,
+  JavaEditorRenameSelection,
+  JavaEditorRenameSelectionRequest,
   MavenModuleRenamePreview,
   MavenModuleRenameApplyRequest,
   MavenModuleRenameApplyResult,
@@ -49,6 +51,7 @@ export class RefactorRollbackNotStartedError extends Error {
 export interface RefactorKitPort {
   /** Explicit editor-owned transactions; absence means unavailable. Never delegates to saved-source Apply. */
   editorTransaction?(request: JavaEditorTransactionRequest): Promise<JavaEditorTransactionResult>;
+  selectJavaEditorRename?(request: JavaEditorRenameSelectionRequest): Promise<JavaEditorRenameSelection>;
   getStatus(): Promise<RefactorKitStatus>;
   getCapabilities(): Promise<RefactorKitCapabilities>;
   scan(): Promise<RefactorKitCommandResult>;

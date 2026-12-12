@@ -33,7 +33,7 @@ export function WorkspaceTerminalPanel({
             checked={state.trusted}
             onChange={(event) => controller.trust(event.target.checked)}
           />{" "}
-          Trust workspace shell execution
+          Trust workspace terminal execution
         </label>
         <label>
           Directory{" "}
@@ -58,6 +58,7 @@ export function WorkspaceTerminalPanel({
           disabled={
             !state.trusted ||
             !state.capabilities?.available ||
+            (!state.capabilities.defaultShell && !shell.trim()) ||
             state.pending ||
             state.sessions.length >= 8
           }
@@ -97,7 +98,8 @@ export function WorkspaceTerminalPanel({
             aria-selected={snapshot.sessionId === state.activeSessionId}
             onClick={() => controller.select(snapshot.sessionId)}
           >
-            {snapshot.shell.split("/").pop()} · {snapshot.pid} · {snapshot.state}
+            {state.capabilities?.harnesses?.find(harness => harness.id === snapshot.harness)?.label ??
+              snapshot.shell.split("/").pop()} · {snapshot.pid} · {snapshot.state}
             {snapshot.exitCode !== null ? ` (${snapshot.exitCode})` : ""}
           </button>
         ))}

@@ -22,6 +22,10 @@ const browserFiles = [
   "packages/*/src/**/*.{ts,tsx}",
   "tests/story/support/**/*.{ts,tsx}",
 ];
+const nativeIpcImports = {
+  paths: ["@ide/tauri-adapters"],
+  patterns: ["@ide/tauri-adapters/**", "@tauri-apps/**"],
+};
 
 export default tseslint.config(
   {
@@ -78,6 +82,65 @@ export default tseslint.config(
     files: typeScriptFixtureFiles,
     rules: {
       "@typescript-eslint/no-explicit-any": "off",
+    },
+  },
+  {
+    files: ["packages/{ui,web-core}/src/**/*.{ts,tsx}", "apps/web/src/**/*.{ts,tsx}"],
+    ignores: typeScriptFixtureFiles,
+    rules: {
+      "no-restricted-imports": ["error", nativeIpcImports],
+    },
+  },
+  {
+    files: ["apps/desktop/src/features/agent-terminal/**/*.{ts,tsx}", "packages/ui/src/components/AgentTerminal/**/*.{ts,tsx}"],
+    ignores: typeScriptFixtureFiles,
+    rules: {
+      "no-restricted-imports": ["error", {
+        paths: nativeIpcImports.paths,
+        patterns: [
+          { group: [...nativeIpcImports.patterns, "**/pi-workspace-agent/**", "**/PiWorkspaceAgentScreen/**"] },
+          {
+            group: ["@ide/contracts", "@ide/web-core/ports"],
+            importNamePattern: "^(Pi|PI_)",
+            message: "Use the provider-neutral agent terminal contract.",
+          },
+        ],
+      }],
+    },
+  },
+  {
+    files: ["apps/desktop/src/features/agent-workbench/**/*.{ts,tsx}"],
+    ignores: typeScriptFixtureFiles,
+    rules: {
+      "no-restricted-imports": ["error", {
+        paths: nativeIpcImports.paths,
+        patterns: [
+          { group: [...nativeIpcImports.patterns, "**/WorkspaceTerminalController", "**/WorkspaceTerminalHarnessLauncher", "**/pi-workspace-agent/**"] },
+          { group: ["@ide/contracts", "@ide/web-core/ports"], importNamePattern: "^(Pi|PI_)",
+            message: "Use the provider-neutral harness launch capability." },
+        ],
+      }],
+    },
+  },
+  {
+    files: ["apps/desktop/src/features/database/**/*.{ts,tsx}", "packages/web-core/src/database/**/*.{ts,tsx}"],
+    ignores: typeScriptFixtureFiles,
+    rules: {
+      "no-restricted-imports": ["error", {
+        paths: nativeIpcImports.paths,
+        patterns: [
+          { group: [...nativeIpcImports.patterns, "**/java-database/**"] },
+          { group: ["@ide/contracts", "@ide/web-core/ports"], importNamePattern: "^JavaDatabase",
+            message: "Keep the database workbench independent of JDBC-specific contracts." },
+        ],
+      }],
+    },
+  },
+  {
+    files: ["apps/desktop/src/App.tsx", "packages/ui/src/components/Editor/javaReview*.ts"],
+    rules: {
+      "max-lines": ["warn", { max: 50, skipBlankLines: true, skipComments: true }],
+      "max-lines-per-function": ["warn", { max: 10, skipBlankLines: true, skipComments: true }],
     },
   },
   {
