@@ -181,7 +181,17 @@ function createHarness(initialStatus = readyStatus()) {
     rename: vi.fn(unavailable),
     cancel: vi.fn().mockResolvedValue(undefined),
   };
-  const editor: JavaLanguageEditorState = { activeFilePath: null, contents: {} };
+  const editor: JavaLanguageEditorState = { activeFilePath: null, contents: {}, bufferLifetimes: new Map() };
+  editor.contents = new Proxy(editor.contents, {
+    set(target, path: string, value: string) {
+      if (!Object.hasOwn(target, path)) (editor.bufferLifetimes as Map<string, symbol>).set(path, Symbol(path));
+      return Reflect.set(target, path, value);
+    },
+    deleteProperty(target, path: string) {
+      (editor.bufferLifetimes as Map<string, symbol>).delete(path);
+      return Reflect.deleteProperty(target, path);
+    },
+  });
   let readyActiveDocument: ReadyJavaEditorDocument | null = null;
 
   return {
@@ -223,7 +233,8 @@ function createHarness(initialStatus = readyStatus()) {
     },
     setReady(path: string | null, text = "") {
       editor.activeFilePath = path;
-      editor.contents = path ? { ...editor.contents, [path]: text } : {};
+      if (path) editor.contents[path] = text;
+      else for (const existing of Object.keys(editor.contents)) delete editor.contents[existing];
       readyActiveDocument = path ? { path, text } : null;
     },
   };
@@ -1301,6 +1312,75 @@ describe("useJavaLanguageController", () => {
     });
   });
 
+  it("refuses an old definition after the active file is closed and reopened unchanged", async () => {
+    const initial = readyStatus();
+    const harness = createHarness({ ...initial, capabilities: { ...initial.capabilities, definition: true } });
+    const source = "class Main { int value; }";
+    harness.setReady("src/Main.java", source);
+    const response = deferred<JavaDefinitionsResponse>();
+    vi.mocked(harness.javaIntelligence.definitions!).mockReturnValueOnce(response.promise);
+    const controller = renderController(harness);
+    await attachAndLoad(controller);
+    await act(() => controller.result.current.activate("src/Main.java", source));
+    const semantics = controller.result.current.javaSemantics!;
+    const request = { ...semantics.context!, position: { line: 0, character: 17 },
+      requestId: "definition-reopened", cancellationId: "definition-reopened-cancel" };
+    let pending!: Promise<JavaDefinitionsResponse>;
+    act(() => { pending = semantics.definitions!(request); });
+    await waitFor(() => expect(harness.javaIntelligence.definitions).toHaveBeenCalledOnce());
+    await act(() => controller.result.current.closeDocument("src/Main.java"));
+    await act(() => controller.result.current.activate("src/Main.java", source));
+    response.resolve({ ok: true, requestId: request.requestId, result: {
+      workspaceId: workspace.id, generation: 3, document: request.document, provider: "jdt-ls",
+      providerVersion: "1.62.0", locations: [], isTruncated: false,
+    } });
+    await expect(pending).resolves.toMatchObject({ ok: false, error: { kind: "stale-version" } });
+    const reopened = controller.result.current.javaSemantics!;
+    expect(reopened).not.toBe(semantics);
+    const freshRequest = { ...reopened.context!, position: request.position,
+      requestId: "definition-fresh", cancellationId: "definition-fresh-cancel" };
+    vi.mocked(harness.javaIntelligence.definitions!).mockResolvedValueOnce({ ok: true,
+      requestId: freshRequest.requestId, result: { workspaceId: workspace.id, generation: 3,
+        document: freshRequest.document, provider: "jdt-ls", providerVersion: "1.62.0",
+        locations: [], isTruncated: false } });
+    await expect(reopened.definitions!(freshRequest)).resolves.toMatchObject({ ok: true });
+  });
+
+  it("refuses a definition when the active editor buffer is replaced before JDT LS is notified", async () => {
+    const initial = readyStatus();
+    const harness = createHarness({ ...initial, capabilities: { ...initial.capabilities, definition: true } });
+    const source = "class Main { int value; }";
+    harness.setReady("src/Main.java", source);
+    const lifetimes = new Map([["src/Main.java", Symbol("original")]]);
+    harness.editor.bufferLifetimes = lifetimes;
+    const response = deferred<JavaDefinitionsResponse>();
+    vi.mocked(harness.javaIntelligence.definitions!).mockReturnValueOnce(response.promise);
+    const controller = renderController(harness);
+    await attachAndLoad(controller);
+    await act(() => controller.result.current.activate("src/Main.java", source));
+    const semantics = controller.result.current.javaSemantics!;
+    const request = { ...semantics.context!, position: { line: 0, character: 17 },
+      requestId: "definition-buffer-replaced", cancellationId: "definition-buffer-replaced-cancel" };
+    let pending!: Promise<JavaDefinitionsResponse>;
+    act(() => { pending = semantics.definitions!(request); });
+    await waitFor(() => expect(harness.javaIntelligence.definitions).toHaveBeenCalledOnce());
+    lifetimes.set("src/Main.java", Symbol("reopened"));
+    response.resolve({ ok: true, requestId: request.requestId, result: { workspaceId: workspace.id,
+      generation: 3, document: request.document, provider: "jdt-ls", providerVersion: "1.62.0",
+      locations: [], isTruncated: false } });
+    await expect(pending).resolves.toMatchObject({ ok: false, error: { kind: "stale-version" } });
+    await act(() => controller.result.current.closeDocument("src/Main.java"));
+    await act(() => controller.result.current.activate("src/Main.java", source));
+    const reopened = controller.result.current.javaSemantics!;
+    const freshRequest = { ...reopened.context!, position: request.position,
+      requestId: "definition-buffer-fresh", cancellationId: "definition-buffer-fresh-cancel" };
+    vi.mocked(harness.javaIntelligence.definitions!).mockResolvedValueOnce({ ok: true,
+      requestId: freshRequest.requestId, result: { workspaceId: workspace.id, generation: 3,
+        document: freshRequest.document, provider: "jdt-ls", providerVersion: "1.62.0",
+        locations: [], isTruncated: false } });
+    await expect(reopened.definitions!(freshRequest)).resolves.toMatchObject({ ok: true });
+  });
+
   it("flushes the active Java draft before requesting semantic tokens", async () => {
     const order: string[] = [];
     const initial = readyStatus();
@@ -1415,6 +1495,95 @@ describe("useJavaLanguageController", () => {
       ok: false,
       error: { kind: "stale-version" },
     });
+  });
+
+  it("refuses workspace symbols after an open file is closed and reopened unchanged", async () => {
+    const harness = createHarness();
+    const source = "class Main { int value; }";
+    harness.setReady("src/Main.java", source);
+    const response = deferred<JavaWorkspaceSymbolsResponse>();
+    vi.mocked(harness.javaIntelligence.workspaceSymbols).mockReturnValueOnce(response.promise);
+    const controller = renderController(harness);
+    await attachAndLoad(controller);
+    await act(() => controller.result.current.activate("src/Main.java", source));
+    let pending!: Promise<JavaWorkspaceSymbolsResponse>;
+    act(() => { pending = controller.result.current.searchWorkspaceSymbols("Main"); });
+    await waitFor(() => expect(harness.javaIntelligence.workspaceSymbols).toHaveBeenCalledOnce());
+    const request = vi.mocked(harness.javaIntelligence.workspaceSymbols).mock.calls[0]![0];
+    await act(() => controller.result.current.closeDocument("src/Main.java"));
+    await act(() => controller.result.current.activate("src/Main.java", source));
+    response.resolve({ ok: true, requestId: request.requestId, result: { workspaceId: workspace.id,
+      generation: 3, provider: "jdt-ls", providerVersion: "1.61.0", symbols: [], isTruncated: false } });
+    await expect(pending).resolves.toMatchObject({ ok: false, error: { kind: "stale-version" } });
+  });
+
+  it("refuses workspace symbols when another file opens and closes during the request", async () => {
+    const harness = createHarness();
+    const source = "class Main { int value; }";
+    harness.setReady("src/Main.java", source);
+    const response = deferred<JavaWorkspaceSymbolsResponse>();
+    vi.mocked(harness.javaIntelligence.workspaceSymbols).mockReturnValueOnce(response.promise);
+    const controller = renderController(harness);
+    await attachAndLoad(controller);
+    await act(() => controller.result.current.activate("src/Main.java", source));
+    let pending!: Promise<JavaWorkspaceSymbolsResponse>;
+    act(() => { pending = controller.result.current.searchWorkspaceSymbols("Main"); });
+    await waitFor(() => expect(harness.javaIntelligence.workspaceSymbols).toHaveBeenCalledOnce());
+    const request = vi.mocked(harness.javaIntelligence.workspaceSymbols).mock.calls[0]![0];
+    harness.editor.contents["src/New.java"] = "class New {}";
+    await act(() => controller.result.current.activate("src/New.java", harness.editor.contents["src/New.java"]));
+    await act(() => controller.result.current.closeDocument("src/New.java"));
+    delete harness.editor.contents["src/New.java"];
+    response.resolve({ ok: true, requestId: request.requestId, result: { workspaceId: workspace.id,
+      generation: 3, provider: "jdt-ls", providerVersion: "1.61.0", symbols: [], isTruncated: false } });
+    await expect(pending).resolves.toMatchObject({ ok: false, error: { kind: "stale-version" } });
+  });
+
+  it("refuses workspace search and rename while another Java file is still opening", async () => {
+    const harness = createHarness({ ...readyStatus(), capabilities: { ...readyStatus().capabilities, rename: true } });
+    const source = "class Main { int value; }";
+    harness.setReady("src/Main.java", source);
+    const controller = renderController(harness);
+    await attachAndLoad(controller);
+    await act(() => controller.result.current.activate("src/Main.java", source));
+    const semantics = controller.result.current.javaSemantics!;
+    const delayed = deferred<LanguageServiceStatus>();
+    vi.mocked(harness.languageSession.getStatus).mockReturnValueOnce(delayed.promise);
+    harness.editor.contents["src/New.java"] = "class New {}";
+    let opening!: Promise<void>;
+    act(() => { opening = controller.result.current.activate("src/New.java", harness.editor.contents["src/New.java"]); });
+    await waitFor(() => expect(harness.languageSession.getStatus).toHaveBeenCalled());
+    const request = { ...semantics.context!, position: { line: 0, character: 17 }, newName: "renamedValue",
+      requestId: "rename-opening", cancellationId: "rename-opening-cancel" };
+    await expect(controller.result.current.searchWorkspaceSymbols("Main")).resolves.toMatchObject({ ok: false });
+    await expect(semantics.rename!(request)).resolves.toMatchObject({ ok: false });
+    expect(harness.javaIntelligence.workspaceSymbols).not.toHaveBeenCalled();
+    expect(harness.javaIntelligence.rename).not.toHaveBeenCalled();
+    await act(async () => { delayed.resolve(readyStatus()); await opening; });
+  });
+
+  it("refuses workspace search and rename while another Java file is still closing", async () => {
+    const harness = createHarness({ ...readyStatus(), capabilities: { ...readyStatus().capabilities, rename: true } });
+    const source = "class Main { int value; }";
+    harness.setReady("src/Main.java", source);
+    const controller = renderController(harness);
+    await attachAndLoad(controller);
+    await act(() => controller.result.current.activate("src/Main.java", source));
+    harness.editor.contents["src/Other.java"] = "class Other {}";
+    await act(() => controller.result.current.activate("src/Other.java", harness.editor.contents["src/Other.java"]));
+    const semantics = controller.result.current.javaSemantics!;
+    const delayed = deferred<void>();
+    vi.mocked(harness.documentSync.didClose).mockReturnValueOnce(delayed.promise);
+    let closing!: Promise<void>;
+    act(() => { closing = controller.result.current.closeDocument("src/Other.java"); });
+    await waitFor(() => expect(harness.documentSync.didClose).toHaveBeenCalled());
+    const request = { ...semantics.context!, position: { line: 0, character: 17 }, newName: "renamedValue",
+      requestId: "rename-closing", cancellationId: "rename-closing-cancel" };
+    await expect(controller.result.current.searchWorkspaceSymbols("Main")).resolves.toMatchObject({ ok: false });
+    await expect(semantics.rename!(request)).resolves.toMatchObject({ ok: false });
+    expect(harness.javaIntelligence.workspaceSymbols).not.toHaveBeenCalled();
+    expect(harness.javaIntelligence.rename).not.toHaveBeenCalled();
+    await act(async () => { delayed.resolve(); await closing; });
   });
 
   it("cancels only the workspace-symbol request owned by its abort signal", async () => {
@@ -1738,6 +1907,34 @@ describe("useJavaLanguageController", () => {
     await expect(pending).resolves.toMatchObject({ ok: false, error: { kind: "stale-version" } });
   });
 
+  it("refuses code actions after a companion is closed and reopened unchanged", async () => {
+    const harness = createHarness({ ...readyStatus(), capabilities: { ...readyStatus().capabilities, codeActions: true } });
+    const source = "class Main { Use value; }", companion = "class Use {}";
+    harness.setReady("src/Main.java", source);
+    const response = deferred<JavaCodeActionsResponse>();
+    vi.mocked(harness.javaIntelligence.codeActions).mockReturnValueOnce(response.promise);
+    const controller = renderController(harness);
+    await attachAndLoad(controller);
+    await act(() => controller.result.current.activate("src/Main.java", source));
+    harness.editor.contents["src/Use.java"] = companion;
+    await act(() => controller.result.current.activate("src/Use.java", companion));
+    const semantics = controller.result.current.javaSemantics!;
+    const request = { ...semantics.context!, position: { line: 0, character: 13 },
+      range: { start: { line: 0, character: 13 }, end: { line: 0, character: 16 } },
+      diagnostics: [], requestId: "actions-reopened", cancellationId: "actions-reopened-cancel" };
+    let pending!: Promise<JavaCodeActionsResponse>;
+    act(() => { pending = semantics.codeActions(request); });
+    await waitFor(() => expect(harness.javaIntelligence.codeActions).toHaveBeenCalledOnce());
+    await act(() => controller.result.current.closeDocument("src/Use.java"));
+    delete harness.editor.contents["src/Use.java"];
+    harness.editor.contents["src/Use.java"] = companion;
+    await act(() => controller.result.current.activate("src/Use.java", companion));
+    response.resolve({ ok: true, requestId: request.requestId, result: { workspaceId: workspace.id,
+      generation: 3, document: request.document, provider: "jdtls", providerVersion: "1.61.0",
+      actions: [], isTruncated: false } });
+    await expect(pending).resolves.toMatchObject({ ok: false, error: { kind: "stale-version" } });
+  });
+
   it.each([
     "apply",
     "refresh-failed",
@@ -1747,6 +1944,7 @@ describe("useJavaLanguageController", () => {
     "edit",
     "workspace",
     "late-edit",
+    "reopened",
     "wrong-version",
   ])("applies a selected closed-source quick fix only after fresh proof: %s", async (outcome) => {
     const harness = createHarness({
@@ -1843,7 +2041,7 @@ describe("useJavaLanguageController", () => {
           }),
         }),
       );
-      return outcome === "late-edit" ? refreshing.promise : fresh;
+      return outcome === "late-edit" || outcome === "reopened" ? refreshing.promise : fresh;
     });
     if (outcome === "refresh-failed")
       vi.mocked(harness.documentSync.revalidate!).mockImplementation(async ({ document }) => {
@@ -1879,6 +2077,14 @@ describe("useJavaLanguageController", () => {
           harness.editor.contents["src/Use.java"],
         ),
       );
+      refreshing.resolve(fresh);
+    }
+    if (outcome === "reopened") {
+      await waitFor(() => expect(harness.javaIntelligence.codeActions).toHaveBeenCalledTimes(2));
+      await act(() => controller.result.current.closeDocument("src/Use.java"));
+      delete harness.editor.contents["src/Use.java"];
+      harness.editor.contents["src/Use.java"] = "class Use { Main main; }";
+      await act(() => controller.result.current.activate("src/Use.java", harness.editor.contents["src/Use.java"]));
       refreshing.resolve(fresh);
     }
     let result!: boolean;
@@ -2050,6 +2256,171 @@ describe("useJavaLanguageController", () => {
       expect.any(Map),
     );
     expect(response).toMatchObject({ ok: true, result: { appliedToEditor: true } });
+  });
+
+  it("refuses a rename response after a companion is closed and reopened unchanged", async () => {
+    const harness = createHarness({
+      ...readyStatus(), capabilities: { ...readyStatus().capabilities, rename: true },
+    });
+    const source = "class Main { int value; }";
+    const companion = "class Use { Main value; }";
+    harness.setReady("src/Main.java", source);
+    const response = deferred<JavaRenameResponse>();
+    vi.mocked(harness.javaIntelligence.rename).mockReturnValueOnce(response.promise);
+    const controller = renderController(harness);
+    await attachAndLoad(controller);
+    await act(() => controller.result.current.activate("src/Main.java", source));
+    harness.editor.contents["src/Use.java"] = companion;
+    await act(() => controller.result.current.activate("src/Use.java", companion));
+    const semantics = controller.result.current.javaSemantics!;
+    const request = { ...semantics.context!, position: { line: 0, character: 17 },
+      newName: "renamedValue", requestId: "rename-reopened", cancellationId: "rename-reopened-cancel" };
+    let pending!: Promise<JavaRenameResponse>;
+    act(() => { pending = semantics.rename!(request); });
+    await waitFor(() => expect(harness.javaIntelligence.rename).toHaveBeenCalledOnce());
+    await act(() => controller.result.current.closeDocument("src/Use.java"));
+    delete harness.editor.contents["src/Use.java"];
+    harness.editor.contents["src/Use.java"] = companion;
+    await act(() => controller.result.current.activate("src/Use.java", companion));
+    response.resolve({ ok: true, requestId: request.requestId, result: {
+      workspaceId: workspace.id, generation: 3, document: request.document, provider: "jdtls",
+      providerVersion: "1.61.0", documentEdits: [{ document: request.document, edits: [{
+        range: { start: { line: 0, character: 17 }, end: { line: 0, character: 22 } }, newText: "renamedValue",
+      }] }],
+    } });
+    await expect(pending).resolves.toMatchObject({ ok: false, error: { kind: "stale-version" } });
+    expect(harness.applySemanticWorkspaceEdit).not.toHaveBeenCalled();
+  });
+
+  it("refuses a rename when a companion buffer is replaced before JDT LS is notified", async () => {
+    const harness = createHarness({ ...readyStatus(), capabilities: { ...readyStatus().capabilities, rename: true } });
+    const source = "class Main { int value; }", companion = "class Use { Main value; }";
+    harness.setReady("src/Main.java", source);
+    const lifetimes = new Map([["src/Main.java", Symbol("main")], ["src/Use.java", Symbol("original")]]);
+    harness.editor.bufferLifetimes = lifetimes;
+    const response = deferred<JavaRenameResponse>();
+    vi.mocked(harness.javaIntelligence.rename).mockReturnValueOnce(response.promise);
+    const controller = renderController(harness);
+    await attachAndLoad(controller);
+    await act(() => controller.result.current.activate("src/Main.java", source));
+    harness.editor.contents["src/Use.java"] = companion;
+    await act(() => controller.result.current.activate("src/Use.java", companion));
+    const semantics = controller.result.current.javaSemantics!;
+    const request = { ...semantics.context!, position: { line: 0, character: 17 }, newName: "renamedValue",
+      requestId: "rename-buffer-replaced", cancellationId: "rename-buffer-replaced-cancel" };
+    let pending!: Promise<JavaRenameResponse>;
+    act(() => { pending = semantics.rename!(request); });
+    await waitFor(() => expect(harness.javaIntelligence.rename).toHaveBeenCalledOnce());
+    lifetimes.set("src/Use.java", Symbol("reopened"));
+    response.resolve({ ok: true, requestId: request.requestId, result: { workspaceId: workspace.id,
+      generation: 3, document: request.document, provider: "jdtls", providerVersion: "1.61.0",
+      documentEdits: [{ document: request.document, edits: [{
+        range: { start: { line: 0, character: 17 }, end: { line: 0, character: 22 } }, newText: "renamedValue",
+      }] }] } });
+    await expect(pending).resolves.toMatchObject({ ok: false, error: { kind: "stale-version" } });
+    expect(harness.applySemanticWorkspaceEdit).not.toHaveBeenCalled();
+  });
+
+  it("refuses workspace search and rename when an open Java buffer has not reached JDT LS", async () => {
+    const harness = createHarness({ ...readyStatus(), capabilities: { ...readyStatus().capabilities, rename: true } });
+    const source = "class Main { int value; }";
+    harness.setReady("src/Main.java", source);
+    const lifetimes = new Map([["src/Main.java", Symbol("main")]]);
+    harness.editor.bufferLifetimes = lifetimes;
+    const controller = renderController(harness);
+    await attachAndLoad(controller);
+    await act(() => controller.result.current.activate("src/Main.java", source));
+    const semantics = controller.result.current.javaSemantics!;
+    lifetimes.set("src/New.java", Symbol("new"));
+    harness.editor.contents["src/New.java"] = "class New { Main main; }";
+    const request = { ...semantics.context!, position: { line: 0, character: 17 }, newName: "renamedValue",
+      requestId: "rename-unsynced-buffer", cancellationId: "rename-unsynced-buffer-cancel" };
+    await expect(controller.result.current.searchWorkspaceSymbols("Main")).resolves.toMatchObject({ ok: false });
+    await expect(semantics.rename!(request)).resolves.toMatchObject({ ok: false });
+    expect(harness.javaIntelligence.workspaceSymbols).not.toHaveBeenCalled();
+    expect(harness.javaIntelligence.rename).not.toHaveBeenCalled();
+  });
+
+  it("refuses a pending rename when a new editor buffer appears before JDT LS sees it", async () => {
+    const harness = createHarness({ ...readyStatus(), capabilities: { ...readyStatus().capabilities, rename: true } });
+    const source = "class Main { int value; }";
+    harness.setReady("src/Main.java", source);
+    const lifetimes = new Map([["src/Main.java", Symbol("main")]]);
+    harness.editor.bufferLifetimes = lifetimes;
+    const response = deferred<JavaRenameResponse>();
+    vi.mocked(harness.javaIntelligence.rename).mockReturnValueOnce(response.promise);
+    const controller = renderController(harness);
+    await attachAndLoad(controller);
+    await act(() => controller.result.current.activate("src/Main.java", source));
+    const semantics = controller.result.current.javaSemantics!;
+    const request = { ...semantics.context!, position: { line: 0, character: 17 }, newName: "renamedValue",
+      requestId: "rename-new-buffer", cancellationId: "rename-new-buffer-cancel" };
+    let pending!: Promise<JavaRenameResponse>;
+    act(() => { pending = semantics.rename!(request); });
+    await waitFor(() => expect(harness.javaIntelligence.rename).toHaveBeenCalledOnce());
+    lifetimes.set("src/New.java", Symbol("new"));
+    harness.editor.contents["src/New.java"] = "class New { Main main; }";
+    response.resolve({ ok: true, requestId: request.requestId, result: { workspaceId: workspace.id,
+      generation: 3, document: request.document, provider: "jdtls", providerVersion: "1.61.0",
+      documentEdits: [{ document: request.document, edits: [{
+        range: { start: { line: 0, character: 17 }, end: { line: 0, character: 22 } }, newText: "renamedValue",
+      }] }] } });
+    await expect(pending).resolves.toMatchObject({ ok: false, error: { kind: "stale-version" } });
+    expect(harness.applySemanticWorkspaceEdit).not.toHaveBeenCalled();
+  });
+
+  it("refuses a rename response after another Java document is opened", async () => {
+    const harness = createHarness({ ...readyStatus(), capabilities: { ...readyStatus().capabilities, rename: true } });
+    const source = "class Main { int value; }";
+    harness.setReady("src/Main.java", source);
+    const response = deferred<JavaRenameResponse>();
+    vi.mocked(harness.javaIntelligence.rename).mockReturnValueOnce(response.promise);
+    const controller = renderController(harness);
+    await attachAndLoad(controller);
+    await act(() => controller.result.current.activate("src/Main.java", source));
+    const semantics = controller.result.current.javaSemantics!;
+    const request = { ...semantics.context!, position: { line: 0, character: 17 },
+      newName: "renamedValue", requestId: "rename-new-document", cancellationId: "rename-new-document-cancel" };
+    let pending!: Promise<JavaRenameResponse>;
+    act(() => { pending = semantics.rename!(request); });
+    await waitFor(() => expect(harness.javaIntelligence.rename).toHaveBeenCalledOnce());
+    harness.editor.contents["src/New.java"] = "class New { Main main; }";
+    await act(() => controller.result.current.activate("src/New.java", harness.editor.contents["src/New.java"]));
+    response.resolve({ ok: true, requestId: request.requestId, result: { workspaceId: workspace.id,
+      generation: 3, document: request.document, provider: "jdtls", providerVersion: "1.61.0",
+      documentEdits: [{ document: request.document, edits: [{
+        range: { start: { line: 0, character: 17 }, end: { line: 0, character: 22 } }, newText: "renamedValue",
+      }] }] } });
+    await expect(pending).resolves.toMatchObject({ ok: false, error: { kind: "stale-version" } });
+    expect(harness.applySemanticWorkspaceEdit).not.toHaveBeenCalled();
+  });
+
+  it("refuses a rename response when another Java document opens and closes while it is pending", async () => {
+    const harness = createHarness({ ...readyStatus(), capabilities: { ...readyStatus().capabilities, rename: true } });
+    const source = "class Main { int value; }";
+    harness.setReady("src/Main.java", source);
+    const response = deferred<JavaRenameResponse>();
+    vi.mocked(harness.javaIntelligence.rename).mockReturnValueOnce(response.promise);
+    const controller = renderController(harness);
+    await attachAndLoad(controller);
+    await act(() => controller.result.current.activate("src/Main.java", source));
+    const semantics = controller.result.current.javaSemantics!;
+    const request = { ...semantics.context!, position: { line: 0, character: 17 },
+      newName: "renamedValue", requestId: "rename-transient", cancellationId: "rename-transient-cancel" };
+    let pending!: Promise<JavaRenameResponse>;
+    act(() => { pending = semantics.rename!(request); });
+    await waitFor(() => expect(harness.javaIntelligence.rename).toHaveBeenCalledOnce());
+    harness.editor.contents["src/New.java"] = "class New { Main main; }";
+    await act(() => controller.result.current.activate("src/New.java", harness.editor.contents["src/New.java"]));
+    await act(() => controller.result.current.closeDocument("src/New.java"));
+    delete harness.editor.contents["src/New.java"];
+    response.resolve({ ok: true, requestId: request.requestId, result: { workspaceId: workspace.id,
+      generation: 3, document: request.document, provider: "jdtls", providerVersion: "1.61.0",
+      documentEdits: [{ document: request.document, edits: [{
+        range: { start: { line: 0, character: 17 }, end: { line: 0, character: 22 } }, newText: "renamedValue",
+      }] }] } });
+    await expect(pending).resolves.toMatchObject({ ok: false, error: { kind: "stale-version" } });
+    expect(harness.applySemanticWorkspaceEdit).not.toHaveBeenCalled();
   });
 
   it("keeps active semantic providers alive while synchronizing a background reference", async () => {

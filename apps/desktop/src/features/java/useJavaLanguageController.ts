@@ -108,6 +108,7 @@ const EMPTY_CAPABILITIES: LanguageServiceCapabilities = Object.freeze({
 export interface JavaLanguageEditorState {
   activeFilePath: string | null;
   contents: Record<string, string>;
+  bufferLifetimes: ReadonlyMap<string, symbol>;
 }
 
 export interface ReadyJavaEditorDocument {
@@ -170,6 +171,13 @@ type SynchronizedJavaDocument = {
   changeTimer?: ReturnType<typeof setTimeout>;
 };
 
+type SemanticWorkspaceFrame = {
+  documents: Map<string, { uri: string; version: number; text: string }>;
+  lifetimes: Map<string, SynchronizedJavaDocument>;
+  editorLifetimes: ReadonlyMap<string, symbol>;
+  topologyRevision: number;
+};
+
 type JavaDocumentStartup = {
   workspaceId: string;
   path: string;
@@ -213,6 +221,10 @@ export interface JavaLanguageController {
 
 function isJavaPath(path: string | null | undefined): path is string {
   return Boolean(path && path.toLowerCase().endsWith(".java"));
+}
+
+function javaEditorLifetimes(editor: JavaLanguageEditorState): ReadonlyMap<string, symbol> {
+  return new Map([...editor.bufferLifetimes].filter(([path]) => isJavaPath(path)));
 }
 
 export function createWorkspaceFileUri(rootPath: string, relativePath: string): string {
@@ -340,6 +352,7 @@ export function useJavaLanguageController(
   const sessionGradleSettingsSignatureRef = useRef<string | null>(dependencies.gradle ? null : "");
   const diagnosticsRef = useRef<Map<string, LanguageServiceDiagnosticsEvent>>(new Map());
   const documentsRef = useRef<Map<string, SynchronizedJavaDocument>>(new Map());
+  const documentTopologyRevisionRef = useRef(0);
   const activeWorkspaceEditsRef = useRef(new Map<string, { cancelled: boolean }>());
   const startupsRef = useRef<Map<string, JavaDocumentStartup>>(new Map());
   const syncEpochRef = useRef(0);
@@ -378,6 +391,7 @@ export function useJavaLanguageController(
 
   const invalidateDocuments = useCallback((): void => {
     cancelWorkspaceSymbolSearch();
+    documentTopologyRevisionRef.current += 1;
     for (const document of documentsRef.current.values()) {
       if (document.changeTimer) clearTimeout(document.changeTimer);
       document.open = false;
@@ -569,26 +583,56 @@ export function useJavaLanguageController(
             path: document.path,
             version: document.version,
             syncEpoch: document.syncEpoch,
+            lifetime: document,
+            editorLifetime: dependenciesRef.current.getEditorState().bufferLifetimes.get(document.path),
           }))
           .sort((left, right) => left.path.localeCompare(right.path));
+      const sameSnapshot = (left: ReturnType<typeof documentSnapshot>, right: ReturnType<typeof documentSnapshot>) =>
+        left.length === right.length && left.every((document, index) => {
+          const other = right[index];
+          return document.path === other.path && document.version === other.version &&
+            document.syncEpoch === other.syncEpoch && document.lifetime === other.lifetime &&
+            document.editorLifetime === other.editorLifetime;
+        });
+      const documentsSettled = () => {
+        const editor = dependenciesRef.current.getEditorState();
+        const editorLifetimes = javaEditorLifetimes(editor);
+        return ![...startupsRef.current.values()].some((startup) =>
+          startup.workspaceId === workspace.id && startup.syncEpoch === syncEpochRef.current) &&
+        [...documentsRef.current.values()].every((document) =>
+          document.workspaceId !== workspace.id || document.generation !== status.generation ||
+          document.syncEpoch !== syncEpochRef.current ||
+          (document.open && !document.closing && document.pendingText === undefined &&
+            document.sentVersion === document.version && editor.contents[document.path] === document.text &&
+            editorLifetimes.has(document.path))) &&
+        [...editorLifetimes.keys()].every((path) => {
+          const document = documentsRef.current.get(path);
+          return document?.open && !document.closing && document.workspaceId === workspace.id &&
+            document.generation === status.generation && document.syncEpoch === syncEpochRef.current;
+        });
+      };
 
       try {
         if (signal?.aborted) return staleSemanticFailure(requestId);
         let flushedDocuments: ReturnType<typeof documentSnapshot> = [];
+        let flushedTopologyRevision = documentTopologyRevisionRef.current;
         let synchronized = false;
         for (let attempt = 0; attempt < 3; attempt += 1) {
+          const beforeTopologyRevision = documentTopologyRevisionRef.current;
           const beforeFlush = documentSnapshot();
           await Promise.all(beforeFlush.map(({ path }) => flushCurrentDocument(path)));
           if (!current()) return staleSemanticFailure(requestId);
+          if (!documentsSettled()) return staleSemanticFailure(requestId);
           flushedDocuments = documentSnapshot();
-          if (JSON.stringify(beforeFlush) === JSON.stringify(flushedDocuments)) {
+          flushedTopologyRevision = documentTopologyRevisionRef.current;
+          if (beforeTopologyRevision === flushedTopologyRevision && sameSnapshot(beforeFlush, flushedDocuments)) {
             synchronized = true;
             break;
           }
         }
         if (!synchronized) return staleSemanticFailure(requestId);
-        const sameDocuments = () =>
-          JSON.stringify(documentSnapshot()) === JSON.stringify(flushedDocuments);
+        const sameDocuments = () => documentsSettled() && documentTopologyRevisionRef.current === flushedTopologyRevision &&
+          sameSnapshot(documentSnapshot(), flushedDocuments);
         if (!current() || !sameDocuments()) return staleSemanticFailure(requestId);
 
         const response = await dependenciesRef.current.javaIntelligence.workspaceSymbols(request);
@@ -637,6 +681,7 @@ export function useJavaLanguageController(
         return;
       }
       if (document.changeTimer) clearTimeout(document.changeTimer);
+      documentTopologyRevisionRef.current += 1;
       document.closing = true;
       publishSemanticRevision();
       try {
@@ -1089,6 +1134,7 @@ export function useJavaLanguageController(
         syncEpoch,
         promise: Promise.resolve().then(openDocument),
       };
+      documentTopologyRevisionRef.current += 1;
       startupsRef.current.set(startupKey, startup);
       try {
         await startup.promise;
@@ -1454,7 +1500,7 @@ export function useJavaLanguageController(
     async (
       request: JavaRenameRequest | JavaCodeActionsRequest,
     ): Promise<
-      | { state: "ready"; documents: Map<string, { uri: string; version: number; text: string }> }
+      | ({ state: "ready" } & SemanticWorkspaceFrame)
       | { state: "stale" | "unavailable" }
     > => {
       if (!currentDocumentMatches(request)) return { state: "stale" };
@@ -1472,17 +1518,21 @@ export function useJavaLanguageController(
       }
       if (!currentDocumentMatches(request)) return { state: "stale" };
       const editor = dependenciesRef.current.getEditorState();
+      const editorLifetimes = javaEditorLifetimes(editor);
+      if ([...startupsRef.current.values()].some((startup) =>
+        startup.workspaceId === request.workspaceId && startup.syncEpoch === syncEpochRef.current))
+        return { state: "stale" };
       const documents = new Map<string, { uri: string; version: number; text: string }>();
+      const lifetimes = new Map<string, SynchronizedJavaDocument>();
       for (const document of documentsRef.current.values()) {
         if (
           document.workspaceId !== request.workspaceId ||
           document.generation !== request.generation ||
-          document.syncEpoch !== syncEpochRef.current ||
-          document.closing
+          document.syncEpoch !== syncEpochRef.current
         )
           continue;
         if (
-          !document.open ||
+          !document.open || document.closing ||
           document.pendingText !== undefined ||
           document.sentVersion !== document.version ||
           !Object.prototype.hasOwnProperty.call(editor.contents, document.path) ||
@@ -1494,8 +1544,11 @@ export function useJavaLanguageController(
           version: document.version,
           text: document.text,
         });
+        lifetimes.set(document.path, document);
       }
-      return { state: "ready", documents };
+      if (editorLifetimes.size !== documents.size ||
+        [...documents.keys()].some((path) => !editorLifetimes.has(path))) return { state: "stale" };
+      return { state: "ready", documents, lifetimes, editorLifetimes, topologyRevision: documentTopologyRevisionRef.current };
     },
     [currentDocumentMatches, flush],
   );
@@ -1503,15 +1556,28 @@ export function useJavaLanguageController(
   const semanticWorkspaceFrameMatches = useCallback(
     (
       request: JavaRenameRequest | JavaCodeActionsRequest,
-      documents: ReadonlyMap<string, { uri: string; version: number; text: string }>,
+      frame: SemanticWorkspaceFrame,
+      allowedAdditional?: ReadonlySet<string>,
     ): boolean => {
       const editor = dependenciesRef.current.getEditorState();
+      const editorLifetimes = javaEditorLifetimes(editor);
       return (
         currentDocumentMatches(request) &&
-        [...documents].every(([path, captured]) => {
+        [...frame.editorLifetimes].every(([path, lifetime]) => editorLifetimes.get(path) === lifetime) &&
+        [...editorLifetimes.keys()].every((path) => frame.editorLifetimes.has(path) || allowedAdditional?.has(path)) &&
+        (allowedAdditional !== undefined || frame.topologyRevision === documentTopologyRevisionRef.current) &&
+        [...documentsRef.current.values()].every((document) =>
+          document.workspaceId !== request.workspaceId || document.generation !== request.generation ||
+          document.syncEpoch !== syncEpochRef.current || frame.documents.has(document.path) ||
+          allowedAdditional?.has(document.path)) &&
+        [...startupsRef.current.values()].every((startup) =>
+          startup.workspaceId !== request.workspaceId || startup.syncEpoch !== syncEpochRef.current ||
+          frame.documents.has(startup.path) || allowedAdditional?.has(startup.path)) &&
+        [...frame.documents].every(([path, captured]) => {
           const document = documentsRef.current.get(path);
           return Boolean(
             document?.open &&
+            document === frame.lifetimes.get(path) &&
             !document.closing &&
             document.workspaceId === request.workspaceId &&
             document.generation === request.generation &&
@@ -1655,13 +1721,28 @@ export function useJavaLanguageController(
         version: semanticDocument.version,
       },
     };
+    const editorLifetime = dependenciesRef.current.getEditorState().bufferLifetimes.get(semanticDocument.path);
+    const originalIsOpen = () => documentsRef.current.get(semanticDocument.path) === semanticDocument &&
+      editorLifetime !== undefined && dependenciesRef.current.getEditorState().bufferLifetimes.get(semanticDocument.path) === editorLifetime;
+    const matchesOriginal = (request: Parameters<typeof currentDocumentMatches>[0]) =>
+      originalIsOpen() && currentDocumentMatches(request);
+    const prepareOriginal = async (request: Parameters<typeof prepareSemanticRequest>[0]) => {
+      if (!originalIsOpen()) return "stale" as const;
+      const prepared = await prepareSemanticRequest(request);
+      return originalIsOpen() ? prepared : "stale" as const;
+    };
+    const prepareOriginalWorkspace = async (request: Parameters<typeof prepareSemanticWorkspaceRequest>[0]) => {
+      if (!originalIsOpen()) return { state: "stale" as const };
+      const prepared = await prepareSemanticWorkspaceRequest(request);
+      return originalIsOpen() ? prepared : { state: "stale" as const };
+    };
     const requestDefinition = async (request: JavaDefinitionsRequest, kind: "definition" | "typeDefinition"): Promise<JavaDefinitionsResponse> => {
       const port = dependenciesRef.current.javaIntelligence;
       const provider = kind === "typeDefinition" ? port.typeDefinitions : port.definitions;
       if (!statusRef.current?.capabilities[kind] || !provider) {
         return unavailableSemanticFailure(request.requestId);
       }
-      const prepared = await prepareSemanticRequest(request);
+      const prepared = await prepareOriginal(request);
       if (prepared !== "ready") {
         return prepared === "stale"
           ? staleSemanticFailure(request.requestId)
@@ -1675,7 +1756,7 @@ export function useJavaLanguageController(
         requestId: request.requestId,
         cancellationId: request.cancellationId,
       });
-      return currentDocumentMatches(request) ? response : staleSemanticFailure(request.requestId);
+      return matchesOriginal(request) ? response : staleSemanticFailure(request.requestId);
     };
 
     return {
@@ -1689,7 +1770,7 @@ export function useJavaLanguageController(
                 return unavailableSemanticFailure(request.requestId);
               }
               const semanticRequest = { ...request, position: request.range.start };
-              const prepared = await prepareSemanticRequest(semanticRequest);
+              const prepared = await prepareOriginal(semanticRequest);
               if (prepared !== "ready") {
                 return prepared === "stale"
                   ? staleSemanticFailure(request.requestId)
@@ -1705,7 +1786,7 @@ export function useJavaLanguageController(
                 requestId: request.requestId,
                 cancellationId: request.cancellationId,
               });
-              return currentDocumentMatches(semanticRequest)
+              return matchesOriginal(semanticRequest)
                 ? response
                 : staleSemanticFailure(request.requestId);
             }
@@ -1717,7 +1798,7 @@ export function useJavaLanguageController(
         if (!statusRef.current?.capabilities.completion) {
           return unavailableSemanticFailure(request.requestId);
         }
-        const prepared = await prepareSemanticRequest(request);
+        const prepared = await prepareOriginal(request);
         if (prepared !== "ready") {
           return prepared === "stale"
             ? staleSemanticFailure(request.requestId)
@@ -1732,13 +1813,13 @@ export function useJavaLanguageController(
           cancellationId: request.cancellationId,
           ...(request.trigger ? { trigger: { ...request.trigger } } : {}),
         });
-        return currentDocumentMatches(request) ? response : staleSemanticFailure(request.requestId);
+        return matchesOriginal(request) ? response : staleSemanticFailure(request.requestId);
       },
       async hover(request): Promise<JavaHoverResponse> {
         if (!statusRef.current?.capabilities.hover) {
           return unavailableSemanticFailure(request.requestId);
         }
-        const prepared = await prepareSemanticRequest(request);
+        const prepared = await prepareOriginal(request);
         if (prepared !== "ready") {
           return prepared === "stale"
             ? staleSemanticFailure(request.requestId)
@@ -1752,13 +1833,13 @@ export function useJavaLanguageController(
           requestId: request.requestId,
           cancellationId: request.cancellationId,
         });
-        return currentDocumentMatches(request) ? response : staleSemanticFailure(request.requestId);
+        return matchesOriginal(request) ? response : staleSemanticFailure(request.requestId);
       },
       async signatureHelp(request): Promise<JavaSignatureHelpResponse> {
         if (!statusRef.current?.capabilities.signature) {
           return unavailableSemanticFailure(request.requestId);
         }
-        const prepared = await prepareSemanticRequest(request);
+        const prepared = await prepareOriginal(request);
         if (prepared !== "ready") {
           return prepared === "stale"
             ? staleSemanticFailure(request.requestId)
@@ -1772,14 +1853,14 @@ export function useJavaLanguageController(
           requestId: request.requestId,
           cancellationId: request.cancellationId,
         });
-        return currentDocumentMatches(request) ? response : staleSemanticFailure(request.requestId);
+        return matchesOriginal(request) ? response : staleSemanticFailure(request.requestId);
       },
       async documentSymbols(request): Promise<JavaDocumentSymbolsResponse> {
         if (!statusRef.current?.capabilities.documentSymbols) {
           return unavailableSemanticFailure(request.requestId);
         }
         const currentRequest = { ...request, position: { line: 0, character: 0 } };
-        const prepared = await prepareSemanticRequest(currentRequest);
+        const prepared = await prepareOriginal(currentRequest);
         if (prepared !== "ready") {
           return prepared === "stale"
             ? staleSemanticFailure(request.requestId)
@@ -1792,7 +1873,7 @@ export function useJavaLanguageController(
           requestId: request.requestId,
           cancellationId: request.cancellationId,
         });
-        return currentDocumentMatches(currentRequest)
+        return matchesOriginal(currentRequest)
           ? response
           : staleSemanticFailure(request.requestId);
       },
@@ -1802,7 +1883,7 @@ export function useJavaLanguageController(
         if (!statusRef.current?.capabilities.documentHighlights) {
           return unavailableSemanticFailure(request.requestId);
         }
-        const prepared = await prepareSemanticRequest(request);
+        const prepared = await prepareOriginal(request);
         if (prepared !== "ready") {
           return prepared === "stale"
             ? staleSemanticFailure(request.requestId)
@@ -1816,7 +1897,7 @@ export function useJavaLanguageController(
           requestId: request.requestId,
           cancellationId: request.cancellationId,
         });
-        return currentDocumentMatches(request) ? response : staleSemanticFailure(request.requestId);
+        return matchesOriginal(request) ? response : staleSemanticFailure(request.requestId);
       },
       definitions: (request) => requestDefinition(request, "definition"),
       ...(capabilities.typeDefinition ? {
@@ -1828,7 +1909,7 @@ export function useJavaLanguageController(
         if (!statusRef.current?.capabilities.implementation) {
           return unavailableSemanticFailure(request.requestId);
         }
-        const prepared = await prepareSemanticRequest(request);
+        const prepared = await prepareOriginal(request);
         if (prepared !== "ready") {
           return prepared === "stale"
             ? staleSemanticFailure(request.requestId)
@@ -1842,14 +1923,14 @@ export function useJavaLanguageController(
           requestId: request.requestId,
           cancellationId: request.cancellationId,
         });
-        return currentDocumentMatches(request) ? response : staleSemanticFailure(request.requestId);
+        return matchesOriginal(request) ? response : staleSemanticFailure(request.requestId);
       },
       async callHierarchy(request: JavaCallHierarchyRequest): Promise<JavaCallHierarchyResponse> {
         const provider = dependenciesRef.current.javaIntelligence.callHierarchy;
         if (!statusRef.current?.capabilities.callHierarchy || !provider) {
           return unavailableSemanticFailure(request.requestId);
         }
-        const prepared = await prepareSemanticRequest(request);
+        const prepared = await prepareOriginal(request);
         if (prepared !== "ready") {
           return prepared === "stale"
             ? staleSemanticFailure(request.requestId)
@@ -1864,13 +1945,13 @@ export function useJavaLanguageController(
           cancellationId: request.cancellationId,
           direction: request.direction,
         });
-        return currentDocumentMatches(request) ? response : staleSemanticFailure(request.requestId);
+        return matchesOriginal(request) ? response : staleSemanticFailure(request.requestId);
       },
       async references(request: JavaReferencesRequest): Promise<JavaReferencesResponse> {
         if (!statusRef.current?.capabilities.references) {
           return unavailableSemanticFailure(request.requestId);
         }
-        const prepared = await prepareSemanticRequest(request);
+        const prepared = await prepareOriginal(request);
         if (prepared !== "ready") {
           return prepared === "stale"
             ? staleSemanticFailure(request.requestId)
@@ -1885,7 +1966,7 @@ export function useJavaLanguageController(
           cancellationId: request.cancellationId,
           includeDeclaration: request.includeDeclaration,
         });
-        return currentDocumentMatches(request) ? response : staleSemanticFailure(request.requestId);
+        return matchesOriginal(request) ? response : staleSemanticFailure(request.requestId);
       },
       async semanticTokens(
         request: JavaSemanticTokensRequest,
@@ -1894,7 +1975,7 @@ export function useJavaLanguageController(
           return unavailableSemanticFailure(request.requestId);
         }
         const currentRequest = { ...request, position: { line: 0, character: 0 } };
-        const prepared = await prepareSemanticRequest(currentRequest);
+        const prepared = await prepareOriginal(currentRequest);
         if (prepared !== "ready") {
           return prepared === "stale"
             ? staleSemanticFailure(request.requestId)
@@ -1907,7 +1988,7 @@ export function useJavaLanguageController(
           requestId: request.requestId,
           cancellationId: request.cancellationId,
         });
-        return currentDocumentMatches(currentRequest)
+        return matchesOriginal(currentRequest)
           ? response
           : staleSemanticFailure(request.requestId);
       },
@@ -1915,7 +1996,7 @@ export function useJavaLanguageController(
         if (!statusRef.current?.capabilities.formatting) {
           return unavailableSemanticFailure(request.requestId);
         }
-        const prepared = await prepareSemanticRequest(request);
+        const prepared = await prepareOriginal(request);
         if (prepared !== "ready") {
           return prepared === "stale"
             ? staleSemanticFailure(request.requestId)
@@ -1929,14 +2010,14 @@ export function useJavaLanguageController(
           requestId: request.requestId,
           cancellationId: request.cancellationId,
         });
-        return currentDocumentMatches(request) ? response : staleSemanticFailure(request.requestId);
+        return matchesOriginal(request) ? response : staleSemanticFailure(request.requestId);
       },
       async formatRange(request: JavaRangeFormattingRequest): Promise<JavaRangeFormattingResponse> {
         if (!statusRef.current?.capabilities.rangeFormatting) {
           return unavailableSemanticFailure(request.requestId);
         }
         const semanticRequest = { ...request, position: request.range.start };
-        const prepared = await prepareSemanticRequest(semanticRequest);
+        const prepared = await prepareOriginal(semanticRequest);
         if (prepared !== "ready") {
           return prepared === "stale"
             ? staleSemanticFailure(request.requestId)
@@ -1954,7 +2035,7 @@ export function useJavaLanguageController(
           requestId: request.requestId,
           cancellationId: request.cancellationId,
         });
-        return currentDocumentMatches(semanticRequest)
+        return matchesOriginal(semanticRequest)
           ? response
           : staleSemanticFailure(request.requestId);
       },
@@ -1962,7 +2043,7 @@ export function useJavaLanguageController(
         const port = dependenciesRef.current.javaIntelligence;
         if (!port.formatOnType || !statusRef.current?.capabilities.onTypeFormattingTriggers?.includes(request.character))
           return unavailableSemanticFailure(request.requestId);
-        const prepared = await prepareSemanticRequest(request);
+        const prepared = await prepareOriginal(request);
         if (prepared !== "ready") return prepared === "stale"
           ? staleSemanticFailure(request.requestId) : unavailableSemanticFailure(request.requestId);
         if (dependenciesRef.current.javaIntelligence !== port ||
@@ -1974,13 +2055,13 @@ export function useJavaLanguageController(
           character: request.character, options: { ...request.options },
           requestId: request.requestId, cancellationId: request.cancellationId,
         });
-        return currentDocumentMatches(request) && statusRef.current?.capabilities.onTypeFormattingTriggers?.includes(request.character)
+        return matchesOriginal(request) && statusRef.current?.capabilities.onTypeFormattingTriggers?.includes(request.character)
           ? response : staleSemanticFailure(request.requestId);
       },
       async codeActions(request: JavaCodeActionsRequest): Promise<JavaCodeActionsResponse> {
         if (!statusRef.current?.capabilities.codeActions)
           return unavailableSemanticFailure(request.requestId);
-        const prepared = await prepareSemanticWorkspaceRequest(request);
+        const prepared = await prepareOriginalWorkspace(request);
         if (prepared.state !== "ready")
           return prepared.state === "stale"
             ? staleSemanticFailure(request.requestId)
@@ -1988,7 +2069,7 @@ export function useJavaLanguageController(
         const response = await dependenciesRef.current.javaIntelligence.codeActions(
           copyCodeActionsRequest(request),
         );
-        return semanticWorkspaceFrameMatches(request, prepared.documents)
+        return semanticWorkspaceFrameMatches(request, prepared)
           ? response
           : staleSemanticFailure(request.requestId);
       },
@@ -2014,20 +2095,22 @@ export function useJavaLanguageController(
         const token = { cancelled: false };
         activeWorkspaceEditsRef.current.set(request.cancellationId, token);
         try {
-          const initial = await prepareSemanticWorkspaceRequest(request);
+          const initial = await prepareOriginalWorkspace(request);
           if (initial.state !== "ready") return false;
+          const opened = new Set<string>();
           const current = () =>
-            !token.cancelled && semanticWorkspaceFrameMatches(request, initial.documents);
+            !token.cancelled && semanticWorkspaceFrameMatches(request, initial, opened);
           for (const path of action.documentsToOpen) {
             if (!current()) return false;
             if (initial.documents.has(path)) continue;
+            opened.add(path);
             if (!(await open(path, current)) || !current()) return false;
             const text = dependenciesRef.current.getEditorState().contents[path];
             if (typeof text !== "string") return false;
             await activate(path, text);
             if (!current()) return false;
           }
-          const prepared = await prepareSemanticWorkspaceRequest(request);
+          const prepared = await prepareOriginalWorkspace(request);
           if (prepared.state !== "ready" || !current()) return false;
           const response = await dependenciesRef.current.javaIntelligence.codeActions(
             copyCodeActionsRequest(request),
@@ -2035,7 +2118,7 @@ export function useJavaLanguageController(
           if (
             !response.ok ||
             !current() ||
-            !semanticWorkspaceFrameMatches(request, prepared.documents)
+            !semanticWorkspaceFrameMatches(request, prepared)
           )
             return false;
           const selected = response.result.actions.find(
@@ -2102,22 +2185,23 @@ export function useJavaLanguageController(
         }
         const token = { cancelled: false };
         activeWorkspaceEditsRef.current.set(request.cancellationId, token);
-        const current = () => !token.cancelled && currentDocumentMatches(request);
+        const current = () => !token.cancelled && matchesOriginal(request);
         const frameCurrent = (
-          documents: ReadonlyMap<string, { uri: string; version: number; text: string }>,
-        ) => !token.cancelled && semanticWorkspaceFrameMatches(request, documents);
+          frame: SemanticWorkspaceFrame,
+          allowedAdditional?: ReadonlySet<string>,
+        ) => !token.cancelled && semanticWorkspaceFrameMatches(request, frame, allowedAdditional);
         try {
-          let prepared = await prepareSemanticWorkspaceRequest(request);
+          let prepared = await prepareOriginalWorkspace(request);
           if (prepared.state !== "ready") {
             return prepared.state === "stale"
               ? staleSemanticFailure(request.requestId)
               : unavailableSemanticFailure(request.requestId);
           }
-          const baseline = prepared.documents;
+          const baseline = prepared;
           const opened = new Set<string>();
           for (;;) {
             const documents = prepared.documents;
-            if (!frameCurrent(baseline) || !frameCurrent(documents))
+            if (!frameCurrent(baseline, opened) || !frameCurrent(prepared))
               return staleSemanticFailure(request.requestId);
             const response = await dependenciesRef.current.javaIntelligence.rename({
               workspaceId: request.workspaceId,
@@ -2128,7 +2212,7 @@ export function useJavaLanguageController(
               requestId: request.requestId,
               cancellationId: request.cancellationId,
             });
-            if (!frameCurrent(baseline) || !frameCurrent(documents))
+            if (!frameCurrent(baseline, opened) || !frameCurrent(prepared))
               return staleSemanticFailure(request.requestId);
             if (!response.ok) return response;
             const required = response.result.documentsToOpen;
@@ -2146,19 +2230,19 @@ export function useJavaLanguageController(
               }
               for (const path of required) {
                 opened.add(path);
-                if (!frameCurrent(baseline) || !current())
+                if (!frameCurrent(baseline, opened) || !current())
                   return staleSemanticFailure(request.requestId);
-                if (!(await open(path, () => frameCurrent(baseline))))
+                if (!(await open(path, () => frameCurrent(baseline, opened))))
                   return staleSemanticFailure(request.requestId);
-                if (!frameCurrent(baseline)) return staleSemanticFailure(request.requestId);
+                if (!frameCurrent(baseline, opened)) return staleSemanticFailure(request.requestId);
                 const text = dependenciesRef.current.getEditorState().contents[path];
                 if (typeof text !== "string") return unavailableSemanticFailure(request.requestId);
                 await activate(path, text);
-                if (!frameCurrent(baseline)) return staleSemanticFailure(request.requestId);
+                if (!frameCurrent(baseline, opened)) return staleSemanticFailure(request.requestId);
               }
               // Discard the first response entirely. Only edits computed after didOpen
               // and a fresh captured document frame may reach the editor transaction.
-              prepared = await prepareSemanticWorkspaceRequest(request);
+              prepared = await prepareOriginalWorkspace(request);
               if (prepared.state !== "ready") return staleSemanticFailure(request.requestId);
               continue;
             }
