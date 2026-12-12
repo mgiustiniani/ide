@@ -135,6 +135,52 @@ describe("local key browser authority", () => {
     await flush();
   });
 
+  it("blocks a reentrant reconnect until a failed open is retired", async () => {
+    const { controller, port } = setup();
+    const closed = deferred<void>();
+    vi.mocked(port.open).mockRejectedValueOnce(new Error("open failed"));
+    vi.mocked(port.close).mockImplementationOnce(() => closed.promise);
+    controller.setTrusted(true);
+    let retried = false;
+    const unsubscribe = controller.subscribe(() => {
+      const state = controller.getSnapshot();
+      if (!retried && state.status === "disconnected" && state.error) {
+        retried = true;
+        void controller.connect(6379);
+      }
+    });
+    await controller.connect(6379);
+    await flush();
+    expect(retried).toBe(true);
+    expect(port.open).toHaveBeenCalledOnce();
+    expect(controller.getSnapshot()).toMatchObject({ status: "disconnected", cleanupPending: true });
+    closed.resolve();
+    await flush();
+    await controller.connect(6379);
+    expect(port.open).toHaveBeenCalledTimes(2);
+    controller.dispose();
+    unsubscribe();
+    await flush();
+  });
+
+  it("blocks reconnect after failed open until failed cleanup is retried", async () => {
+    const { controller, port } = setup();
+    vi.mocked(port.open).mockRejectedValueOnce(new Error("open failed"));
+    vi.mocked(port.close).mockRejectedValueOnce(new Error("cleanup failed")).mockResolvedValueOnce(undefined);
+    controller.setTrusted(true);
+    await controller.connect(6379);
+    await flush();
+    expect(controller.getSnapshot()).toMatchObject({ status: "disconnected", cleanupPending: true, cleanupFailed: true });
+    await controller.connect(6379);
+    expect(port.open).toHaveBeenCalledOnce();
+    controller.retryCleanup();
+    await flush();
+    await controller.connect(6379);
+    expect(port.open).toHaveBeenCalledTimes(2);
+    controller.dispose();
+    await flush();
+  });
+
   it("does not hand off a connection if trust is withdrawn while publishing", async () => {
     const { controller, port } = setup();
     controller.setTrusted(true);

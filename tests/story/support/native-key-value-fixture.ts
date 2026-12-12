@@ -124,3 +124,19 @@ function freePort(): Promise<number> {
     });
   });
 }
+
+/** Supplies a local endpoint that rejects its protocol handshake. */
+export async function withRejectedKeyValueConnection(action: (port: number) => Promise<void>): Promise<void> {
+  const server = createServer((socket) => socket.destroy());
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("No local port");
+    await action(address.port);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+}

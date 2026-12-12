@@ -22,6 +22,10 @@ Then<StoryWorld>("key inspection preserves data and closes connections on discon
   if (!session(this).evidence().localKeysBrowsed) throw new Error("Local key browsing evidence is incomplete");
 });
 
+Then<StoryWorld>("a refused connection is cleaned up before reconnecting", function () {
+  if (!session(this).evidence().failedKeyConnectionRecovered) throw new Error("Key connection recovery evidence is incomplete");
+});
+
 Given<StoryWorld>(
   "the native Java database tool has an isolated workspace and H2 driver",
   { timeout: 15_000 },

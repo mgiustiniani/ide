@@ -16,7 +16,7 @@ import { pasteNativeText } from "./native-text-input.js";
 import { NativeDesktopApplication } from "./native-desktop-application.js";
 import { NativeScenarioEnvironmentLease } from "./native-scenario-environment.js";
 import { nativeArtifactEvidence } from "./native-artifact-evidence.js";
-import { NativeKeyValueFixture } from "./native-key-value-fixture.js";
+import { NativeKeyValueFixture, withRejectedKeyValueConnection } from "./native-key-value-fixture.js";
 
 export const JAVA_DATABASE_REQUIREMENT = "REQ-IDE-JAVA-DATABASE-001";
 export const KEY_VALUE_DATABASE_REQUIREMENT = "REQ-IDE-DATABASE-KEY-VALUE-001";
@@ -109,6 +109,7 @@ export class NativeJavaDatabaseSession {
     resultExportDidNotExecuteSql: false,
     partialExportRequiresNewAcknowledgment: false,
     localKeysBrowsed: false,
+    failedKeyConnectionRecovered: false,
     localKeyServer: "",
     cleanExit: false,
     workspaceUnchanged: false,
@@ -242,13 +243,24 @@ export class NativeJavaDatabaseSession {
     const connect = browser.$("button=Connect");
     assert.equal(await connect.isEnabled(), false);
     const port = browser.$('[aria-label="Local key-value port"]');
-    await port.clearValue();
-    await port.setValue(String(this.#keyValue.port));
     await this.#keyValue.waitForClientCount(1);
     await browser.$('[aria-label="Local key browser"] input[type="checkbox"]').click();
+    await withRejectedKeyValueConnection(async (rejectedPort) => {
+      await port.clearValue();
+      await port.setValue(String(rejectedPort));
+      await connect.click();
+      const error = browser.$('[aria-label="Local key browser"] [role="alert"]');
+      await error.waitForDisplayed({ timeout: 10_000 });
+      assert.match(await error.getText(), /Could not connect/u);
+      await connect.waitForEnabled({ timeout: 10_000 });
+    });
+    await this.#keyValue.waitForClientCount(1);
+    await port.clearValue();
+    await port.setValue(String(this.#keyValue.port));
     await connect.click();
     const browse = browser.$("button=Browse keys");
     await browse.waitForEnabled({ timeout: 10_000 });
+    this.#proof.failedKeyConnectionRecovered = true;
     await this.#keyValue.waitForClientCount(2);
     await browse.click();
     await browser.$("li=hello").waitForDisplayed({ timeout: 10_000 });

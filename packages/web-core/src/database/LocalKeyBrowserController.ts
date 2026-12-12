@@ -101,10 +101,8 @@ export class LocalKeyBrowserController {
       this.publish({ status: "ready" });
     } catch {
       if (this.active(attempt, revision)) {
-        this.attempt = null; this.revision++;
-        this.publish({ status: "disconnected", error: "Could not connect to the local key-value server." });
-      }
-      this.close(attempt);
+        this.retire({ error: "Could not connect to the local key-value server." });
+      } else this.close(attempt);
     }
   }
   async scan(restart: boolean): Promise<void> {
