@@ -195,12 +195,13 @@ export function useDocumentNavigationController(
     async (
       filePath: string,
       location: DocumentNavigationLocation,
-      canReveal: (afterOpen: boolean) => boolean = () => true,
+      canReveal?: (afterOpen: boolean) => boolean,
       signal?: AbortSignal,
       expectedText?: string,
       beforeReveal?: () => Promise<boolean>,
     ): Promise<boolean> => {
-      if (signal?.aborted || !current(view) || !canReveal(false)) return false;
+      const mayReveal = canReveal ?? (() => true);
+      if (signal?.aborted || !current(view) || !mayReveal(false)) return false;
       cancelPending();
       view.error = null;
       refresh();
@@ -209,11 +210,11 @@ export function useDocumentNavigationController(
       try {
         const node = nodeFor(filePath);
         const canOpen = () => !signal?.aborted && current(view) &&
-          sequence === navigationSequence.current && canReveal(false);
+          sequence === navigationSequence.current && mayReveal(false);
         let opened: boolean;
         if (expectedText !== undefined) {
           opened = await latest.current.openFileProgrammatically(node, false, signal, expectedText, canOpen);
-        } else if (beforeReveal) {
+        } else if (beforeReveal || canReveal) {
           opened = await latest.current.openFileProgrammatically(node, true, signal, undefined, canOpen);
         } else if (signal) {
           opened = await latest.current.openFileProgrammatically(node, true, signal);
@@ -225,14 +226,14 @@ export function useDocumentNavigationController(
           signal?.aborted ||
           !current(view) ||
           sequence !== navigationSequence.current ||
-          !canReveal(true)
+          !mayReveal(true)
         )
           return false;
         if (beforeReveal) {
           if (!(await beforeReveal())) return false;
           if (
             signal?.aborted || !current(view) ||
-            sequence !== navigationSequence.current || !canReveal(true)
+            sequence !== navigationSequence.current || !mayReveal(true)
           ) return false;
         }
         if (enabled()) view.history.record(origin, { filePath, point: pointOf(location) });

@@ -4,7 +4,8 @@ Business Need: Java go-to-definition and references wired in the IDE editor
   A Java developer needs a Java symbol by fully-qualified name to resolve its definition and its
   references through the RefactorKit engine or Java language capability, present them, and navigate or
   reveal the selected location in the editor, without fabricated results when the capability is absent
-  or the symbol is unresolvable.
+  or the symbol is unresolvable. If navigation authority expires while a destination is loading,
+  the target must not open or replace the active unsaved buffer.
 
 Ability: Resolve and reveal Java definitions and references through provider-neutral ports
   The desktop can resolve a Java symbol's definition (go-to-definition) and references (find-references)
