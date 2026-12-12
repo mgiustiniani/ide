@@ -736,6 +736,7 @@ const waylandClipboardPrerequisites = [
 // The value states whether the profile uses the Wayland clipboard tools.
 export const waylandAppImageProfiles = new Map([
   ["javaDatabaseTransactionAppImageNativeGui", false],
+  ["localKeyBrowserAppImageNativeGui", false],
   ["kotlinJvmScaffoldNativeGui", true],
   ["kotlinJvmScaffoldRunNativeGui", true],
   ["kotlinJvmScaffoldRunAppImageNativeGui", true],

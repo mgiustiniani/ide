@@ -73,6 +73,7 @@
     "test:story:req-pi-workspace-agent-001:lie-appimage": "node scripts/run-native-appimage-java-story.mjs --profile piSyntheticLieAppImageNativeGui",
     "test:story:req-ide-java-database-001:workbench-appimage": "node scripts/run-native-appimage-java-story.mjs --profile javaDatabaseWorkbenchAppImageNativeGui",
     "test:story:local-key-browser:appimage": "node scripts/run-native-appimage-java-story.mjs --profile localKeyBrowserAppImageNativeGui",
+    "test:story:local-key-browser:appimage-wayland": "node scripts/run-native-appimage-java-story.mjs --profile localKeyBrowserAppImageNativeGui --wayland",
     "test:story:req-ide-java-database-001:transaction-appimage-wayland": "node scripts/run-native-appimage-java-story.mjs --profile javaDatabaseTransactionAppImageNativeGui --wayland",
     "test:story:req-ide-java-sdk-refactoring-native-001:unified-race-appimage": "node scripts/run-native-appimage-java-story.mjs --profile javaUnifiedRenameRaceAppImageNativeGui",
     "test:story:req-ide-java-sdk-refactoring-native-001:unified-race-appimage-wayland": "node scripts/run-native-appimage-java-story.mjs --profile javaUnifiedRenameRaceAppImageNativeGui --wayland",
