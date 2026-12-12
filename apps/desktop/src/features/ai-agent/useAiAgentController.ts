@@ -515,7 +515,7 @@ export function useAiAgentController(
       sendRequestSequenceRef.current = requestId;
       activeSendRequestsRef.current.set(workspaceKey, requestId);
       const userMessage: AiAgentMessage = {
-        id: `user-${Date.now()}`,
+        id: `user-${Date.now()}-${requestId}`,
         role: "user",
         content: trimmedPrompt,
         createdAt: new Date().toLocaleTimeString(),
@@ -542,7 +542,7 @@ export function useAiAgentController(
         if (activeSendRequestsRef.current.get(workspaceKey) !== requestId) return;
 
         const assistantMessage: AiAgentMessage = {
-          id: `assistant-${Date.now()}`,
+          id: `assistant-${Date.now()}-${requestId}`,
           role: "assistant",
           content: response.text,
           createdAt: new Date().toLocaleTimeString(),

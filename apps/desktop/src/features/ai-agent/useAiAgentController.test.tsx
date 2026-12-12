@@ -134,6 +134,25 @@ afterEach(() => {
 });
 
 describe("useAiAgentController", () => {
+  it("keeps successive conversation messages distinct when the clock has not advanced", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(1767261600000);
+    const harness = createHarness();
+    const controller = renderController(harness);
+    await waitForBootstrap(controller);
+
+    await act(() => controller.result.current.sendPrompt("first"));
+    await act(() => controller.result.current.sendPrompt("second"));
+
+    expect(controller.result.current.messages.map(({ role, content }) => ({ role, content }))).toEqual([
+      { role: "user", content: "first" },
+      { role: "assistant", content: "response:first" },
+      { role: "user", content: "second" },
+      { role: "assistant", content: "response:second" },
+    ]);
+    const ids = controller.result.current.messages.map((message) => message.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
   it("bootstraps settings/status, reports active errors, and suppresses stale configuration completion", async () => {
     const harness = createHarness();
     const firstSettings = deferred<PiAgentSettings>();
