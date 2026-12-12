@@ -249,6 +249,7 @@ struct SessionRuntime {
     writer: Option<Box<dyn Write + Send>>,
     child: Option<Box<dyn Child + Send + Sync>>,
     attached_views: BTreeSet<String>,
+    detached_attachment_generation: u64,
     transcript: VecDeque<u8>,
     transcript_sequence: u64,
     transcript_truncated: bool,
@@ -284,6 +285,7 @@ impl WorkspaceSession {
                 writer: None,
                 child: None,
                 attached_views: BTreeSet::new(),
+                detached_attachment_generation: 0,
                 transcript: VecDeque::new(),
                 transcript_sequence: 0,
                 transcript_truncated: false,
@@ -590,6 +592,12 @@ impl PiWorkspaceAgentState {
                 master
                     .resize(pty_size(cols, rows))
                     .map_err(|error| format!("Cannot resize Pi pseudoterminal: {error}"))?;
+            }
+            if renderer == RendererIdentity::DetachedPiAgent {
+                runtime.detached_attachment_generation = runtime
+                    .detached_attachment_generation
+                    .checked_add(1)
+                    .ok_or_else(|| "Pi attachment generation is exhausted".to_string())?;
             }
             runtime
                 .attached_views
@@ -942,22 +950,70 @@ impl PiWorkspaceAgentState {
         Ok(accessories)
     }
 
+    fn detached_review_authority(
+        &self,
+        renderer: RendererIdentity,
+        workspace_id: &str,
+    ) -> Result<DetachedReviewAuthority, String> {
+        if renderer != RendererIdentity::DetachedPiAgent {
+            return Err(AUTHORIZATION_ERROR.to_string());
+        }
+        let session = self.authorize_session(renderer, workspace_id, true)?;
+        let generation = {
+            let runtime = session.runtime.lock().unwrap_or_else(|p| p.into_inner());
+            if !runtime.attached_views.contains(DETACHED_VIEW_ID) {
+                return Err(AUTHORIZATION_ERROR.to_string());
+            }
+            runtime.detached_attachment_generation
+        };
+        let authority = DetachedReviewAuthority {
+            workspace_id: workspace_id.to_string(),
+            session,
+            generation,
+        };
+        self.require_detached_review_authority(&authority)?;
+        Ok(authority)
+    }
+
+    fn require_detached_review_authority(
+        &self,
+        authority: &DetachedReviewAuthority,
+    ) -> Result<(), String> {
+        let current = self.authorize_session(
+            RendererIdentity::DetachedPiAgent,
+            &authority.workspace_id,
+            true,
+        )?;
+        let runtime = current.runtime.lock().unwrap_or_else(|p| p.into_inner());
+        if !Arc::ptr_eq(&authority.session, &current)
+            || !runtime.attached_views.contains(DETACHED_VIEW_ID)
+            || runtime.detached_attachment_generation != authority.generation
+        {
+            return Err(AUTHORIZATION_ERROR.to_string());
+        }
+        Ok(())
+    }
+
+    fn review_detached_changes(
+        &self,
+        authority: &DetachedReviewAuthority,
+        review: impl FnOnce(&Path) -> Result<Value, String>,
+    ) -> Result<Value, String> {
+        self.require_detached_review_authority(authority)?;
+        let result = review(&authority.session.root)?;
+        self.require_detached_review_authority(authority)?;
+        Ok(result)
+    }
+
+    #[cfg(test)]
     fn detached_changes_review(
         &self,
         renderer: RendererIdentity,
         workspace_id: &str,
         review: impl FnOnce(&Path) -> Result<Value, String>,
     ) -> Result<Value, String> {
-        if renderer != RendererIdentity::DetachedPiAgent {
-            return Err(AUTHORIZATION_ERROR.to_string());
-        }
-        let session = self.authorize_session(renderer, workspace_id, true)?;
-        let result = review(&session.root)?;
-        let current = self.authorize_session(renderer, workspace_id, true)?;
-        if !Arc::ptr_eq(&session, &current) {
-            return Err(AUTHORIZATION_ERROR.to_string());
-        }
-        Ok(result)
+        let authority = self.detached_review_authority(renderer, workspace_id)?;
+        self.review_detached_changes(&authority, review)
     }
 
     pub(crate) fn shutdown_all(&self) {
@@ -981,6 +1037,12 @@ impl PiWorkspaceAgentState {
             runtime.child = None;
         }
     }
+}
+
+struct DetachedReviewAuthority {
+    workspace_id: String,
+    session: Arc<WorkspaceSession>,
+    generation: u64,
 }
 
 fn spawn_reader(
@@ -1342,9 +1404,10 @@ pub async fn review_detached_pi_changes<R: Runtime>(
     webview: Webview<R>,
 ) -> Result<Value, String> {
     let renderer = RendererIdentity::from_window_label(webview.label())?;
+    let authority = state.detached_review_authority(renderer, &workspace_id)?;
     let state = state.inner().clone();
     super::blocking::run(move || {
-        state.detached_changes_review(renderer, &workspace_id, |root| {
+        state.review_detached_changes(&authority, |root| {
             super::git_diff_review::diff_in_root(root, &file_path)
         })
     })
@@ -1770,6 +1833,103 @@ mod tests {
     fn assert_denied(result: Result<Value, Value>) {
         let error = result.expect_err("command unexpectedly succeeded");
         assert_eq!(error.as_str(), Some(AUTHORIZATION_ERROR), "{error}");
+    }
+
+    #[test]
+    fn detached_git_review_rejects_detach_and_reattach_during_read() {
+        let fixture = TestDirectory::new("detached-review-reattach");
+        let (state, _) = test_state("workspace-a", &fixture.0);
+        let session = insert_test_session(&state, "workspace-a", &fixture.0);
+        mark_running(&session);
+        session
+            .runtime
+            .lock()
+            .unwrap()
+            .attached_views
+            .insert(DETACHED_VIEW_ID.into());
+        *state.detached_workspace_id.lock().unwrap() = Some("workspace-a".into());
+        let emitter = EventEmitter::new(|_, _, _| {});
+        let result =
+            state.detached_changes_review(RendererIdentity::DetachedPiAgent, "workspace-a", |_| {
+                state.detach(
+                    RendererIdentity::DetachedPiAgent,
+                    "workspace-a",
+                    emitter.clone(),
+                )?;
+                state.attach(
+                    RendererIdentity::DetachedPiAgent,
+                    "workspace-a",
+                    "A",
+                    80,
+                    24,
+                    emitter,
+                )?;
+                Ok(serde_json::json!({"kind": "ok"}))
+            });
+        assert!(
+            result.is_err(),
+            "a review from the previous attachment must be retired"
+        );
+        let captured = state
+            .detached_review_authority(RendererIdentity::DetachedPiAgent, "workspace-a")
+            .unwrap();
+        let emitter = EventEmitter::new(|_, _, _| {});
+        state
+            .detach(
+                RendererIdentity::DetachedPiAgent,
+                "workspace-a",
+                emitter.clone(),
+            )
+            .unwrap();
+        state
+            .attach(
+                RendererIdentity::DetachedPiAgent,
+                "workspace-a",
+                "A",
+                80,
+                24,
+                emitter,
+            )
+            .unwrap();
+        assert!(state
+            .review_detached_changes(&captured, |_| {
+                panic!("a queued review from the previous attachment must not run")
+            })
+            .is_err());
+        let captured = state
+            .detached_review_authority(RendererIdentity::DetachedPiAgent, "workspace-a")
+            .unwrap();
+        state
+            .attach(
+                RendererIdentity::DetachedPiAgent,
+                "workspace-a",
+                "A",
+                80,
+                24,
+                EventEmitter::new(|_, _, _| {}),
+            )
+            .unwrap();
+        assert!(state
+            .review_detached_changes(&captured, |_| {
+                panic!("a replacement attachment must retire the previous review")
+            })
+            .is_err());
+        let current = state
+            .detached_review_authority(RendererIdentity::DetachedPiAgent, "workspace-a")
+            .unwrap();
+        state
+            .attach(
+                RendererIdentity::DockedMain,
+                "workspace-a",
+                "A",
+                80,
+                24,
+                EventEmitter::new(|_, _, _| {}),
+            )
+            .unwrap();
+        assert!(state
+            .review_detached_changes(&current, |_| Ok(Value::Null))
+            .is_ok());
     }
 
     #[test]
@@ -2647,6 +2807,7 @@ mod tests {
             writer: None,
             child: None,
             attached_views: BTreeSet::new(),
+            detached_attachment_generation: 0,
             transcript: VecDeque::new(),
             transcript_sequence: 0,
             transcript_truncated: false,
