@@ -2484,6 +2484,28 @@ fn local_reference_retry_is_limited_to_an_empty_partial_java_capture() {
 }
 
 #[test]
+fn local_reference_single_query_requires_both_features_and_java_authority() {
+    let fixture = Fixture::new();
+    let mut request = fixture.request("references");
+    request.project_context = Some(verification_context("java-project-context-v7"));
+    let direct = super::super::java_local_references::may_query_direct;
+    assert!(direct(&request, &json!({}), true, true));
+    assert!(!direct(&request, &json!({}), false, true));
+    assert!(!direct(&request, &json!({}), true, false));
+    assert!(!direct(&request, &json!({"kotlinDefinitionToolchain":{}}), true, true));
+    request.editor_overlay = Some(EditorOverlay { documents: vec![
+        request.document.clone(), Document { path:"Peer.kt".into(), text:"fun x() = 1".into(), version:1 },
+    ] });
+    assert!(!direct(&request, &json!({}), true, true));
+    request.editor_overlay = None;
+    request.project_context = None;
+    assert!(!direct(&request, &json!({}), true, true));
+    request.project_context = Some(verification_context("java-project-context-v7"));
+    request.kind = "definition".into();
+    assert!(!direct(&request, &json!({}), true, true));
+}
+
+#[test]
 fn optional_overlay_guards_preserve_legacy_requests_and_bind_the_complete_capture() {
     let fixture = Fixture::new();
     let mut request = fixture.request("references");
@@ -2859,7 +2881,7 @@ fn source_symlinks_outside_the_workspace_are_refused() {
 
 #[test]
 #[ignore = "requires the packaged local-reference provider, JDK 21 and an offline Maven repository"]
-fn packaged_java_local_reference_retry_preserves_saved_and_draft_authority() {
+fn packaged_java_local_references_preserve_saved_and_draft_authority() {
     let _env = super::super::daemon_env_test_lock();
     let previous = std::env::var_os("IDE_REFACTORKIT_DAEMON");
     struct Restore(Option<std::ffi::OsString>);
@@ -2874,7 +2896,8 @@ fn packaged_java_local_reference_retry_preserves_saved_and_draft_authority() {
     let sdk = fs::canonicalize(std::env::var_os("IDE_JAVA_CONTEXT_TEST_JDK").unwrap()).unwrap();
     let repository = std::env::var("IDE_JAVA_CONTEXT_MAVEN_REPOSITORY").unwrap();
     let fixture = Fixture::new();
-    let saved = MAIN.replace("String marker = \"😀\";", "String marker = \"😀\"; marker.length();");
+    let saved = format!("{}record Item(int amount) {{ int sum() {{ return amount + amount; }} }}\n",
+        MAIN.replace("String marker = \"😀\";", "String marker = \"😀\"; marker.length();"));
     let draft = saved.replace("marker.length();", "marker.length(); marker.length();");
     fs::write(fixture.root.join(MAIN_PATH), &saved).unwrap();
     let mut session = spawn_session(&fixture.binding.workspace_id, 1, &fixture.root).unwrap();
@@ -2899,12 +2922,36 @@ fn packaged_java_local_reference_retry_preserves_saved_and_draft_authority() {
         }
         let mut unsupported = fixture.request("references");
         unsupported.request_id = "local-reference-unsupported".into();
-        unsupported.project_context = Some(context);
+        unsupported.project_context = Some(context.clone());
         unsupported.document.text = saved.clone();
         let line = saved.lines().nth(1).unwrap();
         unsupported.position.character = line[..line.find("length()").unwrap()].encode_utf16().count() as u64;
         results.push(query_session(&fixture.binding, &unsupported, &unsupported, &fixture.root, Some(&sdk), &saved,
             None, &mut session, &capabilities, &mut opened, Some(&verification), &AtomicBool::new(false))?);
+        let mut baseline_capabilities = capabilities.clone();
+        for method in baseline_capabilities["methods"].as_array_mut().unwrap() {
+            if method["name"] == "intelligence.query" {
+                method["features"][super::super::java_local_references::PRESERVES_PARTIAL] = json!(false);
+            }
+        }
+        let record_draft = saved.replace("amount + amount", "amount + amount + amount");
+        let captured = [(MAIN_PATH.to_string(), digest(saved.as_bytes()))];
+        for (draft, text) in [(false, &saved), (true, &record_draft)] {
+            for (index, current_capabilities) in [&baseline_capabilities, &capabilities].into_iter().enumerate() {
+                let mut record = fixture.request("references");
+                record.request_id = format!("record-reference-{draft}-{index}");
+                record.project_context = Some(context.clone());
+                record.document.text = text.clone();
+                if draft { record.document.version += 1; }
+                record.position.line = 2;
+                record.position.character = "record Item(int ".encode_utf16().count() as u64;
+                record.limit = 1;
+                if draft { record.editor_overlay = Some(EditorOverlay { documents: vec![record.document.clone()] }); }
+                results.push(query_session(&fixture.binding, &record, &record, &fixture.root, Some(&sdk), &saved,
+                    draft.then_some(captured.as_slice()), &mut session, current_capabilities, &mut opened,
+                    Some(&verification), &AtomicBool::new(false))?);
+            }
+        }
         Ok::<_, String>(results)
     })();
     terminate(&mut session.child);
@@ -2917,6 +2964,13 @@ fn packaged_java_local_reference_retry_preserves_saved_and_draft_authority() {
     assert_eq!(results[2]["status"], "ready", "{}", results[2]);
     assert_eq!(results[2]["complete"], false, "{}", results[2]);
     assert_eq!(results[2]["locations"], json!([]));
+    for pair in [[3, 4], [5, 6]] {
+        for field in ["status", "complete", "total", "returned", "truncated", "locations"] {
+            assert_eq!(results[pair[0]][field], results[pair[1]][field], "record {field}: {:?}", &results[3..]);
+        }
+        assert_eq!(results[pair[1]]["complete"], false, "{}", results[pair[1]]);
+        assert_eq!(results[pair[1]]["truncated"], true, "{}", results[pair[1]]);
+    }
     assert_eq!(fs::read_to_string(fixture.root.join(MAIN_PATH)).unwrap(), saved);
 }
 

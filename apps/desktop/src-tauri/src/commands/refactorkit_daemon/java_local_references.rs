@@ -1,8 +1,10 @@
-//! Admission for a second, bounded compiler-backed local-reference query.
+//! Admission for bounded compiler-backed local-reference queries.
 use super::java_navigation::{digest, JavaNavigationRequest};
 use serde_json::Value;
 
 pub(super) const FEATURE: &str = "javaOrdinaryLocalVariableReferences";
+pub(super) const PRESERVES_PARTIAL: &str =
+    "javaOrdinaryLocalVariableReferencesPreservesNonemptyPartial";
 
 pub(super) fn may_prepare(request: &JavaNavigationRequest, params: &Value) -> bool {
     request.kind == "references"
@@ -26,6 +28,15 @@ pub(super) fn may_retry(request: &JavaNavigationRequest, params: &Value, raw: &V
         && raw["returned"] == 0
         && raw["truncated"] == false
         && raw["references"].as_array().is_some_and(Vec::is_empty)
+}
+
+pub(super) fn may_query_direct(
+    request: &JavaNavigationRequest,
+    params: &Value,
+    available: bool,
+    preserves_partial: bool,
+) -> bool {
+    available && preserves_partial && may_prepare(request, params)
 }
 
 pub(super) fn retry_id(id: &str) -> String {

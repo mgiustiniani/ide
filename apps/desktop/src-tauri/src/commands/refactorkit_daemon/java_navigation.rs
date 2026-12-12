@@ -2603,10 +2603,18 @@ fn query_session(
                 && request.editor_overlay.is_some()
                 && super::java_signature_help::supports_open_call(capabilities))
                 .then(|| params.clone());
-            let mut local_retry_params = (advertises_query_feature(capabilities, super::java_local_references::FEATURE)
+            let local_available = advertises_query_feature(capabilities, super::java_local_references::FEATURE);
+            let local_direct = super::java_local_references::may_query_direct(
+                request, &params, local_available,
+                advertises_query_feature(capabilities, super::java_local_references::PRESERVES_PARTIAL),
+            );
+            let mut local_retry_params = (local_available && !local_direct
                 && super::java_local_references::may_prepare(request, &params))
                 .then(|| params.clone());
             let mut query_params = params;
+            if local_direct {
+                query_params[super::java_local_references::FEATURE] = json!(true);
+            }
             let mut retry_request: Option<JavaNavigationRequest> = None;
             let mut legacy_refusal: Option<Value> = None;
             let mut original_local_result: Option<Value> = None;

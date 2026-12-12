@@ -952,8 +952,20 @@ export class NativeJavaCursorNavigationSession {
     const index = rows.findLastIndex((row) => row.event === "refactorkit.daemon.rpc.request" &&
       row.details?.method === "intelligence.query" && row.details?.params?.javaOrdinaryLocalVariableReferences === true &&
       row.details.params.sourceAuthority?.kind === (draft ? "immutable-editor-overlay" : "saved-snapshot"));
-    assert.ok(index >= 0, "the local-reference retry was not sent to RefactorKit");
+    assert.ok(index >= 0, "the local-reference query was not sent to RefactorKit");
     const sent = rows[index].details;
+    const single = process.env.IDE_STORY_EXPECT_JAVA_LOCAL_SINGLE_QUERY === "1";
+    const retry = process.env.IDE_STORY_EXPECT_JAVA_LOCAL_RETRY === "1";
+    if (single || retry) {
+      const contextIndex = rows.findLastIndex((row, rowIndex) => rowIndex < index &&
+        row.event === "navigation.projectContext.verify");
+      assert.ok(contextIndex >= 0, "the local-reference project context was not verified");
+      if (single) assert.equal(sent.params.requestId, rows[contextIndex].details.requestId);
+      else assert.notEqual(sent.params.requestId, rows[contextIndex].details.requestId);
+      const queries = rows.slice(contextIndex + 1, index + 1).filter((row) =>
+        row.event === "refactorkit.daemon.rpc.request" && row.details?.method === "intelligence.query");
+      assert.equal(queries.length, single ? 1 : 2);
+    }
     const response = rows.slice(index + 1).find((row) => row.event === "refactorkit.daemon.rpc.response" &&
       row.details?.requestId === sent.requestId && row.details?.method === "intelligence.query");
     assert.equal(response?.details?.response?.result?.status, "ready");
