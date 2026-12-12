@@ -61,6 +61,30 @@ describe("AI Workbench terminal contributions", () => {
     expect(item.port.start).not.toHaveBeenCalled();
   });
 
+  it("starts an agent when opening the terminal only refreshes its current selection", async () => {
+    const item = setup(); controller = item.controller;
+    await screen.findByRole("button", { name: "Open terminal to trust Codex" });
+    act(() => item.controller.trust(true));
+    await act(async () => { await item.controller.startHarness(".", "codex"); });
+    expect(item.port.start).toHaveBeenCalledOnce();
+    vi.mocked(item.port.read).mockResolvedValue(item.controller.getState().sessions[0].snapshot);
+    item.openTerminal.mockImplementation(() => item.controller.select("terminal-1"));
+    fireEvent.click(screen.getByRole("button", { name: "Start Codex" }));
+    await waitFor(() => expect(item.port.start).toHaveBeenCalledTimes(2));
+  });
+
+  it("refuses an old launch when trust changes and is restored while opening the terminal", async () => {
+    const item = setup(); controller = item.controller;
+    await screen.findByRole("button", { name: "Open terminal to trust Codex" });
+    act(() => item.controller.trust(true));
+    item.openTerminal.mockImplementation(() => {
+      item.controller.trust(false);
+      item.controller.trust(true);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Start Codex" }));
+    expect(item.port.start).not.toHaveBeenCalled();
+  });
+
   it("reports when no additional harness is discovered", async () => {
     const item = setup([]); controller = item.controller;
     expect(await screen.findByText("No additional terminal agents were found.")).toBeTruthy();

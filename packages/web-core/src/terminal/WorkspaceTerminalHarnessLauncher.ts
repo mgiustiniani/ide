@@ -1,9 +1,9 @@
 import type { AgentHarnessLaunchPort, AgentHarnessLaunchSnapshot } from "../ports/agent-harness-launch-port";
-import type { WorkspaceTerminalController, WorkspaceTerminalView } from "./WorkspaceTerminalController";
+import type { WorkspaceTerminalController } from "./WorkspaceTerminalController";
 
 /** Adapts the existing authorized workspace terminal to harness launch contributions. */
 export class WorkspaceTerminalHarnessLauncher implements AgentHarnessLaunchPort {
-  private lastView?: WorkspaceTerminalView;
+  private lastRevision?: number;
   private lastSnapshot?: AgentHarnessLaunchSnapshot;
 
   constructor(private readonly terminal: WorkspaceTerminalController) {}
@@ -12,10 +12,11 @@ export class WorkspaceTerminalHarnessLauncher implements AgentHarnessLaunchPort 
 
   getSnapshot = (): AgentHarnessLaunchSnapshot => {
     const view = this.terminal.getState();
-    if (view === this.lastView && this.lastSnapshot) return this.lastSnapshot;
+    const revision = this.terminal.getHarnessLaunchRevision();
+    if (revision === this.lastRevision && this.lastSnapshot) return this.lastSnapshot;
     const capabilities = view.capabilities;
     const harnesses = capabilities?.available ? capabilities.harnesses ?? [] : [];
-    this.lastView = view;
+    this.lastRevision = revision;
     this.lastSnapshot = Object.freeze({
       workspaceId: capabilities?.workspaceId ?? null,
       generation: capabilities?.generation ?? null,

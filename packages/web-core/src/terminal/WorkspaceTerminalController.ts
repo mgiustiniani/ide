@@ -70,6 +70,7 @@ export interface WorkspaceTerminalView {
 export class WorkspaceTerminalController {
   private context: WorkspaceTerminalContext | null = null;
   private epoch = 0;
+  private harnessLaunchRevision = 0;
   private readonly clientId = crypto.randomUUID();
   private records = new Map<string, RecordState>();
   private listeners = new Set<() => void>();
@@ -85,6 +86,7 @@ export class WorkspaceTerminalController {
   };
   constructor(private readonly port: WorkspaceTerminalPort) {}
   getState = () => this.view;
+  getHarnessLaunchRevision = () => this.harnessLaunchRevision;
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
     return () => {
@@ -92,7 +94,8 @@ export class WorkspaceTerminalController {
     };
   };
   private publish(patch: Partial<WorkspaceTerminalView> = {}) {
-    this.view = {
+    const previous = this.view;
+    const next = {
       ...this.view,
       ...patch,
       sessions: [...this.records.values()].map(({ snapshot, feed, busy }) => ({
@@ -101,6 +104,11 @@ export class WorkspaceTerminalController {
         busy,
       })),
     };
+    if (previous.capabilities !== next.capabilities || previous.trusted !== next.trusted ||
+        previous.pending !== next.pending || previous.error !== next.error ||
+        (previous.sessions.length >= 8) !== (next.sessions.length >= 8))
+      this.harnessLaunchRevision++;
+    this.view = next;
     for (const listener of this.listeners) listener();
   }
   private current(epoch: number) {
@@ -124,6 +132,7 @@ export class WorkspaceTerminalController {
       return;
     const previous = [...this.records.values()];
     this.context = context;
+    this.harnessLaunchRevision++;
     const epoch = ++this.epoch;
     clearTimeout(this.timer);
     this.polling = false;
