@@ -48,6 +48,16 @@ export class NativeValkeyFixture {
     assert.equal((await this.command([Buffer.from("DEL"), Buffer.from("gone")])).toString(), ":1\r\n");
   }
 
+  async waitForClientCount(expected: number): Promise<void> {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const reply = await this.command([Buffer.from("CLIENT"), Buffer.from("LIST")]);
+      const body = reply.subarray(reply.indexOf("\r\n") + 2, reply.length - 2).toString();
+      if (body.split("\n").filter(Boolean).length === expected) return;
+      await delay(20);
+    }
+    throw new Error(`The isolated Valkey server did not reach ${expected} clients`);
+  }
+
   async assertUnchanged(): Promise<void> {
     assert.deepEqual(await this.command([Buffer.from("GET"), binaryKey]), Buffer.from([36, 51, 13, 10, 0, 255, 120, 13, 10]));
     assert.equal((await this.command([Buffer.from("GET"), bomKey])).toString(), "$9\r\nbom-value\r\n");

@@ -17,7 +17,7 @@ When<StoryWorld>("the person browses and inspects a dedicated local Valkey datab
   catch (error) { value.setFailure(error); await value.captureFailure(); throw error; }
 });
 
-Then<StoryWorld>("key types, expiry and values are shown without changing the database", function () {
+Then<StoryWorld>("key inspection preserves data and closes connections on disconnect and workspace change", function () {
   if (!session(this).evidence().localKeysBrowsed) throw new Error("Local key browsing evidence is incomplete");
 });
 

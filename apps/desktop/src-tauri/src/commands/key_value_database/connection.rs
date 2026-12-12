@@ -1,10 +1,15 @@
 use std::io::{self, Read, Write};
-use std::net::{Ipv4Addr, SocketAddrV4, TcpStream};
+use std::net::{Ipv4Addr, Shutdown, SocketAddrV4, TcpStream};
 use std::time::{Duration, Instant};
 
 const TIMEOUT: Duration = Duration::from_secs(3);
 
 pub(super) struct Connection(TcpStream);
+pub(super) struct Cancellation {
+    stream: TcpStream,
+    #[cfg(test)]
+    fail_next_stop: std::sync::atomic::AtomicBool,
+}
 
 impl Connection {
     pub fn tcp(port: u16) -> io::Result<Self> {
@@ -18,6 +23,36 @@ impl Connection {
     fn timeout(&self, duration: Duration) -> io::Result<()> {
         self.0.set_read_timeout(Some(duration))?;
         self.0.set_write_timeout(Some(duration))
+    }
+
+    pub fn cancellation(&self) -> io::Result<Cancellation> {
+        self.0.try_clone().map(|stream| Cancellation {
+            stream,
+            #[cfg(test)]
+            fail_next_stop: std::sync::atomic::AtomicBool::new(false),
+        })
+    }
+}
+
+impl Cancellation {
+    pub fn stop(&self) -> io::Result<()> {
+        #[cfg(test)]
+        if self
+            .fail_next_stop
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(io::Error::other("injected shutdown failure"));
+        }
+        match self.stream.shutdown(Shutdown::Both) {
+            Err(error) if error.kind() == io::ErrorKind::NotConnected => Ok(()),
+            result => result,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn fail_next_stop(&self) {
+        self.fail_next_stop
+            .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 }
 

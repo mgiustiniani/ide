@@ -70,6 +70,23 @@ fn expect_bytes(stream: &mut TcpStream, expected: &[u8]) {
     assert_eq!(actual, expected);
 }
 
+fn client_count(observer: &mut BufReader<TcpStream>) -> usize {
+    observer
+        .get_mut()
+        .write_all(b"*2\r\n$6\r\nCLIENT\r\n$4\r\nLIST\r\n")
+        .unwrap();
+    let mut line = String::new();
+    observer.read_line(&mut line).unwrap();
+    let length: usize = line.strip_prefix('$').unwrap().trim().parse().unwrap();
+    assert!(length < 64 * 1024);
+    let mut body = vec![0; length];
+    observer.read_exact(&mut body).unwrap();
+    let mut end = [0; 2];
+    observer.read_exact(&mut end).unwrap();
+    assert_eq!(&end, b"\r\n");
+    body.iter().filter(|byte| **byte == b'\n').count()
+}
+
 #[test]
 fn close_before_open_prevents_the_late_connection() {
     let fixture = Fixture::new();
@@ -211,6 +228,38 @@ fn shutdown_during_connection_cannot_publish_a_late_session() {
 }
 
 #[test]
+fn workspace_drift_during_handshake_releases_the_attached_socket() {
+    let fixture = Fixture::new();
+    let (listener, port) = listen();
+    let (seen_tx, seen_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        expect_bytes(&mut stream, b"*1\r\n$4\r\nPING\r\n");
+        seen_tx.send(()).unwrap();
+        release_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        stream.write_all(b"+PONG\r\n").unwrap();
+        let mut byte = [0];
+        assert_eq!(stream.read(&mut byte).unwrap(), 0);
+    });
+    let state = Arc::new(KeyValueDatabaseState::default());
+    let runner = Arc::clone(&state);
+    let authority = fixture.authority.clone();
+    let request = fixture.open_request(port);
+    let id = request.session_id.clone();
+    let pending = thread::spawn(move || runner.open(authority, &request));
+    seen_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    fs::remove_file(fixture.root.join("registry.json")).unwrap();
+    release_tx.send(()).unwrap();
+    assert!(pending.join().unwrap().is_err());
+    let registry = state.registry.lock().unwrap();
+    assert!(registry.sessions.is_empty());
+    assert!(registry.identities[&id].connection.is_none());
+    drop(registry);
+    server.join().unwrap();
+}
+
+#[test]
 fn closing_during_scan_rejects_the_late_page() {
     let fixture = Fixture::new();
     let (listener, port) = listen();
@@ -246,6 +295,413 @@ fn closing_during_scan_rejects_the_late_page() {
     release_tx.send(()).unwrap();
     assert!(pending.join().unwrap().is_err());
     server.join().unwrap();
+}
+
+#[test]
+fn close_interrupts_an_inflight_scan_socket() {
+    let fixture = Fixture::new();
+    let (listener, port) = listen();
+    let (seen_tx, seen_rx) = mpsc::channel();
+    let (result_tx, result_rx) = mpsc::channel();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        expect_bytes(&mut stream, b"*1\r\n$4\r\nPING\r\n");
+        stream.write_all(b"+PONG\r\n").unwrap();
+        expect_bytes(
+            &mut stream,
+            b"*4\r\n$4\r\nSCAN\r\n$1\r\n0\r\n$5\r\nCOUNT\r\n$2\r\n32\r\n",
+        );
+        stream
+            .set_read_timeout(Some(Duration::from_millis(750)))
+            .unwrap();
+        seen_tx.send(()).unwrap();
+        let mut byte = [0];
+        result_tx
+            .send(matches!(stream.read(&mut byte), Ok(0)))
+            .unwrap();
+    });
+    let state = Arc::new(KeyValueDatabaseState::default());
+    let opened = state
+        .open(fixture.authority.clone(), &fixture.open_request(port))
+        .unwrap();
+    let session = fixture.session(&opened.session_id);
+    let runner = Arc::clone(&state);
+    let scan_session = session.clone();
+    let pending = thread::spawn(move || {
+        runner.scan(ScanRequest {
+            session: scan_session,
+            restart: false,
+        })
+    });
+    seen_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    state.close(&session).unwrap();
+    let closed = result_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(pending.join().unwrap().is_err());
+    server.join().unwrap();
+    assert!(
+        closed,
+        "the server must observe socket closure while the read is blocked"
+    );
+}
+
+#[test]
+fn stale_workspace_discovery_closes_the_socket_without_sending_a_scan() {
+    let fixture = Fixture::new();
+    let (listener, port) = listen();
+    let (result_tx, result_rx) = mpsc::channel();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        expect_bytes(&mut stream, b"*1\r\n$4\r\nPING\r\n");
+        stream.write_all(b"+PONG\r\n").unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_millis(750)))
+            .unwrap();
+        let mut byte = [0];
+        result_tx
+            .send(matches!(stream.read(&mut byte), Ok(0)))
+            .unwrap();
+    });
+    let state = KeyValueDatabaseState::default();
+    let opened = state
+        .open(fixture.authority.clone(), &fixture.open_request(port))
+        .unwrap();
+    fs::remove_file(fixture.root.join("registry.json")).unwrap();
+    assert!(state
+        .scan(ScanRequest {
+            session: fixture.session(&opened.session_id),
+            restart: false
+        })
+        .is_err());
+    let closed = result_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    server.join().unwrap();
+    assert!(
+        closed,
+        "a detected stale workspace must retire its transport"
+    );
+}
+
+#[test]
+fn failed_preflight_only_retires_the_matching_stale_session() {
+    let fixture = Fixture::new();
+    let (listener, port) = listen();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        expect_bytes(&mut stream, b"*1\r\n$4\r\nPING\r\n");
+        stream.write_all(b"+PONG\r\n").unwrap();
+        expect_bytes(
+            &mut stream,
+            b"*4\r\n$4\r\nSCAN\r\n$1\r\n0\r\n$5\r\nCOUNT\r\n$2\r\n32\r\n",
+        );
+        stream.write_all(b"*2\r\n$1\r\n0\r\n*0\r\n").unwrap();
+        let mut byte = [0];
+        assert_eq!(stream.read(&mut byte).unwrap(), 0);
+    });
+    let state = KeyValueDatabaseState::default();
+    let opened = state
+        .open(fixture.authority.clone(), &fixture.open_request(port))
+        .unwrap();
+    let session = fixture.session(&opened.session_id);
+    let mut other = session.clone();
+    other.workspace_id = "other".into();
+    state.retire_stale_request(&other).unwrap();
+    state.retire_stale_request(&session).unwrap();
+    assert!(
+        state
+            .scan(ScanRequest {
+                session: session.clone(),
+                restart: false
+            })
+            .unwrap()
+            .done
+    );
+    fs::remove_file(fixture.root.join("registry.json")).unwrap();
+    state.retire_stale_request(&other).unwrap();
+    assert!(state
+        .registry
+        .lock()
+        .unwrap()
+        .sessions
+        .contains_key(&session.session_id));
+    state.retire_stale_request(&session).unwrap();
+    assert!(state.registry.lock().unwrap().sessions.is_empty());
+    server.join().unwrap();
+}
+
+#[test]
+fn workspace_drift_during_scan_retires_the_connection_after_the_reply() {
+    let fixture = Fixture::new();
+    let (listener, port) = listen();
+    let (seen_tx, seen_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        expect_bytes(&mut stream, b"*1\r\n$4\r\nPING\r\n");
+        stream.write_all(b"+PONG\r\n").unwrap();
+        expect_bytes(
+            &mut stream,
+            b"*4\r\n$4\r\nSCAN\r\n$1\r\n0\r\n$5\r\nCOUNT\r\n$2\r\n32\r\n",
+        );
+        seen_tx.send(()).unwrap();
+        release_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        stream.write_all(b"*2\r\n$1\r\n0\r\n*0\r\n").unwrap();
+        let mut byte = [0];
+        assert_eq!(stream.read(&mut byte).unwrap(), 0);
+    });
+    let state = Arc::new(KeyValueDatabaseState::default());
+    let opened = state
+        .open(fixture.authority.clone(), &fixture.open_request(port))
+        .unwrap();
+    let request = fixture.session(&opened.session_id);
+    let runner = Arc::clone(&state);
+    let pending = thread::spawn(move || {
+        runner.scan(ScanRequest {
+            session: request,
+            restart: false,
+        })
+    });
+    seen_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    fs::remove_file(fixture.root.join("registry.json")).unwrap();
+    release_tx.send(()).unwrap();
+    assert!(pending.join().unwrap().is_err());
+    assert!(state.registry.lock().unwrap().sessions.is_empty());
+    server.join().unwrap();
+}
+
+fn retire_while_connecting(shutdown_all: bool) {
+    let fixture = Fixture::new();
+    let (listener, port) = listen();
+    let (seen_tx, seen_rx) = mpsc::channel();
+    let (result_tx, result_rx) = mpsc::channel();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        expect_bytes(&mut stream, b"*1\r\n$4\r\nPING\r\n");
+        stream
+            .set_read_timeout(Some(Duration::from_millis(750)))
+            .unwrap();
+        seen_tx.send(()).unwrap();
+        let mut byte = [0];
+        result_tx
+            .send(matches!(stream.read(&mut byte), Ok(0)))
+            .unwrap();
+    });
+    let state = Arc::new(KeyValueDatabaseState::default());
+    let request = fixture.open_request(port);
+    let session = fixture.session(&request.session_id);
+    let runner = Arc::clone(&state);
+    let authority = fixture.authority.clone();
+    let pending = thread::spawn(move || runner.open(authority, &request));
+    seen_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    if shutdown_all {
+        state.shutdown_all();
+    } else {
+        state.close(&session).unwrap();
+    }
+    let closed = result_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(pending.join().unwrap().is_err());
+    server.join().unwrap();
+    assert!(
+        closed,
+        "the opening socket must close before a response arrives"
+    );
+    assert_eq!(state.registry.lock().unwrap().opening, 0);
+}
+
+#[test]
+fn close_interrupts_a_connection_waiting_for_pong() {
+    retire_while_connecting(false);
+}
+
+#[test]
+fn shutdown_interrupts_a_connection_waiting_for_pong() {
+    retire_while_connecting(true);
+}
+
+#[test]
+fn retirement_before_transport_attachment_prevents_a_late_ping() {
+    for shutdown_all in [false, true] {
+        let fixture = Fixture::new();
+        let (listener, port) = listen();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut byte = [0];
+            assert_eq!(
+                stream.read(&mut byte).unwrap(),
+                0,
+                "no PING after retirement"
+            );
+        });
+        let state = KeyValueDatabaseState::default();
+        let request = fixture.open_request(port);
+        let permit = state.reserve(&request).unwrap();
+        let stream = Connection::tcp(port).unwrap();
+        let cancellation = stream.cancellation().unwrap();
+        if shutdown_all {
+            state.shutdown_all();
+        } else {
+            state.close(&fixture.session(&request.session_id)).unwrap();
+        }
+        assert!(state
+            .attach(
+                &permit,
+                &fixture.authority,
+                &request.session_id,
+                cancellation
+            )
+            .is_err());
+        drop(stream);
+        drop(permit);
+        server.join().unwrap();
+    }
+}
+
+#[test]
+fn failed_handshake_releases_the_attached_transport_and_capacity() {
+    let fixture = Fixture::new();
+    let (listener, port) = listen();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        expect_bytes(&mut stream, b"*1\r\n$4\r\nPING\r\n");
+        stream.write_all(b"+NOT-PONG\r\n").unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut byte = [0];
+        assert_eq!(stream.read(&mut byte).unwrap(), 0);
+    });
+    let state = KeyValueDatabaseState::default();
+    let request = fixture.open_request(port);
+    assert!(state.open(fixture.authority.clone(), &request).is_err());
+    let registry = state.registry.lock().unwrap();
+    assert_eq!(registry.opening, 0);
+    assert!(registry.sessions.is_empty());
+    assert!(registry.identities[&request.session_id]
+        .connection
+        .is_none());
+    drop(registry);
+    server.join().unwrap();
+}
+
+#[test]
+fn failed_socket_shutdown_is_reported_and_can_be_retried() {
+    let fixture = Fixture::new();
+    let (listener, port) = listen();
+    let (seen_tx, seen_rx) = mpsc::channel();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        expect_bytes(&mut stream, b"*1\r\n$4\r\nPING\r\n");
+        stream.write_all(b"+PONG\r\n").unwrap();
+        expect_bytes(
+            &mut stream,
+            b"*4\r\n$4\r\nSCAN\r\n$1\r\n0\r\n$5\r\nCOUNT\r\n$2\r\n32\r\n",
+        );
+        seen_tx.send(()).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut byte = [0];
+        assert_eq!(stream.read(&mut byte).unwrap(), 0);
+    });
+    let state = Arc::new(KeyValueDatabaseState::default());
+    let opened = state
+        .open(fixture.authority.clone(), &fixture.open_request(port))
+        .unwrap();
+    let session = fixture.session(&opened.session_id);
+    let runner = Arc::clone(&state);
+    let scan_session = session.clone();
+    let pending = thread::spawn(move || {
+        runner.scan(ScanRequest {
+            session: scan_session,
+            restart: false,
+        })
+    });
+    seen_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    state.registry.lock().unwrap().identities[&opened.session_id]
+        .connection
+        .as_ref()
+        .unwrap()
+        .fail_next_stop();
+    assert!(state.close(&session).is_err());
+    {
+        let registry = state.registry.lock().unwrap();
+        assert!(registry.sessions.is_empty());
+        assert!(registry.identities[&opened.session_id].cancelled);
+        assert!(registry.identities[&opened.session_id].connection.is_some());
+    }
+    state.registry.lock().unwrap().identities[&opened.session_id]
+        .connection
+        .as_ref()
+        .unwrap()
+        .fail_next_stop();
+    let (other, other_port) = listen();
+    other.set_nonblocking(true).unwrap();
+    assert!(state
+        .open(fixture.authority.clone(), &fixture.open_request(other_port))
+        .is_err());
+    assert!(
+        other.accept().is_err(),
+        "a retained failed cleanup must prevent another connection"
+    );
+    state.close(&session).unwrap();
+    assert!(pending.join().unwrap().is_err());
+    assert!(
+        state.registry.lock().unwrap().identities[&opened.session_id]
+            .connection
+            .is_none()
+    );
+    server.join().unwrap();
+}
+
+#[test]
+fn closing_one_connection_preserves_another_session() {
+    let fixture = Fixture::new();
+    let (first_listener, first_port) = listen();
+    let (second_listener, second_port) = listen();
+    let first = thread::spawn(move || {
+        let (mut stream, _) = first_listener.accept().unwrap();
+        expect_bytes(&mut stream, b"*1\r\n$4\r\nPING\r\n");
+        stream.write_all(b"+PONG\r\n").unwrap();
+        let mut byte = [0];
+        assert_eq!(stream.read(&mut byte).unwrap(), 0);
+    });
+    let second = thread::spawn(move || {
+        let (mut stream, _) = second_listener.accept().unwrap();
+        expect_bytes(&mut stream, b"*1\r\n$4\r\nPING\r\n");
+        stream.write_all(b"+PONG\r\n").unwrap();
+        expect_bytes(
+            &mut stream,
+            b"*4\r\n$4\r\nSCAN\r\n$1\r\n0\r\n$5\r\nCOUNT\r\n$2\r\n32\r\n",
+        );
+        stream.write_all(b"*2\r\n$1\r\n0\r\n*0\r\n").unwrap();
+        let mut byte = [0];
+        assert_eq!(stream.read(&mut byte).unwrap(), 0);
+    });
+    let state = KeyValueDatabaseState::default();
+    let a = state
+        .open(fixture.authority.clone(), &fixture.open_request(first_port))
+        .unwrap();
+    let b = state
+        .open(
+            fixture.authority.clone(),
+            &fixture.open_request(second_port),
+        )
+        .unwrap();
+    state.close(&fixture.session(&a.session_id)).unwrap();
+    let second_session = fixture.session(&b.session_id);
+    assert!(
+        state
+            .scan(ScanRequest {
+                session: second_session.clone(),
+                restart: false
+            })
+            .unwrap()
+            .done
+    );
+    state.close(&second_session).unwrap();
+    first.join().unwrap();
+    second.join().unwrap();
 }
 
 #[test]
@@ -475,9 +931,16 @@ fn real_valkey_browses_binary_keys_without_mutating_them() {
     seed.write_all(&key).unwrap();
     seed.write_all(b"\r\n$3\r\n\0\xffx\r\n").unwrap();
     expect_bytes(&mut seed, b"+OK\r\n");
+    let monitor = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    monitor
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut monitor = BufReader::new(monitor);
+    let before = client_count(&mut monitor);
     let state = KeyValueDatabaseState::default();
     let request = fixture.open_request(port);
     let opened = state.open(fixture.authority.clone(), &request).unwrap();
+    assert_eq!(client_count(&mut monitor), before + 1);
     let session = fixture.session(&opened.session_id);
     let mut found = false;
     let mut complete = false;
@@ -545,6 +1008,18 @@ fn real_valkey_browses_binary_keys_without_mutating_them() {
         elapsed[5]
     );
     state.close(&session).unwrap();
+    let mut after = client_count(&mut monitor);
+    for _ in 0..50 {
+        if after == before {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+        after = client_count(&mut monitor);
+    }
+    assert_eq!(
+        after, before,
+        "the dedicated server no longer retains the browser connection"
+    );
     assert!(state
         .scan(ScanRequest {
             session,

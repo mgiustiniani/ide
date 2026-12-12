@@ -224,6 +224,7 @@ export class NativeJavaDatabaseSession {
     assert.ok(this.#lease);
     this.#valkey = new NativeValkeyFixture();
     await this.#valkey.start(this.#lease.paths.root);
+    await this.#valkey.waitForClientCount(1);
     this.#application = new NativeDesktopApplication();
     await this.#application.launch();
     await this.#application.waitForFileExplorer();
@@ -239,10 +240,12 @@ export class NativeJavaDatabaseSession {
     const port = browser.$('[aria-label="Local key-value port"]');
     await port.clearValue();
     await port.setValue(String(this.#valkey.port));
+    await this.#valkey.waitForClientCount(1);
     await browser.$('[aria-label="Local key browser"] input[type="checkbox"]').click();
     await connect.click();
     const browse = browser.$("button=Browse keys");
     await browse.waitForEnabled({ timeout: 10_000 });
+    await this.#valkey.waitForClientCount(2);
     await browse.click();
     await browser.$("li=hello").waitForDisplayed({ timeout: 10_000 });
     await browser.$("li=hex: 00ff78").waitForDisplayed({ timeout: 10_000 });
@@ -280,6 +283,37 @@ export class NativeJavaDatabaseSession {
     await browser.$("li=hello").waitForDisplayed({ timeout: 5_000 });
     await browser.$("button=Disconnect").click();
     await browser.waitUntil(async () => !(await browser.$("li=hello").isExisting()), { timeout: 5_000 });
+    await this.#valkey.waitForClientCount(1);
+    await browser.$('[aria-label="Local key browser"] input[type="checkbox"]').click();
+    assert.equal(await connect.isEnabled(), false);
+    await browser.$('[aria-label="Local key browser"] input[type="checkbox"]').click();
+    await connect.click();
+    await browse.waitForEnabled({ timeout: 10_000 });
+    await this.#valkey.waitForClientCount(2);
+    await browse.click();
+    await browser.$("button=hello").waitForDisplayed({ timeout: 10_000 });
+    await browser.$("button=hello").click();
+    await browser.waitUntil(() => hasDetails("No expiration when expiry was read."), { timeout: 5_000 });
+    const secondary = browser.$('button[role="option"][title^="database-secondary"]');
+    await secondary.click();
+    await browser.waitUntil(async () => (await secondary.getAttribute("aria-selected")) === "true", { timeout: 15_000 });
+    await this.#valkey.waitForClientCount(1);
+    await browser.$('button=Database').click();
+    await browser.$('[aria-label="Database provider"]').selectByAttribute("value", "local-key-value");
+    assert.equal(await browser.$('[aria-label="Key details"]').isExisting(), false);
+    assert.equal(await browser.$("button=hello").isExisting(), false);
+    assert.equal(await browser.$('[aria-label="Local key browser"] input[type="checkbox"]').isSelected(), false);
+    assert.equal(await readFile(path.join(this.#secondaryPath, "sentinel.txt"), "utf8"), "Untouched database destination");
+    const newPort = browser.$('[aria-label="Local key-value port"]');
+    await newPort.waitForEnabled({ timeout: 5_000 });
+    await newPort.clearValue();
+    await newPort.setValue(String(this.#valkey.port));
+    const newTrust = browser.$('[aria-label="Local key browser"] input[type="checkbox"]');
+    await newTrust.waitForEnabled({ timeout: 5_000 });
+    await newTrust.click();
+    await browser.$("button=Connect").click();
+    await browser.$("button=Browse keys").waitForEnabled({ timeout: 10_000 });
+    await this.#valkey.waitForClientCount(2);
     await this.#valkey.assertUnchanged();
     this.#proof.localKeysBrowsed = true;
   }
@@ -854,6 +888,7 @@ export class NativeJavaDatabaseSession {
   async closeNormally(): Promise<void> {
     assert.ok(this.#application && this.#lease && this.#workspaceSnapshot !== undefined);
     await this.#application.closeNativeWindow();
+    if (this.#valkey) await this.#valkey.waitForClientCount(1);
     this.#proof.cleanExit = true;
     assert.equal(await snapshotWorkspace(this.#lease.paths.workspace), this.#workspaceSnapshot);
     this.#proof.workspaceUnchanged = true;
