@@ -10,6 +10,7 @@ import type { WorkspaceTerminalPort } from "../ports/workspace-terminal-port";
 import { BoundedByteBuffer } from "./BoundedByteBuffer";
 const RETAINED_BYTES = 1024 * 1024;
 const INPUT_BYTES = 64 * 1024;
+const DISPLAY_ERROR = "A terminal display stopped receiving output. Reopen the terminal to restore it.";
 function encode(bytes: Uint8Array): string {
   let text = "";
   for (const byte of bytes) text += String.fromCharCode(byte);
@@ -23,23 +24,33 @@ class Feed implements RawTerminalFeed {
   private listeners = new Set<(event: RawTerminalFeedEvent) => void>();
   subscribe(listener: (event: RawTerminalFeedEvent) => void) {
     this.listeners.add(listener);
-    listener({ kind: "reset", data: this.bytes.snapshot() });
+    try {
+      listener({ kind: "reset", data: this.bytes.snapshot() });
+    } catch (error) {
+      this.listeners.delete(listener);
+      throw error;
+    }
     return () => {
       this.listeners.delete(listener);
     };
   }
   clear() {
     this.bytes.clear();
-    this.send({ kind: "reset", data: new Uint8Array() });
+    return this.send({ kind: "reset", data: new Uint8Array() });
   }
   append(data: Uint8Array, reset: boolean) {
-    if (reset) this.clear();
-    if (!data.length) return;
+    const resetFailed = reset && this.clear();
+    if (!data.length) return resetFailed;
     this.bytes.append(data);
-    this.send({ kind: "data", data });
+    return this.send({ kind: "data", data }) || resetFailed;
   }
   private send(event: RawTerminalFeedEvent) {
-    for (const listener of this.listeners) listener(event);
+    let failed = false;
+    for (const listener of this.listeners) {
+      try { listener(event); }
+      catch { this.listeners.delete(listener); failed = true; }
+    }
+    return failed;
   }
 }
 interface RecordState {
@@ -176,7 +187,7 @@ export class WorkspaceTerminalController {
   }
   clear() {
     const record = this.active();
-    record?.feed.clear();
+    if (record?.feed.clear()) this.publish({ error: DISPLAY_ERROR });
   }
   private active() {
     return this.view.activeSessionId ? this.records.get(this.view.activeSessionId) : undefined;
@@ -239,9 +250,10 @@ export class WorkspaceTerminalController {
       snapshot.nextCursor < record.cursor
     )
       throw new Error("Terminal output arrived out of order.");
-    record.feed.append(decode(snapshot.dataBase64), snapshot.reset);
+    const displayFailed = record.feed.append(decode(snapshot.dataBase64), snapshot.reset);
     record.cursor = snapshot.nextCursor;
     record.snapshot = snapshot;
+    return displayFailed;
   }
   private schedule() {
     clearTimeout(this.timer);
@@ -276,8 +288,8 @@ export class WorkspaceTerminalController {
             snapshot.nextCursor !== cursor ||
             snapshot.state !== record.snapshot.state ||
             snapshot.error !== record.snapshot.error;
-          this.accept(record, snapshot);
-          if (changed) this.publish({ error: snapshot.error });
+          const displayFailed = this.accept(record, snapshot);
+          if (changed || displayFailed) this.publish({ error: displayFailed ? DISPLAY_ERROR : snapshot.error });
         } catch (error) {
           if (this.current(epoch) && record.revision === revision)
             this.publish({ error: message(error) });

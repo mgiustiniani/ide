@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceTerminalPort } from "../ports/workspace-terminal-port";
-import type { WorkspaceTerminalSnapshot } from "@ide/contracts";
+import type { RawTerminalFeedEvent, WorkspaceTerminalSnapshot } from "@ide/contracts";
 import { WorkspaceTerminalController } from "./WorkspaceTerminalController";
 const bytes = (text: string) => btoa(text);
 function snapshot(
@@ -81,6 +81,70 @@ async function running() {
   return item;
 }
 describe("interactive workspace terminal transport", () => {
+  it("keeps output and its cursor intact when one terminal view fails", async () => {
+    const { controller, port } = await running();
+    const feed = controller.getState().sessions[0].feed;
+    const broken = vi.fn((event: RawTerminalFeedEvent) => { if (event.kind === "data") throw new Error("view failed"); });
+    const visible = vi.fn<(event: RawTerminalFeedEvent) => void>();
+    feed.subscribe(broken);
+    feed.subscribe(visible);
+    vi.mocked(port.read).mockImplementation(async (request) => snapshot(request, {
+      dataBase64: request.cursor === 0 ? bytes("abc") : "",
+      firstCursor: request.cursor,
+      nextCursor: request.cursor === 0 ? 3 : request.cursor,
+      endCursor: 3,
+    }));
+    await vi.advanceTimersByTimeAsync(200);
+    expect(visible.mock.calls[1]![0].kind).toBe("data");
+    expect([...visible.mock.calls[1]![0].data]).toEqual([97, 98, 99]);
+    expect(vi.mocked(port.read).mock.calls[1]![0].cursor).toBe(3);
+    expect(controller.getState().error).toContain("display");
+    const replay = vi.fn<(event: RawTerminalFeedEvent) => void>();
+    feed.subscribe(replay)();
+    expect(replay.mock.calls[0]![0].kind).toBe("reset");
+    expect([...replay.mock.calls[0]![0].data]).toEqual([97, 98, 99]);
+  });
+
+  it("isolates a failed clear notification and removes a failed initial subscriber", async () => {
+    const { controller, port } = await running();
+    const feed = controller.getState().sessions[0].feed;
+    const initialFailure = vi.fn(() => { throw new Error("cannot attach"); });
+    expect(() => feed.subscribe(initialFailure)).toThrow("cannot attach");
+    let first = true;
+    const broken = vi.fn(() => { if (first) first = false; else throw new Error("cannot clear"); });
+    const visible = vi.fn();
+    feed.subscribe(broken);
+    feed.subscribe(visible);
+    controller.clear();
+    expect(visible).toHaveBeenLastCalledWith({ kind: "reset", data: new Uint8Array() });
+    expect(controller.getState().error).toContain("display");
+    await vi.advanceTimersByTimeAsync(100);
+    expect(port.read).toHaveBeenCalled();
+    expect(initialFailure).toHaveBeenCalledOnce();
+    controller.clear();
+    expect(broken).toHaveBeenCalledTimes(2);
+  });
+
+  it("delivers replacement output when a listener fails during a history reset", async () => {
+    const { controller, port } = await running();
+    const feed = controller.getState().sessions[0].feed;
+    let attached = false;
+    feed.subscribe((event) => {
+      if (event.kind === "reset" && attached) throw new Error("view failed");
+      attached = true;
+    });
+    const visible = vi.fn<(event: RawTerminalFeedEvent) => void>();
+    feed.subscribe(visible);
+    vi.mocked(port.read).mockResolvedValueOnce(snapshot(controller.getState().sessions[0].snapshot, {
+      reset: true, firstCursor: 10, nextCursor: 13, endCursor: 13, cursor: 13, dataBase64: bytes("new"),
+    }));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(visible.mock.calls.map(([event]) => event.kind)).toEqual(["reset", "reset", "data"]);
+    expect([...visible.mock.calls[2]![0].data]).toEqual([110, 101, 119]);
+    expect(controller.getState().error).toContain("display");
+    expect(controller.getState().sessions[0].snapshot.cursor).toBe(13);
+  });
+
   it("replays only the most recent raw output after wrapping and clears it on request", async () => {
     const { controller, port } = await running();
     const block = "x".repeat(65_536);
