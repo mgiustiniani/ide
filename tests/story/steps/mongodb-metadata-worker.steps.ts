@@ -84,11 +84,11 @@ Given<StoryWorld>("the MongoDB metadata worker is available for a stalled-respon
   stalled.set(this, { worker });
 });
 
-When<StoryWorld>("the local test server receives a metadata request and stops responding", { timeout: 35_000 }, async function () {
-  const value = stalled.get(this);
-  if (!value) throw new Error("MongoDB worker fixture is unavailable");
-  value.result = await new Promise((accept, reject) => {
-    const child = spawn("python3", [resolve("tests/story/support/mongodb-stalled-peer.py"), value.worker], { detached: true });
+function runPeer(worker: string, mode: "stalled" | "oversized" | "inherited"): Promise<Record<string, unknown>> {
+  return new Promise((accept, reject) => {
+    const args = [resolve("tests/story/support/mongodb-stalled-peer.py"), worker];
+    args.push(mode);
+    const child = spawn("python3", args, { detached: true });
     let output = "";
     let error = "";
     child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8");
@@ -105,8 +105,37 @@ When<StoryWorld>("the local test server receives a metadata request and stops re
       try { accept(JSON.parse(output) as Record<string, unknown>); } catch (reason) { reject(reason); }
     });
   });
+}
+
+When<StoryWorld>("the local test server receives a metadata request and stops responding", { timeout: 35_000 }, async function () {
+  const value = stalled.get(this);
+  if (!value) throw new Error("MongoDB worker fixture is unavailable");
+  value.result = await runPeer(value.worker, "stalled");
 });
 
-Then<StoryWorld>("terminating the worker closes its connection and reaps the process", function () {
-  assert.deepEqual(stalled.get(this)?.result, { requestObserved: true, socketClosed: true, workerReaped: true });
+Then<StoryWorld>("the worker has bounded address space and termination closes its connection and reaps it", function () {
+  assert.deepEqual(stalled.get(this)?.result, { requestObserved: true, socketClosed: true, workerReaped: true,
+    addressSpaceLimited: true, coreFileLimitZero: true });
+});
+
+When<StoryWorld>("the local test server advertises and sends an oversized response header", { timeout: 35_000 }, async function () {
+  const value = stalled.get(this);
+  if (!value) throw new Error("MongoDB worker fixture is unavailable");
+  value.result = await runPeer(value.worker, "oversized");
+});
+
+Then<StoryWorld>("the bounded worker exits without returning a partial result", function () {
+  assert.deepEqual(stalled.get(this)?.result, { requestObserved: true, socketClosed: true, workerReaped: true,
+    addressSpaceLimited: true, coreFileLimitZero: true, partialOutput: false });
+});
+
+When<StoryWorld>("the worker inherits a stricter address-space limit before a request stalls", { timeout: 35_000 }, async function () {
+  const value = stalled.get(this);
+  if (!value) throw new Error("MongoDB worker fixture is unavailable");
+  value.result = await runPeer(value.worker, "inherited");
+});
+
+Then<StoryWorld>("the inherited limit is preserved and the worker is reaped", function () {
+  assert.deepEqual(stalled.get(this)?.result, { requestObserved: true, socketClosed: true, workerReaped: true,
+    addressSpaceLimited: true, coreFileLimitZero: true, inheritedLimitPreserved: true });
 });

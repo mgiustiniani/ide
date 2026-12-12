@@ -1,5 +1,7 @@
 """A bounded test peer that answers MongoDB hello and holds listDatabases."""
 import json
+from pathlib import Path
+import resource
 import signal
 import socket
 import struct
@@ -11,12 +13,15 @@ entered = threading.Event()
 closed = threading.Event()
 stopping = threading.Event()
 failures = []
+mode = sys.argv[2] if len(sys.argv) > 2 else 'stalled'
+oversized = mode == 'oversized'
+allow_response = threading.Event()
 
 
 def hello_document():
     values = [('isWritablePrimary', True), ('ismaster', True), ('helloOk', True),
               ('minWireVersion', 0), ('maxWireVersion', 25), ('maxBsonObjectSize', 16777216),
-              ('maxMessageSizeBytes', 48000000), ('maxWriteBatchSize', 100000),
+              ('maxMessageSizeBytes', 1073741824 if oversized else 48000000), ('maxWriteBatchSize', 100000),
               ('logicalSessionTimeoutMinutes', 30), ('connectionId', 1), ('ok', 1.0)]
     fields = bytearray()
     for name, value in values:
@@ -36,6 +41,18 @@ def read_exact(connection, size):
     return data
 
 
+def limits(pid):
+    lines = Path(f'/proc/{pid}/limits').read_text().splitlines()
+    values = {}
+    for label in ('Max address space', 'Max core file size'):
+        line = next(line for line in lines if line.startswith(label))
+        value = line[len(label):].split()[0]
+        values[label] = None if value == 'unlimited' else int(value)
+    if values['Max address space'] is None or not 0 < values['Max address space'] <= 512 * 1024 * 1024 or values['Max core file size'] != 0:
+        raise RuntimeError(f'unexpected worker limits: {values}')
+    return values
+
+
 def serve(connection):
     try:
         connection.settimeout(15)
@@ -48,6 +65,9 @@ def serve(connection):
             if payload is None: return
             if b'listdatabases\0' in payload.lower():
                 entered.set()
+                if oversized:
+                    if not allow_response.wait(5): raise ValueError('worker limit was not confirmed')
+                    connection.sendall(struct.pack('<iiii', 805306368, 9, request_id, 2013))
                 try:
                     if connection.recv(1) == b'': closed.set()
                 except ConnectionResetError:
@@ -80,17 +100,37 @@ def run(worker):
                 except OSError: return
                 threading.Thread(target=serve, args=(connection,), daemon=True).start()
         threading.Thread(target=accept, daemon=True).start()
-        child = subprocess.Popen([worker], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        command = [worker]
+        if mode == 'inherited':
+            inherited, _ = resource.getrlimit(resource.RLIMIT_AS)
+            limit = 480 * 1024 * 1024 if inherited == resource.RLIM_INFINITY else min(inherited, 480 * 1024 * 1024)
+            command = ['prlimit', f'--as={limit}:', worker]
+        child = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
             child.stdin.write(json.dumps({'action': 'listDatabases', 'port': listener.getsockname()[1]}).encode())
             child.stdin.close()
             if not entered.wait(10): raise RuntimeError(f'no metadata request: {failures}')
             if child.poll() is not None or closed.is_set(): raise RuntimeError('worker or socket already closed')
+            worker_limits = limits(child.pid)
+            if mode == 'inherited' and worker_limits['Max address space'] > limit:
+                raise RuntimeError('stricter inherited address-space limit was raised')
+            if oversized:
+                allow_response.set()
+                child.wait(timeout=10)
+                if not closed.wait(5): raise RuntimeError('worker socket remained open')
+                output = child.stdout.read()
+                if child.returncode == 0 or output or failures: raise RuntimeError('oversized response was accepted')
+                print(json.dumps({'requestObserved': True, 'socketClosed': True, 'workerReaped': True,
+                                  'addressSpaceLimited': True, 'coreFileLimitZero': True, 'partialOutput': False}))
+                return
             child.terminate()
             child.wait(timeout=5)
             if not closed.wait(5): raise RuntimeError('worker socket remained open')
             if child.returncode != -signal.SIGTERM or failures: raise RuntimeError(f'unexpected result: {failures}')
-            print(json.dumps({'requestObserved': True, 'socketClosed': True, 'workerReaped': True}))
+            result = {'requestObserved': True, 'socketClosed': True, 'workerReaped': True,
+                      'addressSpaceLimited': True, 'coreFileLimitZero': True}
+            if mode == 'inherited': result['inheritedLimitPreserved'] = True
+            print(json.dumps(result))
         finally:
             stopping.set()
             if child.poll() is None:

@@ -1,6 +1,8 @@
 //! Internal, read-only MongoDB metadata worker. A supervisor must enforce its deadline.
 #[path = "mongodb_metadata/database_names.rs"]
 mod database_names;
+#[path = "mongodb_metadata/limits.rs"]
+mod limits;
 #[path = "mongodb_metadata/request.rs"]
 mod request;
 
@@ -14,6 +16,7 @@ fn main() {
 }
 
 fn run() -> Result<(), ()> {
+    limits::apply()?;
     let mut input = Vec::new();
     io::stdin()
         .take(4097)
@@ -21,6 +24,7 @@ fn run() -> Result<(), ()> {
         .map_err(|_| ())?;
     let request = request::parse(&input)?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
         .enable_all()
         .build()
         .map_err(|_| ())?;
