@@ -44,7 +44,7 @@ class FakePiWorkspaceAgentPort implements PiWorkspaceAgentPort {
     return this.attachment(current);
   });
   readonly detach = vi.fn(async (_request: DetachPiWorkspaceAgentRequest) => undefined);
-  readonly write = vi.fn(async (_workspaceId: string, _data: Uint8Array) => undefined);
+  readonly write = vi.fn(async (_workspaceId: string, _data: Uint8Array, _generation: number, _attachment: number) => undefined);
   readonly resize = vi.fn(async (_request: ResizePiWorkspaceAgentRequest) => undefined);
   readonly start = vi.fn(async (workspaceId: string) => {
     const current = this.ensureSession(workspaceId, workspaceId);
@@ -64,7 +64,7 @@ class FakePiWorkspaceAgentPort implements PiWorkspaceAgentPort {
   );
   readonly accessories = vi.fn(
     async (workspaceId: string): Promise<PiWorkspaceAgentAccessories> => ({
-      protocolVersion: 1,
+      protocolVersion: 2,
       workspaceId,
       changes: [],
       resources: [],
@@ -72,12 +72,12 @@ class FakePiWorkspaceAgentPort implements PiWorkspaceAgentPort {
     }),
   );
   readonly openDetached = vi.fn(async (workspaceId: string) => ({
-    protocolVersion: 1 as const,
+    protocolVersion: 2 as const,
     workspaceId,
     workspaceName: this.ensureSession(workspaceId, workspaceId).workspaceName,
   }));
   readonly getDetachedBinding = vi.fn(async () => ({
-    protocolVersion: 1 as const,
+    protocolVersion: 2 as const,
     workspaceId: "workspace-a",
     workspaceName: "Workspace A",
   }));
@@ -95,7 +95,7 @@ class FakePiWorkspaceAgentPort implements PiWorkspaceAgentPort {
   emitOutput(workspaceId: string, text: string, sequence: number): void {
     const session = this.ensureSession(workspaceId, workspaceId);
     const event: PiWorkspaceAgentOutputEvent = {
-      protocolVersion: 1,
+      protocolVersion: 2,
       workspaceId,
       processGeneration: session.processGeneration,
       sequence,
@@ -106,7 +106,7 @@ class FakePiWorkspaceAgentPort implements PiWorkspaceAgentPort {
 
   emitStatus(session: PiWorkspaceAgentSessionSnapshot): void {
     const event: PiWorkspaceAgentStatusEvent = {
-      protocolVersion: 1,
+      protocolVersion: 2,
       session,
     };
     for (const listener of this.statusListeners) listener(event);
@@ -150,8 +150,9 @@ class FakePiWorkspaceAgentPort implements PiWorkspaceAgentPort {
 
   private attachment(current: PiWorkspaceAgentSessionSnapshot): PiWorkspaceAgentAttachment {
     return {
-      protocolVersion: 1,
+      protocolVersion: 2,
       session: { ...current },
+      attachmentGeneration: 1,
       transcriptBase64: encode(this.transcripts.get(current.workspaceId) ?? ""),
       transcriptSequence: 1,
       transcriptTruncated: false,
@@ -477,8 +478,22 @@ describe("usePiWorkspaceAgentController", () => {
     expect(port.write).toHaveBeenCalledOnce();
     act(() => result.current.write("B-current"));
     await waitFor(() => expect(port.write).toHaveBeenLastCalledWith(
-      "workspace-b", new TextEncoder().encode("B-current"),
+      "workspace-b", new TextEncoder().encode("B-current"), 1, 1,
     ));
+  });
+
+  it("binds terminal input to the captured process and drops queued input after a restart", async () => {
+    const { result } = renderHook(() => usePiWorkspaceAgentController({ port, workspace: WORKSPACE_A, viewKind: "docked" }));
+    await waitFor(() => expect(result.current.session?.workspaceId).toBe("workspace-a"));
+    let finishWrite!: () => void;
+    port.write.mockReturnValueOnce(new Promise<undefined>((resolve) => { finishWrite = () => resolve(undefined); }));
+    act(() => { result.current.write("old"); result.current.write("queued old"); });
+    await waitFor(() => expect(port.write).toHaveBeenCalledWith("workspace-a", new TextEncoder().encode("old"), 1, 1));
+    act(() => port.emitStatus({ ...result.current.session!, processGeneration: 3 }));
+    await act(async () => finishWrite());
+    expect(port.write).toHaveBeenCalledTimes(1);
+    act(() => result.current.write("new"));
+    await waitFor(() => expect(port.write).toHaveBeenLastCalledWith("workspace-a", new TextEncoder().encode("new"), 3, 1));
   });
 
   it("rejects a snapshot from a replaced terminal provider in the same workspace", async () => {

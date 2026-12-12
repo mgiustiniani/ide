@@ -3,6 +3,7 @@ Business Need: Workspace-bound native Pi Agent continuity
   Desktop users need one composite Agent screen that follows the IDE workspace while the real Pi TUI continues in a backend-owned terminal session.
 
   The existing Workspace Registry, File Explorer, editor, and Pi runtime remain the respective authorities for workspace identity, files, documents, and conversation behavior.
+  Terminal input belongs to the process generation that received the user's keystrokes; input delayed past a restart is refused rather than delivered to a later process.
   Changes, Activity, Resources, and Sessions are read-only accessory views; they never mirror Pi messages or act as chat, tool, model, trust, command, extension, compaction, or history authority.
   A docked or detached renderer is only an attachment. Closing either view must not stop Pi; termination requires the separate confirmed Stop Pi action.
 
@@ -50,6 +51,8 @@ Business Need: Workspace-bound native Pi Agent continuity
     Given an isolated workspace and an explicitly selected installed Pi executable
     When the person opens Pi in the native Agent activity and types without submitting
     Then the same Pi process and unsent input remain when the Agent activity is reopened
+    When the person restarts Pi and a terminal write from the previous process arrives late
+    Then the old input is refused and the current Pi terminal accepts input
     When the person confirms stopping the real Pi process and closes the IDE
     Then the workspace remains unchanged and both processes have exited
 

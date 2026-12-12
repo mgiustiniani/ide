@@ -368,6 +368,7 @@ interface NativePiEvidence {
     resources: boolean;
     sessionsRootless: boolean;
     workspaceSwitches: boolean;
+    staleAttachmentRefused: boolean;
     editorOpened: boolean;
     detachedWindow: boolean;
     stopConfirmation: boolean;
@@ -526,6 +527,7 @@ export class NativePiWorkspaceAgentStorySession implements PiWorkspaceAgentStory
       resources: false,
       sessionsRootless: false,
       workspaceSwitches: false,
+      staleAttachmentRefused: false,
       editorOpened: false,
       detachedWindow: false,
       stopConfirmation: false,
@@ -558,6 +560,7 @@ export class NativePiWorkspaceAgentStorySession implements PiWorkspaceAgentStory
   #mainWindowHandle?: string;
   #detachedWindowHandle?: string;
   #activeWorkspaceId: PiWorkspaceAgentWorkspaceId = "workspace-a";
+  #firstInputAuthority?: { processGeneration: number; attachmentGeneration: number };
   #processIds = new Map<PiWorkspaceAgentWorkspaceId, number[]>();
   #markers = new Map<PiWorkspaceAgentWorkspaceId, string[]>();
   #dockedAgentRect?: { x: number; y: number; width: number; height: number };
@@ -663,6 +666,9 @@ export class NativePiWorkspaceAgentStorySession implements PiWorkspaceAgentStory
     const processId = Number(starts.at(-1)?.pid);
     assert.ok(Number.isInteger(processId) && processId > 1);
     this.#recordProcessId(workspaceId, processId);
+    if (workspaceId === "workspace-a" && !this.#firstInputAuthority) {
+      this.#firstInputAuthority = await this.#inputAuthority(workspaceId);
+    }
     await this.#capture(`agent-${workspaceId}`);
   }
 
@@ -1067,6 +1073,49 @@ export class NativePiWorkspaceAgentStorySession implements PiWorkspaceAgentStory
     assert.equal((await this.#interactiveStarts("workspace-a")).length, 1);
     const screen = await this.#agentScreen("workspace-a");
     assert.match(await this.#domText(screen), /Running · ide-workspace-a/u);
+    const old = this.#firstInputAuthority;
+    assert.ok(old);
+    const current = await this.#inputAuthority("workspace-a");
+    assert.equal(current.processGeneration, old.processGeneration);
+    assert.ok(current.attachmentGeneration > old.attachmentGeneration);
+    const refused = await this.browser().execute(async (authority) => {
+      const { invoke } = (window as unknown as { __TAURI_INTERNALS__: {
+        invoke(command: string, args: Record<string, unknown>): Promise<unknown>;
+      } }).__TAURI_INTERNALS__;
+      try {
+        await invoke("write_pi_workspace_agent", { workspaceId: "workspace-a",
+          expectedProcessGeneration: authority.processGeneration,
+          expectedAttachmentGeneration: authority.attachmentGeneration,
+          dataBase64: btoa("STALE-ATTACHMENT-CANARY") });
+        return false;
+      } catch (error) { return String(error).includes("attachment changed"); }
+    }, old);
+    assert.equal(refused, true, "Input from the previous attachment was not refused.");
+    await this.browser().execute(async (authority) => {
+      const { invoke } = (window as unknown as { __TAURI_INTERNALS__: {
+        invoke(command: string, args: Record<string, unknown>): Promise<unknown>;
+      } }).__TAURI_INTERNALS__;
+      await invoke("write_pi_workspace_agent", { workspaceId: "workspace-a",
+        expectedProcessGeneration: authority.processGeneration,
+        expectedAttachmentGeneration: authority.attachmentGeneration,
+        dataBase64: btoa("CURRENT-ATTACHMENT-CANARY") });
+    }, current);
+    await this.#waitForRawBytes("workspace-a", Buffer.from("CURRENT-ATTACHMENT-CANARY"));
+    assert.equal((await this.#rawInput("workspace-a")).includes(Buffer.from("STALE-ATTACHMENT-CANARY")), false);
+    assert.equal(await processRunning(originalPid), true);
+    this.#evidence.ui.staleAttachmentRefused = true;
+  }
+
+  async #inputAuthority(workspaceId: PiWorkspaceAgentWorkspaceId) {
+    return this.browser().execute(async (id) => {
+      const { invoke } = (window as unknown as { __TAURI_INTERNALS__: {
+        invoke(command: string, args: Record<string, unknown>): Promise<{
+          attachmentGeneration: number; session: { processGeneration: number };
+        }>;
+      } }).__TAURI_INTERNALS__;
+      const snapshot = await invoke("get_pi_workspace_agent_snapshot", { workspaceId: id });
+      return { attachmentGeneration: snapshot.attachmentGeneration, processGeneration: snapshot.session.processGeneration };
+    }, workspaceId);
   }
 
   async processId(workspaceId: PiWorkspaceAgentWorkspaceId): Promise<number> {

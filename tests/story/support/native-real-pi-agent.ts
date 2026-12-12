@@ -37,7 +37,8 @@ export class NativeRealPiAgent {
   private startTime = "";
   private syntheticLie?: NativeSyntheticLie;
   private proof = { piVersion: "", actualPi: false, inputRetained: false, workspacePreserved: false,
-    processStopped: false, cleanExit: false, lieSyntheticRoundTrip: false, lieSyntheticStopped: false };
+    processStopped: false, cleanExit: false, lieSyntheticRoundTrip: false, lieSyntheticStopped: false,
+    staleInputRefused: false, currentInputAccepted: false };
 
   private application(): NativeDesktopApplication {
     assert.ok(this.app);
@@ -202,6 +203,64 @@ export class NativeRealPiAgent {
       { timeout: 15_000, timeoutMsg: "Pi did not retain the unsent input after reopening." });
     assert.equal(await this.currentProcess(), true);
     this.proof.inputRetained = true;
+  }
+
+  async restartAndTestStaleInput(): Promise<void> {
+    const browser = this.application().browser();
+    const snapshot = () => browser.execute(async (workspaceId) => {
+      const { invoke } = (window as unknown as { __TAURI_INTERNALS__: {
+        invoke(command: string, args: Record<string, unknown>): Promise<{ attachmentGeneration: number; session: { processState: string; processGeneration: number } }>;
+      } }).__TAURI_INTERNALS__;
+      return invoke("get_pi_workspace_agent_snapshot", { workspaceId });
+    }, WORKSPACE);
+    const old = await snapshot();
+    await browser.$("button=Stop Pi").click();
+    const dialog = browser.$('[role="dialog"][aria-labelledby="pi-stop-confirm-title"]');
+    await dialog.waitForDisplayed({ timeout: 5_000 });
+    await dialog.$("button=Stop Pi").click();
+    await browser.waitUntil(async () => !(await this.currentProcess()), { timeout: 15_000 });
+    await browser.$("button=Restart Pi").click();
+    await browser.waitUntil(async () => {
+      const next = await snapshot();
+      return next.session.processState === "running" && next.session.processGeneration > old.session.processGeneration;
+    }, { timeout: 30_000, timeoutMsg: "The new Pi process did not start." });
+    const owner = await this.application().ownedIdentity();
+    const child = await ownedApplicationDescendant(owner.pid, this.executable);
+    assert.ok(child, "The restarted Pi process was not owned by the IDE.");
+    this.pid = child.pid;
+    const stat = await readFile(`/proc/${this.pid}/stat`, "utf8");
+    this.startTime = stat.slice(stat.lastIndexOf(")") + 2).trim().split(/\s+/)[19] ?? "";
+    const current = await snapshot();
+    const refused = await browser.execute(async (workspaceId, generation, attachmentGeneration) => {
+      try {
+        const { invoke } = (window as unknown as { __TAURI_INTERNALS__: {
+          invoke(command: string, args: Record<string, unknown>): Promise<unknown>;
+        } }).__TAURI_INTERNALS__;
+        await invoke("write_pi_workspace_agent", {
+          workspaceId, expectedProcessGeneration: generation, expectedAttachmentGeneration: attachmentGeneration,
+          dataBase64: btoa("PI-STALE-INPUT"),
+        });
+        return false;
+      } catch (error) { return String(error).includes("Pi process changed"); }
+    }, WORKSPACE, old.session.processGeneration, current.attachmentGeneration);
+    assert.equal(refused, true, "Input from the previous process was accepted.");
+    this.proof.staleInputRefused = true;
+    const host = browser.$('[data-pi-native-terminal="true"]');
+    await browser.waitUntil(async () => {
+      const text = await this.terminalText();
+      return text.includes("Trust project folder?") || text.includes("No models available");
+    }, { timeout: 30_000 });
+    await host.$(".xterm-screen").click();
+    if ((await this.terminalText()).includes("Trust project folder?")) {
+      for (let index = 0; index < 4; index += 1) await browser.keys("ArrowDown");
+      await browser.keys("Enter");
+      await browser.waitUntil(async () => (await this.terminalText()).includes("No models available"), { timeout: 30_000 });
+    }
+    await this.type("PI-CURRENT-INPUT", "real-pi-current-input");
+    await browser.waitUntil(async () => (await this.terminalText()).includes("PI-CURRENT-INPUT"), { timeout: 10_000 });
+    assert.equal((await this.terminalText()).includes("PI-STALE-INPUT"), false);
+    assert.equal(await this.currentProcess(), true);
+    this.proof.currentInputAccepted = true;
   }
 
   async stopAndClose(): Promise<void> {

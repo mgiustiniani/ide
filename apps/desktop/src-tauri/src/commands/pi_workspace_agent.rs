@@ -35,7 +35,7 @@ const DOCKED_VIEW_ID: &str = "docked:main";
 const DETACHED_VIEW_ID: &str = "detached:pi-agent";
 const AUTHORIZATION_ERROR: &str =
     "Pi Agent command is not authorized for this renderer and workspace";
-const PROTOCOL_VERSION: u8 = 1;
+const PROTOCOL_VERSION: u8 = 2;
 const TRANSCRIPT_CAP_BYTES: usize = 1024 * 1024;
 const ACTIVITY_CAP: usize = 200;
 const CHANGE_CAP: usize = 1000;
@@ -104,6 +104,7 @@ pub struct PiWorkspaceAgentActivity {
 #[serde(rename_all = "camelCase")]
 pub struct PiWorkspaceAgentAttachment {
     pub protocol_version: u8,
+    pub attachment_generation: u64,
     pub session: PiWorkspaceAgentSessionSnapshot,
     pub transcript_base64: String,
     pub transcript_sequence: u64,
@@ -252,6 +253,7 @@ struct SessionRuntime {
     writer: Option<Box<dyn Write + Send>>,
     child: Option<Box<dyn Child + Send + Sync>>,
     attached_views: BTreeSet<String>,
+    main_attachment_generation: u64,
     detached_attachment_generation: u64,
     transcript: VecDeque<u8>,
     transcript_sequence: u64,
@@ -288,6 +290,7 @@ impl WorkspaceSession {
                 writer: None,
                 child: None,
                 attached_views: BTreeSet::new(),
+                main_attachment_generation: 0,
                 detached_attachment_generation: 0,
                 transcript: VecDeque::new(),
                 transcript_sequence: 0,
@@ -617,12 +620,13 @@ impl PiWorkspaceAgentState {
                     .resize(pty_size(cols, rows))
                     .map_err(|error| format!("Cannot resize Pi pseudoterminal: {error}"))?;
             }
-            if renderer == RendererIdentity::DetachedPiAgent {
-                runtime.detached_attachment_generation = runtime
-                    .detached_attachment_generation
-                    .checked_add(1)
-                    .ok_or_else(|| "Pi attachment generation is exhausted".to_string())?;
-            }
+            let attachment_generation = match renderer {
+                RendererIdentity::DockedMain => &mut runtime.main_attachment_generation,
+                RendererIdentity::DetachedPiAgent => &mut runtime.detached_attachment_generation,
+            };
+            *attachment_generation = attachment_generation
+                .checked_add(1)
+                .ok_or_else(|| "Pi attachment generation is exhausted".to_string())?;
             runtime
                 .attached_views
                 .insert(renderer.view_id().to_string());
@@ -638,17 +642,32 @@ impl PiWorkspaceAgentState {
         }
         self.emit_status(&session, &emitter);
         let session = self.authorize_session(renderer, workspace_id, true)?;
-        Ok(self.attachment_snapshot(&session))
+        Ok(self.attachment_snapshot(&session, renderer))
     }
 
-    fn attachment_snapshot(&self, session: &WorkspaceSession) -> PiWorkspaceAgentAttachment {
-        let (current_snapshot, transcript, transcript_sequence, transcript_truncated, activities) = {
+    fn attachment_snapshot(
+        &self,
+        session: &WorkspaceSession,
+        renderer: RendererIdentity,
+    ) -> PiWorkspaceAgentAttachment {
+        let (
+            current_snapshot,
+            attachment_generation,
+            transcript,
+            transcript_sequence,
+            transcript_truncated,
+            activities,
+        ) = {
             let runtime = session
                 .runtime
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             (
                 session.snapshot_with_runtime(&runtime),
+                match renderer {
+                    RendererIdentity::DockedMain => runtime.main_attachment_generation,
+                    RendererIdentity::DetachedPiAgent => runtime.detached_attachment_generation,
+                },
                 runtime.transcript.iter().copied().collect::<Vec<u8>>(),
                 runtime.transcript_sequence,
                 runtime.transcript_truncated,
@@ -657,6 +676,7 @@ impl PiWorkspaceAgentState {
         };
         PiWorkspaceAgentAttachment {
             protocol_version: PROTOCOL_VERSION,
+            attachment_generation,
             session: current_snapshot,
             transcript_base64: BASE64_STANDARD.encode(transcript),
             transcript_sequence,
@@ -679,7 +699,7 @@ impl PiWorkspaceAgentState {
         let program = find_pi_executable()?;
         self.start_session_with_program(&session, &program, cols, rows, emitter)?;
         let session = self.authorize_session(renderer, workspace_id, true)?;
-        Ok(self.attachment_snapshot(&session))
+        Ok(self.attachment_snapshot(&session, renderer))
     }
 
     fn start_session_with_program(
@@ -800,12 +820,11 @@ impl PiWorkspaceAgentState {
         &self,
         renderer: RendererIdentity,
         workspace_id: &str,
+        expected_process_generation: u64,
+        expected_attachment_generation: u64,
         data: &[u8],
     ) -> Result<(), String> {
         let session = self.authorize_session(renderer, workspace_id, true)?;
-        if data.is_empty() {
-            return Ok(());
-        }
         let mut runtime = session
             .runtime
             .lock()
@@ -814,6 +833,21 @@ impl PiWorkspaceAgentState {
             || !self.renderer_workspace_is_authorized(renderer, &session)
         {
             return Err(AUTHORIZATION_ERROR.to_string());
+        }
+        if runtime.process_generation != expected_process_generation {
+            return Err("Pi process changed; retry input in the current terminal.".to_string());
+        }
+        let attachment_generation = match renderer {
+            RendererIdentity::DockedMain => runtime.main_attachment_generation,
+            RendererIdentity::DetachedPiAgent => runtime.detached_attachment_generation,
+        };
+        if attachment_generation != expected_attachment_generation {
+            return Err(
+                "Pi terminal attachment changed; retry input in the current terminal.".to_string(),
+            );
+        }
+        if data.is_empty() {
+            return Ok(());
         }
         if runtime.process_state != PiProcessState::Running {
             return Err(format!("Pi is not running for workspace '{workspace_id}'"));
@@ -949,7 +983,7 @@ impl PiWorkspaceAgentState {
         }
         self.emit_status(&session, &emitter);
         let session = self.authorize_session(renderer, workspace_id, true)?;
-        Ok(self.attachment_snapshot(&session))
+        Ok(self.attachment_snapshot(&session, renderer))
     }
 
     fn snapshot(
@@ -958,7 +992,7 @@ impl PiWorkspaceAgentState {
         workspace_id: &str,
     ) -> Result<PiWorkspaceAgentAttachment, String> {
         let session = self.authorize_session(renderer, workspace_id, true)?;
-        let snapshot = self.attachment_snapshot(&session);
+        let snapshot = self.attachment_snapshot(&session, renderer);
         self.authorize_session(renderer, workspace_id, true)?;
         Ok(snapshot)
     }
@@ -1269,6 +1303,8 @@ pub fn detach_pi_workspace_agent<R: Runtime>(
 #[tauri::command]
 pub fn write_pi_workspace_agent<R: Runtime>(
     workspace_id: String,
+    expected_process_generation: u64,
+    expected_attachment_generation: u64,
     data_base64: String,
     state: State<'_, PiWorkspaceAgentState>,
     webview: Webview<R>,
@@ -1278,7 +1314,13 @@ pub fn write_pi_workspace_agent<R: Runtime>(
     let data = BASE64_STANDARD
         .decode(data_base64)
         .map_err(|_| "Pi terminal input is not valid base64".to_string())?;
-    state.write(renderer, &workspace_id, &data)
+    state.write(
+        renderer,
+        &workspace_id,
+        expected_process_generation,
+        expected_attachment_generation,
+        &data,
+    )
 }
 
 #[tauri::command]
@@ -2094,6 +2136,320 @@ mod tests {
     }
 
     #[test]
+    fn terminal_write_rejects_an_earlier_process_generation() {
+        let fixture = TestDirectory::new("write-generation");
+        let root = fixture.0.join("workspace");
+        fs::create_dir_all(&root).unwrap();
+        let (state, _) = test_state("workspace-a", &root);
+        let app = authority_app(state.clone());
+        let main = WebviewWindowBuilder::new(&app, MAIN_WINDOW_LABEL, Default::default())
+            .build()
+            .unwrap();
+        let session = insert_test_session(&state, "workspace-a", &root);
+        let written = Arc::new(Mutex::new(Vec::new()));
+        {
+            let mut runtime = session.runtime.lock().unwrap();
+            runtime.process_state = PiProcessState::Running;
+            runtime.process_generation = 3;
+            runtime.attached_views.insert(DOCKED_VIEW_ID.to_string());
+            runtime.writer = Some(Box::new(RecordingWriter(written.clone())));
+        }
+        let stale = invoke_from(
+            &main,
+            "write_pi_workspace_agent",
+            serde_json::json!({
+                "workspaceId": "workspace-a", "expectedProcessGeneration": 1,
+                "expectedAttachmentGeneration": 0,
+                "dataBase64": BASE64_STANDARD.encode(b"stale input")
+            }),
+        );
+        assert!(
+            stale.is_err(),
+            "earlier generation unexpectedly wrote input"
+        );
+        assert!(written.lock().unwrap().is_empty());
+        let legacy = invoke_from(
+            &main,
+            "write_pi_workspace_agent",
+            serde_json::json!({
+                "workspaceId": "workspace-a", "dataBase64": BASE64_STANDARD.encode(b"legacy input")
+            }),
+        );
+        assert!(
+            legacy.is_err(),
+            "unversioned terminal input must be refused"
+        );
+        assert!(written.lock().unwrap().is_empty());
+        let incomplete = invoke_from(
+            &main,
+            "write_pi_workspace_agent",
+            serde_json::json!({
+                "workspaceId": "workspace-a", "expectedProcessGeneration": 3,
+                "dataBase64": BASE64_STANDARD.encode(b"incomplete input")
+            }),
+        );
+        assert!(
+            incomplete.is_err(),
+            "input without an attachment must be refused"
+        );
+        assert!(written.lock().unwrap().is_empty());
+        invoke_from(
+            &main,
+            "write_pi_workspace_agent",
+            serde_json::json!({
+                "workspaceId": "workspace-a", "expectedProcessGeneration": 3,
+                "expectedAttachmentGeneration": 0,
+                "dataBase64": BASE64_STANDARD.encode(b"current input")
+            }),
+        )
+        .unwrap();
+        assert_eq!(&*written.lock().unwrap(), b"current input");
+    }
+
+    #[test]
+    fn terminal_write_rejects_an_earlier_attachment_after_workspace_reuse() {
+        let fixture = TestDirectory::new("write-attachment");
+        let root_a = fixture.0.join("a");
+        let root_b = fixture.0.join("b");
+        fs::create_dir_all(&root_a).unwrap();
+        fs::create_dir_all(&root_b).unwrap();
+        let (state, binding) = test_state("workspace-a", &root_a);
+        let app = authority_app(state.clone());
+        let main = WebviewWindowBuilder::new(&app, MAIN_WINDOW_LABEL, Default::default())
+            .build()
+            .unwrap();
+        let session = insert_test_session(&state, "workspace-a", &root_a);
+        mark_running(&session);
+        let written = Arc::new(Mutex::new(Vec::new()));
+        session.runtime.lock().unwrap().writer = Some(Box::new(RecordingWriter(written.clone())));
+        let emitter = EventEmitter::new(|_, _, _| {});
+        state
+            .attach(
+                RendererIdentity::DockedMain,
+                "workspace-a",
+                "A",
+                80,
+                24,
+                emitter.clone(),
+            )
+            .unwrap();
+        set_current(&binding, "workspace-b", &root_b);
+        state
+            .detach(RendererIdentity::DockedMain, "workspace-a", emitter.clone())
+            .unwrap();
+        set_current(&binding, "workspace-a", &root_a);
+        state
+            .attach(
+                RendererIdentity::DockedMain,
+                "workspace-a",
+                "A",
+                80,
+                24,
+                emitter,
+            )
+            .unwrap();
+        let stale = invoke_from(
+            &main,
+            "write_pi_workspace_agent",
+            serde_json::json!({
+                "workspaceId": "workspace-a", "expectedProcessGeneration": 1,
+                "expectedAttachmentGeneration": 1, "dataBase64": BASE64_STANDARD.encode(b"stale input")
+            }),
+        );
+        assert!(
+            stale.is_err(),
+            "earlier attachment unexpectedly wrote input"
+        );
+        assert!(written.lock().unwrap().is_empty());
+        invoke_from(&main, "write_pi_workspace_agent", serde_json::json!({
+            "workspaceId": "workspace-a", "expectedProcessGeneration": 1,
+            "expectedAttachmentGeneration": 2, "dataBase64": BASE64_STANDARD.encode(b"current input")
+        })).unwrap();
+        assert_eq!(&*written.lock().unwrap(), b"current input");
+    }
+
+    #[test]
+    fn detached_terminal_write_rejects_a_retired_attachment() {
+        let fixture = TestDirectory::new("write-detached-attachment");
+        let root = fixture.0.join("workspace");
+        fs::create_dir_all(&root).unwrap();
+        let (state, _) = test_state("workspace-a", &root);
+        let app = authority_app(state.clone());
+        let detached = WebviewWindowBuilder::new(&app, DETACHED_WINDOW_LABEL, Default::default()).build().unwrap();
+        let session = insert_test_session(&state, "workspace-a", &root);
+        mark_running(&session);
+        *state.detached_workspace_id.lock().unwrap() = Some("workspace-a".into());
+        let written = Arc::new(Mutex::new(Vec::new()));
+        session.runtime.lock().unwrap().writer = Some(Box::new(RecordingWriter(written.clone())));
+        let emitter = EventEmitter::new(|_, _, _| {});
+        let old = state.attach(RendererIdentity::DetachedPiAgent, "workspace-a", "A", 80, 24, emitter.clone()).unwrap();
+        state.detach(RendererIdentity::DetachedPiAgent, "workspace-a", emitter.clone()).unwrap();
+        let current = state.attach(RendererIdentity::DetachedPiAgent, "workspace-a", "A", 80, 24, emitter).unwrap();
+        let stale = invoke_from(&detached, "write_pi_workspace_agent", serde_json::json!({
+            "workspaceId": "workspace-a", "expectedProcessGeneration": old.session.process_generation,
+            "expectedAttachmentGeneration": old.attachment_generation, "dataBase64": BASE64_STANDARD.encode(b"stale")
+        }));
+        assert!(stale.is_err());
+        assert!(written.lock().unwrap().is_empty());
+        invoke_from(&detached, "write_pi_workspace_agent", serde_json::json!({
+            "workspaceId": "workspace-a", "expectedProcessGeneration": current.session.process_generation,
+            "expectedAttachmentGeneration": current.attachment_generation, "dataBase64": BASE64_STANDARD.encode(b"current")
+        })).unwrap();
+        assert_eq!(&*written.lock().unwrap(), b"current");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restarted_pty_rejects_input_from_the_previous_process_after_workspace_reuse() {
+        use std::os::unix::fs::PermissionsExt;
+        let fixture = TestDirectory::new("write-after-restart");
+        let root_a = fixture.0.join("a");
+        let root_b = fixture.0.join("b");
+        fs::create_dir_all(&root_a).unwrap();
+        fs::create_dir_all(&root_b).unwrap();
+        let helper = fixture.0.join("echo-agent");
+        fs::write(
+            &helper,
+            "#!/bin/sh\nwhile IFS= read -r line; do printf 'RECEIVED:%s\\n' \"$line\"; done\n",
+        )
+        .unwrap();
+        fs::set_permissions(&helper, fs::Permissions::from_mode(0o700)).unwrap();
+        let (state, binding) = test_state("workspace-a", &root_a);
+        let app = authority_app(state.clone());
+        let main = WebviewWindowBuilder::new(&app, MAIN_WINDOW_LABEL, Default::default())
+            .build()
+            .unwrap();
+        let session = insert_test_session(&state, "workspace-a", &root_a);
+        let emitter = EventEmitter::new(|_, _, _| {});
+        state
+            .start_session_with_program(&session, &helper, 80, 24, emitter.clone())
+            .unwrap();
+        state
+            .attach(
+                RendererIdentity::DockedMain,
+                "workspace-a",
+                "A",
+                80,
+                24,
+                emitter.clone(),
+            )
+            .unwrap();
+        let old_generation = session.snapshot().process_generation;
+        set_current(&binding, "workspace-b", &root_b);
+        state
+            .detach(RendererIdentity::DockedMain, "workspace-a", emitter.clone())
+            .unwrap();
+        set_current(&binding, "workspace-a", &root_a);
+        state
+            .attach(
+                RendererIdentity::DockedMain,
+                "workspace-a",
+                "A",
+                80,
+                24,
+                emitter.clone(),
+            )
+            .unwrap();
+        let old_attachment = invoke_from(
+            &main,
+            "write_pi_workspace_agent",
+            serde_json::json!({
+                "workspaceId": "workspace-a", "expectedProcessGeneration": old_generation,
+                "expectedAttachmentGeneration": 1,
+                "dataBase64": BASE64_STANDARD.encode(b"STALE-ATTACHMENT\r")
+            }),
+        );
+        let current_attachment = invoke_from(
+            &main,
+            "write_pi_workspace_agent",
+            serde_json::json!({
+                "workspaceId": "workspace-a", "expectedProcessGeneration": old_generation,
+                "expectedAttachmentGeneration": 2,
+                "dataBase64": BASE64_STANDARD.encode(b"CURRENT-ATTACHMENT\r")
+            }),
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut continuity = String::new();
+        while Instant::now() < deadline {
+            continuity = String::from_utf8_lossy(
+                &session
+                    .runtime
+                    .lock()
+                    .unwrap()
+                    .transcript
+                    .iter()
+                    .copied()
+                    .collect::<Vec<_>>(),
+            )
+            .into_owned();
+            if continuity.contains("RECEIVED:CURRENT-ATTACHMENT") {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        state
+            .stop(
+                RendererIdentity::DockedMain,
+                "workspace-a",
+                true,
+                emitter.clone(),
+            )
+            .unwrap();
+        state
+            .start_session_with_program(&session, &helper, 80, 24, emitter.clone())
+            .unwrap();
+        let current_generation = session.snapshot().process_generation;
+        let stale = invoke_from(
+            &main,
+            "write_pi_workspace_agent",
+            serde_json::json!({
+                "workspaceId": "workspace-a", "expectedProcessGeneration": old_generation,
+                "expectedAttachmentGeneration": 2,
+                "dataBase64": BASE64_STANDARD.encode(b"STALE-CANARY\r")
+            }),
+        );
+        let current = invoke_from(
+            &main,
+            "write_pi_workspace_agent",
+            serde_json::json!({
+                "workspaceId": "workspace-a", "expectedProcessGeneration": current_generation,
+                "expectedAttachmentGeneration": 2,
+                "dataBase64": BASE64_STANDARD.encode(b"CURRENT-CANARY\r")
+            }),
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut transcript = String::new();
+        while Instant::now() < deadline {
+            transcript = String::from_utf8_lossy(
+                &session
+                    .runtime
+                    .lock()
+                    .unwrap()
+                    .transcript
+                    .iter()
+                    .copied()
+                    .collect::<Vec<_>>(),
+            )
+            .into_owned();
+            if transcript.contains("RECEIVED:CURRENT-CANARY") {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        let stopped = state.stop(RendererIdentity::DockedMain, "workspace-a", true, emitter);
+        assert!(current_generation > old_generation);
+        assert!(old_attachment.is_err());
+        assert!(current_attachment.is_ok());
+        assert!(continuity.contains("RECEIVED:CURRENT-ATTACHMENT"));
+        assert!(!continuity.contains("STALE-ATTACHMENT"));
+        assert!(stale.is_err());
+        assert!(current.is_ok());
+        assert!(stopped.is_ok());
+        assert!(transcript.contains("RECEIVED:CURRENT-CANARY"));
+        assert!(!transcript.contains("STALE-CANARY"));
+    }
+
+    #[test]
     fn tauri_renderers_cannot_claim_a_retained_session_by_workspace_id() {
         let fixture = TestDirectory::new("renderer-authority");
         let root_a = fixture.0.join("authorized-a");
@@ -2197,7 +2553,10 @@ mod tests {
             );
         }
 
-        let response = serde_json::to_value(state.attachment_snapshot(&session_a)).unwrap();
+        let response = serde_json::to_value(
+            state.attachment_snapshot(&session_a, RendererIdentity::DockedMain),
+        )
+        .unwrap();
         assert_eq!(
             response["session"]["rootPath"],
             root_a.to_string_lossy().as_ref()
@@ -2285,6 +2644,8 @@ mod tests {
             "write_pi_workspace_agent",
             serde_json::json!({
                 "workspaceId": "workspace-b",
+                "expectedProcessGeneration": 1,
+                "expectedAttachmentGeneration": 1,
                 "dataBase64": BASE64_STANDARD.encode(b"FORBIDDEN-INPUT")
             }),
         ));
@@ -2313,6 +2674,8 @@ mod tests {
             "write_pi_workspace_agent",
             serde_json::json!({
                 "workspaceId": "workspace-b",
+                "expectedProcessGeneration": 1,
+                "expectedAttachmentGeneration": 1,
                 "dataBase64": BASE64_STANDARD.encode(b"FORBIDDEN-DETACHED-INPUT")
             }),
         ));
@@ -2481,6 +2844,8 @@ mod tests {
             "write_pi_workspace_agent",
             serde_json::json!({
                 "workspaceId": "workspace-a",
+                "expectedProcessGeneration": 1,
+                "expectedAttachmentGeneration": 1,
                 "dataBase64": BASE64_STANDARD.encode(b"DETACH-GRANTS-NO-INPUT")
             }),
         ));
@@ -2539,6 +2904,8 @@ mod tests {
             "write_pi_workspace_agent",
             serde_json::json!({
                 "workspaceId": "workspace-a",
+                "expectedProcessGeneration": 1,
+                "expectedAttachmentGeneration": 1,
                 "dataBase64": BASE64_STANDARD.encode(b"DENIED-AFTER-SWITCH")
             }),
         ));
@@ -2732,12 +3099,20 @@ mod tests {
         *state.detached_workspace_id.lock().unwrap() = Some("workspace-b".to_string());
 
         state
-            .write(RendererIdentity::DockedMain, "workspace-a", b"A-only\r")
+            .write(
+                RendererIdentity::DockedMain,
+                "workspace-a",
+                session_a.snapshot().process_generation,
+                0,
+                b"A-only\r",
+            )
             .unwrap();
         state
             .write(
                 RendererIdentity::DetachedPiAgent,
                 "workspace-b",
+                session_b.snapshot().process_generation,
+                0,
                 b"B-only\r",
             )
             .unwrap();
@@ -2783,7 +3158,7 @@ mod tests {
                 .unwrap_err(),
             AUTHORIZATION_ERROR
         );
-        let a_attachment = state.attachment_snapshot(&session_a);
+        let a_attachment = state.attachment_snapshot(&session_a, RendererIdentity::DockedMain);
         let a_transcript = BASE64_STANDARD
             .decode(a_attachment.transcript_base64)
             .unwrap();
@@ -2832,6 +3207,7 @@ mod tests {
             writer: None,
             child: None,
             attached_views: BTreeSet::new(),
+            main_attachment_generation: 0,
             detached_attachment_generation: 0,
             transcript: VecDeque::new(),
             transcript_sequence: 0,

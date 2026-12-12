@@ -119,7 +119,7 @@ function bool(command: string, response: unknown, value: unknown, field: string)
   return value;
 }
 
-function protocol(command: string, response: unknown, value: unknown): 1 {
+function protocol(command: string, response: unknown, value: unknown): typeof PI_WORKSPACE_AGENT_PROTOCOL_VERSION {
   if (value !== PI_WORKSPACE_AGENT_PROTOCOL_VERSION) {
     throw invalid(command, "unsupported protocolVersion", response);
   }
@@ -234,12 +234,16 @@ function array(command: string, response: unknown, value: unknown, field: string
 
 function normalizeAttachment(command: string, response: unknown): PiWorkspaceAgentAttachment {
   const item = record(command, response);
+  const protocolVersion = protocol(command, response, item.protocolVersion);
   const transcriptBase64 = text(command, response, item.transcriptBase64, "transcriptBase64", true);
   if (!BASE64.test(transcriptBase64)) {
     throw invalid(command, "invalid base64 transcriptBase64", response);
   }
+  const attachmentGeneration = integer(command, response, item.attachmentGeneration, "attachmentGeneration");
+  if (attachmentGeneration === 0) throw invalid(command, "invalid attachmentGeneration", response);
   return {
-    protocolVersion: protocol(command, response, item.protocolVersion),
+    protocolVersion,
+    attachmentGeneration,
     session: normalizeSession(command, response, item.session),
     transcriptBase64,
     transcriptSequence: integer(command, response, item.transcriptSequence, "transcriptSequence"),
@@ -383,9 +387,11 @@ export class TauriPiWorkspaceAgentAdapter implements PiWorkspaceAgentPort {
     await invokeTauri<void>(PI_WORKSPACE_AGENT_COMMANDS.detach, { ...request });
   }
 
-  async write(workspaceId: string, data: Uint8Array): Promise<void> {
+  async write(workspaceId: string, data: Uint8Array, processGeneration: number, attachmentGeneration: number): Promise<void> {
     await invokeTauri<void>(PI_WORKSPACE_AGENT_COMMANDS.write, {
       workspaceId,
+      expectedProcessGeneration: processGeneration,
+      expectedAttachmentGeneration: attachmentGeneration,
       dataBase64: bytesToBase64(data),
     });
   }

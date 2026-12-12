@@ -37,6 +37,14 @@ When<StoryWorld>("the person completes a synthetic LIE read round trip in the na
 Then<StoryWorld>("the same Pi process and unsent input remain when the Agent activity is reopened",
   { timeout: 45_000 }, async function () { await session(this).reopen(); });
 
+When<StoryWorld>("the person restarts Pi and a terminal write from the previous process arrives late",
+  { timeout: 60_000 }, async function () { await session(this).restartAndTestStaleInput(); });
+
+Then<StoryWorld>("the old input is refused and the current Pi terminal accepts input", function () {
+  assert.equal(session(this).evidence().staleInputRefused, true);
+  assert.equal(session(this).evidence().currentInputAccepted, true);
+});
+
 When<StoryWorld>("the person confirms stopping the real Pi process and closes the IDE",
   { timeout: 45_000 }, async function () { await session(this).stopAndClose(); });
 

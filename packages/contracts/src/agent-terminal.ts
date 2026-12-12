@@ -35,6 +35,8 @@ export interface AgentTerminalActivity {
 
 export interface AgentTerminalAttachment<Version extends number = number> {
   protocolVersion: Version;
+  /** Native identity of this view's current attachment to the session. */
+  attachmentGeneration: number;
   session: AgentTerminalSessionSnapshot;
   /** Bounded raw PTY transcript encoded for the JSON bridge. */
   transcriptBase64: string;

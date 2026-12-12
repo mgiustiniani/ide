@@ -34,8 +34,9 @@ function attachment(state: "running" | "stopped" = "running"): PiWorkspaceAgentA
     attachedViewCount: 1,
   } as const;
   return {
-    protocolVersion: 1,
+    protocolVersion: 2,
     session,
+    attachmentGeneration: 1,
     transcriptBase64: "",
     transcriptSequence: 0,
     transcriptTruncated: false,
@@ -78,7 +79,7 @@ function attachment(state: "running" | "stopped" = "running"): PiWorkspaceAgentA
 
 function accessories(): PiWorkspaceAgentAccessories {
   return {
-    protocolVersion: 1,
+    protocolVersion: 2,
     workspaceId: "workspace-a",
     changes: [{ path: "src/App.tsx", status: "modified" }],
     resources: [

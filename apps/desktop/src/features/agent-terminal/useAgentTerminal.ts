@@ -42,6 +42,7 @@ interface TerminalResizeAuthority {
   readonly attachmentRequestId: number;
   readonly workspaceId: string;
   readonly processGeneration: number;
+  readonly attachmentGeneration: number;
 }
 
 interface TerminalViewState<Version extends number> {
@@ -186,6 +187,8 @@ export function useAgentTerminal<Version extends number>({
       if (
         !mountedRef.current || activeFeedRef.current !== terminalFeed ||
         currentWorkspaceIdRef.current !== next.session.workspaceId ||
+        (resizeAuthorityRef.current !== null &&
+          resizeAuthorityRef.current.attachmentGeneration !== next.attachmentGeneration) ||
         generation < sessionGenerationRef.current ||
         generation < feedGenerationRef.current ||
         (generation === feedGenerationRef.current &&
@@ -347,6 +350,7 @@ export function useAgentTerminal<Version extends number>({
             feed: terminalFeed,
             attachmentRequestId: requestId,
             workspaceId: workspace.id,
+            attachmentGeneration: next.attachmentGeneration,
             processGeneration: Math.max(
               next.session.processGeneration,
               sessionGenerationRef.current,
@@ -424,7 +428,7 @@ export function useAgentTerminal<Version extends number>({
       const isAttached = captureAttachment();
       const isCurrent = () => isAttached() && resizeAuthorityRef.current === authority;
       writeQueueRef.current = writeQueueRef.current
-        .then(() => isCurrent() ? port.write(workspace.id, bytes) : undefined)
+        .then(() => isCurrent() ? port.write(workspace.id, bytes, authority.processGeneration, authority.attachmentGeneration) : undefined)
         .catch((writeFailure) => {
           if (isCurrent()) {
             setError(terminalFailureMessage(writeFailure));

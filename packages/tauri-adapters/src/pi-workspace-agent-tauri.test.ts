@@ -63,8 +63,9 @@ function attachment(
   sessions: PiWorkspaceAgentSessionSummary[] = [],
 ): PiWorkspaceAgentAttachment {
   return {
-    protocolVersion: 1,
+    protocolVersion: 2,
     session: session(workspaceId),
+    attachmentGeneration: 1,
     transcriptBase64: "G1szMW1QaVxu",
     transcriptSequence: 3,
     transcriptTruncated: false,
@@ -117,10 +118,12 @@ describe("TauriPiWorkspaceAgentAdapter", () => {
     mocks.invoke.mockResolvedValueOnce(undefined);
     const adapter = new TauriPiWorkspaceAgentAdapter();
 
-    await adapter.write("workspace-a", new Uint8Array([0x1b, 0x0d, 0x00, 0xff]));
+    await adapter.write("workspace-a", new Uint8Array([0x1b, 0x0d, 0x00, 0xff]), 7, 4);
 
     expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith(PI_WORKSPACE_AGENT_COMMANDS.write, {
       workspaceId: "workspace-a",
+      expectedProcessGeneration: 7,
+      expectedAttachmentGeneration: 4,
       dataBase64: "Gw0A/w==",
     });
   });
@@ -134,7 +137,7 @@ describe("TauriPiWorkspaceAgentAdapter", () => {
 
     mocks.eventListeners.get(PI_WORKSPACE_AGENT_EVENTS.output)?.({
       payload: {
-        protocolVersion: 1,
+        protocolVersion: 2,
         workspaceId: "workspace-a",
         processGeneration: 4,
         sequence: 9,
@@ -142,7 +145,7 @@ describe("TauriPiWorkspaceAgentAdapter", () => {
       },
     });
     mocks.eventListeners.get(PI_WORKSPACE_AGENT_EVENTS.status)?.({
-      payload: { protocolVersion: 1, session: session("workspace-a") },
+      payload: { protocolVersion: 2, session: session("workspace-a") },
     });
 
     expect(output).toHaveBeenCalledWith(
@@ -157,7 +160,8 @@ describe("TauriPiWorkspaceAgentAdapter", () => {
   });
 
   it("rejects malformed protocol responses instead of inventing a session", async () => {
-    mocks.invoke.mockResolvedValueOnce({ ...attachment(), protocolVersion: 2 });
+    const { attachmentGeneration: _omitted, ...legacy } = attachment();
+    mocks.invoke.mockResolvedValueOnce({ ...legacy, protocolVersion: 1 });
     const adapter = new TauriPiWorkspaceAgentAdapter();
 
     await expect(
@@ -169,6 +173,13 @@ describe("TauriPiWorkspaceAgentAdapter", () => {
         rows: 24,
       }),
     ).rejects.toThrow("unsupported protocolVersion");
+  });
+
+  it("rejects an attachment without a valid native generation", async () => {
+    mocks.invoke.mockResolvedValueOnce({ ...attachment(), attachmentGeneration: 0 });
+    const adapter = new TauriPiWorkspaceAgentAdapter();
+    await expect(adapter.attach({ workspaceId: "workspace-a", workspaceName: "Workspace A",
+      viewId: "docked:view-1", cols: 80, rows: 24 })).rejects.toThrow("invalid attachmentGeneration");
   });
 
   it("accepts exact seven-field rootless retained-session summaries", async () => {
@@ -200,7 +211,7 @@ describe("TauriPiWorkspaceAgentAdapter", () => {
 
   it("keeps packages with no slash command in accessory resources", async () => {
     mocks.invoke.mockResolvedValueOnce({
-      protocolVersion: 1,
+      protocolVersion: 2,
       workspaceId: "workspace-a",
       changes: [{ path: "src/App.tsx", status: "modified" }],
       resources: [

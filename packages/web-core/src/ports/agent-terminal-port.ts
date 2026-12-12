@@ -13,7 +13,8 @@ export type AgentTerminalUnsubscribe = () => void;
 export interface AgentTerminalPort<Version extends number = number> {
   attach(request: AttachAgentTerminalRequest): Promise<AgentTerminalAttachment<Version>>;
   detach(request: DetachAgentTerminalRequest): Promise<void>;
-  write(workspaceId: string, data: Uint8Array): Promise<void>;
+  /** Write only to the captured process and view attachment. */
+  write(workspaceId: string, data: Uint8Array, processGeneration: number, attachmentGeneration: number): Promise<void>;
   resize(request: ResizeAgentTerminalRequest): Promise<void>;
   start(workspaceId: string, cols: number, rows: number): Promise<AgentTerminalAttachment<Version>>;
   stop(workspaceId: string, confirmed: true): Promise<AgentTerminalAttachment<Version>>;
