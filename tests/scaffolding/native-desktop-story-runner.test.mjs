@@ -180,6 +180,10 @@ test("the AppImage runner admits the automatic saved Kotlin diagnostics profile 
   assert.equal(waylandAppImageProfiles.get(profile), true);
 });
 
+test("the disk-comparison formatting race uses the isolated Wayland clipboard tools", () => {
+  assert.equal(waylandAppImageProfiles.get("editorDiskComparisonFormatRaceAppImageNativeGui"), true);
+});
+
 test("Wayland chooses the private compositor launcher and resolves its tools without Xvfb", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "native-wayland-prerequisites-"));
   try {

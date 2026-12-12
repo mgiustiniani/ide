@@ -6,6 +6,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { NativeDesktopApplication } from "./native-desktop-application.js";
 import { NativeEditorCheckpointJournal } from "./native-editor-checkpoint-journal.js";
+import { DISK_COMPARISON_REQUIREMENT } from "./native-editor-disk-comparison.js";
 import { applyFormattingEdits, type FormattingEdit } from "./native-java-format-edits.js";
 import { NativeEditorSurface } from "./native-editor-surface.js";
 import { readNativeCopiedText } from "./native-text-input.js";
@@ -489,7 +490,10 @@ export class NativeJavaCodeActionsSession {
     await dialog.$("button=Keep editor buffer").click();
     await this.browser().waitUntil(async () => !(await dialog.isExisting()), { timeout: 5_000 });
     await this.surface().focus(SOURCE_PATH);
-    const formatted = await readNativeCopiedText(this.app());
+    const wayland = process.env.IDE_STORY_NATIVE_GUI_DISPLAY_BACKEND === "wayland";
+    assert.ok(this.#expectedComparisonFormatting);
+    if (wayland) await this.surface().assertBuffer(SOURCE_PATH, this.#expectedComparisonFormatting, "viewports");
+    const formatted = wayland ? this.#expectedComparisonFormatting : await readNativeCopiedText(this.app());
     assert.equal(formatted, this.#expectedComparisonFormatting);
     assert.ok(formatted.includes("Uncommitted formatting race"));
     await this.surface().assertDirty(SOURCE_PATH, true);
@@ -498,9 +502,9 @@ export class NativeJavaCodeActionsSession {
     assert.equal(await readFile(this.file("notes.txt"), "utf8"), "Independent native file read.\n");
     this.#proof.obsoleteDiskReviewRefused = true;
     this.#proof.comparisonCompanionPreserved = true;
-    await this.surface().discardUsingDisk("notes.txt", "Independent native file read.\n", { verifyClipboard: true });
+    await this.surface().discardUsingDisk("notes.txt", "Independent native file read.\n", { verifyClipboard: !wayland });
     assert.equal(await readFile(this.file("notes.txt"), "utf8"), "Independent native file read.\n");
-    await this.surface().open(SOURCE_PATH, formatted, "clipboard");
+    await this.surface().open(SOURCE_PATH, formatted, wayland ? "viewports" : "clipboard");
   }
 
   private async comparisonRecoveryStatus(): Promise<string> {
@@ -2172,7 +2176,9 @@ export class NativeJavaCodeActionsSession {
       await this.surface().tab(SOURCE_PATH).click();
     }
     await this.restoreFormatterProfileFixture();
-    await this.surface().discardUsingDisk(SOURCE_PATH, this.#source, { verifyClipboard: true });
+    const waylandDiskComparison = this.#proof.requirement === DISK_COMPARISON_REQUIREMENT &&
+      process.env.IDE_STORY_NATIVE_GUI_DISPLAY_BACKEND === "wayland";
+    await this.surface().discardUsingDisk(SOURCE_PATH, this.#source, { verifyClipboard: !waylandDiskComparison });
     this.#proof.draftRestored = true;
     await this.browser().$('[role="tab"][aria-label="Java Intelligence"]').click();
     const status = this.browser().$('[aria-label="Eclipse JDT LS lifecycle status"]');

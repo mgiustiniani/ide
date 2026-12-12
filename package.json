@@ -88,6 +88,7 @@
     "test:story:req-ide-editor-disk-comparison-001:native": "node scripts/run-native-desktop-story.mjs --profile editorDiskComparisonNativeGui",
     "test:story:req-ide-editor-disk-comparison-001:format-race": "node scripts/run-native-desktop-story.mjs --profile editorDiskComparisonFormatRaceNativeGui",
     "test:story:req-ide-editor-disk-comparison-001:format-race:appimage": "node scripts/run-native-appimage-java-story.mjs --profile editorDiskComparisonFormatRaceAppImageNativeGui",
+    "test:story:req-ide-editor-disk-comparison-001:format-race:appimage:wayland": "node scripts/run-native-appimage-java-story.mjs --wayland --profile editorDiskComparisonFormatRaceAppImageNativeGui",
     "test:story:java-format-responsiveness:appimage": "node scripts/run-native-appimage-java-story.mjs --profile javaLanguageResponsivenessAppImageNativeGui",
     "test:story:req-ide-editor-recovery-001:history:native": "node scripts/run-native-desktop-story.mjs --profile editorRecoveryHistoryNativeGui",
     "test:story:req-ide-editor-recovery-001:storage-full:native": "node scripts/run-native-desktop-story.mjs --profile editorStorageFullNativeGui",

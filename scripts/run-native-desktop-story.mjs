@@ -1106,6 +1106,7 @@ export const waylandAppImageProfiles = new Map([
   ["javaOpenSignatureInspectionAppImageNativeGui", true],
   ["workspaceCodexTerminalAppImageNativeGui", true],
   ["workspaceAgentWorkbenchAppImageNativeGui", false],
+  ["editorDiskComparisonFormatRaceAppImageNativeGui", true],
   ["typeScriptSymbolNavigationAppImageNativeGui", true],
   ["piRealAgentAppImageNativeGui", false],
   ["piSyntheticLieAppImageNativeGui", false],
