@@ -66,7 +66,7 @@ const actions: readonly [
   ["the person discards the fixture edit and closes the clean navigation IDE", (s) => s.close()],
   ["the person requests native window close with the unsaved Java edit", (s) => s.requestDirtyClose()],
 ];
-const assertions: readonly [string, (value: NativeJavaCursorNavigationSession) => Promise<void>][] =
+const assertions: readonly [string, (value: NativeJavaCursorNavigationSession) => Promise<void>, number?][] =
   [
     [
       "the native editor opens its workspace method implementation",
@@ -98,8 +98,9 @@ const assertions: readonly [string, (value: NativeJavaCursorNavigationSession) =
       (s) => s.assertReferences(),
     ],
     [
-      "the editor reveals the exact UTF-16 call position and uses JDT LS for an incomplete local-reference result without replacing saved source",
+      "the editor reveals the exact UTF-16 call position and uses JDT LS for incomplete saved and draft local-reference results without replacing saved source",
       (s) => s.assertReference(),
+      60_000,
     ],
     ["the type hierarchy shows and opens its workspace superclass", (s) => s.assertTypeHierarchy()],
     ["the call hierarchy shows the caller and opens its call site", (s) => s.assertCallHierarchy()],
@@ -123,8 +124,8 @@ for (const [text, run, timeout = 40_000] of actions)
       throw error;
     }
   });
-for (const [text, run] of assertions)
-  Then<StoryWorld>(text, { timeout: 30_000 }, async function () {
+for (const [text, run, timeout = 30_000] of assertions)
+  Then<StoryWorld>(text, { timeout }, async function () {
     const value = session(this);
     try {
       await run(value);

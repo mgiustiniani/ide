@@ -17,6 +17,7 @@ const GREETING_IMPL_PATH = "project/app/src/main/java/example/GreetingImpl.java"
 const MAIN =
   'package example;\npublic class Main { public int run() { String marker = "😀"; marker.length(); String greeting = new GreetingImpl().greet(); return new Helper().sum(1); } }';
 const DIRTY_MAIN = MAIN.replace("sum(1)", 'sum("overlay")');
+const LOCAL_DRAFT = MAIN.replace("String greeting", "marker.length(); String greeting");
 const HELPER =
   "package example;\npublic class Helper extends BaseHelper { public int sum(int value) { return value + 1; } public String sum(String value) { return value; } }";
 const BASE = "package example;\npublic class BaseHelper {}";
@@ -87,6 +88,7 @@ export class NativeJavaCursorNavigationSession {
     referencesPreview: false,
     sourcePreviewReadOnly: false,
     exactUtf16ReferenceReveal: false,
+    dirtyLocalReferencesFallback: false,
     typeHierarchyCapabilityEvidence: null as {
       provider: string | null;
       providerVersion: string | null;
@@ -958,6 +960,31 @@ export class NativeJavaCursorNavigationSession {
     }), { timeout: 20_000, interval: 50, timeoutMsg: "local references did not use the disclosed JDT LS fallback" });
     await this.browser().keys("Escape");
     await this.browser().$(".reference-zone-widget").waitForExist({ reverse: true, timeout: 10_000 });
+    await this.positionToken("String greeting", "java-local-draft-edit");
+    try {
+      await this.browser().performActions([{ type: "key", id: "java-local-draft-input", actions: textKeySequence("marker.length(); ") }]);
+    } finally {
+      await this.browser().releaseActions();
+    }
+    await this.surface().assertBuffer(MAIN_PATH, LOCAL_DRAFT);
+    await this.surface().assertDirty(MAIN_PATH, true);
+    await this.positionToken("marker =", "java-dirty-local-reference-position", LOCAL_DRAFT);
+    await this.browser().keys(["Shift", "F12"]);
+    await this.browser().waitUntil(async () => this.browser().execute(() => {
+      const widget = document.querySelector<HTMLElement>(".reference-zone-widget");
+      return widget?.querySelector(".meta")?.textContent === "References (3)" &&
+        document.body.textContent?.includes("RefactorKit could not fully analyze references; showing JDT LS results.") === true;
+    }), { timeout: 20_000, interval: 50, timeoutMsg: "dirty local references did not use the disclosed JDT LS fallback" });
+    this.#proof.dirtyLocalReferencesFallback = true;
+    await this.browser().keys("Escape");
+    await this.browser().$(".reference-zone-widget").waitForExist({ reverse: true, timeout: 10_000 });
+    await this.surface().focus(MAIN_PATH);
+    for (let count = 0; count < 32; count += 1) {
+      await this.browser().keys(["Control", "z"]);
+      if (await this.surface().renderedText({ file: MAIN_PATH }) === MAIN) break;
+    }
+    await this.surface().assertBuffer(MAIN_PATH, MAIN);
+    await this.surface().assertDirty(MAIN_PATH, false);
     assert.equal(await readFile(this.file(MAIN_PATH), "utf8"), MAIN);
   }
   async typeHierarchy() {

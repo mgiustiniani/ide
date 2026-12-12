@@ -24,7 +24,7 @@ Business Need: Navigate Java bindings from the cursor in the real desktop editor
     When the person requests Shift F12 at the saved Java call
     Then the native reference preview shows the saved declaration and call site
     When the person opens the call site from the native reference preview
-    Then the editor reveals the exact UTF-16 call position and uses JDT LS for an incomplete local-reference result without replacing saved source
+    Then the editor reveals the exact UTF-16 call position and uses JDT LS for incomplete saved and draft local-reference results without replacing saved source
     When the person requests Java supertypes for the selected source type
     Then the type hierarchy shows and opens its workspace superclass
     When the person requests callers for the selected Java method
