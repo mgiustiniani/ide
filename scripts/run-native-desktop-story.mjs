@@ -700,6 +700,12 @@ const executablePrerequisites = [
 ];
 const waylandPrerequisites = [
   {
+    name: "D-Bus activation environment updater",
+    variable: "DBUS_UPDATE_ACTIVATION_ENVIRONMENT_PATH",
+    command: "dbus-update-activation-environment",
+    exposedAs: "IDE_STORY_NATIVE_GUI_DBUS_UPDATE_ACTIVATION_ENVIRONMENT_PATH",
+  },
+  {
     name: "KWin Wayland compositor",
     variable: "KWIN_WAYLAND_PATH",
     command: "kwin_wayland",
@@ -1397,6 +1403,7 @@ export function createNativeDesktopRuntimeEnvironment(sandboxEnvironment, prereq
     prerequisites.IDE_STORY_NATIVE_GUI_KWIN_WAYLAND_PATH,
     prerequisites.IDE_STORY_NATIVE_GUI_QDBUS6_PATH,
     prerequisites.IDE_STORY_NATIVE_GUI_DBUS_RUN_SESSION_PATH,
+    prerequisites.IDE_STORY_NATIVE_GUI_DBUS_UPDATE_ACTIVATION_ENVIRONMENT_PATH,
     prerequisites.IDE_STORY_NATIVE_GUI_APPLICATION_PATH,
   ].filter(Boolean).map((executablePath) => path.dirname(executablePath));
   const buildToolDirectories = [

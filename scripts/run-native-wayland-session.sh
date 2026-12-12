@@ -2,6 +2,7 @@
 set -eu
 
 : "${IDE_STORY_NATIVE_GUI_KWIN_WAYLAND_PATH:?KWin is required}"
+: "${IDE_STORY_NATIVE_GUI_DBUS_UPDATE_ACTIVATION_ENVIRONMENT_PATH:?D-Bus activation environment updater is required}"
 : "${IDE_STORY_NATIVE_GUI_ARTIFACT_PATH:?Native Story artifacts directory is required}"
 : "${DBUS_SESSION_BUS_ADDRESS:?An isolated D-Bus session is required}"
 
@@ -41,5 +42,9 @@ if [[ ! -S "$WAYLAND_DISPLAY" ]]; then
   echo 'KWin did not create its Wayland socket within 10 seconds.' >&2
   exit 1
 fi
+
+"$IDE_STORY_NATIVE_GUI_DBUS_UPDATE_ACTIVATION_ENVIRONMENT_PATH" \
+  WAYLAND_DISPLAY XDG_RUNTIME_DIR XDG_SESSION_TYPE GDK_BACKEND=wayland \
+  QT_QPA_PLATFORM=wayland XDG_CURRENT_DESKTOP=KDE
 
 "$@"

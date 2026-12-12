@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { createServer } from "node:net";
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -184,6 +185,59 @@ test("the disk-comparison formatting race uses the isolated Wayland clipboard to
   assert.equal(waylandAppImageProfiles.get("editorDiskComparisonFormatRaceAppImageNativeGui"), true);
 });
 
+test("the Wayland launcher updates D-Bus activation only after the compositor socket is ready", { skip: process.platform !== "linux" }, async (t) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "native-wayland-activation-"));
+  try {
+    const socketAvailable = await new Promise((resolve, reject) => {
+      const server = createServer();
+      server.once("error", (error) => {
+        if (error.code === "EPERM" || error.code === "EACCES") resolve(false);
+        else reject(error);
+      });
+      server.listen(path.join(directory, "probe.sock"), () => server.close(() => resolve(true)));
+    });
+    if (!socketAvailable) return t.skip("Unix socket creation is not permitted in this environment");
+    const compositor = await executable(directory, "compositor");
+    await writeFile(compositor, [
+      `#!${process.execPath}`,
+      "import net from 'node:net';",
+      "const server = net.createServer();",
+      "server.listen(process.env.XDG_RUNTIME_DIR + '/ide-story');",
+      "process.on('SIGTERM', () => server.close(() => process.exit()));",
+      "",
+    ].join("\n"));
+    const updater = await executable(directory, "activation-updater");
+    await writeFile(updater, [
+      `#!${process.execPath}`,
+      "import fs from 'node:fs';",
+      "if (!fs.statSync(process.env.WAYLAND_DISPLAY).isSocket()) process.exit(2);",
+      "fs.writeFileSync(process.env.ACTIVATION_RECEIPT, JSON.stringify({ args: process.argv.slice(2), socket: process.env.WAYLAND_DISPLAY }));",
+      "",
+    ].join("\n"));
+    const receipt = path.join(directory, "activation.json");
+    const command = `const fs = require('node:fs'); if (!fs.existsSync(process.env.ACTIVATION_RECEIPT)) process.exit(3);`;
+    try {
+      await runOwnedProcess("/bin/bash", [path.join(repositoryRoot, "scripts/run-native-wayland-session.sh"),
+        process.execPath, "-e", command], {
+        environment: { ...process.env, DBUS_SESSION_BUS_ADDRESS: "unix:path=/test-only",
+          IDE_STORY_NATIVE_GUI_KWIN_WAYLAND_PATH: compositor,
+          IDE_STORY_NATIVE_GUI_DBUS_UPDATE_ACTIVATION_ENVIRONMENT_PATH: updater,
+          IDE_STORY_NATIVE_GUI_ARTIFACT_PATH: directory, IDE_STORY_NATIVE_GUI_DESIRED_WEBVIEW_WIDTH: "800",
+          IDE_STORY_NATIVE_GUI_DESIRED_WEBVIEW_HEIGHT: "600", ACTIVATION_RECEIPT: receipt },
+        stdio: "ignore",
+      });
+    } catch (error) {
+      throw new Error(await readFile(path.join(directory, "kwin-wayland.log"), "utf8"), { cause: error });
+    }
+    const activation = JSON.parse(await readFile(receipt, "utf8"));
+    assert.match(activation.socket, /^\/tmp\/ide-story-wayland\.[^/]+\/ide-story$/);
+    assert.deepEqual(activation.args, ["WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XDG_SESSION_TYPE",
+      "GDK_BACKEND=wayland", "QT_QPA_PLATFORM=wayland", "XDG_CURRENT_DESKTOP=KDE"]);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("Wayland chooses the private compositor launcher and resolves its tools without Xvfb", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "native-wayland-prerequisites-"));
   try {
@@ -192,6 +246,7 @@ test("Wayland chooses the private compositor launcher and resolves its tools wit
       TAURI_DRIVER_PATH: await executable(directory, "tauri-driver"),
       WEBKIT_WEBDRIVER_PATH: await executable(directory, "WebKitWebDriver"),
       DBUS_RUN_SESSION_PATH: await executable(directory, "dbus-run-session"),
+      DBUS_UPDATE_ACTIVATION_ENVIRONMENT_PATH: await executable(directory, "dbus-update-activation-environment"),
       KWIN_WAYLAND_PATH: await executable(directory, "kwin_wayland"),
       QDBUS6_PATH: await executable(directory, "qdbus6"),
     };
@@ -200,6 +255,12 @@ test("Wayland chooses the private compositor launcher and resolves its tools wit
       displayBackend: "wayland",
     });
     assert.equal(resolved.IDE_STORY_NATIVE_GUI_XVFB_RUN_PATH, undefined);
+    assert.equal(resolved.IDE_STORY_NATIVE_GUI_DBUS_UPDATE_ACTIVATION_ENVIRONMENT_PATH,
+      environment.DBUS_UPDATE_ACTIVATION_ENVIRONMENT_PATH);
+    await assert.rejects(resolveNativeDesktopPrerequisites({
+      ...environment, DBUS_UPDATE_ACTIVATION_ENVIRONMENT_PATH: path.join(directory, "missing-updater"),
+    }, { applicationPath: resolved.IDE_STORY_NATIVE_GUI_APPLICATION_PATH, displayBackend: "wayland" }),
+    /D-Bus activation environment updater is unavailable/);
     assert.equal(resolved.IDE_STORY_NATIVE_GUI_KWIN_WAYLAND_PATH, environment.KWIN_WAYLAND_PATH);
     assert.equal(resolved.IDE_STORY_NATIVE_GUI_QDBUS6_PATH, environment.QDBUS6_PATH);
     const launch = nativeDesktopLaunchCommand(resolved, "javaCursorNavigationAppImageNativeGui", "wayland");
