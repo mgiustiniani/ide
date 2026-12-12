@@ -335,14 +335,27 @@ export class NativeRealPiAgent {
     this.proof.cleanExit = true;
   }
 
+  async closeWhileRunning(): Promise<void> {
+    assert.equal(await this.currentProcess(), true);
+    await this.application().closeNativeWindow();
+    assert.equal(await this.currentProcess(), false, "Pi remained alive after IDE exit.");
+    this.proof.processStopped = true;
+    assert.equal(await snapshotWorkspace(this.environment().paths.workspace), this.baseline);
+    this.proof.workspacePreserved = true;
+    this.proof.cleanExit = true;
+  }
+
   evidence() { return { ...this.proof, application: this.app?.evidence() }; }
 
   async dispose(): Promise<void> {
     try { await this.app?.dispose(); } finally {
       try {
         await this.syntheticLie?.stop();
-        if (this.lease) await writeFile(path.join(this.lease.runnerArtifactPath, "real-pi-agent-evidence.json"),
-          `${JSON.stringify(this.evidence(), null, 2)}\n`);
+        if (this.lease) {
+          const evidence = `${JSON.stringify(this.evidence(), null, 2)}\n`;
+          const name = `real-pi-agent-evidence-${path.basename(this.lease.paths.root)}.json`;
+          await writeFile(path.join(this.lease.runnerArtifactPath, name), evidence);
+        }
       } finally { await this.lease?.dispose(); }
     }
   }

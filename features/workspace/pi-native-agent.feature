@@ -8,6 +8,7 @@ Business Need: Workspace-bound native Pi Agent continuity
   Restart belongs to the stopped process and attachment selected by the person.
   A process that can no longer be adopted after a restart is terminated by its own handle; a cleanup failure is reported.
   An initial attachment that loses its workspace authority is withdrawn without detaching a newer view or stopping an existing Pi session.
+  Application exit refuses new starts and attachments, retires owned processes and reports when pending startup cleanup cannot finish within the wait.
   Changes, Activity, Resources, and Sessions are read-only accessory views; they never mirror Pi messages or act as chat, tool, model, trust, command, extension, compaction, or history authority.
   A docked or detached renderer is only an attachment. Closing either view must not stop Pi; termination requires the separate confirmed Stop Pi action.
 
@@ -58,6 +59,14 @@ Business Need: Workspace-bound native Pi Agent continuity
     When the person restarts Pi and start, write, and stop from the previous process arrive late
     Then the old operations are refused and the current Pi terminal accepts input
     When the person confirms stopping the real Pi process and closes the IDE
+    Then the workspace remains unchanged and both processes have exited
+
+  @REQ-PI-WORKSPACE-AGENT-001 @desktop @native-gui @native-real-pi @functional-requirement @resilience @partial
+  Scenario: Close the IDE while the installed Pi process is running
+    Given an isolated workspace and an explicitly selected installed Pi executable
+    When the person opens Pi in the native Agent activity and types without submitting
+    Then the same Pi process and unsent input remain when the Agent activity is reopened
+    When the person closes the IDE while Pi is still running
     Then the workspace remains unchanged and both processes have exited
 
   @REQ-PI-WORKSPACE-AGENT-001 @desktop @native-gui @native-real-pi @native-synthetic-lie @functional-requirement @resilience @partial

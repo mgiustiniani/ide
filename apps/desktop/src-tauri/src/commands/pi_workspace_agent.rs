@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -38,6 +38,7 @@ const AUTHORIZATION_ERROR: &str =
 const PROTOCOL_VERSION: u8 = 4;
 const TRANSCRIPT_CAP_BYTES: usize = 1024 * 1024;
 const ACTIVITY_CAP: usize = 200;
+const START_SHUTDOWN_WAIT: Duration = Duration::from_secs(5);
 const CHANGE_CAP: usize = 1000;
 const DEFAULT_COLS: u16 = 80;
 const DEFAULT_ROWS: u16 = 24;
@@ -119,6 +120,27 @@ fn retire_failed_start(mut child: PendingPiChild, failure: String) -> String {
         Ok(()) => failure,
         Err(cleanup) => format!("{failure}; {cleanup}"),
     }
+}
+
+fn terminate_adopted_pi(child: &mut (dyn Child + Send + Sync)) -> Result<(), String> {
+    if matches!(child.try_wait(), Ok(Some(_))) {
+        return Ok(());
+    }
+    let identity = child
+        .process_id()
+        .map_or_else(String::new, |pid| format!(" (pid {pid})"));
+    if let Err(error) = child.kill() {
+        if matches!(child.try_wait(), Ok(Some(_))) {
+            return Ok(());
+        }
+        return Err(format!(
+            "Cannot terminate Pi{identity} during shutdown: {error}"
+        ));
+    }
+    child
+        .wait()
+        .map_err(|error| format!("Cannot reap Pi{identity} during shutdown: {error}"))?;
+    Ok(())
 }
 
 fn is_cleanup_failure(failure: &str) -> bool {
@@ -355,6 +377,78 @@ struct PiCurrentWorkspaceBinding {
 type CurrentWorkspaceBindingResolver =
     dyn Fn() -> Result<PiCurrentWorkspaceBinding, String> + Send + Sync;
 
+#[derive(Default)]
+struct PiStartLifecycle {
+    state: Mutex<PiStartLifecycleState>,
+    idle: Condvar,
+    shutdown: Mutex<()>,
+}
+
+#[derive(Default)]
+struct PiStartLifecycleState {
+    closing: bool,
+    active: usize,
+}
+
+struct PiStartPermit(Arc<PiStartLifecycle>);
+
+impl PiStartLifecycle {
+    fn begin(self: &Arc<Self>) -> Result<PiStartPermit, String> {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if state.closing {
+            return Err("Pi is shutting down".to_string());
+        }
+        state.active = state
+            .active
+            .checked_add(1)
+            .ok_or_else(|| "Too many Pi starts".to_string())?;
+        Ok(PiStartPermit(self.clone()))
+    }
+
+    fn is_closing(&self) -> bool {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .closing
+    }
+
+    fn close(&self) {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .closing = true;
+    }
+
+    fn wait_until_idle(&self, timeout: Duration) -> bool {
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (state, _) = self
+            .idle
+            .wait_timeout_while(state, timeout, |state| state.active != 0)
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.active == 0
+    }
+}
+
+impl Drop for PiStartPermit {
+    fn drop(&mut self) {
+        let mut state = self
+            .0
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.active -= 1;
+        if state.active == 0 {
+            self.0.idle.notify_all();
+        }
+    }
+}
+
 struct SessionRuntime {
     process_state: PiProcessState,
     process_generation: u64,
@@ -486,6 +580,7 @@ pub struct PiWorkspaceAgentState {
     sessions: Arc<Mutex<BTreeMap<String, Arc<WorkspaceSession>>>>,
     detached_workspace_id: Arc<Mutex<Option<String>>>,
     current_workspace_binding: Arc<CurrentWorkspaceBindingResolver>,
+    start_lifecycle: Arc<PiStartLifecycle>,
 }
 
 impl Default for PiWorkspaceAgentState {
@@ -494,6 +589,7 @@ impl Default for PiWorkspaceAgentState {
             sessions: Arc::new(Mutex::new(BTreeMap::new())),
             detached_workspace_id: Arc::new(Mutex::new(None)),
             current_workspace_binding: Arc::new(resolve_current_workspace_binding),
+            start_lifecycle: Arc::default(),
         }
     }
 }
@@ -736,6 +832,7 @@ impl PiWorkspaceAgentState {
         rows: u16,
         emitter: EventEmitter,
     ) -> Result<PiWorkspaceAgentAttachment, String> {
+        let _permit = self.start_lifecycle.begin()?;
         validate_size(cols, rows)?;
         let workspace_activation = match renderer {
             RendererIdentity::DockedMain => Some(
@@ -756,7 +853,8 @@ impl PiWorkspaceAgentState {
                 .runtime
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if !self.renderer_workspace_is_authorized(renderer, &session)
+            if self.start_lifecycle.is_closing()
+                || !self.renderer_workspace_is_authorized(renderer, &session)
                 || !self.workspace_activation_is_current(workspace_activation)
             {
                 return Err(AUTHORIZATION_ERROR.to_string());
@@ -881,7 +979,8 @@ impl PiWorkspaceAgentState {
             RendererIdentity::DockedMain => runtime.main_attachment_generation,
             RendererIdentity::DetachedPiAgent => runtime.detached_attachment_generation,
         };
-        current == generation
+        !self.start_lifecycle.is_closing()
+            && current == generation
             && runtime.attached_views.contains(renderer.view_id())
             && self.renderer_workspace_is_authorized(renderer, session)
     }
@@ -982,11 +1081,15 @@ impl PiWorkspaceAgentState {
         expected: Option<ExpectedStart>,
         emitter: EventEmitter,
     ) -> Result<(), String> {
+        let _permit = self.start_lifecycle.begin()?;
         let generation = {
             let mut runtime = session
                 .runtime
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if self.start_lifecycle.is_closing() {
+                return Err("Pi is shutting down".to_string());
+            }
             if let Some(expected) = expected {
                 self.require_process_authority(
                     session,
@@ -1035,6 +1138,10 @@ impl PiWorkspaceAgentState {
             runtime.process_generation
         };
         self.emit_status(session, &emitter);
+
+        if self.start_lifecycle.is_closing() {
+            return Err("Pi is shutting down".to_string());
+        }
 
         let spawn_result = (|| {
             let pair = native_pty_system()
@@ -1103,6 +1210,16 @@ impl PiWorkspaceAgentState {
             .runtime
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if self.start_lifecycle.is_closing() {
+            drop(runtime);
+            let failure = retire_failed_start(child, "Pi is shutting down".to_string());
+            let mut runtime = session
+                .runtime
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            record_cleanup_failure(&mut runtime, &failure);
+            return Err(failure);
+        }
         if runtime.process_generation != generation {
             drop(runtime);
             let failure = retire_failed_start(child, "Pi start was superseded".to_string());
@@ -1187,6 +1304,9 @@ impl PiWorkspaceAgentState {
         process_generation: u64,
         attachment_generation: u64,
     ) -> Result<(), String> {
+        if self.start_lifecycle.is_closing() {
+            return Err("Pi is shutting down".to_string());
+        }
         if !runtime.attached_views.contains(renderer.view_id())
             || !self.renderer_workspace_is_authorized(renderer, session)
         {
@@ -1254,6 +1374,9 @@ impl PiWorkspaceAgentState {
             .runtime
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if self.start_lifecycle.is_closing() {
+            return Err("Pi is shutting down".to_string());
+        }
         if !runtime.attached_views.contains(renderer.view_id())
             || !self.renderer_workspace_is_authorized(renderer, &session)
         {
@@ -1464,6 +1587,18 @@ impl PiWorkspaceAgentState {
     }
 
     pub(crate) fn shutdown_all(&self) {
+        if !self.shutdown_with_timeout(START_SHUTDOWN_WAIT) {
+            eprintln!("Pi shutdown timed out waiting for an in-flight start or attachment");
+        }
+    }
+
+    fn shutdown_with_timeout(&self, timeout: Duration) -> bool {
+        let _shutdown = self
+            .start_lifecycle
+            .shutdown
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.start_lifecycle.close();
         let sessions: Vec<Arc<WorkspaceSession>> = self
             .sessions
             .lock()
@@ -1472,17 +1607,36 @@ impl PiWorkspaceAgentState {
             .cloned()
             .collect();
         for session in sessions {
+            let mut child = {
+                let mut runtime = session
+                    .runtime
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                runtime.process_generation = runtime.process_generation.saturating_add(1);
+                runtime.writer = None;
+                runtime.master = None;
+                runtime.child.take()
+            };
+            let failure = child
+                .as_mut()
+                .and_then(|child| terminate_adopted_pi(child.as_mut()).err());
             let mut runtime = session
                 .runtime
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if let Some(child) = runtime.child.as_mut() {
-                let _ = child.kill();
+            if let Some(error) = failure {
+                eprintln!("{error}");
+                runtime.process_state = PiProcessState::Failed;
+                runtime.last_error = Some(error.clone());
+                runtime.child = child;
+                push_activity(&mut runtime, "shutdown-failed", error, None);
+            } else {
+                runtime.process_state = PiProcessState::Stopped;
+                runtime.process_id = None;
+                runtime.last_error = None;
             }
-            runtime.writer = None;
-            runtime.master = None;
-            runtime.child = None;
         }
+        self.start_lifecycle.wait_until_idle(timeout)
     }
 }
 
@@ -2160,6 +2314,32 @@ mod tests {
 
     static TEST_COUNTER: AtomicU64 = AtomicU64::new(1);
 
+    #[derive(Debug, Clone)]
+    struct RefusingChild;
+    impl portable_pty::ChildKiller for RefusingChild {
+        fn kill(&mut self) -> std::io::Result<()> {
+            Err(std::io::Error::other("termination refused"))
+        }
+        fn clone_killer(&self) -> Box<dyn portable_pty::ChildKiller + Send + Sync> {
+            Box::new(self.clone())
+        }
+    }
+    impl Child for RefusingChild {
+        fn try_wait(&mut self) -> std::io::Result<Option<portable_pty::ExitStatus>> {
+            Ok(None)
+        }
+        fn wait(&mut self) -> std::io::Result<portable_pty::ExitStatus> {
+            panic!("a child that refused termination must not be awaited")
+        }
+        fn process_id(&self) -> Option<u32> {
+            Some(12345)
+        }
+        #[cfg(windows)]
+        fn as_raw_handle(&self) -> Option<std::os::windows::io::RawHandle> {
+            None
+        }
+    }
+
     struct TestDirectory(PathBuf);
 
     impl TestDirectory {
@@ -2211,6 +2391,7 @@ mod tests {
                         .unwrap_or_else(|poisoned| poisoned.into_inner())
                         .clone())
                 }),
+                start_lifecycle: Arc::default(),
             },
             binding,
         )
@@ -2769,6 +2950,7 @@ mod tests {
                     activation_generation: if stale { 1 } else { 0 },
                 })
             }),
+            start_lifecycle: Arc::default(),
         };
         let result = state.attach(
             RendererIdentity::DockedMain,
@@ -2821,6 +3003,7 @@ mod tests {
                     activation_generation: if stale { 1 } else { 0 },
                 })
             }),
+            start_lifecycle: Arc::default(),
         };
         let result = state.attach(
             RendererIdentity::DockedMain,
@@ -2879,6 +3062,7 @@ mod tests {
                     activation_generation: if stale { 1 } else { 0 },
                 })
             }),
+            start_lifecycle: Arc::default(),
         };
         let result = state.attach(
             RendererIdentity::DockedMain,
@@ -3202,6 +3386,427 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn shutdown_refuses_and_reaps_a_pty_child_not_yet_adopted() {
+        let fixture = TestDirectory::new("spawn-after-shutdown");
+        let root = fixture.0.join("workspace");
+        fs::create_dir_all(&root).unwrap();
+        let (state, _) = test_state("workspace-a", &root);
+        let session = insert_test_session(&state, "workspace-a", &root);
+        {
+            let mut runtime = session.runtime.lock().unwrap();
+            runtime.process_generation = 1;
+            runtime.process_state = PiProcessState::Starting;
+        }
+        let pair = native_pty_system().openpty(pty_size(80, 24)).unwrap();
+        let mut program = CommandBuilder::new("/bin/sleep");
+        program.arg("30");
+        let child = pair.slave.spawn_command(program).unwrap();
+        let pid = child.process_id().unwrap() as libc::pid_t;
+        let writer = pair.master.take_writer().unwrap();
+        state.shutdown_all();
+        let result = state.adopt_started_process(
+            &session,
+            1,
+            None,
+            pair.master,
+            writer,
+            PendingPiChild::new(child),
+            Some(pid as u32),
+        );
+        if let Some(mut accidentally_adopted) = session.runtime.lock().unwrap().child.take() {
+            let _ = accidentally_adopted.kill();
+            let _ = accidentally_adopted.wait();
+        }
+        let alive = unsafe { libc::kill(pid, 0) == 0 };
+        if alive {
+            unsafe {
+                libc::kill(pid, libc::SIGKILL);
+                libc::waitpid(pid, std::ptr::null_mut(), 0);
+            }
+        }
+        assert!(
+            result.is_err(),
+            "shutdown allowed a child to be adopted afterwards"
+        );
+        assert!(!alive);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shutdown_waits_for_an_inflight_spawn_to_retire_its_child() {
+        use std::sync::mpsc;
+        let fixture = TestDirectory::new("shutdown-inflight-spawn");
+        let root = fixture.0.join("workspace");
+        fs::create_dir_all(&root).unwrap();
+        let (state, _) = test_state("workspace-a", &root);
+        let session = insert_test_session(&state, "workspace-a", &root);
+        {
+            let mut runtime = session.runtime.lock().unwrap();
+            runtime.process_generation = 1;
+            runtime.process_state = PiProcessState::Starting;
+        }
+        let permit = state.start_lifecycle.begin().unwrap();
+        let pair = native_pty_system().openpty(pty_size(80, 24)).unwrap();
+        let mut program = CommandBuilder::new("/bin/sleep");
+        program.arg("30");
+        let child = pair.slave.spawn_command(program).unwrap();
+        let pid = child.process_id().unwrap() as libc::pid_t;
+        let writer = pair.master.take_writer().unwrap();
+        let shutdown_state = state.clone();
+        let (finished_tx, finished_rx) = mpsc::channel();
+        let shutdown = thread::spawn(move || {
+            shutdown_state.shutdown_all();
+            finished_tx.send(()).unwrap();
+        });
+        wait_until(|| state.start_lifecycle.is_closing());
+        let returned_early = finished_rx.try_recv().is_ok();
+        let rejected_new_start = state.start_lifecycle.begin().is_err();
+        let result = state.adopt_started_process(
+            &session,
+            1,
+            None,
+            pair.master,
+            writer,
+            PendingPiChild::new(child),
+            Some(pid as u32),
+        );
+        let alive = unsafe { libc::kill(pid, 0) == 0 };
+        if alive {
+            unsafe {
+                libc::kill(pid, libc::SIGKILL);
+                libc::waitpid(pid, std::ptr::null_mut(), 0);
+            }
+        }
+        drop(permit);
+        shutdown.join().unwrap();
+        assert!(
+            !returned_early,
+            "shutdown returned while a start still owned a child"
+        );
+        assert!(rejected_new_start);
+        assert!(result.is_err());
+        assert!(!alive);
+        assert_eq!(session.snapshot().process_state, PiProcessState::Stopped);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shutdown_during_starting_prevents_the_later_spawn() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::sync::mpsc;
+        let fixture = TestDirectory::new("shutdown-before-spawn");
+        let root = fixture.0.join("workspace");
+        fs::create_dir_all(&root).unwrap();
+        let program = fixture.0.join("pi");
+        fs::write(
+            &program,
+            "#!/bin/sh\nprintf started > spawned-marker\nexec /bin/sleep 30\n",
+        )
+        .unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+        let (state, _) = test_state("workspace-a", &root);
+        let session = insert_test_session(&state, "workspace-a", &root);
+        session
+            .runtime
+            .lock()
+            .unwrap()
+            .attached_views
+            .insert(DOCKED_VIEW_ID.to_string());
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let release_rx = Arc::new(Mutex::new(release_rx));
+        let emitter = EventEmitter::new(move |_, _, event| {
+            if event["session"]["processState"] == "starting" {
+                ready_tx.send(()).unwrap();
+                release_rx
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(5))
+                    .unwrap();
+            }
+        });
+        let starting_state = state.clone();
+        let starting_session = session.clone();
+        let start = thread::spawn(move || {
+            starting_state.start_session_with_program(&starting_session, &program, 80, 24, emitter)
+        });
+        ready_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let shutdown_state = state.clone();
+        let shutdown = thread::spawn(move || shutdown_state.shutdown_all());
+        wait_until(|| state.start_lifecycle.is_closing());
+        release_tx.send(()).unwrap();
+        let result = start.join().unwrap();
+        shutdown.join().unwrap();
+        assert!(result.is_err());
+        assert!(!root.join("spawned-marker").exists());
+        assert_eq!(session.snapshot().process_state, PiProcessState::Stopped);
+        assert!(state.start_lifecycle.begin().is_err());
+    }
+
+    #[test]
+    fn shutdown_wait_is_bounded_and_late_starts_are_refused() {
+        let lifecycle = Arc::new(PiStartLifecycle::default());
+        let permit = lifecycle.begin().unwrap();
+        lifecycle.close();
+        assert!(!lifecycle.wait_until_idle(Duration::from_millis(20)));
+        assert!(lifecycle.begin().is_err());
+        drop(permit);
+        assert!(lifecycle.wait_until_idle(Duration::from_millis(20)));
+    }
+
+    #[test]
+    fn shutdown_rejects_a_new_start_at_the_tauri_boundary() {
+        let fixture = TestDirectory::new("shutdown-reject-start");
+        let root = fixture.0.join("workspace");
+        fs::create_dir_all(&root).unwrap();
+        let (state, _) = test_state("workspace-a", &root);
+        let session = insert_test_session(&state, "workspace-a", &root);
+        {
+            let mut runtime = session.runtime.lock().unwrap();
+            runtime.main_attachment_generation = 1;
+            runtime.attached_views.insert(DOCKED_VIEW_ID.to_string());
+        }
+        let app = authority_app(state.clone());
+        let main = WebviewWindowBuilder::new(&app, MAIN_WINDOW_LABEL, Default::default())
+            .build()
+            .unwrap();
+        state.shutdown_all();
+        let result = invoke_from(
+            &main,
+            "start_pi_workspace_agent",
+            serde_json::json!({
+                "workspaceId": "workspace-a", "cols": 80, "rows": 24,
+                "expectedProcessGeneration": session.snapshot().process_generation,
+                "expectedAttachmentGeneration": 1, "expectedProcessState": "stopped"
+            }),
+        );
+        assert_eq!(result.unwrap_err().as_str(), Some("Pi is shutting down"));
+        assert!(session.runtime.lock().unwrap().child.is_none());
+    }
+
+    #[test]
+    fn shutdown_uses_the_declared_wait_when_an_operation_stays_pending() {
+        let state = PiWorkspaceAgentState::default();
+        let permit = state.start_lifecycle.begin().unwrap();
+        let started = Instant::now();
+        state.shutdown_all();
+        let elapsed = started.elapsed();
+        drop(permit);
+        assert!(elapsed >= START_SHUTDOWN_WAIT.saturating_sub(Duration::from_millis(100)));
+        println!("Pi shutdown wait: {} ms", elapsed.as_millis());
+        assert!(state.start_lifecycle.begin().is_err());
+    }
+
+    #[test]
+    fn shutdown_retains_and_reports_a_child_that_refuses_termination() {
+        let fixture = TestDirectory::new("shutdown-kill-refused");
+        let root = fixture.0.join("workspace");
+        fs::create_dir_all(&root).unwrap();
+        let (state, _) = test_state("workspace-a", &root);
+        let session = insert_test_session(&state, "workspace-a", &root);
+        {
+            let mut runtime = session.runtime.lock().unwrap();
+            runtime.process_generation = 1;
+            runtime.process_state = PiProcessState::Running;
+            runtime.process_id = Some(12345);
+            runtime.child = Some(Box::new(RefusingChild));
+        }
+        state.shutdown_all();
+        let runtime = session.runtime.lock().unwrap();
+        assert_eq!(runtime.process_state, PiProcessState::Failed);
+        assert_eq!(runtime.process_id, Some(12345));
+        assert!(runtime.child.is_some());
+        assert!(runtime
+            .last_error
+            .as_ref()
+            .unwrap()
+            .contains("termination refused"));
+        assert!(runtime.last_error.as_ref().unwrap().contains("pid 12345"));
+        assert!(runtime
+            .activities
+            .iter()
+            .any(|entry| entry.event_type == "shutdown-failed"));
+    }
+
+    #[test]
+    fn concurrent_shutdown_waits_for_the_first_child_cleanup() {
+        use std::sync::mpsc;
+        #[derive(Debug, Clone)]
+        struct BlockingChild {
+            entered: mpsc::Sender<()>,
+            release: Arc<Mutex<mpsc::Receiver<()>>>,
+        }
+        impl portable_pty::ChildKiller for BlockingChild {
+            fn kill(&mut self) -> std::io::Result<()> {
+                self.entered.send(()).unwrap();
+                self.release
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(5))
+                    .unwrap();
+                Ok(())
+            }
+            fn clone_killer(&self) -> Box<dyn portable_pty::ChildKiller + Send + Sync> {
+                Box::new(self.clone())
+            }
+        }
+        impl Child for BlockingChild {
+            fn try_wait(&mut self) -> std::io::Result<Option<portable_pty::ExitStatus>> {
+                Ok(None)
+            }
+            fn wait(&mut self) -> std::io::Result<portable_pty::ExitStatus> {
+                Ok(portable_pty::ExitStatus::with_exit_code(0))
+            }
+            fn process_id(&self) -> Option<u32> {
+                None
+            }
+            #[cfg(windows)]
+            fn as_raw_handle(&self) -> Option<std::os::windows::io::RawHandle> {
+                None
+            }
+        }
+        let fixture = TestDirectory::new("shutdown-concurrent");
+        let root = fixture.0.join("workspace");
+        fs::create_dir_all(&root).unwrap();
+        let (state, _) = test_state("workspace-a", &root);
+        let session = insert_test_session(&state, "workspace-a", &root);
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        {
+            let mut runtime = session.runtime.lock().unwrap();
+            runtime.process_state = PiProcessState::Running;
+            runtime.main_attachment_generation = 1;
+            runtime.attached_views.insert(DOCKED_VIEW_ID.to_string());
+            runtime.child = Some(Box::new(BlockingChild {
+                entered: entered_tx,
+                release: Arc::new(Mutex::new(release_rx)),
+            }));
+        }
+        let first_state = state.clone();
+        let first = thread::spawn(move || first_state.shutdown_all());
+        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let generation = session.snapshot().process_generation;
+        let stop = state.stop(
+            RendererIdentity::DockedMain,
+            "workspace-a",
+            true,
+            generation,
+            1,
+            EventEmitter::new(|_, _, _| {}),
+        );
+        let write = state.write(
+            RendererIdentity::DockedMain,
+            "workspace-a",
+            generation,
+            1,
+            b"input",
+        );
+        let resize = state.resize(RendererIdentity::DockedMain, "workspace-a", 80, 24);
+        let (finished_tx, finished_rx) = mpsc::channel();
+        let (attempt_tx, attempt_rx) = mpsc::channel();
+        let second_state = state.clone();
+        let second = thread::spawn(move || {
+            attempt_tx.send(()).unwrap();
+            second_state.shutdown_all();
+            finished_tx.send(()).unwrap();
+        });
+        attempt_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let returned_early = finished_rx.recv_timeout(Duration::from_millis(50)).is_ok();
+        release_tx.send(()).unwrap();
+        first.join().unwrap();
+        second.join().unwrap();
+        assert!(!returned_early);
+        assert_eq!(stop.unwrap_err(), "Pi is shutting down");
+        assert_eq!(write.unwrap_err(), "Pi is shutting down");
+        assert_eq!(resize.unwrap_err(), "Pi is shutting down");
+        assert_eq!(session.snapshot().process_state, PiProcessState::Stopped);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shutdown_timeout_still_refuses_and_reaps_a_late_spawn() {
+        let fixture = TestDirectory::new("shutdown-timeout");
+        let root = fixture.0.join("workspace");
+        fs::create_dir_all(&root).unwrap();
+        let (state, _) = test_state("workspace-a", &root);
+        let session = insert_test_session(&state, "workspace-a", &root);
+        {
+            let mut runtime = session.runtime.lock().unwrap();
+            runtime.process_generation = 1;
+            runtime.process_state = PiProcessState::Starting;
+        }
+        let permit = state.start_lifecycle.begin().unwrap();
+        let pair = native_pty_system().openpty(pty_size(80, 24)).unwrap();
+        let mut program = CommandBuilder::new("/bin/sleep");
+        program.arg("30");
+        let child = pair.slave.spawn_command(program).unwrap();
+        let pid = child.process_id().unwrap() as libc::pid_t;
+        let writer = pair.master.take_writer().unwrap();
+        let complete = state.shutdown_with_timeout(Duration::from_millis(20));
+        let result = state.adopt_started_process(
+            &session,
+            1,
+            None,
+            pair.master,
+            writer,
+            PendingPiChild::new(child),
+            Some(pid as u32),
+        );
+        let alive = unsafe { libc::kill(pid, 0) == 0 };
+        if alive {
+            unsafe {
+                libc::kill(pid, libc::SIGKILL);
+                libc::waitpid(pid, std::ptr::null_mut(), 0);
+            }
+        }
+        drop(permit);
+        assert!(!complete);
+        assert!(result.is_err());
+        assert!(!alive);
+        assert!(state.start_lifecycle.begin().is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shutdown_terminates_an_already_adopted_process_and_refuses_reattach() {
+        let fixture = TestDirectory::new("shutdown-adopted");
+        let root = fixture.0.join("workspace");
+        fs::create_dir_all(&root).unwrap();
+        let (state, _) = test_state("workspace-a", &root);
+        let session = insert_test_session(&state, "workspace-a", &root);
+        let child = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let pid = child.id() as libc::pid_t;
+        {
+            let mut runtime = session.runtime.lock().unwrap();
+            runtime.process_generation = 1;
+            runtime.process_state = PiProcessState::Running;
+            runtime.process_id = Some(pid as u32);
+            runtime.child = Some(Box::new(child));
+        }
+        state.shutdown_all();
+        let alive = unsafe { libc::kill(pid, 0) == 0 };
+        if alive {
+            unsafe {
+                libc::kill(pid, libc::SIGKILL);
+                libc::waitpid(pid, std::ptr::null_mut(), 0);
+            }
+        }
+        assert!(!alive);
+        assert!(state
+            .attach(
+                RendererIdentity::DockedMain,
+                "workspace-a",
+                "A",
+                80,
+                24,
+                EventEmitter::new(|_, _, _| {})
+            )
+            .is_err());
+        assert_eq!(session.snapshot().process_state, PiProcessState::Stopped);
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn changed_attachment_or_workspace_refuses_and_reaps_the_unadopted_pty_child() {
         let fixture = TestDirectory::new("spawn-attachment");
         let root = fixture.0.join("workspace");
@@ -3350,31 +3955,6 @@ mod tests {
 
     #[test]
     fn failed_pending_child_cleanup_is_reported() {
-        #[derive(Debug, Clone)]
-        struct RefusingChild;
-        impl portable_pty::ChildKiller for RefusingChild {
-            fn kill(&mut self) -> std::io::Result<()> {
-                Err(std::io::Error::other("termination refused"))
-            }
-            fn clone_killer(&self) -> Box<dyn portable_pty::ChildKiller + Send + Sync> {
-                Box::new(self.clone())
-            }
-        }
-        impl Child for RefusingChild {
-            fn try_wait(&mut self) -> std::io::Result<Option<portable_pty::ExitStatus>> {
-                Ok(None)
-            }
-            fn wait(&mut self) -> std::io::Result<portable_pty::ExitStatus> {
-                panic!("a child that refused termination must not be awaited")
-            }
-            fn process_id(&self) -> Option<u32> {
-                Some(12345)
-            }
-            #[cfg(windows)]
-            fn as_raw_handle(&self) -> Option<std::os::windows::io::RawHandle> {
-                None
-            }
-        }
         let fixture = TestDirectory::new("spawn-cleanup-failure");
         let root = fixture.0.join("workspace");
         fs::create_dir_all(&root).unwrap();

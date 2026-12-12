@@ -51,6 +51,9 @@ Then<StoryWorld>("the old operations are refused and the current Pi terminal acc
 When<StoryWorld>("the person confirms stopping the real Pi process and closes the IDE",
   { timeout: 45_000 }, async function () { await session(this).stopAndClose(); });
 
+When<StoryWorld>("the person closes the IDE while Pi is still running",
+  { timeout: 45_000 }, async function () { await session(this).closeWhileRunning(); });
+
 Then<StoryWorld>("the workspace remains unchanged and both processes have exited", function () {
   const evidence = session(this).evidence();
   assert.equal(evidence.actualPi, true);

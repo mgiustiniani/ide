@@ -37,6 +37,7 @@ impl Fixture {
             sessions: Arc::new(Mutex::new(BTreeMap::from([("a".into(), session.clone())]))),
             detached_workspace_id: Arc::new(Mutex::new(Some("a".into()))),
             current_workspace_binding: Arc::new(move || Ok(current.lock().unwrap().clone())),
+            start_lifecycle: Arc::default(),
         };
         Self {
             root,
