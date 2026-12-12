@@ -98,7 +98,7 @@ const assertions: readonly [string, (value: NativeJavaCursorNavigationSession) =
       (s) => s.assertReferences(),
     ],
     [
-      "the editor reveals the exact UTF-16 call position and uses JDT LS for incomplete saved and draft local-reference results without replacing saved source",
+      "the editor reveals the exact UTF-16 call position and finds saved and draft local references without replacing saved source",
       (s) => s.assertReference(),
       60_000,
     ],

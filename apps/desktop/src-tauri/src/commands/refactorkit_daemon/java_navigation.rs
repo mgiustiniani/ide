@@ -2603,9 +2603,13 @@ fn query_session(
                 && request.editor_overlay.is_some()
                 && super::java_signature_help::supports_open_call(capabilities))
                 .then(|| params.clone());
+            let mut local_retry_params = (advertises_query_feature(capabilities, super::java_local_references::FEATURE)
+                && super::java_local_references::may_prepare(request, &params))
+                .then(|| params.clone());
             let mut query_params = params;
             let mut retry_request: Option<JavaNavigationRequest> = None;
             let mut legacy_refusal: Option<Value> = None;
+            let mut original_local_result: Option<Value> = None;
             let raw = loop {
                 let started = Instant::now();
                 let response = session_call_detailed_cancellable(
@@ -2675,6 +2679,20 @@ fn query_session(
                         );
                     }
                 };
+                if let Some(original) = original_local_result.take() {
+                    let retry = retry_request.as_ref().ok_or("Missing Java local-reference retry authority.")?;
+                    if navigation_reports_stale_snapshot(&raw, retry, &hash, generation) {
+                        return saved_inputs_refusal(original_request, CONTEXT_CHANGED_MESSAGE);
+                    }
+                    verify_pinned_overlay(&raw, expected_overlay_hash.as_deref())?;
+                    normalize(raw.clone(), retry, root, &hash, generation,
+                        &digest(request.document.text.as_bytes()), &version)?;
+                    if raw["status"] == "ready" && raw["complete"] == false {
+                        break original;
+                    }
+                    raw["requestId"] = json!(request.request_id);
+                    break raw;
+                }
                 let retried = legacy_refusal.is_some();
                 if request.kind == "signatureHelp"
                     && !super::java_signature_help::valid_open_call_marker(&raw, retried)
@@ -2727,6 +2745,33 @@ fn query_session(
                     query_params = retry_params.take().unwrap();
                     query_params["requestId"] = json!(retry.request_id);
                     query_params["javaOpenCallSignatureHelp"] = json!(true);
+                    retry_request = Some(retry);
+                    continue;
+                }
+                if local_retry_params.as_ref().is_some_and(|params| {
+                    super::java_local_references::may_retry(request, params, &raw)
+                }) {
+                    if navigation_reports_stale_snapshot(&raw, request, &hash, generation) {
+                        return saved_inputs_refusal(original_request, CONTEXT_CHANGED_MESSAGE);
+                    }
+                    verify_pinned_overlay(&raw, expected_overlay_hash.as_deref())?;
+                    normalize(raw.clone(), request, root, &hash, generation,
+                        &digest(request.document.text.as_bytes()), &version)?;
+                    if cancelled.load(Ordering::SeqCst) {
+                        return Ok(result(original_request, "refused", "The Java navigation request was canceled."));
+                    }
+                    if source(root, &request.document.path)? != text
+                        || overlay_saved.as_ref().is_some_and(|documents| documents.iter().any(|(path, hash)| {
+                            source(root, path).map(|text| digest(text.as_bytes())).as_ref() != Ok(hash)
+                        })) {
+                        return saved_inputs_refusal(original_request, CONTEXT_CHANGED_MESSAGE);
+                    }
+                    original_local_result = Some(raw);
+                    let mut retry = request.clone();
+                    retry.request_id = super::java_local_references::retry_id(&request.request_id);
+                    query_params = local_retry_params.take().unwrap();
+                    query_params["requestId"] = json!(retry.request_id);
+                    query_params[super::java_local_references::FEATURE] = json!(true);
                     retry_request = Some(retry);
                     continue;
                 }

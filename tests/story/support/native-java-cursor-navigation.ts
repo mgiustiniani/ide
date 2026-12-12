@@ -89,6 +89,7 @@ export class NativeJavaCursorNavigationSession {
     sourcePreviewReadOnly: false,
     exactUtf16ReferenceReveal: false,
     dirtyLocalReferencesFallback: false,
+    localReferencesProvider: null as null | "RefactorKit" | "JDT LS",
     typeHierarchyCapabilityEvidence: null as {
       provider: string | null;
       providerVersion: string | null;
@@ -944,6 +945,26 @@ export class NativeJavaCursorNavigationSession {
     await row.waitForDisplayed({ timeout: 5_000 });
     await row.doubleClick();
   }
+  private async assertLocalReferenceTrace(count: number, draft: boolean) {
+    const tracePath = process.env.IDE_JAVA_CONTEXT_TRACE_PATH;
+    assert.ok(tracePath);
+    const rows = (await readFile(tracePath, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
+    const index = rows.findLastIndex((row) => row.event === "refactorkit.daemon.rpc.request" &&
+      row.details?.method === "intelligence.query" && row.details?.params?.javaOrdinaryLocalVariableReferences === true &&
+      row.details.params.sourceAuthority?.kind === (draft ? "immutable-editor-overlay" : "saved-snapshot"));
+    assert.ok(index >= 0, "the local-reference retry was not sent to RefactorKit");
+    const sent = rows[index].details;
+    const response = rows.slice(index + 1).find((row) => row.event === "refactorkit.daemon.rpc.response" &&
+      row.details?.requestId === sent.requestId && row.details?.method === "intelligence.query");
+    assert.equal(response?.details?.response?.result?.status, "ready");
+    assert.equal(response?.details?.response?.result?.complete, true);
+    assert.equal(response?.details?.response?.result?.total, count);
+    if (draft) {
+      const selected = sent.params.sourceAuthority.documents.find((document: { path: string }) => document.path === sent.params.path);
+      assert.equal(selected?.content, LOCAL_DRAFT);
+      assert.equal(sent.params.expectedDocumentVersion, selected.version);
+    }
+  }
   async assertReference() {
     await this.browser()
       .$(".reference-zone-widget")
@@ -953,11 +974,13 @@ export class NativeJavaCursorNavigationSession {
     this.#proof.exactUtf16ReferenceReveal = true;
     await this.positionToken("marker =", "java-local-reference-position");
     await this.browser().keys(["Shift", "F12"]);
-    await this.browser().waitUntil(async () => this.browser().execute(() => {
+    const direct = process.env.IDE_STORY_EXPECT_JAVA_LOCAL_REFERENCES === "1";
+    await this.browser().waitUntil(async () => this.browser().execute((direct) => {
       const widget = document.querySelector<HTMLElement>(".reference-zone-widget");
       return widget?.querySelector(".meta")?.textContent === "References (2)" &&
-        document.body.textContent?.includes("RefactorKit could not fully analyze references; showing JDT LS results.") === true;
-    }), { timeout: 20_000, interval: 50, timeoutMsg: "local references did not use the disclosed JDT LS fallback" });
+        (direct || document.body.textContent?.includes("RefactorKit could not fully analyze references; showing JDT LS results.") === true);
+    }, direct), { timeout: 30_000, interval: 50, timeoutMsg: "saved local references were not shown" });
+    if (direct) await this.assertLocalReferenceTrace(2, false);
     await this.browser().keys("Escape");
     await this.browser().$(".reference-zone-widget").waitForExist({ reverse: true, timeout: 10_000 });
     await this.positionToken("String greeting", "java-local-draft-edit");
@@ -970,12 +993,14 @@ export class NativeJavaCursorNavigationSession {
     await this.surface().assertDirty(MAIN_PATH, true);
     await this.positionToken("marker =", "java-dirty-local-reference-position", LOCAL_DRAFT);
     await this.browser().keys(["Shift", "F12"]);
-    await this.browser().waitUntil(async () => this.browser().execute(() => {
+    await this.browser().waitUntil(async () => this.browser().execute((direct) => {
       const widget = document.querySelector<HTMLElement>(".reference-zone-widget");
       return widget?.querySelector(".meta")?.textContent === "References (3)" &&
-        document.body.textContent?.includes("RefactorKit could not fully analyze references; showing JDT LS results.") === true;
-    }), { timeout: 20_000, interval: 50, timeoutMsg: "dirty local references did not use the disclosed JDT LS fallback" });
-    this.#proof.dirtyLocalReferencesFallback = true;
+        (direct || document.body.textContent?.includes("RefactorKit could not fully analyze references; showing JDT LS results.") === true);
+    }, direct), { timeout: 30_000, interval: 50, timeoutMsg: "draft local references were not shown" });
+    if (direct) await this.assertLocalReferenceTrace(3, true);
+    this.#proof.dirtyLocalReferencesFallback = !direct;
+    this.#proof.localReferencesProvider = direct ? "RefactorKit" : "JDT LS";
     await this.browser().keys("Escape");
     await this.browser().$(".reference-zone-widget").waitForExist({ reverse: true, timeout: 10_000 });
     await this.surface().focus(MAIN_PATH);

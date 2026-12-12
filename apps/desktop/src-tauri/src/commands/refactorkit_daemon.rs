@@ -14,6 +14,7 @@ mod java_entry_points;
 pub use java_entry_points::JavaEntryPointState;
 mod java_maven_module_rename;
 mod java_navigation;
+mod java_local_references;
 mod java_signature_help;
 mod java_editor_diagnostics;
 mod java_platform_source;

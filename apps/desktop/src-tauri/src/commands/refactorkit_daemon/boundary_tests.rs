@@ -1598,9 +1598,11 @@ fn acknowledged_intelligence_cancellation_keeps_the_provider_session_usable() {
     assert_acknowledged_cancellation_keeps_the_provider_session_usable("intelligence.query");
 }
 
-#[test]
 #[cfg(unix)]
-fn signature_retry_cancellation_targets_the_distinct_active_request() {
+fn assert_retry_cancellation_targets_the_distinct_active_request(
+    make_id: fn(&str) -> String,
+    flag: &str,
+) {
     let _lock = daemon_env_lock();
     let root = temp_workspace("signature-retry-cancel");
     let second_path = root.join("second.json");
@@ -1612,7 +1614,7 @@ fn signature_retry_cancellation_targets_the_distinct_active_request() {
     let (mut session, script) = fake_session(&root, &body);
     let cancelled = Arc::new(AtomicBool::new(false));
     let original = "signature-original";
-    let retry = super::java_signature_help::open_call_retry_id(original);
+    let retry = make_id(original);
     session_call_detailed_cancellable(
         &mut session,
         "intelligence.query",
@@ -1632,7 +1634,7 @@ fn signature_retry_cancellation_targets_the_distinct_active_request() {
     let error = session_call_detailed_cancellable(
         &mut session,
         "intelligence.query",
-        json!({"requestId":retry,"expectedDocumentVersion":3,"javaOpenCallSignatureHelp":true}),
+        json!({"requestId":retry,"expectedDocumentVersion":3,(flag):true}),
         Duration::from_secs(3),
         &cancelled,
     ).unwrap_err();
@@ -1642,11 +1644,28 @@ fn signature_retry_cancellation_targets_the_distinct_active_request() {
     let cancellation: Value = serde_json::from_slice(&fs::read(&cancel_path).unwrap()).unwrap();
     assert_eq!(sent["params"]["requestId"], retry);
     assert_eq!(sent["params"]["expectedDocumentVersion"], 3);
+    assert_eq!(sent["params"][flag], true);
     assert_eq!(cancellation["params"]["requestId"], retry);
     assert_ne!(retry, original);
     terminate(&mut session.child);
     fs::remove_file(script).unwrap();
     fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[cfg(unix)]
+fn signature_retry_cancellation_targets_the_distinct_active_request() {
+    assert_retry_cancellation_targets_the_distinct_active_request(
+        super::java_signature_help::open_call_retry_id, "javaOpenCallSignatureHelp",
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn local_reference_retry_cancellation_targets_the_distinct_active_request() {
+    assert_retry_cancellation_targets_the_distinct_active_request(
+        super::java_local_references::retry_id, super::java_local_references::FEATURE,
+    );
 }
 
 #[test]

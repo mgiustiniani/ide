@@ -2449,6 +2449,41 @@ fn ordinary_java_references_preserve_partial_coverage_for_saved_and_overlay() {
 }
 
 #[test]
+fn local_reference_retry_is_limited_to_an_empty_partial_java_capture() {
+    let fixture = Fixture::new();
+    let mut request = fixture.request("references");
+    request.project_context = Some(verification_context("java-project-context-v7"));
+    let raw = json!({"status":"ready","completeness":"partial","complete":false,"warningCount":0,
+        "total":0,"returned":0,"truncated":false,"references":[]});
+    let eligible = |request: &JavaNavigationRequest, params: &Value, response: &Value| {
+        super::super::java_local_references::may_retry(request, params, response)
+    };
+    assert!(eligible(&request, &json!({}), &raw));
+    assert!(!eligible(&request, &json!({"kotlinDefinitionToolchain":{}}), &raw));
+    let mut nonempty = raw.clone();
+    nonempty["references"] = json!([{}]);
+    assert!(!eligible(&request, &json!({}), &nonempty));
+    let mut omitted = raw.clone();
+    omitted["total"] = json!(1);
+    omitted["truncated"] = json!(true);
+    assert!(!eligible(&request, &json!({}), &omitted));
+    let mut complete = raw.clone();
+    complete["complete"] = json!(true);
+    assert!(!eligible(&request, &json!({}), &complete));
+    let mut warned = raw.clone();
+    warned["warningCount"] = json!(1);
+    assert!(!eligible(&request, &json!({}), &warned));
+    request.editor_overlay = Some(EditorOverlay { documents: vec![
+        request.document.clone(), Document { path:"Peer.kt".into(), text:"fun x() = 1".into(), version:1 },
+    ] });
+    assert!(!eligible(&request, &json!({}), &raw));
+    let id = super::super::java_local_references::retry_id(&request.request_id);
+    assert_ne!(id, request.request_id);
+    assert!(id.len() <= 128);
+    assert_ne!(super::super::java_local_references::retry_id(&id), id);
+}
+
+#[test]
 fn optional_overlay_guards_preserve_legacy_requests_and_bind_the_complete_capture() {
     let fixture = Fixture::new();
     let mut request = fixture.request("references");
@@ -2820,6 +2855,69 @@ fn source_symlinks_outside_the_workspace_are_refused() {
     )
     .unwrap();
     assert!(source(&fixture.root, "Escaped.java").is_err());
+}
+
+#[test]
+#[ignore = "requires the packaged local-reference provider, JDK 21 and an offline Maven repository"]
+fn packaged_java_local_reference_retry_preserves_saved_and_draft_authority() {
+    let _env = super::super::daemon_env_test_lock();
+    let previous = std::env::var_os("IDE_REFACTORKIT_DAEMON");
+    struct Restore(Option<std::ffi::OsString>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            if let Some(value) = &self.0 { std::env::set_var("IDE_REFACTORKIT_DAEMON", value); }
+            else { std::env::remove_var("IDE_REFACTORKIT_DAEMON"); }
+        }
+    }
+    let _restore = Restore(previous);
+    std::env::set_var("IDE_REFACTORKIT_DAEMON", std::env::var_os("IDE_REAL_REFACTORKIT_DAEMON").unwrap());
+    let sdk = fs::canonicalize(std::env::var_os("IDE_JAVA_CONTEXT_TEST_JDK").unwrap()).unwrap();
+    let repository = std::env::var("IDE_JAVA_CONTEXT_MAVEN_REPOSITORY").unwrap();
+    let fixture = Fixture::new();
+    let saved = MAIN.replace("String marker = \"😀\";", "String marker = \"😀\"; marker.length();");
+    let draft = saved.replace("marker.length();", "marker.length(); marker.length();");
+    fs::write(fixture.root.join(MAIN_PATH), &saved).unwrap();
+    let mut session = spawn_session(&fixture.binding.workspace_id, 1, &fixture.root).unwrap();
+    let outcome = (|| {
+        let (capabilities, context, initial) = open_mixed_maven_navigation_context(&mut session, &fixture.root, &sdk, &repository)?;
+        assert!(advertises_query_feature(&capabilities, super::super::java_local_references::FEATURE));
+        let mut opened = Some(initial);
+        let verification = (String::from("project.context.aggregate"), json!({}));
+        let mut results = Vec::new();
+        for (index, text) in [saved.as_str(), draft.as_str()].into_iter().enumerate() {
+            let mut request = fixture.request("references");
+            request.request_id = format!("local-reference-{index}");
+            request.project_context = Some(context.clone());
+            request.document.text = text.into();
+            request.position.character = text.lines().nth(1).unwrap().find("marker =").unwrap() as u64;
+            request.include_declaration = true;
+            let captured = [(MAIN_PATH.to_string(), digest(saved.as_bytes()))];
+            if index == 1 { request.editor_overlay = Some(EditorOverlay { documents: vec![request.document.clone()] }); }
+            results.push(query_session(&fixture.binding, &request, &request, &fixture.root, Some(&sdk), &saved,
+                (index == 1).then_some(captured.as_slice()), &mut session, &capabilities, &mut opened,
+                Some(&verification), &AtomicBool::new(false))?);
+        }
+        let mut unsupported = fixture.request("references");
+        unsupported.request_id = "local-reference-unsupported".into();
+        unsupported.project_context = Some(context);
+        unsupported.document.text = saved.clone();
+        let line = saved.lines().nth(1).unwrap();
+        unsupported.position.character = line[..line.find("length()").unwrap()].encode_utf16().count() as u64;
+        results.push(query_session(&fixture.binding, &unsupported, &unsupported, &fixture.root, Some(&sdk), &saved,
+            None, &mut session, &capabilities, &mut opened, Some(&verification), &AtomicBool::new(false))?);
+        Ok::<_, String>(results)
+    })();
+    terminate(&mut session.child);
+    let results = outcome.unwrap();
+    for (result, count) in results.iter().take(2).zip([2, 3]) {
+        assert_eq!(result["status"], "ready", "{result}");
+        assert_eq!(result["complete"], true, "{result}");
+        assert_eq!(result["total"], count, "{result}");
+    }
+    assert_eq!(results[2]["status"], "ready", "{}", results[2]);
+    assert_eq!(results[2]["complete"], false, "{}", results[2]);
+    assert_eq!(results[2]["locations"], json!([]));
+    assert_eq!(fs::read_to_string(fixture.root.join(MAIN_PATH)).unwrap(), saved);
 }
 
 #[test]
