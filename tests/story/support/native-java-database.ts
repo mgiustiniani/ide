@@ -16,6 +16,7 @@ import { pasteNativeText } from "./native-text-input.js";
 import { NativeDesktopApplication } from "./native-desktop-application.js";
 import { NativeScenarioEnvironmentLease } from "./native-scenario-environment.js";
 import { nativeArtifactEvidence } from "./native-artifact-evidence.js";
+import { NativeValkeyFixture } from "./native-valkey-fixture.js";
 
 export const JAVA_DATABASE_REQUIREMENT = "REQ-IDE-JAVA-DATABASE-001";
 
@@ -56,6 +57,7 @@ export class NativeJavaDatabaseSession {
   #primaryId = "";
   #secondaryId = "";
   #secondaryPath = "";
+  #valkey?: NativeValkeyFixture;
   readonly #proof = {
     nativeGui: true,
     ...nativeArtifactEvidence(),
@@ -105,6 +107,7 @@ export class NativeJavaDatabaseSession {
     resultExportOverwriteRefused: false,
     resultExportDidNotExecuteSql: false,
     partialExportRequiresNewAcknowledgment: false,
+    localKeysBrowsed: false,
     cleanExit: false,
     workspaceUnchanged: false,
     workspace: "",
@@ -214,6 +217,43 @@ export class NativeJavaDatabaseSession {
       await browser.$('[aria-label="Database schema"]').getText()
     ).includes("No user tables or views were found.");
     assert.equal(this.#proof.emptySchemaShown, true);
+  }
+
+  async browseLocalKeys(): Promise<void> {
+    assert.ok(this.#lease);
+    this.#valkey = new NativeValkeyFixture();
+    await this.#valkey.start(this.#lease.paths.root);
+    this.#application = new NativeDesktopApplication();
+    await this.#application.launch();
+    await this.#application.waitForFileExplorer();
+    this.#workspaceSnapshot = await snapshotWorkspace(this.#lease.paths.workspace);
+    const browser = this.#application.browser();
+    await browser.$("button=Database").click();
+    const selector = browser.$('[aria-label="Database provider"]');
+    await selector.waitForDisplayed({ timeout: 5_000 });
+    await selector.selectByAttribute("value", "local-key-value");
+    await browser.$('[aria-label="Local key browser"]').waitForDisplayed({ timeout: 5_000 });
+    const connect = browser.$("button=Connect");
+    assert.equal(await connect.isEnabled(), false);
+    const port = browser.$('[aria-label="Local key-value port"]');
+    await port.clearValue();
+    await port.setValue(String(this.#valkey.port));
+    await browser.$('[aria-label="Local key browser"] input[type="checkbox"]').click();
+    await connect.click();
+    const browse = browser.$("button=Browse keys");
+    await browse.waitForEnabled({ timeout: 10_000 });
+    await browse.click();
+    await browser.$("li=hello").waitForDisplayed({ timeout: 10_000 });
+    await browser.$("li=hex: 00ff78").waitForDisplayed({ timeout: 10_000 });
+    assert.ok((await browser.$('[aria-label="Local key browser"]').getText()).includes("Keys can repeat"));
+    await selector.selectByAttribute("value", "jdbc");
+    await browser.$('[aria-label="SQL database"]').waitForDisplayed({ timeout: 5_000 });
+    await selector.selectByAttribute("value", "local-key-value");
+    await browser.$("li=hello").waitForDisplayed({ timeout: 5_000 });
+    await browser.$("button=Disconnect").click();
+    await browser.waitUntil(async () => !(await browser.$("li=hello").isExisting()), { timeout: 5_000 });
+    await this.#valkey.assertUnchanged();
+    this.#proof.localKeysBrowsed = true;
   }
 
   async changeAndQuery(): Promise<void> {
@@ -811,6 +851,7 @@ export class NativeJavaDatabaseSession {
     } catch (error) {
       cleanupError ??= error;
     }
+    try { await this.#valkey?.stop(); } catch (error) { cleanupError ??= error; }
     const evidencePath = this.#lease?.runnerArtifactPath;
     try {
       await this.#lease?.dispose();

@@ -39,6 +39,7 @@ const executionTimeouts = new Map([
   ["piRealAgentAppImageNativeGui", 180_000],
   ["piSyntheticLieAppImageNativeGui", 180_000],
   ["javaDatabaseWorkbenchAppImageNativeGui", 420_000],
+  ["localKeyBrowserAppImageNativeGui", 180_000],
   ["javaDatabaseTransactionAppImageNativeGui", 420_000],
   ["workspaceTerminalAppImageNativeGui", 360_000],
   ["workspaceTerminalRecoveryAppImageNativeGui", 180_000],

@@ -22,6 +22,7 @@ export const DATABASE_CAPABILITIES = Object.freeze([
   "transactions",
   "schema-management",
   "import-export",
+  "key-exploration",
   "key-expiry",
 ] as const);
 export type DatabaseCapability = (typeof DATABASE_CAPABILITIES)[number];

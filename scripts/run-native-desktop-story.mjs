@@ -636,6 +636,7 @@ const supportedProfiles = new Set([
   "httpRequestFilesNativeGui",
   "javaDatabaseNativeGui",
   "javaDatabaseWorkbenchAppImageNativeGui",
+  "localKeyBrowserAppImageNativeGui",
   "javaDatabaseTransactionAppImageNativeGui",
   "javaDatabasePlansNativeGui",
   "javaProjectModelPackageMoveNativeGui",

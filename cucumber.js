@@ -2764,12 +2764,17 @@ const javaDatabasePlansNativeGui = {
 };
 const javaDatabaseNativeGui = {
   ...common,
-  tags: "@REQ-IDE-JAVA-DATABASE-001 and @java-database-native and not @native-java-database-plans and @desktop and @native-gui and not @web",
+  tags: "@REQ-IDE-JAVA-DATABASE-001 and @java-database-native and not @native-java-database-plans and not @local-valkey-key-browser and @desktop and @native-gui and not @web",
   worldParameters: targets.desktopTauriWebdriver,
 };
 const javaDatabaseWorkbenchAppImageNativeGui = {
   ...common,
   tags: "@REQ-IDE-JAVA-DATABASE-001 and @database-workbench-catalog and @desktop and @native-gui and not @web",
+  worldParameters: targets.desktopTauriAppImageWebdriver,
+};
+const localKeyBrowserAppImageNativeGui = {
+  ...common,
+  tags: "@REQ-IDE-JAVA-DATABASE-001 and @local-valkey-key-browser and @desktop and @native-gui and not @web",
   worldParameters: targets.desktopTauriAppImageWebdriver,
 };
 const javaDatabaseTransactionAppImageNativeGui = {
@@ -3762,6 +3767,7 @@ export {
   httpRequestFilesNativeGui,
   javaDatabaseNativeGui,
   javaDatabaseWorkbenchAppImageNativeGui,
+  localKeyBrowserAppImageNativeGui,
   javaDatabaseTransactionAppImageNativeGui,
   javaDatabasePlansNativeGui,
   javaProjectModelPackageMoveNativeGui,

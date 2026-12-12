@@ -21,6 +21,7 @@ pub fn run() {
         .manage(commands::java_execution::JavaExecutionState::new(&java_project_context))
         .manage(commands::terminal::WorkspaceTerminalState::default())
         .manage(commands::java_database::session::JavaDatabaseSessionState::default())
+        .manage(commands::key_value_database::KeyValueDatabaseState::default())
         .manage(commands::editor_recovery::EditorRecoveryState::default())
         .manage(commands::editor_disk::EditorDiskInspectionState::default())
         .manage(commands::pi_workspace_agent::PiWorkspaceAgentState::default())
@@ -39,6 +40,7 @@ pub fn run() {
             if webview.label() == "main" && payload.event() == tauri::webview::PageLoadEvent::Started {
                 webview.state::<commands::java_language::JavaLanguageServiceState>()
                     .main_document_changed();
+                webview.state::<commands::key_value_database::KeyValueDatabaseState>().shutdown_all();
             }
             if webview.label() == "pi-agent" && payload.event() == tauri::webview::PageLoadEvent::Started {
                 commands::pi_workspace_agent::detached_navigation::retire_detached_renderer(webview.app_handle());
@@ -60,6 +62,7 @@ pub fn run() {
                     tauri::WindowEvent::Destroyed => {
                         native_lifecycle_trace("main-window-destroyed");
                         window.app_handle().state::<commands::java_database::session::JavaDatabaseSessionState>().shutdown_all();
+                        window.app_handle().state::<commands::key_value_database::KeyValueDatabaseState>().shutdown_all();
                         window.app_handle().exit(0);
                     }
                     _ => {}
@@ -67,6 +70,9 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            commands::key_value_database::open_local_key_value_database,
+            commands::key_value_database::scan_local_key_value_database,
+            commands::key_value_database::close_local_key_value_database,
             commands::file_tree::list_directory,
             commands::file_tree::search_workspace_files,
             commands::file_tree::create_file,

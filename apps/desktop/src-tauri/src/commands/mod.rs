@@ -10,6 +10,7 @@ pub mod git_workspace;
 pub mod http_client;
 pub mod java_execution;
 pub mod java_database;
+pub mod key_value_database;
 pub mod java_language;
 pub mod java_project_scaffold;
 pub mod java_project_declaration;

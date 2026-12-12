@@ -249,9 +249,12 @@ import { TauriHttpClientAdapter } from "@ide/tauri-adapters/http-client-tauri";
 import { JavaDatabaseFeature } from "./features/java-database/JavaDatabaseFeature";
 import { jdbcDatabaseProvider } from "./features/java-database/jdbcDatabaseProvider";
 import { DatabaseWorkbench } from "./features/database/DatabaseWorkbench";
+import { LocalKeyBrowser } from "./features/database/LocalKeyBrowser";
+import { localKeyValueProvider } from "./features/database/localKeyValueProvider";
 import { DatabaseProviderCatalog } from "@ide/web-core/database/DatabaseProviderCatalog";
 import { DatabaseTransitionGuard } from "@ide/web-core/database/DatabaseTransitionGuard";
 import { TauriJavaDatabaseAdapter } from "@ide/tauri-adapters/java-database-tauri";
+import { TauriKeyValueDatabaseAdapter } from "@ide/tauri-adapters/key-value-database-tauri";
 import { SettingsPanel } from "@ide/ui";
 import { Icon } from "@ide/ui";
 import { ProblemsPanel } from "@ide/ui";
@@ -317,7 +320,8 @@ const javaProjectScaffoldAdapter = new TauriJavaProjectScaffoldAdapter();
 const javaProjectTextSearchAdapter = new TauriJavaProjectTextSearchAdapter();
 const httpClientAdapter = new TauriHttpClientAdapter();
 const javaDatabaseAdapter = new TauriJavaDatabaseAdapter();
-const databaseProviderCatalog = new DatabaseProviderCatalog([jdbcDatabaseProvider]);
+const localKeyValueAdapter = new TauriKeyValueDatabaseAdapter();
+const databaseProviderCatalog = new DatabaseProviderCatalog([jdbcDatabaseProvider, localKeyValueProvider]);
 const editorRecoveryAdapter = new TauriEditorRecoveryAdapter();
 
 function applyJavaSemanticEditsToOpenBuffers(
@@ -7810,7 +7814,9 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                   jdkHome={javaProjectContext.settings.sdkHome}
                   workspaceSwitching={workspaceSwitching}
                   onTransitionBlockReason={onDatabaseTransitionBlockReason}
-                /> }} />
+                />, "local-key-value": <LocalKeyBrowser port={localKeyValueAdapter}
+                  workspaceId={javaWorkspaceId} generation={javaWorkspaceGeneration}
+                  workspaceSwitching={workspaceSwitching} /> }} />
               </div>
             </BottomPanel>
           }

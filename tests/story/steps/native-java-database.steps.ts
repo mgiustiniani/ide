@@ -11,6 +11,16 @@ function session(world: StoryWorld): NativeJavaDatabaseSession {
   return value;
 }
 
+When<StoryWorld>("the person browses a dedicated local Valkey database", { timeout: 60_000 }, async function () {
+  const value = session(this);
+  try { await value.browseLocalKeys(); }
+  catch (error) { value.setFailure(error); await value.captureFailure(); throw error; }
+});
+
+Then<StoryWorld>("the local keys are shown and their values remain unchanged", function () {
+  if (!session(this).evidence().localKeysBrowsed) throw new Error("Local key browsing evidence is incomplete");
+});
+
 Given<StoryWorld>(
   "the native Java database tool has an isolated workspace and H2 driver",
   { timeout: 15_000 },

@@ -61,6 +61,7 @@ export { DefaultEditorOpenRangePort } from "./editor-open-range-port";
 export type { WorkspaceTerminalPort } from "./workspace-terminal-port";
 export type { HttpClientPort } from "./http-client-port";
 export type { JavaDatabasePort } from "./java-database-port";
+export type { KeyValueDatabasePort } from "./key-value-database-port";
 export type { GitWorkspacePort } from "./git-workspace-port";
 
 export { JavaProjectContextRetiredError } from "./java-project-context-port";
