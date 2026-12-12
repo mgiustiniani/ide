@@ -168,6 +168,7 @@ const supportedProfiles = new Set([
   "javaDeclaredProjectNativeGui",
   "javaDeclaredProjectTestsNativeGui",
   "javaEditorDiagnosticsNativeGui",
+  "javaEditorDiagnosticsAppImageNativeGui",
   "java26EditorDiagnosticsNativeGui",
   "java26TestSourceEditorDiagnosticsNativeGui",
   "java26EditorDiagnosticsAppImageNativeGui",
@@ -1132,6 +1133,7 @@ export const waylandAppImageProfiles = new Map([
   ["javaMavenTestJvmSelectionAppImageNativeGui", true],
   ["javaMavenFailsafeContextAppImageNativeGui", true],
   ["java26EditorDiagnosticsAppImageNativeGui", true],
+  ["javaEditorDiagnosticsAppImageNativeGui", true],
   ["java27ProjectContextAppImageNativeGui", true],
   ["javaCoverageAppImageNativeGui", false],
   ["javaReferenceDevelopmentAppImageNativeGui", true],
@@ -1763,6 +1765,7 @@ export async function runNativeDesktopStory(
     profile === "javaDeclaredProjectNativeGui" ||
     profile === "javaDeclaredProjectTestsNativeGui" ||
     profile === "javaEditorDiagnosticsNativeGui" ||
+    profile === "javaEditorDiagnosticsAppImageNativeGui" ||
     profile === "java26EditorDiagnosticsNativeGui" ||
     profile === "java26TestSourceEditorDiagnosticsNativeGui" ||
     profile === "javaGradleEditorDiagnosticsNativeGui" ||

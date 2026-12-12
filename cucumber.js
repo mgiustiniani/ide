@@ -668,6 +668,10 @@ const javaEditorDiagnosticsNativeGui = {
   tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-java-editor-diagnostics and not @native-java-editor-gradle-diagnostics and not @native-java-editor-multi-module-diagnostics and not @native-java-editor-test-source-diagnostics and not @native-java-editor-metadata-only-diagnostics and not @native-java-editor-external-source-diagnostics and @desktop and @native-gui and not @web",
   worldParameters: targets.desktopTauriWebdriver,
 };
+const javaEditorDiagnosticsAppImageNativeGui = {
+  ...javaEditorDiagnosticsNativeGui,
+  worldParameters: targets.desktopTauriAppImageWebdriver,
+};
 const java26EditorDiagnosticsNativeGui = {
   ...common,
   tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-java-editor-sdk26-diagnostics and not @native-java-editor-sdk26-test-diagnostics and @desktop and @native-gui and not @web",
@@ -3287,6 +3291,7 @@ export {
   javaDeclaredProjectNativeGui,
   javaDeclaredProjectTestsNativeGui,
   javaEditorDiagnosticsNativeGui,
+  javaEditorDiagnosticsAppImageNativeGui,
   java26EditorDiagnosticsNativeGui,
   java26TestSourceEditorDiagnosticsNativeGui,
   java26EditorDiagnosticsAppImageNativeGui,

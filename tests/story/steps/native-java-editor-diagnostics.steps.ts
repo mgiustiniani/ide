@@ -174,7 +174,7 @@ for (const [phrase, method] of [
     const session = sessions.get(this);
     if (!session) throw new Error("Missing Java compiler-check session");
     try { await session[method](); }
-    catch (error) { await session.captureFailure(error); throw error; }
+    catch (error) { await session.captureFailure(error).catch(() => undefined); throw error; }
   });
 }
 After<StoryWorld>({ tags: "@native-java-editor-diagnostics or @native-java-editor-sdk26-diagnostics", timeout: 20000 }, async function () {

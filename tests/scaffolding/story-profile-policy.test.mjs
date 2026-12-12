@@ -1556,6 +1556,15 @@ test("The recent JDK AppImage profiles retain the Maven and Gradle context scena
   }
 });
 
+test("The Java compiler-check AppImage retains the existing Maven scenarios", () => {
+  const profile = "javaEditorDiagnosticsAppImageNativeGui";
+  assert.equal(cucumberProfiles[profile].tags, cucumberProfiles.javaEditorDiagnosticsNativeGui.tags);
+  assert.deepEqual(cucumberProfiles[profile].worldParameters.evidence, {
+    kind: "tauri-webdriver", nativeGui: true, e2e: true, packagedApplication: true, artifactKind: "appimage",
+  });
+  assertAuthoredSelection(profile, 2, 16, selectedScenarios(profile));
+});
+
 test("The Java 26 compiler-check AppImage selects both Maven classpaths and both compiler configurations", async () => {
   const profile = "java26EditorDiagnosticsAppImageNativeGui";
   const manifest = JSON.parse(await readFile(path.join(process.cwd(), "package.json"), "utf8"));

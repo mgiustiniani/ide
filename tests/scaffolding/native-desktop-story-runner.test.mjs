@@ -1980,6 +1980,7 @@ test("native runner profiles select promoted and focused native scenarios", () =
     ["javaDeclaredProjectNativeGui", "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001", 3, 26],
     ["javaDeclaredProjectTestsNativeGui", "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001", 2, 18],
     ["javaEditorDiagnosticsNativeGui", "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001", 2, 16],
+    ["javaEditorDiagnosticsAppImageNativeGui", "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001", 2, 16],
     ["java26EditorDiagnosticsNativeGui", "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001", 2, 16],
     ["java26TestSourceEditorDiagnosticsNativeGui", "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001", 2, 18],
     ["javaGradleEditorDiagnosticsNativeGui", "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001", 2, 16],

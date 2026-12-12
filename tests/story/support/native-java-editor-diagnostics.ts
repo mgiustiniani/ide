@@ -773,12 +773,18 @@ export class NativeJavaEditorDiagnosticsSession {
   private get apiRestricted() { return this.#restricted && this.#languageRelease === 8; }
   async captureFailure(error: unknown) {
     if (!this.#lease || !this.#app) return;
-    const body = await this.browser().$("body").getText().catch(() => "unavailable");
+    const artifactPath = this.#lease.runnerArtifactPath;
+    const body = await Promise.resolve()
+      .then(() => this.browser().$("body").getText())
+      .catch(() => "unavailable");
     const name = `java-editor-errors-${this.#restricted ? "release" : "source-target"}${this.#languageRelease}-failure`;
-    await writeFile(path.join(this.#lease.runnerArtifactPath, `${name}.json`), JSON.stringify({
+    await writeFile(path.join(artifactPath, `${name}.json`), JSON.stringify({
       message: error instanceof Error ? error.message : String(error), text: body.slice(0, 20000),
+      diagnostics: this.#app.redactedDiagnostics(),
     }, null, 2));
-    await this.browser().saveScreenshot(path.join(this.#lease.runnerArtifactPath, `${name}.png`)).catch(() => undefined);
+    await Promise.resolve()
+      .then(() => this.browser().saveScreenshot(path.join(artifactPath, `${name}.png`)))
+      .catch(() => undefined);
   }
   async dispose() {
     try {
