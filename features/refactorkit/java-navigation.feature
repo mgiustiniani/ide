@@ -8,7 +8,8 @@ Business Need: Java go-to-definition and references wired in the IDE editor
   the target must not open or replace the active unsaved buffer. An empty ordinary reference result
   from a provider without a proven completeness rule remains unverified, with a guarded language-server
   fallback when available. An empty partial or truncated result must not be presented as a verified
-  absence of usages.
+  absence of usages. A position query still in progress is retired when the cursor or active source changes;
+  results already presented remain available for navigation.
 
 Ability: Resolve and reveal Java definitions and references through provider-neutral ports
   The desktop can resolve a Java symbol's definition (go-to-definition) and references (find-references)

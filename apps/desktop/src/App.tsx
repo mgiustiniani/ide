@@ -154,6 +154,7 @@ import { useTerminalController } from "./features/terminal/useTerminalController
 import { workspaceTerminalCommands } from "./features/terminal/workspaceTerminalCommands";
 import { createWorkspaceFileUri, useJavaLanguageController } from "./features/java/useJavaLanguageController";
 import { useJavaLanguageServerRuntimePreference } from "./features/java/useJavaLanguageServerRuntimePreference";
+import { queryJavaPositionAtCursor } from "./features/java/queryJavaPositionAtCursor";
 import {
   useJavaProjectTextSearchShortcut,
   useJavaWorkspaceSymbolSearchShortcut,
@@ -3963,7 +3964,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                 ? 200
                 : 500,
         };
-        const response = await navigation.query(request);
+        const response = await queryJavaPositionAtCursor(navigation, request, editorStore);
         recordQueryTrace({
           phase: "response",
           line: request.position.line,

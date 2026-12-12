@@ -103,6 +103,8 @@ export class NativeJavaCursorNavigationSession {
     callSiteNavigated: false,
     incompleteEmptyUsages: false,
     unusedEmptyUsages: false,
+    movedCursorRetiredQuery: false,
+    movedCursorRetry: false,
     dirtyBufferOverlayNavigated: false,
     dirtyNativeCloseRefused: false,
     cleanExit: false,
@@ -1180,6 +1182,49 @@ export class NativeJavaCursorNavigationSession {
   async assertEmptyUsages() {
     assert.equal(this.#proof.incompleteEmptyUsages, true);
     assert.equal(this.#proof.unusedEmptyUsages, true);
+    await this.surface().assertBuffer(MAIN_PATH, MAIN);
+    await this.surface().assertDirty(MAIN_PATH, false);
+  }
+  async retirePendingQuery() {
+    await this.positionToken("unused()", "java-pending-query-position");
+    const previous = await this.browser().execute(() => {
+      const history: Array<{ event?: string; kind?: string; requestId?: string }> =
+        JSON.parse(document.body.getAttribute("data-java-navigation-lifecycle-history") ?? "[]");
+      return [...history].reverse().find((entry) => entry.event === "request" &&
+        entry.kind === "references" && String(entry.requestId).startsWith("java-position-panel-"))?.requestId ?? null;
+    });
+    await this.browser().$("button*=Find JVM usages").click();
+    let requestId = "";
+    await this.browser().waitUntil(async () => {
+      const started = await this.browser().execute((prior) => {
+        const history: Array<{ event?: string; kind?: string; requestId?: string }> =
+          JSON.parse(document.body.getAttribute("data-java-navigation-lifecycle-history") ?? "[]");
+        const request = [...history].reverse().find((entry) => entry.event === "request" &&
+          entry.kind === "references" && entry.requestId !== prior && String(entry.requestId).startsWith("java-position-panel-"));
+        return request && history.some((entry) => entry.event === "port-query-start" && entry.requestId === request.requestId)
+          ? request.requestId : null;
+      }, previous);
+      if (typeof started !== "string") return false;
+      requestId = started;
+      return true;
+    }, { timeout: 15_000, timeoutMsg: "Java panel query did not start" });
+    await this.surface().focus(MAIN_PATH);
+    await this.browser().keys(["Control", "Home"]);
+    await this.browser().$("//p[contains(., 'The Java editor cursor changed. Run the query again.')]")
+      .waitForDisplayed({ timeout: 10_000 });
+    this.#proof.movedCursorRetiredQuery = await this.browser().execute((id) => {
+      const history: Array<{ event?: string; requestId?: string; wasPending?: boolean }> =
+        JSON.parse(document.body.getAttribute("data-java-navigation-lifecycle-history") ?? "[]");
+      return history.some((entry) => entry.event === "cancel" && entry.requestId === id && entry.wasPending === true);
+    }, requestId);
+    assert.equal(this.#proof.movedCursorRetiredQuery, true, "the active query was not canceled");
+  }
+  async assertRetiredQuery() {
+    await this.positionToken("length()", "java-retired-query-retry");
+    await this.browser().$("button*=Find JVM usages").click();
+    await this.browser().$("//p[normalize-space(.)='No usages were returned; coverage is incomplete.']")
+      .waitForDisplayed({ timeout: 30_000 });
+    this.#proof.movedCursorRetry = true;
     await this.surface().assertBuffer(MAIN_PATH, MAIN);
     await this.surface().assertDirty(MAIN_PATH, false);
   }
