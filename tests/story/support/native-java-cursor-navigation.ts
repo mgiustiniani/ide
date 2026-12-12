@@ -15,7 +15,7 @@ const BASE_PATH = "project/core/src/main/java/example/BaseHelper.java";
 const GREETING_PATH = "project/core/src/main/java/example/Greeting.java";
 const GREETING_IMPL_PATH = "project/app/src/main/java/example/GreetingImpl.java";
 const MAIN =
-  'package example;\npublic class Main { public int run() { String marker = "😀"; marker.length(); String greeting = new GreetingImpl().greet(); return new Helper().sum(1); } }';
+  'package example;\npublic class Main { public int run() { String marker = "😀"; marker.length(); String greeting = new GreetingImpl().greet(); return new Helper().sum(1); } public void unused() {} }';
 const DIRTY_MAIN = MAIN.replace("sum(1)", 'sum("overlay")');
 const LOCAL_DRAFT = MAIN.replace("String greeting", "marker.length(); String greeting");
 const HELPER =
@@ -101,6 +101,8 @@ export class NativeJavaCursorNavigationSession {
     typeHierarchyNavigated: false,
     callHierarchyPresented: false,
     callSiteNavigated: false,
+    incompleteEmptyUsages: false,
+    unusedEmptyUsages: false,
     dirtyBufferOverlayNavigated: false,
     dirtyNativeCloseRefused: false,
     cleanExit: false,
@@ -1147,6 +1149,39 @@ export class NativeJavaCursorNavigationSession {
     );
     await this.assertCursorAt(MAIN_PATH, MAIN, MAIN.indexOf("sum(1)"));
     this.#proof.callSiteNavigated = true;
+  }
+  async checkEmptyUsages() {
+    await this.browser().$('[role="tab"][aria-label="Java Intelligence"]').click();
+    const incomplete = "No usages were returned; coverage is incomplete.";
+    const unused = process.env.IDE_STORY_EXPECT_JAVA_EMPTY_COMPLETE === "1"
+      ? "No workspace usages were found."
+      : incomplete;
+    for (const [token, expected] of [["length()", incomplete], ["unused()", unused]]) {
+      await this.positionToken(token, `java-empty-usages-${token}`);
+      await this.browser().$("button*=Find JVM usages").click();
+      const character = MAIN.split("\n")[1].indexOf(token);
+      await this.browser().waitUntil(
+        () => this.browser().execute((column) => {
+          const trace = JSON.parse(
+            document.documentElement.getAttribute("data-native-java-position-query-trace") ?? "[]",
+          );
+          return trace.some((entry: { kind: string; phase: string; character: number; status: string; total: number }) =>
+            entry.kind === "references" && entry.phase === "response" &&
+            entry.character === column && entry.status === "ready" && entry.total === 0);
+        }, character),
+        { timeout: 30_000, timeoutMsg: `empty usage query did not finish for ${token}` },
+      );
+      await this.browser().$(`//p[normalize-space(.)="${expected}"]`)
+        .waitForDisplayed({ timeout: 30_000 });
+    }
+    this.#proof.incompleteEmptyUsages = true;
+    this.#proof.unusedEmptyUsages = true;
+  }
+  async assertEmptyUsages() {
+    assert.equal(this.#proof.incompleteEmptyUsages, true);
+    assert.equal(this.#proof.unusedEmptyUsages, true);
+    await this.surface().assertBuffer(MAIN_PATH, MAIN);
+    await this.surface().assertDirty(MAIN_PATH, false);
   }
   async dirtyDefinition() {
     const savedCall = "sum(1)";

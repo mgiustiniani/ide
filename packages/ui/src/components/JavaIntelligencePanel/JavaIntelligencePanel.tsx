@@ -1361,7 +1361,11 @@ export function JavaIntelligencePanel({
                       ))}
                     </ul>
                   ) : (
-                    <p className="mt-1 text-xs text-[var(--text-secondary)]">No workspace usages were found.</p>
+                    <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                      {positionNavigationResult.complete && !positionNavigationResult.truncated
+                        ? "No workspace usages were found."
+                        : "No usages were returned; coverage is incomplete."}
+                    </p>
                   )
                 ) : positionNavigationResult.kind === "typeDefinition" ? (
                   <ul className="mt-1 space-y-1" aria-label="Java type definition results">

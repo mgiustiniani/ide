@@ -29,6 +29,8 @@ Business Need: Navigate Java bindings from the cursor in the real desktop editor
     Then the type hierarchy shows and opens its workspace superclass
     When the person requests callers for the selected Java method
     Then the call hierarchy shows the caller and opens its call site
+    When the person checks usages of an external method and an unused workspace method
+    Then the Java panel distinguishes an incomplete empty result from a verified empty result when the provider supports it
     When the person changes the Java call to a string overload without saving and requests F12
     Then Java navigation follows the dirty string-overload overlay without changing workspace sources
     When the person requests native window close with the unsaved Java edit

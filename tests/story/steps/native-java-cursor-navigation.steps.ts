@@ -59,6 +59,7 @@ const actions: readonly [
   ["the person opens the call site from the native reference preview", (s) => s.openReference()],
   ["the person requests Java supertypes for the selected source type", (s) => s.typeHierarchy()],
   ["the person requests callers for the selected Java method", (s) => s.callHierarchy()],
+  ["the person checks usages of an external method and an unused workspace method", (s) => s.checkEmptyUsages(), 80_000],
   [
     "the person changes the Java call to a string overload without saving and requests F12",
     (s) => s.dirtyDefinition(),
@@ -104,6 +105,7 @@ const assertions: readonly [string, (value: NativeJavaCursorNavigationSession) =
     ],
     ["the type hierarchy shows and opens its workspace superclass", (s) => s.assertTypeHierarchy()],
     ["the call hierarchy shows the caller and opens its call site", (s) => s.assertCallHierarchy()],
+    ["the Java panel distinguishes an incomplete empty result from a verified empty result when the provider supports it", (s) => s.assertEmptyUsages()],
     [
       "Java navigation follows the dirty string-overload overlay without changing workspace sources",
       (s) => s.assertDirtyOverlayNavigation(),

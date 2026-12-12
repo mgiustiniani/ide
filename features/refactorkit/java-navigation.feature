@@ -7,7 +7,8 @@ Business Need: Java go-to-definition and references wired in the IDE editor
   or the symbol is unresolvable. If navigation authority expires while a destination is loading,
   the target must not open or replace the active unsaved buffer. An empty ordinary reference result
   from a provider without a proven completeness rule remains unverified, with a guarded language-server
-  fallback when available.
+  fallback when available. An empty partial or truncated result must not be presented as a verified
+  absence of usages.
 
 Ability: Resolve and reveal Java definitions and references through provider-neutral ports
   The desktop can resolve a Java symbol's definition (go-to-definition) and references (find-references)

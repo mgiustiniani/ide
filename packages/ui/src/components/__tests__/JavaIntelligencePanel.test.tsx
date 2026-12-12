@@ -1290,6 +1290,47 @@ function pendingHierarchy() {
 }
 
 it.each([
+  [false, false, "No usages were returned; coverage is incomplete."],
+  [true, true, "No usages were returned; coverage is incomplete."],
+  [true, false, "No workspace usages were found."],
+])("distinguishes empty usage results by coverage (complete=%s, truncated=%s)", async (
+  complete,
+  truncated,
+  message,
+) => {
+  const result: JavaNavigationResult = {
+    ...retainedHierarchy,
+    kind: "references",
+    locations: [],
+    items: [],
+    returned: 0,
+    total: truncated ? 1 : 0,
+    complete,
+    truncated,
+    warningCount: 0,
+  };
+  render(
+    <JavaIntelligencePanel
+      {...callbacks()}
+      isJavaPositionAvailable
+      onQueryJavaPosition={async () => result}
+      javaPositionCapabilities={{
+        references: true,
+        typeDefinition: false,
+        typeHierarchy: false,
+        callHierarchy: false,
+        implementations: false,
+      }}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Find JVM usages" }));
+  expect(await screen.findByText(message)).toBeDefined();
+  if (!complete || truncated) {
+    expect(screen.queryByText("No workspace usages were found.")).toBeNull();
+  }
+});
+
+it.each([
   ["sameModuleMixedDraftCallersAnalyzed", "Uses the captured Java and Kotlin buffers in this production module."],
   ["sameModuleJavaMethodReferencesAnalyzed", "Includes Java and Kotlin calls to the selected Java overload in this production module."],
 ] as const)("opens an attested Kotlin draft usage with %s", async (marker, coverage) => {
