@@ -2,12 +2,14 @@ use super::super::super::java_navigation::{query_at, JavaNavigationState};
 use super::*;
 
 const CALLER: &str = "src/main/java/example/Caller.java";
+const TEST_CALLER: &str = "src/test/java/example/Caller.java";
 const TARGET: &str = "src/main/java/example/Target.java";
 const SAVED_CALL: &str =
     "package example;\r\nclass Caller { int run() { return Target.score(1, 2); } }\r\n";
 const SAVED_TARGET: &str =
     "package example;\r\nclass Target { static int score(int a, int b) { return a + b; } }\r\n";
 const DRAFT_TARGET: &str = "package example;\r\nclass Target { static int score(int count, String text) { return count + text.length(); } }\r\n";
+const AMBIGUOUS_TARGET: &str = "package example;\r\nclass Target { static int score(int count, String text) { return count; } static int score(int count, StringBuilder text) { return count; } }\r\n";
 
 struct TestRuntime {
     home: Option<std::ffi::OsString>,
@@ -53,21 +55,37 @@ impl Drop for TestRuntime {
 #[test]
 #[ignore = "requires a verified RefactorKit archive, Maven and JDK 21"]
 fn real_java_signature_help_correlates_captured_buffers() {
-    qualify_signature_help(false);
+    qualify_signature_help(false, false);
 }
 
 #[test]
 #[ignore = "requires a verified RefactorKit archive, evaluated Gradle and JDK 21"]
 fn real_gradle_java_signature_help_correlates_captured_buffers() {
-    qualify_signature_help(true);
+    qualify_signature_help(true, false);
 }
 
-fn qualify_signature_help(gradle: bool) {
+#[test]
+#[ignore = "requires a verified open-call RefactorKit archive, Maven and JDK 21"]
+fn real_java_open_signature_help_correlates_captured_buffers() {
+    qualify_signature_help(false, true);
+}
+
+#[test]
+#[ignore = "requires a verified open-call RefactorKit archive, evaluated Gradle and JDK 21"]
+fn real_gradle_java_open_signature_help_correlates_captured_buffers() {
+    qualify_signature_help(true, true);
+}
+
+fn qualify_signature_help(gradle: bool, open_call: bool) {
     let fixture = Fixture::new();
     let _runtime = TestRuntime::select(&fixture.root);
     fs::create_dir_all(fixture.root.join(CALLER).parent().unwrap()).unwrap();
     fs::write(fixture.root.join(CALLER), SAVED_CALL).unwrap();
     fs::write(fixture.root.join(TARGET), SAVED_TARGET).unwrap();
+    if open_call {
+        fs::create_dir_all(fixture.root.join(TEST_CALLER).parent().unwrap()).unwrap();
+        fs::write(fixture.root.join(TEST_CALLER), SAVED_CALL).unwrap();
+    }
     let mut request = fixture.request();
     request.sdk_home = std::env::var("IDE_JAVA_CONTEXT_TEST_JDK").expect("Select JDK 21");
     if gradle {
@@ -91,20 +109,20 @@ fn qualify_signature_help(gradle: bool) {
         .collect::<Vec<_>>());
 
     let nav = JavaNavigationState::new(&state);
-    let query = |arguments: &str, version: u64| {
+    let query = |path: &str, arguments: &str, version: u64, target: &str| {
         let line = format!(
             "class Caller {{ int run() {{ return /* 😀 */ Target.score({arguments}); }} }}"
         );
         let text = format!("package example;\r\n{line}\r\n");
         let cursor = line.find(',').unwrap() + 1;
-        let document = json!({"path":CALLER,"text":text,"version":version});
+        let document = json!({"path":path,"text":text,"version":version});
         let payload = json!({
             "workspaceId":fixture.binding.workspace_id,"generation":1,
             "requestId":format!("signature-{version}"),"kind":"signatureHelp",
             "projectContext":authority,"document":document,
             "position":{"line":1,"character":line[..cursor].encode_utf16().count()},
             "includeDeclaration":false,"limit":1,"editorOverlay":{"documents":[
-                document, {"path":TARGET,"text":DRAFT_TARGET,"version":4}
+                document, {"path":TARGET,"text":target,"version":version}
             ]}
         });
         query_at(
@@ -114,7 +132,7 @@ fn qualify_signature_help(gradle: bool) {
         )
         .unwrap()
     };
-    let ready = query("1, \"text\"", 4);
+    let ready = query(CALLER, "1, \"text\"", 4, DRAFT_TARGET);
     assert_eq!(ready["status"], "ready", "{ready}");
     assert_eq!(
         ready["signatures"][0]["label"],
@@ -129,12 +147,53 @@ fn qualify_signature_help(gradle: bool) {
         2
     );
 
-    let refused = query("1, ", 5);
+    let open = query(CALLER, "1, ", 5, DRAFT_TARGET);
+    if open_call {
+        assert_eq!(open["status"], "ready", "{open}");
+        assert_eq!(
+            open["signatures"][0]["label"],
+            "int score(int count, String text)"
+        );
+        assert_eq!(open["activeParameter"], 1);
+    } else {
+        assert_eq!(
+            open["refusalCode"], "java.signatureHelp.bindingUnavailable",
+            "{open}"
+        );
+        assert!(open.get("signatures").is_none());
+    }
+    let ambiguous = query(CALLER, "1, ", 6, AMBIGUOUS_TARGET);
     assert_eq!(
-        refused["refusalCode"], "java.signatureHelp.bindingUnavailable",
-        "{refused}"
+        ambiguous["refusalCode"], "java.signatureHelp.bindingUnavailable",
+        "{ambiguous}"
     );
-    assert!(refused.get("signatures").is_none());
+    assert!(ambiguous.get("signatures").is_none());
+    if open_call {
+        let test_complete = query(TEST_CALLER, "1, \"text\"", 7, DRAFT_TARGET);
+        assert_eq!(test_complete["status"], "ready", "{test_complete}");
+        assert_eq!(test_complete["activeParameter"], 1);
+        let test_open = query(TEST_CALLER, "1, ", 8, DRAFT_TARGET);
+        assert_eq!(
+            test_open["refusalCode"], "java.signatureHelp.bindingUnavailable",
+            "{test_open}"
+        );
+        assert!(test_open.get("signatures").is_none());
+        assert_eq!(
+            fs::read_to_string(fixture.root.join(TEST_CALLER)).unwrap(),
+            SAVED_CALL
+        );
+    }
+    if open_call && std::env::var("IDE_MEASURE_JAVA_OPEN_SIGNATURE").as_deref() == Ok("1") {
+        for version in 9..14 {
+            let started = std::time::Instant::now();
+            let response = query(CALLER, "1, ", version, DRAFT_TARGET);
+            assert_eq!(response["status"], "ready", "{response}");
+            eprintln!(
+                "open signature end-to-end: {} ms",
+                started.elapsed().as_millis()
+            );
+        }
+    }
     assert_eq!(
         fs::read_to_string(fixture.root.join(CALLER)).unwrap(),
         SAVED_CALL

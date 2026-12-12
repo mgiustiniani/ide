@@ -1,5 +1,6 @@
 import { readNativeJavaExecutionStatuses } from "./native-java-execution-status.js";
 import { nativeArtifactEvidence } from "./native-artifact-evidence.js";
+import { javaOpenSignatureProject } from "../fixtures/java-open-signature-project.js";
 import { NativeJavaGitBranchWorkflow } from "./native-java-git-branch-workflow.js";
 import { checkHeldRenameSelection, createHeldRenameSelection } from "./native-java-rename-selection-race.js";
 import assert from "node:assert/strict";
@@ -933,6 +934,8 @@ export class NativeJavaProjectContextSession {
       pullUpMemberFixture = false,
       pushDownMemberFixture = false,
       parameterReorderFixture = false,
+      openSignatureFixture = false,
+      openSignatureGeneratedFixture = false,
       parameterHierarchyFixture = false,
       functionalReferencesFixture,
       constructorSelectionFixture = false,
@@ -1006,6 +1009,8 @@ export class NativeJavaProjectContextSession {
       pullUpMemberFixture?: boolean;
       pushDownMemberFixture?: boolean;
       parameterReorderFixture?: boolean;
+      openSignatureFixture?: boolean;
+      openSignatureGeneratedFixture?: boolean;
       parameterHierarchyFixture?: boolean;
       functionalReferencesFixture?: "static" | "instance";
       constructorSelectionFixture?: boolean;
@@ -1356,6 +1361,7 @@ export class NativeJavaProjectContextSession {
         ((failedTestDebugFixture && failedTestDebugFramework === "junit4") ||
           testWorkflow === "rerun" || testWorkflow === "coverage" || testWorkflow === "discover");
       const reference =
+        openSignatureFixture && !openSignatureGeneratedFixture && tool === "maven" ? javaOpenSignatureProject() :
         tool === "gradle" && (gradleModuleRenamePreview === "literal-library" || gradleModuleRenamePreview === "dynamic-library")
           ? javaGradleLiteralDependencyReference(gradleModuleCreateDsl === "kotlin")
           : jpaQueryFixture === "managed"
@@ -4647,6 +4653,11 @@ public final class ExtractFieldFixtureTest {
 `;
       }
       if (parameterReorderFixture && tool === "maven") {
+        if (openSignatureFixture) reference["app/src/main/java/pkg/OpenSignatureTarget.java"] = `package pkg;
+public final class OpenSignatureTarget {
+  public static int display(int first, String second) { return first + second.length(); }
+}
+`;
         reference["app/src/main/java/pkg/ParameterOrderFixture.java"] = `package pkg;
 public final class ParameterOrderFixture {
   ${this.#publicParameterReorderRefusalFixture ? "public " : ""}static int combine(int first, int second) {
@@ -17044,6 +17055,44 @@ fun ${withPeer || earlierLaunchers > 0 ? "/* 😀 */ " : ""}main(args: Array<Str
     });
     assert.equal(await notice.$('[aria-label="Active parameter"]').getText(), "int second");
     await this.surface().assertBuffer(source, draft);
+    await this.surface().assertDirty(source, true);
+    await this.assertInputs();
+    await this.surface().focusFromTab(source);
+    await this.browser().keys("ArrowLeft");
+    await notice.waitForExist({ reverse: true, timeout: 5000 });
+  }
+
+  async inspectOpenJavaSignature(expectAvailable = true) {
+    const source = this.executionSource();
+    const saved = this.originalSource(source);
+    const output = this.file("maven/app/target");
+    const outputBefore = await this.fileManifest(output);
+    const generated = this.file("maven/app/target/generated-sources/annotations/generated/GeneratedGreeting.java");
+    const generatedBefore = expectAvailable ? null : await readFile(generated);
+    const draft = saved.replace("return combine(2, 3);", "return OpenSignatureTarget.display(2, );");
+    assert.notEqual(draft, saved);
+    assert.ok(draft.includes("OpenSignatureTarget.display(2, );"));
+    await pasteNativeText(this.#app!, this.browser().$(`[role="textbox"][aria-label="Code editor for ${source}"]`), draft, {
+      focus: () => this.surface().focus(source),
+      verify: async () => { await this.surface().assertBuffer(source, draft, this.completeEditorReadBack()); return true; },
+    });
+    await this.positionEditorCursorOnToken(source, draft, "display(2, );", ",");
+    await this.browser().$("button=Commands").click();
+    const palette = this.browser().$('[role="dialog"][aria-label="Command palette"]');
+    const search = palette.$('input[aria-label="Search commands"]');
+    await search.waitForDisplayed({ timeout: 5000 });
+    await search.setValue("Show Resolved Java Signature");
+    await palette.$('[role="option"][aria-label^="Show Resolved Java Signature"]').click();
+    const notice = this.browser().$('[role="status"][aria-label="Java Signature Help"]');
+    const expected = expectAvailable ? "int display(int first, String second)" :
+      "The cursor has no complete compiler-proven Java method invocation";
+    await this.browser().waitUntil(async () => await notice.getText() === expected, {
+      timeout: 30000, timeoutMsg: "The open Java call signature was not displayed",
+    });
+    if (expectAvailable) assert.equal(await notice.$('[aria-label="Active parameter"]').getText(), "String second");
+    else assert.deepEqual(await readFile(generated), generatedBefore);
+    assert.deepEqual(await this.fileManifest(output), outputBefore);
+    await this.surface().assertBuffer(source, draft, this.completeEditorReadBack());
     await this.surface().assertDirty(source, true);
     await this.assertInputs();
     await this.surface().focusFromTab(source);

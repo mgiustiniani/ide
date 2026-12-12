@@ -541,6 +541,22 @@ Business Need: Review Java drafts and restore saved changes with the selected pr
     And the person closes the SDK refactoring IDE
     Then the SDK refactoring IDE exits cleanly with the original sources preserved
 
+  @native-java-open-signature-inspection
+  Scenario: Inspect a uniquely resolved open Java call in a project without generated sources
+    Given the SDK refactoring GUI has a real Maven project with a separate Java signature target and a capable daemon
+    When the person opens the Java source with Go to File and synchronizes the project context
+    And the person inspects the signature of a uniquely resolved open Java call
+    And the person closes the SDK refactoring IDE
+    Then the SDK refactoring IDE exits cleanly with the original sources preserved
+
+  @native-java-open-signature-inspection
+  Scenario: Refuse an open Java call when generated sources are not qualified
+    Given the SDK refactoring GUI has a Maven project with generated Java and a separate signature target
+    When the person opens the Java source with Go to File and synchronizes the project context
+    And the person is told the open Java call cannot be proven
+    And the person closes the SDK refactoring IDE
+    Then the SDK refactoring IDE exits cleanly with the original sources preserved
+
   @native-java-unified-rename
   Scenario: F2 selects Java locals members and classes in an open draft
     Given the SDK refactoring GUI has a real Maven reference project and a capable daemon

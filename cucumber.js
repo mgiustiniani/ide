@@ -2855,6 +2855,10 @@ const javaSignatureInspectionAppImageNativeGui = {
   ...javaDraftLocalRenameAppImageNativeGui,
   tags: "@REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001 and @native-java-signature-inspection and @desktop and @native-gui and not @web",
 };
+const javaOpenSignatureInspectionAppImageNativeGui = {
+  ...javaSignatureInspectionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001 and @native-java-open-signature-inspection and @desktop and @native-gui and not @web",
+};
 const javaUnifiedRenameAppImageNativeGui = {
   ...javaDraftLocalRenameAppImageNativeGui,
   tags: "@REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001 and @native-java-unified-rename and @desktop and @native-gui and not @web",
@@ -3773,6 +3777,7 @@ export {
   javaUnifiedRenameAppImageNativeGui,
   javaUnifiedRenameRaceAppImageNativeGui,
   javaSignatureInspectionAppImageNativeGui,
+  javaOpenSignatureInspectionAppImageNativeGui,
   javaDraftMemberRenameAppImageNativeGui,
   javaMethodRefactoringAppImageNativeGui,
   javaGradleExtractMethodAppImageNativeGui,

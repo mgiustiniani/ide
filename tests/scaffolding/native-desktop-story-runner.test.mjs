@@ -2049,6 +2049,7 @@ test("native runner profiles select promoted and focused native scenarios", () =
       12,
     ],
     ["javaDraftRefactoringNativeGui", "@REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001", 1, 6],
+    ["javaOpenSignatureInspectionAppImageNativeGui", "@REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001", 2, 10],
     ["javaDraftRefactoringAppImageNativeGui", "@REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001", 6, 39],
     ["javaGradleDraftRecoveryAppImageNativeGui", "@REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001", 1, 6],
     ["javaMethodRefactoringAppImageNativeGui", "@REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001", 12, 75],
@@ -2222,7 +2223,7 @@ test("implemented desktop discovery selects the exact harness and native require
       "@REQ-XCOM2-PROJECT-FOUNDRY-004",
     ],
   );
-  assertAuthoredSelection("implementedDesktopTauriHarness", 15, 361, harnessSelection);
+  assertAuthoredSelection("implementedDesktopTauriHarness", 15, 362, harnessSelection);
 });
 
 test("process scanning matches only the exact native sandbox environment value", async () => {

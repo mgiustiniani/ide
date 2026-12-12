@@ -2166,6 +2166,7 @@ test("declared routes and partial versus non-implemented inventory stay exact", 
     "kotlinPrivateExtensionParameterRenameAppImageNativeGui",
     "kotlinPrivateConstructorParameterRenameAppImageNativeGui",
     "kotlinSuspendAndJvmNameParameterRenameAppImageNativeGui",
+    "javaOpenSignatureInspectionAppImageNativeGui",
     "kotlinTestJavaDraftTypeDefinitionAppImageNativeGui",
     "kotlinUpstreamJavaExpressionTypeDefinitionAppImageNativeGui",
   ];
@@ -2250,7 +2251,7 @@ test("declared routes and partial versus non-implemented inventory stay exact", 
     "@REQ-IDE-JAVA-NAVIGATION-001": 5,
     "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001": 778,
     "@REQ-IDE-JAVA-PROJECT-MODEL-001": 6,
-    "@REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001": 103,
+    "@REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001": 106,
     "@REQ-IDE-KOTLIN-EDITOR-NATIVE-001": 156,
     "@REQ-IDE-KOTLIN-LANGUAGE-001": 3,
     "@REQ-IDE-STARTUP-RESPONSIVENESS-NATIVE-001": 1,
@@ -2263,10 +2264,10 @@ test("declared routes and partial versus non-implemented inventory stay exact", 
     "@REQ-IDE-REFACTORKIT-ENGINE-INTEGRATION-001",
     "@REQ-IDE-REFACTORKIT-JAVA-REFACTORING-001",
   ]);
-  assert.equal(declared.length, 1243);
+  assert.equal(declared.length, 1246);
   assert.equal(validated.length, 24);
   assert.equal(harnessOnly.length, 15);
-  assert.equal(partial.length, 1193);
+  assert.equal(partial.length, 1196);
   assert.equal(notImplemented.length, 11);
   assert.equal(web.length, 7);
   assert.equal(harness.length, 15);
@@ -2285,6 +2286,8 @@ test("declared routes and partial versus non-implemented inventory stay exact", 
   assertAuthoredSelection("implementedDesktopTauriHarness", 15, 362, harness);
   assertAuthoredSelection("implementedDesktopTauriWebdriver", 16, 297, nativeGui);
   assertAuthoredSelection("idePackagingTauriHarness", 1, 13, packaging);
+  assertAuthoredSelection("javaOpenSignatureInspectionAppImageNativeGui", 2, 10,
+    selection("javaOpenSignatureInspectionAppImageNativeGui"));
   assertAuthoredSelection("javaCompactSourceNativeGui", 1, 21, selection("javaCompactSourceNativeGui"));
   assertAuthoredSelection("javaGradleCompactSourceNativeGui", 1, 21, selection("javaGradleCompactSourceNativeGui"));
   assertAuthoredSelection("javaNamedModuleSourceCreationNativeGui", 2, 22,

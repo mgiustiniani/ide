@@ -1,6 +1,30 @@
 use super::*;
 
 #[test]
+fn open_call_is_negotiated_and_requires_the_synthetic_proof_marker() {
+    let capabilities = json!({"methods":[{"name":"intelligence.query","features":{"javaImmutableEditorOverlayOpenCallSignatureHelp":true}}]});
+    assert!(supports_open_call(&capabilities));
+    assert!(!supports_open_call(&json!({"methods":[]})));
+    let ready = json!({"status":"ready","openCallResolution":"unique-synthetic-completion"});
+    assert!(valid_open_call_marker(&ready, true));
+    assert!(!valid_open_call_marker(&ready, false));
+    assert!(!valid_open_call_marker(&json!({"status":"ready"}), true));
+    assert!(!valid_open_call_marker(
+        &json!({"status":"ready","openCallResolution":"other"}),
+        true
+    ));
+    assert!(valid_open_call_marker(&json!({"status":"refused"}), true));
+}
+
+#[test]
+fn open_call_retry_has_a_distinct_bounded_request_id() {
+    let id = open_call_retry_id(&"x".repeat(128));
+    assert_ne!(id, "x".repeat(128));
+    assert!(id.len() <= 128);
+    assert_ne!(open_call_retry_id(&id), id);
+}
+
+#[test]
 fn accepts_utf16_parameter_spans_and_rejects_split_surrogates() {
     let mut response = json!({
         "signatures": [{

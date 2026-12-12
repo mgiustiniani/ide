@@ -425,6 +425,7 @@ const executionTimeouts = new Map([
   ["javaUnifiedRenameRaceAppImageNativeGui", 300_000],
   ["workspaceCodexTerminalAppImageNativeGui", 300_000],
   ["javaSignatureInspectionAppImageNativeGui", 300_000],
+  ["javaOpenSignatureInspectionAppImageNativeGui", 300_000],
   ["javaGradleDraftRecoveryAppImageNativeGui", 660_000],
   ["javaMethodRefactoringAppImageNativeGui", 1_080_000],
   ["javaExtractExpressionAppImageNativeGui", 540_000],

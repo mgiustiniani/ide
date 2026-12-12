@@ -2564,75 +2564,141 @@ fn query_session(
                 session, &request, None, root, &version, generation,
             )?
         } else {
-            let started = Instant::now();
             let kotlin_toolchain_requested = params.get("kotlinDefinitionToolchain").is_some();
             let java_method_references_requested = params["includeSameModuleKotlinCallers"] == true;
-            let response = session_call_detailed_cancellable(
-                session,
-                "intelligence.query",
-                params,
-                if downstream_type_requested || local_type_requested || local_function_requested
-                    || local_property_requested || local_overload_requested
-                    || ((downstream_function_requested || transitive_function_requested)
-                        && request.reviews_kotlin_function())
-                    || downstream_named_function_requested
-                    || (named_function_requested && request.review_kotlin_target == Some(KotlinReviewTarget::ReturnType))
-                    || (kotlin_property_definition && kotlin_toolchain_requested &&
-                        request.review_kotlin_target == Some(KotlinReviewTarget::Property))
-                {
-                    VERIFIED_RENAME_TIMEOUT
-                } else if java_method_references_requested || java_test_requested || kotlin_downstream_references_requested {
-                    super::kotlin_structure::KOTLIN_DRAFT_WORKER_TIMEOUT
-                } else {
-                    REQUEST_TIMEOUT
-                },
-                cancelled,
-            );
-            trace_navigation_phase(
-                &request.request_id,
-                "intelligence.query",
-                started,
-                response.is_ok(),
-            );
-            let raw = match response {
-                Ok(raw) => raw,
-                Err(error)
-                    if error.kind == super::transport::SessionCallErrorKind::Rejected
-                        && error.rpc_code == Some(-32800) =>
-                {
-                    return Ok(result(
-                        original_request,
-                        "refused",
-                        "The Java navigation request was canceled.",
-                    ));
-                }
-                Err(error) => {
-                    let error_kind = match error.kind {
-                        super::transport::SessionCallErrorKind::Session => "session",
-                        super::transport::SessionCallErrorKind::Protocol => "protocol",
-                        super::transport::SessionCallErrorKind::RequestTooLarge => {
-                            "request-too-large"
-                        }
-                        super::transport::SessionCallErrorKind::Rejected => "rejected",
-                    };
-                    trace_snapshot(
-                        "navigation.provider.rpcFailure",
-                        json!({
-                            "requestId": request.request_id,
-                            "method": "intelligence.query",
-                            "errorKind": error_kind,
-                            "rpcCode": error.rpc_code,
-                        }),
-                    );
-                    if let Some(response) =
-                        recoverable_internal_query_error(&original_request, &error)
+            let mut retry_params = (request.kind == "signatureHelp"
+                && request.project_context.is_some()
+                && request.editor_overlay.is_some()
+                && super::java_signature_help::supports_open_call(capabilities))
+                .then(|| params.clone());
+            let mut query_params = params;
+            let mut retry_request: Option<JavaNavigationRequest> = None;
+            let mut legacy_refusal: Option<Value> = None;
+            let raw = loop {
+                let started = Instant::now();
+                let response = session_call_detailed_cancellable(
+                    session,
+                    "intelligence.query",
+                    query_params,
+                    if downstream_type_requested || local_type_requested || local_function_requested
+                        || local_property_requested || local_overload_requested
+                        || ((downstream_function_requested || transitive_function_requested)
+                            && request.reviews_kotlin_function())
+                        || downstream_named_function_requested
+                        || (named_function_requested && request.review_kotlin_target == Some(KotlinReviewTarget::ReturnType))
+                        || (kotlin_property_definition && kotlin_toolchain_requested &&
+                            request.review_kotlin_target == Some(KotlinReviewTarget::Property))
                     {
-                        return Ok(response);
+                        VERIFIED_RENAME_TIMEOUT
+                    } else if java_method_references_requested || java_test_requested || kotlin_downstream_references_requested {
+                        super::kotlin_structure::KOTLIN_DRAFT_WORKER_TIMEOUT
+                    } else {
+                        REQUEST_TIMEOUT
+                    },
+                    cancelled,
+                );
+                trace_navigation_phase(
+                    &request.request_id,
+                    "intelligence.query",
+                    started,
+                    response.is_ok(),
+                );
+                let mut raw = match response {
+                    Ok(raw) => raw,
+                    Err(error)
+                        if error.kind == super::transport::SessionCallErrorKind::Rejected
+                            && error.rpc_code == Some(-32800) =>
+                    {
+                        return Ok(result(
+                            original_request,
+                            "refused",
+                            "The Java navigation request was canceled.",
+                        ));
                     }
-                    return Err(
-                        rpc_failure_message(error.kind, request.project_context.is_some()).into(),
-                    );
+                    Err(error) => {
+                        let error_kind = match error.kind {
+                            super::transport::SessionCallErrorKind::Session => "session",
+                            super::transport::SessionCallErrorKind::Protocol => "protocol",
+                            super::transport::SessionCallErrorKind::RequestTooLarge => {
+                                "request-too-large"
+                            }
+                            super::transport::SessionCallErrorKind::Rejected => "rejected",
+                        };
+                        trace_snapshot(
+                            "navigation.provider.rpcFailure",
+                            json!({
+                                "requestId": request.request_id,
+                                "method": "intelligence.query",
+                                "errorKind": error_kind,
+                                "rpcCode": error.rpc_code,
+                            }),
+                        );
+                        if let Some(response) =
+                            recoverable_internal_query_error(&original_request, &error)
+                        {
+                            return Ok(response);
+                        }
+                        return Err(
+                            rpc_failure_message(error.kind, request.project_context.is_some()).into(),
+                        );
+                    }
+                };
+                let retried = legacy_refusal.is_some();
+                if request.kind == "signatureHelp"
+                    && !super::java_signature_help::valid_open_call_marker(&raw, retried)
+                {
+                    return Err("RefactorKit returned an invalid open-call signature proof.".into());
                 }
+                if retried {
+                    let retry = retry_request.as_ref().ok_or("Missing Java signature retry authority.")?;
+                    if navigation_reports_stale_snapshot(&raw, retry, &hash, generation) {
+                        return saved_inputs_refusal(original_request, CONTEXT_CHANGED_MESSAGE);
+                    }
+                    normalize(
+                        raw.clone(), retry, root, &hash, generation,
+                        &digest(request.document.text.as_bytes()), &version,
+                    )?;
+                    if raw["status"] == "refused"
+                        && raw["error"]["code"] == "java.signatureHelp.bindingUnavailable"
+                    {
+                        break legacy_refusal.take().unwrap();
+                    }
+                    raw["requestId"] = json!(request.request_id);
+                    break raw;
+                }
+                if retry_params.is_some()
+                    && raw["status"] == "refused"
+                    && raw["error"]["code"] == "java.signatureHelp.bindingUnavailable"
+                {
+                    normalize(
+                        raw.clone(), request, root, &hash, generation,
+                        &digest(request.document.text.as_bytes()), &version,
+                    )?;
+                    if cancelled.load(Ordering::SeqCst) {
+                        return Ok(result(
+                            original_request, "refused", "The Java navigation request was canceled.",
+                        ));
+                    }
+                    if source(root, &request.document.path)? != text
+                        || overlay_saved.as_ref().is_some_and(|documents| {
+                            documents.iter().any(|(path, hash)| {
+                                source(root, path).map(|text| digest(text.as_bytes())).as_ref() != Ok(hash)
+                            })
+                        })
+                    {
+                        return saved_inputs_refusal(original_request, CONTEXT_CHANGED_MESSAGE);
+                    }
+                    legacy_refusal = Some(raw);
+                    let mut retry = request.clone();
+                    retry.request_id =
+                        super::java_signature_help::open_call_retry_id(&request.request_id);
+                    query_params = retry_params.take().unwrap();
+                    query_params["requestId"] = json!(retry.request_id);
+                    query_params["javaOpenCallSignatureHelp"] = json!(true);
+                    retry_request = Some(retry);
+                    continue;
+                }
+                break raw;
             };
             if navigation_reports_stale_snapshot(&raw, request, &hash, generation) {
                 return saved_inputs_refusal(original_request, CONTEXT_CHANGED_MESSAGE);

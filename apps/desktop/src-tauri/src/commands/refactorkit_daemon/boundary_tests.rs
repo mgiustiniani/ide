@@ -1600,6 +1600,86 @@ fn acknowledged_intelligence_cancellation_keeps_the_provider_session_usable() {
 
 #[test]
 #[cfg(unix)]
+fn signature_retry_cancellation_targets_the_distinct_active_request() {
+    let _lock = daemon_env_lock();
+    let root = temp_workspace("signature-retry-cancel");
+    let second_path = root.join("second.json");
+    let cancel_path = root.join("cancel.json");
+    let body = format!(
+        "read first; printf '{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{{\"status\":\"refused\"}}}}\\n'; read second; printf '%s' \"$second\" > '{}'; read cancellation; printf '%s' \"$cancellation\" > '{}'; printf '{{\"jsonrpc\":\"2.0\",\"id\":2,\"error\":{{\"code\":-32800,\"message\":\"Cancelled\"}}}}\\n'; sleep 2",
+        second_path.display(), cancel_path.display()
+    );
+    let (mut session, script) = fake_session(&root, &body);
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let original = "signature-original";
+    let retry = super::java_signature_help::open_call_retry_id(original);
+    session_call_detailed_cancellable(
+        &mut session,
+        "intelligence.query",
+        json!({"requestId":original,"expectedDocumentVersion":3}),
+        Duration::from_secs(3),
+        &cancelled,
+    ).unwrap();
+    let signal = cancelled.clone();
+    let observed = second_path.clone();
+    let worker = thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !observed.exists() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        signal.store(true, Ordering::SeqCst);
+    });
+    let error = session_call_detailed_cancellable(
+        &mut session,
+        "intelligence.query",
+        json!({"requestId":retry,"expectedDocumentVersion":3,"javaOpenCallSignatureHelp":true}),
+        Duration::from_secs(3),
+        &cancelled,
+    ).unwrap_err();
+    worker.join().unwrap();
+    assert_eq!(error.rpc_code, Some(-32800));
+    let sent: Value = serde_json::from_slice(&fs::read(&second_path).unwrap()).unwrap();
+    let cancellation: Value = serde_json::from_slice(&fs::read(&cancel_path).unwrap()).unwrap();
+    assert_eq!(sent["params"]["requestId"], retry);
+    assert_eq!(sent["params"]["expectedDocumentVersion"], 3);
+    assert_eq!(cancellation["params"]["requestId"], retry);
+    assert_ne!(retry, original);
+    terminate(&mut session.child);
+    fs::remove_file(script).unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[cfg(unix)]
+fn cancelled_signature_does_not_send_the_retry() {
+    let _lock = daemon_env_lock();
+    let root = temp_workspace("signature-retry-pre-cancel");
+    let second_path = root.join("second.json");
+    let body = format!(
+        "read first; printf '{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{{\"status\":\"refused\"}}}}\\n'; if read second; then printf '%s' \"$second\" > '{}'; fi",
+        second_path.display()
+    );
+    let (mut session, script) = fake_session(&root, &body);
+    let cancelled = AtomicBool::new(false);
+    session_call_detailed_cancellable(
+        &mut session, "intelligence.query", json!({"requestId":"original"}),
+        Duration::from_secs(3), &cancelled,
+    ).unwrap();
+    cancelled.store(true, Ordering::SeqCst);
+    let error = session_call_detailed_cancellable(
+        &mut session, "intelligence.query",
+        json!({"requestId":super::java_signature_help::open_call_retry_id("original")}),
+        Duration::from_secs(3), &cancelled,
+    ).unwrap_err();
+    assert_eq!(error.rpc_code, Some(-32800));
+    assert!(!second_path.exists());
+    terminate(&mut session.child);
+    fs::remove_file(script).unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[cfg(unix)]
 fn acknowledged_kotlin_symbol_cancellation_keeps_the_provider_session_usable() {
     assert_acknowledged_cancellation_keeps_the_provider_session_usable("kotlin.symbols");
 }

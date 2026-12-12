@@ -31,6 +31,8 @@ async function prepareSession(
   extractSuperclassFixture = false,
   projectFixtureOverrides: {
     referenceWorkflow?: boolean;
+    openSignatureFixture?: boolean;
+    openSignatureGeneratedFixture?: boolean;
     inlineRefactoringFixture?: boolean;
     parameterObjectFixture?: boolean;
     extractDelegateFixture?: boolean;
@@ -391,6 +393,23 @@ Given<StoryWorld>(
   { timeout: 40_000 },
   async function () {
     await prepareSession(this, false, false, false, "maven", false, false, false, true);
+  },
+);
+Given<StoryWorld>(
+  "the SDK refactoring GUI has a real Maven project with a separate Java signature target and a capable daemon",
+  { timeout: 40_000 },
+  async function () {
+    await prepareSession(this, false, false, false, "maven", false, false, false, true,
+      false, false, false, false, false, false, false, false, { openSignatureFixture: true });
+  },
+);
+Given<StoryWorld>(
+  "the SDK refactoring GUI has a Maven project with generated Java and a separate signature target",
+  { timeout: 40_000 },
+  async function () {
+    await prepareSession(this, false, false, false, "maven", false, false, false, true,
+      false, false, false, false, false, false, false, false,
+      { openSignatureFixture: true, openSignatureGeneratedFixture: true });
   },
 );
 Given<StoryWorld>(
@@ -1040,6 +1059,16 @@ const actions: readonly [
   [
     "the person inspects the compiler-resolved signature of a dirty Java call",
     (s) => s.inspectJavaSignature(),
+    90_000,
+  ],
+  [
+    "the person inspects the signature of a uniquely resolved open Java call",
+    (s) => s.inspectOpenJavaSignature(),
+    90_000,
+  ],
+  [
+    "the person is told the open Java call cannot be proven",
+    (s) => s.inspectOpenJavaSignature(false),
     90_000,
   ],
   [

@@ -5,7 +5,37 @@ use super::java_navigation::{
 };
 
 pub(super) const FEATURE: &str = "javaImmutableEditorOverlaySignatureHelp";
+pub(super) const OPEN_CALL_FEATURE: &str = "javaImmutableEditorOverlayOpenCallSignatureHelp";
 const INVALID: &str = "RefactorKit did not attest a complete signature for the captured Java call.";
+
+pub(super) fn supports_open_call(capabilities: &Value) -> bool {
+    capabilities["methods"].as_array().is_some_and(|methods| {
+        methods.iter().any(|method| {
+            method["name"] == "intelligence.query" && method["features"][OPEN_CALL_FEATURE] == true
+        })
+    })
+}
+
+pub(super) fn open_call_retry_id(request_id: &str) -> String {
+    let id = format!(
+        "java-open-{}",
+        super::java_navigation::digest(request_id.as_bytes())
+    );
+    if id == request_id {
+        format!("{id}-retry")
+    } else {
+        id
+    }
+}
+
+pub(super) fn valid_open_call_marker(raw: &Value, retried: bool) -> bool {
+    match raw.get("openCallResolution") {
+        None => !retried || raw["status"] != "ready",
+        Some(value) => {
+            retried && raw["status"] == "ready" && value == "unique-synthetic-completion"
+        }
+    }
+}
 
 pub(super) fn normalize(
     raw: &Value,
