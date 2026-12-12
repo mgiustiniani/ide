@@ -2449,6 +2449,42 @@ fn ordinary_java_references_preserve_partial_coverage_for_saved_and_overlay() {
 }
 
 #[test]
+fn legacy_empty_java_references_do_not_claim_completeness_without_discovery() {
+    let fixture = Fixture::new();
+    let mut request = fixture.request("references");
+    let raw = json!({"status":"ready", "complete":true, "total":0, "returned":0,
+        "truncated":false, "references":[]});
+    let qualify = |request: &JavaNavigationRequest, response: &Value, discovered: bool| {
+        !super::super::java_local_references::unverified_legacy_empty(request, response, discovered)
+    };
+    for include_declaration in [true, false] {
+        request.include_declaration = include_declaration;
+        assert!(!qualify(&request, &raw, false));
+        assert!(qualify(&request, &raw, true));
+        request.editor_overlay = Some(EditorOverlay { documents: vec![request.document.clone()] });
+        assert!(!qualify(&request, &raw, false));
+        request.editor_overlay = None;
+    }
+    for (field, value) in [("jvmStaticBridgeIdentity", json!({})), ("functionDeclarationKind", json!("companion")),
+        ("kotlinSourceName", json!("score")), ("sameModuleJavaMethodReferencesAnalyzed", json!(true)),
+        ("downstreamMainKotlinFunctionAnalyzed", json!(true)), ("definitionOrigin", json!("local-kotlin-source"))] {
+        let mut mixed = raw.clone();
+        mixed[field] = value;
+        assert!(qualify(&request, &mixed, false), "{field}");
+    }
+    let mut java_origin = raw.clone();
+    java_origin["definitionOrigin"] = json!("local-java-source");
+    assert!(!qualify(&request, &java_origin, false));
+    let mut nonempty = raw.clone();
+    nonempty["total"] = json!(1);
+    nonempty["returned"] = json!(1);
+    nonempty["references"] = json!([{}]);
+    assert!(qualify(&request, &nonempty, false));
+    request.kind = "definition".into();
+    assert!(qualify(&request, &raw, false));
+}
+
+#[test]
 fn local_reference_retry_is_limited_to_an_empty_partial_java_capture() {
     let fixture = Fixture::new();
     let mut request = fixture.request("references");

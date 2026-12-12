@@ -100,7 +100,7 @@ fn has_saved_kotlin_function_kind(result: &Value) -> bool {
     matches!(result["functionDeclarationKind"].as_str(), Some("top-level" | "member" | "top-level-extension"))
 }
 
-fn has_kotlin_jvm_static_identity(result: &Value) -> bool {
+pub(super) fn has_kotlin_jvm_static_identity(result: &Value) -> bool {
     result.get("jvmStaticBridgeIdentity").is_some()
         || result["functionDeclarationKind"] == "companion"
         || result.get("kotlinSourceName").is_none()
@@ -2862,7 +2862,11 @@ fn query_session(
             {
                 return Err("RefactorKit returned unadvertised dependent Java method usages.".into());
             }
-            let normalized = normalize(
+            let unverified_empty = super::java_local_references::unverified_legacy_empty(
+                request, &raw,
+                advertises_query_feature(capabilities, super::java_local_references::COMPLETE_REQUIRES_TARGET),
+            );
+            let mut normalized = normalize(
                 raw,
                 &request,
                 root,
@@ -2871,6 +2875,7 @@ fn query_session(
                 &digest(request.document.text.as_bytes()),
                 &version,
             )?;
+            if unverified_empty { normalized["complete"] = json!(false); }
             // Preserve a regular JDT result. An unresolved cursor alone does not identify a Kotlin target.
             let normalized = match kotlin_settings_error {
                 Some(message) if normalized["refusalCode"] == "java.definitionKotlinSourceUnqualified" =>

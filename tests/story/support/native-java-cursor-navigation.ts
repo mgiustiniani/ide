@@ -990,7 +990,7 @@ export class NativeJavaCursorNavigationSession {
     await this.browser().waitUntil(async () => this.browser().execute((direct) => {
       const widget = document.querySelector<HTMLElement>(".reference-zone-widget");
       return widget?.querySelector(".meta")?.textContent === "References (2)" &&
-        (direct || document.body.textContent?.includes("RefactorKit could not fully analyze references; showing JDT LS results.") === true);
+        (direct || document.body.textContent?.includes("Reference completeness could not be verified; showing JDT LS results.") === true);
     }, direct), { timeout: 30_000, interval: 50, timeoutMsg: "saved local references were not shown" });
     if (direct) await this.assertLocalReferenceTrace(2, false);
     await this.browser().keys("Escape");
@@ -1008,7 +1008,7 @@ export class NativeJavaCursorNavigationSession {
     await this.browser().waitUntil(async () => this.browser().execute((direct) => {
       const widget = document.querySelector<HTMLElement>(".reference-zone-widget");
       return widget?.querySelector(".meta")?.textContent === "References (3)" &&
-        (direct || document.body.textContent?.includes("RefactorKit could not fully analyze references; showing JDT LS results.") === true);
+        (direct || document.body.textContent?.includes("Reference completeness could not be verified; showing JDT LS results.") === true);
     }, direct), { timeout: 30_000, interval: 50, timeoutMsg: "draft local references were not shown" });
     if (direct) await this.assertLocalReferenceTrace(3, true);
     this.#proof.dirtyLocalReferencesFallback = !direct;

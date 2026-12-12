@@ -744,12 +744,12 @@ export function registerJavaNavigationProviders({
           if (!requestIsCurrent()) return null;
           if (fallback.locations) {
             onNavigationStatus?.(
-              `RefactorKit could not fully analyze references; showing JDT LS results.${fallback.reason ? ` ${fallback.reason}` : ""}`,
+              `Reference completeness could not be verified; showing JDT LS results.${fallback.reason ? ` ${fallback.reason}` : ""}`,
             );
             return fallback.locations;
           }
           onNavigationStatus?.(
-            `RefactorKit returned an incomplete set of references.${fallback.reason ? ` ${fallback.reason}` : ""}`,
+            `Reference completeness could not be verified.${fallback.reason ? ` ${fallback.reason}` : ""}`,
           );
           return [];
         }

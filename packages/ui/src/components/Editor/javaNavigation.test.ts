@@ -1174,7 +1174,7 @@ describe("Monaco Java binding navigation", () => {
     expect(locations).toHaveLength(2);
     expect(h.semantics?.references).toHaveBeenCalledOnce();
     expect(h.navigationStatus).toHaveBeenLastCalledWith(
-      "RefactorKit could not fully analyze references; showing JDT LS results.",
+      "Reference completeness could not be verified; showing JDT LS results.",
     );
     h.registration.dispose();
   });
@@ -1185,7 +1185,7 @@ describe("Monaco Java binding navigation", () => {
       ...ready(request), locations: [], sourceFiles: [], total: 0, returned: 0, complete: false,
     }));
     expect(await h.references(false)).toEqual([]);
-    expect(h.navigationStatus).toHaveBeenLastCalledWith("RefactorKit returned an incomplete set of references.");
+    expect(h.navigationStatus).toHaveBeenLastCalledWith("Reference completeness could not be verified.");
     h.registration.dispose();
   });
 
