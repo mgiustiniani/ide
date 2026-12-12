@@ -82,7 +82,7 @@ fn supports_kotlin_definition(request: &JavaNavigationRequest, capabilities: &Va
             .project_context
             .as_ref()
             .is_some_and(|context| context.gradle.is_some())
-        && advertises_kotlin_definition(capabilities, "kotlinDefinitionToolchain")
+        && advertises_query_feature(capabilities, "kotlinDefinitionToolchain")
 }
 
 fn supports_saved_kotlin_definition(
@@ -93,7 +93,7 @@ fn supports_saved_kotlin_definition(
     request.kind == "definition"
         && request.editor_overlay.is_none()
         && request.project_context.is_some()
-        && advertises_kotlin_definition(capabilities, feature)
+        && advertises_query_feature(capabilities, feature)
 }
 
 fn has_saved_kotlin_function_kind(result: &Value) -> bool {
@@ -117,7 +117,7 @@ fn supports_draft_kotlin_jvm_static_definition(
     request.kind == "definition"
         && request.editor_overlay.is_some()
         && request.project_context.is_some()
-        && advertises_kotlin_definition(
+        && advertises_query_feature(
             capabilities,
             if has_kotlin_overlay(request) {
                 KOTLIN_JVM_STATIC_MIXED_DRAFT_DEFINITION
@@ -130,7 +130,7 @@ fn supports_draft_kotlin_jvm_static_definition(
 fn supports_jvm_static_references(request: &JavaNavigationRequest, capabilities: &Value) -> bool {
     request.kind == "references"
         && request.project_context.is_some()
-        && advertises_kotlin_definition(
+        && advertises_query_feature(
             capabilities,
             if has_kotlin_overlay(request) {
                 KOTLIN_JVM_STATIC_MIXED_DRAFT_REFERENCES
@@ -145,7 +145,7 @@ fn supports_jvm_static_references(request: &JavaNavigationRequest, capabilities:
 fn supports_java_method_references(request: &JavaNavigationRequest, capabilities: &Value) -> bool {
     request.kind == "references"
         && request.project_context.is_some()
-        && advertises_kotlin_definition(
+        && advertises_query_feature(
             capabilities,
             if request.editor_overlay.is_some() {
                 JAVA_METHOD_DRAFT_REFERENCES
@@ -166,7 +166,7 @@ fn supports_java_test_navigation(request: &JavaNavigationRequest, capabilities: 
         ("references", true) => "javaDraftTestLocalJavaMethodReferences",
         _ => return false,
     };
-    advertises_kotlin_definition(capabilities, feature)
+    advertises_query_feature(capabilities, feature)
 }
 
 fn java_test_navigation_evidence(raw: &Value) -> bool {
@@ -176,12 +176,41 @@ fn java_test_navigation_evidence(raw: &Value) -> bool {
         && raw.get("downstreamMainScopes").is_none()
 }
 
-fn advertises_kotlin_definition(capabilities: &Value, feature: &str) -> bool {
+fn advertises_query_feature(capabilities: &Value, feature: &str) -> bool {
     capabilities["methods"].as_array().is_some_and(|methods| {
         methods.iter().any(|method| {
             method["name"] == "intelligence.query" && method["features"][feature] == true
         })
     })
+}
+
+fn pin_editor_overlay(
+    params: &mut Value,
+    request: &JavaNavigationRequest,
+    capabilities: &Value,
+) -> Result<Option<String>, String> {
+    let Some(overlay) = &request.editor_overlay else { return Ok(None) };
+    if !advertises_query_feature(capabilities, "javaImmutableEditorOverlayExpectedAuthority") {
+        return Ok(None);
+    }
+    if overlay.documents.iter().any(|document| !document.path.ends_with(".java")) {
+        return Ok(None);
+    }
+    let selected = overlay.documents.iter().find(|document| {
+        document.path == request.document.path && document.text == request.document.text
+    }).ok_or("The Java navigation request is missing its selected editor buffer.")?;
+    let hash = super::editor_overlay::hash(&overlay.documents);
+    params["expectedDocumentVersion"] = json!(selected.version);
+    params["expectedDocumentSha256"] = json!(digest(selected.text.as_bytes()));
+    params["expectedOverlayHash"] = json!(hash);
+    Ok(Some(hash))
+}
+
+fn verify_pinned_overlay(raw: &Value, expected: Option<&str>) -> Result<(), String> {
+    if raw["status"] == "ready" && expected.is_some_and(|hash| raw["sourceAuthority"]["overlayHash"] != hash) {
+        return Err("RefactorKit returned an uncorrelated Java editor overlay hash.".into());
+    }
+    Ok(())
 }
 
 fn kotlin_definition_toolchain(
@@ -2279,18 +2308,18 @@ fn query_session(
     let kotlin_jvm_static_references = supports_jvm_static_references(request, capabilities);
     let java_method_references = supports_java_method_references(request, capabilities);
     let kotlin_downstream_references = request.kind == "references" && request.project_context.is_some()
-        && request.editor_overlay.is_none() && advertises_kotlin_definition(capabilities, KOTLIN_DOWNSTREAM_FUNCTION_REFERENCES);
+        && request.editor_overlay.is_none() && advertises_query_feature(capabilities, KOTLIN_DOWNSTREAM_FUNCTION_REFERENCES);
     let kotlin_downstream_draft_method_references = matches!(request.kind.as_str(), "definition" | "references")
         && request.project_context.is_some() && has_jvm_source_overlay(request)
         && request.review_kotlin_target.is_none() && request.editor_refactoring.is_none()
-        && advertises_kotlin_definition(capabilities, if has_kotlin_overlay(request) {
+        && advertises_query_feature(capabilities, if has_kotlin_overlay(request) {
             KOTLIN_DOWNSTREAM_MIXED_METHOD_REFERENCES
         } else {
             KOTLIN_DOWNSTREAM_DRAFT_METHOD_REFERENCES
         });
     let java_test_navigation = supports_java_test_navigation(request, capabilities);
     let named_function_references = request.kind == "references" && request.project_context.is_some()
-        && advertises_kotlin_definition(capabilities, if request.editor_overlay.is_some() {
+        && advertises_query_feature(capabilities, if request.editor_overlay.is_some() {
             DRAFT_NAMED_FUNCTION_REFERENCES
         } else {
             SAVED_NAMED_FUNCTION_REFERENCES
@@ -2299,7 +2328,7 @@ fn query_session(
         supports_draft_kotlin_jvm_static_definition(request, capabilities);
     let kotlin_named_draft_definition = request.kind == "definition" && request.editor_overlay.is_some()
         && request.project_context.is_some()
-        && advertises_kotlin_definition(capabilities, KOTLIN_NAMED_FUNCTION_DRAFT_DEFINITION);
+        && advertises_query_feature(capabilities, KOTLIN_NAMED_FUNCTION_DRAFT_DEFINITION);
     if has_kotlin_overlay(request)
         && !(java_method_references || kotlin_jvm_static_references || kotlin_jvm_static_draft_definition
             || kotlin_named_draft_definition || named_function_references || java_test_navigation
@@ -2471,6 +2500,7 @@ fn query_session(
                 params["expectedDocumentSha256"] = json!(digest(selected.text.as_bytes()));
             }
         }
+        let expected_overlay_hash = pin_editor_overlay(&mut params, request, capabilities)?;
         if java_method_references && params.get("kotlinDefinitionToolchain").is_some() {
             params["includeSameModuleKotlinCallers"] = json!(true);
         }
@@ -2488,7 +2518,7 @@ fn query_session(
             params[key] = json!(true);
         }
         let downstream_aliases_requested = downstream_references_requested
-            && advertises_kotlin_definition(capabilities, "downstreamKotlinFunctionImportAliases");
+            && advertises_query_feature(capabilities, "downstreamKotlinFunctionImportAliases");
         if kotlin_downstream_references_requested {
             params["includeDownstreamKotlinFunctionReferences"] = json!(true);
         }
@@ -2496,7 +2526,7 @@ fn query_session(
             params["includeDownstreamKotlinFunctionAliases"] = json!(true);
         }
         if downstream_references_requested
-            && advertises_kotlin_definition(capabilities, "downstreamKotlinFunctionCallableReferences")
+            && advertises_query_feature(capabilities, "downstreamKotlinFunctionCallableReferences")
         {
             params["includeDownstreamKotlinCallableReferences"] = json!(true);
         }
@@ -2511,7 +2541,7 @@ fn query_session(
         }
         let upstream_method_references_requested = request.review_kotlin_target.is_none()
             && (transitive_function_requested || kotlin_downstream_references_requested)
-            && advertises_kotlin_definition(capabilities, KOTLIN_UPSTREAM_METHOD_REFERENCES);
+            && advertises_query_feature(capabilities, KOTLIN_UPSTREAM_METHOD_REFERENCES);
         if upstream_method_references_requested {
             params["includeDownstreamJavaMethodReferences"] = json!(true);
         }
@@ -2705,6 +2735,7 @@ fn query_session(
             if navigation_reports_stale_snapshot(&raw, request, &hash, generation) {
                 return saved_inputs_refusal(original_request, CONTEXT_CHANGED_MESSAGE);
             }
+            verify_pinned_overlay(&raw, expected_overlay_hash.as_deref())?;
             if raw.get("transitiveKotlinFunctionDefinition").is_some() && !transitive_function_requested {
                 return Err("RefactorKit returned an unadvertised transitive Kotlin function definition.".into());
             }
@@ -2774,7 +2805,7 @@ fn query_session(
             }
             if raw.get("downstreamMainScopes").is_some() && !downstream_kotlin_result
                 && !(java_method_references_requested && kotlin_toolchain_requested
-                    && advertises_kotlin_definition(capabilities, "savedJavaMethodDownstreamReferences"))
+                    && advertises_query_feature(capabilities, "savedJavaMethodDownstreamReferences"))
             {
                 return Err("RefactorKit returned unadvertised dependent Java method usages.".into());
             }

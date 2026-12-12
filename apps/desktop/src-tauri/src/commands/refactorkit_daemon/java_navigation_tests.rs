@@ -1024,8 +1024,8 @@ fn java_navigation_uses_jdt_with_an_unavailable_optional_kotlin_compiler() {
     let queried = (|| {
         let (capabilities, model, initial) =
             open_mixed_maven_navigation_context(&mut session, &fixture.root, &sdk, &repository)?;
-        assert!(advertises_kotlin_definition(&capabilities, KOTLIN_JVM_STATIC_DEFINITION));
-        assert!(advertises_kotlin_definition(&capabilities, KOTLIN_JVM_STATIC_MIXED_DRAFT_DEFINITION));
+        assert!(advertises_query_feature(&capabilities, KOTLIN_JVM_STATIC_DEFINITION));
+        assert!(advertises_query_feature(&capabilities, KOTLIN_JVM_STATIC_MIXED_DRAFT_DEFINITION));
         let mut opened = Some(initial);
         let verification = (String::from("project.context.aggregate"), json!({}));
         let mut request = fixture.request("definition");
@@ -2446,6 +2446,40 @@ fn ordinary_java_references_preserve_partial_coverage_for_saved_and_overlay() {
     assert_eq!(normalize_result(raw.clone(), &request).unwrap()["complete"], false);
     raw["sourceAuthority"]["documents"][0]["version"] = json!(999);
     assert!(normalize_result(raw, &request).is_err());
+}
+
+#[test]
+fn optional_overlay_guards_preserve_legacy_requests_and_bind_the_complete_capture() {
+    let fixture = Fixture::new();
+    let mut request = fixture.request("references");
+    let mut selected = request.document.clone();
+    selected.version += 4;
+    request.editor_overlay = Some(EditorOverlay { documents: vec![
+        selected.clone(), Document { path: HELPER_PATH.into(), text: HELPER.into(), version: 9 },
+    ] });
+    let capabilities = json!({"methods":[{"name":"intelligence.query","features":{
+        "javaImmutableEditorOverlayExpectedAuthority":true}}]});
+    let mut legacy = json!({});
+    assert!(pin_editor_overlay(&mut legacy, &request, &json!({"methods":[]})).unwrap().is_none());
+    assert_eq!(legacy, json!({}));
+    let mut params = json!({});
+    let hash = pin_editor_overlay(&mut params, &request, &capabilities).unwrap().unwrap();
+    assert_eq!(params["expectedDocumentVersion"], selected.version);
+    assert_eq!(params["expectedDocumentSha256"], digest(selected.text.as_bytes()));
+    assert_eq!(params["expectedOverlayHash"], hash);
+    assert!(verify_pinned_overlay(&json!({"status":"ready","sourceAuthority":{"overlayHash":hash}}), Some(&hash)).is_ok());
+    assert!(verify_pinned_overlay(&json!({"status":"ready","sourceAuthority":{"overlayHash":"wrong"}}), Some(&hash)).is_err());
+    assert!(verify_pinned_overlay(&json!({"status":"ready"}), Some(&hash)).is_err());
+    assert!(verify_pinned_overlay(&json!({"status":"refused"}), Some(&hash)).is_ok());
+    request.editor_overlay.as_mut().unwrap().documents[0].text.push('x');
+    assert!(pin_editor_overlay(&mut json!({}), &request, &capabilities).is_err());
+    request.editor_overlay.as_mut().unwrap().documents[0].text = selected.text;
+    let overlay = request.editor_overlay.as_mut().unwrap();
+    overlay.documents[1].path = "src/main/kotlin/Peer.kt".into();
+    overlay.documents[1].text = "fun peer() = \"😀\"".into();
+    let mut mixed = json!({});
+    assert!(pin_editor_overlay(&mut mixed, &request, &capabilities).unwrap().is_none());
+    assert_eq!(mixed, json!({}));
 }
 
 #[test]

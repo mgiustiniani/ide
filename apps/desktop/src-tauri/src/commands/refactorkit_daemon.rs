@@ -3,6 +3,7 @@
 mod application;
 mod capability_policy;
 mod contract;
+mod editor_overlay;
 pub mod java_context_commands;
 mod java_context_refactoring;
 mod java_dependency_source;

@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 
+use super::editor_overlay::hash as draft_outline_overlay_hash;
 use super::java_navigation::{
     configured_kotlin_toolchain, digest, normalize_editor_overlay_authority, point, valid_position,
     Document, Position, ProjectContext,
@@ -3040,19 +3040,6 @@ fn draft_outline(result: &Value, document: &Document, highlighting: bool) -> Res
         outline["references"] = json!(rows(references, true)?);
     }
     Ok(outline)
-}
-
-fn draft_outline_overlay_hash(documents: &[Document]) -> String {
-    let mut ordered: Vec<_> = documents.iter().collect();
-    ordered.sort_unstable_by(|left, right| left.path.encode_utf16().cmp(right.path.encode_utf16()));
-    let mut hasher = Sha256::new();
-    for document in ordered {
-        for field in [&document.path, &document.version.to_string(), &document.text] {
-            hasher.update(field.as_bytes());
-            hasher.update([0]);
-        }
-    }
-    format!("{:x}", hasher.finalize())
 }
 
 fn draft_diagnostics(result: &Value, document: &Document) -> Result<Value, &'static str> {
