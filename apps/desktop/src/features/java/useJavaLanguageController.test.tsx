@@ -733,6 +733,153 @@ describe("useJavaLanguageController", () => {
     });
   });
 
+  it("exposes editor semantics only after the ready service opens the document", async () => {
+    const path = "src/Main.java";
+    const text = "class Main {}";
+    const harness = createHarness();
+    harness.setReady(path, text);
+    const controller = renderController(harness);
+    await attachAndLoad(controller);
+    const acknowledgement = deferred<void>();
+    vi.mocked(harness.documentSync.didOpen).mockReturnValueOnce(acknowledgement.promise);
+    let opening!: Promise<void>;
+
+    await act(async () => { opening = controller.result.current.activate(path, text); });
+    expect(controller.result.current.status?.state).toBe("ready");
+    expect(controller.result.current.javaSemantics).toBeUndefined();
+
+    await act(async () => { acknowledgement.resolve(undefined); await opening; });
+    expect(controller.result.current.javaSemantics?.context?.document.path).toBe(path);
+  });
+
+  it("waits for a document close before reopening the same path", async () => {
+    const path = "src/Main.java";
+    const text = "class Main {}";
+    const harness = createHarness();
+    harness.setReady(path, text);
+    const controller = renderController(harness);
+    await attachAndLoad(controller);
+    await act(async () => { await controller.result.current.activate(path, text); });
+    const acknowledgement = deferred<void>();
+    vi.mocked(harness.documentSync.didClose).mockReturnValueOnce(acknowledgement.promise);
+    let closing!: Promise<void>;
+    await act(async () => { closing = controller.result.current.closeDocument(path); });
+    expect(harness.documentSync.didClose).toHaveBeenCalledOnce();
+    let reopening!: Promise<void>;
+    await act(async () => { reopening = controller.result.current.activate(path, text); });
+    expect(harness.documentSync.didOpen).toHaveBeenCalledOnce();
+    await act(async () => { acknowledgement.resolve(undefined); await Promise.all([closing, reopening]); });
+    expect(harness.documentSync.didOpen).toHaveBeenCalledTimes(2);
+    expect(controller.result.current.javaSemantics?.context?.document.path).toBe(path);
+  });
+
+  it("retains a reopen requested immediately after close begins", async () => {
+    const path = "src/Main.java";
+    const text = "class Main {}";
+    const harness = createHarness();
+    harness.setReady(path, text);
+    const controller = renderController(harness);
+    await attachAndLoad(controller);
+    await act(async () => { await controller.result.current.activate(path, text); });
+    await act(async () => {
+      const closing = controller.result.current.closeDocument(path);
+      const duplicateClose = controller.result.current.closeDocument(path);
+      const reopening = controller.result.current.activate(path, text);
+      expect(duplicateClose).toBe(closing);
+      await Promise.all([closing, duplicateClose, reopening]);
+    });
+    expect(harness.documentSync.didClose).toHaveBeenCalledOnce();
+    expect(harness.documentSync.didOpen).toHaveBeenCalledTimes(2);
+    expect(controller.result.current.javaSemantics?.context?.document.path).toBe(path);
+  });
+
+  it("closes a pending open before admitting a reopen", async () => {
+    const path = "src/Main.java";
+    const text = "class Main {}";
+    const harness = createHarness();
+    harness.setReady(path, text);
+    const controller = renderController(harness);
+    await attachAndLoad(controller);
+    const acknowledgement = deferred<void>();
+    vi.mocked(harness.documentSync.didOpen).mockReturnValueOnce(acknowledgement.promise);
+    let opening!: Promise<void>;
+    await act(async () => { opening = controller.result.current.activate(path, text); });
+    let closing!: Promise<void>;
+    let reopening!: Promise<void>;
+    await act(async () => {
+      closing = controller.result.current.closeDocument(path);
+      reopening = controller.result.current.activate(path, text);
+      await Promise.resolve();
+    });
+    expect(harness.documentSync.didOpen).toHaveBeenCalledOnce();
+    expect(harness.documentSync.didClose).not.toHaveBeenCalled();
+    await act(async () => {
+      acknowledgement.resolve(undefined);
+      await Promise.all([opening, closing, reopening]);
+    });
+    expect(harness.documentSync.didClose).toHaveBeenCalledOnce();
+    expect(harness.documentSync.didOpen).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(harness.documentSync.didClose).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(harness.documentSync.didOpen).mock.invocationCallOrder[1],
+    );
+  });
+
+  it.each(["buffer", "workspace"] as const)(
+    "does not reopen an obsolete document after its %s changes during close",
+    async (change) => {
+      const path = "src/Main.java";
+      const text = "class Main {}";
+      const harness = createHarness();
+      harness.setReady(path, text);
+      const controller = renderController(harness);
+      await attachAndLoad(controller);
+      await act(async () => { await controller.result.current.activate(path, text); });
+      const acknowledgement = deferred<void>();
+      vi.mocked(harness.documentSync.didClose).mockReturnValueOnce(acknowledgement.promise);
+      let closing!: Promise<void>;
+      await act(async () => { closing = controller.result.current.closeDocument(path); });
+      let reopening!: Promise<void>;
+      await act(async () => { reopening = controller.result.current.activate(path, text); });
+      let detaching: Promise<void> | undefined;
+      await act(async () => {
+        if (change === "buffer")
+          (harness.editor.bufferLifetimes as Map<string, symbol>).set(path, Symbol("replacement"));
+        else detaching = controller.result.current.detach(1);
+        acknowledgement.resolve(undefined);
+        await Promise.all([closing, reopening, detaching]);
+      });
+      expect(harness.documentSync.didOpen).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("joins concurrent reopenings and opens the latest text after close", async () => {
+    const path = "src/Main.java";
+    const text = "class Main {}";
+    const edited = "class Main { int value; }";
+    const harness = createHarness();
+    harness.setReady(path, text);
+    const controller = renderController(harness);
+    await attachAndLoad(controller);
+    await act(async () => { await controller.result.current.activate(path, text); });
+    const acknowledgement = deferred<void>();
+    vi.mocked(harness.documentSync.didClose).mockReturnValueOnce(acknowledgement.promise);
+    let closing!: Promise<void>;
+    await act(async () => { closing = controller.result.current.closeDocument(path); });
+    let first!: Promise<void>;
+    let second!: Promise<void>;
+    await act(async () => {
+      first = controller.result.current.activate(path, text);
+      second = controller.result.current.activate(path, text);
+      harness.setReady(path, edited);
+      acknowledgement.resolve(undefined);
+      await Promise.all([closing, first, second]);
+    });
+    expect(harness.documentSync.didOpen).toHaveBeenCalledTimes(2);
+    expect(harness.documentSync.didOpen).toHaveBeenLastCalledWith({
+      document: expect.objectContaining({ path, text: edited }),
+    });
+  });
+
   it.each(["first session status", "start from stopped"] as const)(
     "joins the pending Java document open after %s",
     async (transition) => {
@@ -1515,6 +1662,30 @@ describe("useJavaLanguageController", () => {
     response.resolve({ ok: true, requestId: request.requestId, result: { workspaceId: workspace.id,
       generation: 3, provider: "jdt-ls", providerVersion: "1.61.0", symbols: [], isTruncated: false } });
     await expect(pending).resolves.toMatchObject({ ok: false, error: { kind: "stale-version" } });
+  });
+
+  it("refuses workspace symbols as soon as a close is requested", async () => {
+    const harness = createHarness();
+    const source = "class Main {}";
+    harness.setReady("src/Main.java", source);
+    const response = deferred<JavaWorkspaceSymbolsResponse>();
+    vi.mocked(harness.javaIntelligence.workspaceSymbols).mockReturnValueOnce(response.promise);
+    const controller = renderController(harness);
+    await attachAndLoad(controller);
+    await act(() => controller.result.current.activate("src/Main.java", source));
+    let pending!: Promise<JavaWorkspaceSymbolsResponse>;
+    act(() => { pending = controller.result.current.searchWorkspaceSymbols("Main"); });
+    await waitFor(() => expect(harness.javaIntelligence.workspaceSymbols).toHaveBeenCalledOnce());
+    const request = vi.mocked(harness.javaIntelligence.workspaceSymbols).mock.calls[0]![0];
+    let outcome!: JavaWorkspaceSymbolsResponse;
+    await act(async () => {
+      response.resolve({ ok: true, requestId: request.requestId, result: { workspaceId: workspace.id,
+        generation: 3, provider: "jdt-ls", providerVersion: "1.61.0", symbols: [], isTruncated: false } });
+      const closing = controller.result.current.closeDocument("src/Main.java");
+      outcome = await pending;
+      await closing;
+    });
+    expect(outcome).toMatchObject({ ok: false, error: { kind: "stale-version" } });
   });
 
   it("refuses workspace symbols when another file opens and closes during the request", async () => {
@@ -2366,6 +2537,38 @@ describe("useJavaLanguageController", () => {
         range: { start: { line: 0, character: 17 }, end: { line: 0, character: 22 } }, newText: "renamedValue",
       }] }] } });
     await expect(pending).resolves.toMatchObject({ ok: false, error: { kind: "stale-version" } });
+    expect(harness.applySemanticWorkspaceEdit).not.toHaveBeenCalled();
+  });
+
+  it("refuses a rename when a companion close is requested before its reply is handled", async () => {
+    const harness = createHarness({ ...readyStatus(), capabilities: { ...readyStatus().capabilities, rename: true } });
+    const source = "class Main { int value; }";
+    harness.setReady("src/Main.java", source);
+    harness.editor.contents["src/Use.java"] = "class Use { Main main; }";
+    const response = deferred<JavaRenameResponse>();
+    vi.mocked(harness.javaIntelligence.rename).mockReturnValueOnce(response.promise);
+    const controller = renderController(harness);
+    await attachAndLoad(controller);
+    await act(() => controller.result.current.activate("src/Main.java", source));
+    await act(() => controller.result.current.activate("src/Use.java", harness.editor.contents["src/Use.java"]));
+    const semantics = controller.result.current.javaSemantics!;
+    const request = { ...semantics.context!, position: { line: 0, character: 17 }, newName: "renamedValue",
+      requestId: "rename-close-requested", cancellationId: "rename-close-requested-cancel" };
+    let pending!: Promise<JavaRenameResponse>;
+    act(() => { pending = semantics.rename!(request); });
+    await waitFor(() => expect(harness.javaIntelligence.rename).toHaveBeenCalledOnce());
+    let outcome!: JavaRenameResponse;
+    await act(async () => {
+      response.resolve({ ok: true, requestId: request.requestId, result: { workspaceId: workspace.id,
+        generation: 3, document: request.document, provider: "jdtls", providerVersion: "1.61.0",
+        documentEdits: [{ document: request.document, edits: [{
+          range: { start: { line: 0, character: 17 }, end: { line: 0, character: 22 } }, newText: "renamedValue",
+        }] }] } });
+      const closing = controller.result.current.closeDocument("src/Use.java");
+      outcome = await pending;
+      await closing;
+    });
+    expect(outcome).toMatchObject({ ok: false, error: { kind: "stale-version" } });
     expect(harness.applySemanticWorkspaceEdit).not.toHaveBeenCalled();
   });
 

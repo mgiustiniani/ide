@@ -268,6 +268,7 @@ export class NativeJavaLanguageIntelligenceSession {
     additionalJavaTemplatesExpanded: [] as string[],
     additionalJavaTemplateSavedSourcesUnchanged: [] as string[],
     hoverPresented: false,
+    reopenedDocumentHover: false,
     signatureHelpPresented: false,
     referencesPresented: false,
     referenceNavigationOpened: false,
@@ -929,6 +930,18 @@ export class NativeJavaLanguageIntelligenceSession {
     await this.inspectFieldHover("displayName");
     this.#proof.hoverPresented = true;
     await this.assertSavedSourceUnchanged();
+  }
+
+  async closeAndReopenSource() {
+    await this.surface().assertDirty(SOURCE_PATH, false);
+    await this.surface().tab(SOURCE_PATH).$(`button[aria-label="Close ${SOURCE_PATH}"]`).click();
+    await this.browser().waitUntil(async () => !(await this.surface().tab(SOURCE_PATH).isExisting()),
+      { timeout: 10_000, timeoutMsg: "The Java source tab did not close" });
+    await this.browser().$(`[role="treeitem"][data-path="${SOURCE_PATH}"]`).click();
+    await this.surface().tab(SOURCE_PATH).waitForDisplayed({ timeout: 15_000 });
+    await this.surface().assertBuffer(SOURCE_PATH, SOURCE);
+    await this.requestHover();
+    this.#proof.reopenedDocumentHover = true;
   }
 
   async reloadWebviewWithJavaDocument() {

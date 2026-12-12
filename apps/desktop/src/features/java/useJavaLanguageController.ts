@@ -165,6 +165,7 @@ type SynchronizedJavaDocument = {
   sentVersion: number;
   open: boolean;
   closing?: boolean;
+  closePromise?: Promise<void>;
   pendingText?: string;
   pendingVersion?: number;
   changeQueue: Promise<void>;
@@ -352,6 +353,12 @@ export function useJavaLanguageController(
   const sessionGradleSettingsSignatureRef = useRef<string | null>(dependencies.gradle ? null : "");
   const diagnosticsRef = useRef<Map<string, LanguageServiceDiagnosticsEvent>>(new Map());
   const documentsRef = useRef<Map<string, SynchronizedJavaDocument>>(new Map());
+  const closingPathsRef = useRef(new Map<string, {
+    workspaceId: string | null;
+    workspaceGeneration: number;
+    syncEpoch: number;
+    promise: Promise<void>;
+  }>());
   const documentTopologyRevisionRef = useRef(0);
   const activeWorkspaceEditsRef = useRef(new Map<string, { cancelled: boolean }>());
   const startupsRef = useRef<Map<string, JavaDocumentStartup>>(new Map());
@@ -597,7 +604,10 @@ export function useJavaLanguageController(
       const documentsSettled = () => {
         const editor = dependenciesRef.current.getEditorState();
         const editorLifetimes = javaEditorLifetimes(editor);
-        return ![...startupsRef.current.values()].some((startup) =>
+        return ![...closingPathsRef.current.values()].some((closing) =>
+          closing.workspaceId === workspace.id && closing.workspaceGeneration === workspaceGenerationRef.current &&
+          closing.syncEpoch === syncEpochRef.current) &&
+        ![...startupsRef.current.values()].some((startup) =>
           startup.workspaceId === workspace.id && startup.syncEpoch === syncEpochRef.current) &&
         [...documentsRef.current.values()].every((document) =>
           document.workspaceId !== workspace.id || document.generation !== status.generation ||
@@ -680,45 +690,67 @@ export function useJavaLanguageController(
         clearDiagnostics(path);
         return;
       }
+      if (document.closePromise) return document.closePromise;
       if (document.changeTimer) clearTimeout(document.changeTimer);
       documentTopologyRevisionRef.current += 1;
       document.closing = true;
       publishSemanticRevision();
-      try {
+      const closing = (async () => {
         try {
-          await flushCurrentDocument(path);
-        } catch {
-          console.warn("[App] Java document change flush failed during cleanup", { path });
-        }
-        if (document.open) {
-          if (document.pendingText !== undefined || document.sentVersion !== document.version)
+          try {
             await flushCurrentDocument(path);
-          document.open = false;
-          await dependenciesRef.current.documentSync.didClose({
-            document: {
-              workspaceId: document.workspaceId,
-              path: document.path,
-              uri: document.uri,
-              version: document.version,
-            },
-          });
+          } catch {
+            console.warn("[App] Java document change flush failed during cleanup", { path });
+          }
+          if (document.open) {
+            if (document.pendingText !== undefined || document.sentVersion !== document.version)
+              await flushCurrentDocument(path);
+            document.open = false;
+            await dependenciesRef.current.documentSync.didClose({
+              document: {
+                workspaceId: document.workspaceId,
+                path: document.path,
+                uri: document.uri,
+                version: document.version,
+              },
+            });
+          }
+        } catch {
+          // The session may already be gone. Never include source text or adapter errors in logs.
+          console.warn("[App] Java document cleanup failed", { path });
+        } finally {
+          if (documentsRef.current.get(path) === document) documentsRef.current.delete(path);
+          clearDiagnostics(path);
         }
-      } catch {
-        // The session may already be gone. Never include source text or adapter errors in logs.
-        console.warn("[App] Java document cleanup failed", { path });
-      } finally {
-        if (documentsRef.current.get(path) === document) documentsRef.current.delete(path);
-        clearDiagnostics(path);
-      }
+      })();
+      document.closePromise = closing;
+      await closing;
     },
     [clearDiagnostics, flushCurrentDocument, publishSemanticRevision],
   );
 
   const closeDocument = useCallback(
-    async (path: string): Promise<void> => {
-      if (!isJavaPath(path)) return;
-      await waitForCurrentStartup(path);
-      await closeCurrentDocument(path);
+    (path: string): Promise<void> => {
+      if (!isJavaPath(path)) return Promise.resolve();
+      const workspaceId = workspaceIdRef.current;
+      const workspaceGeneration = workspaceGenerationRef.current;
+      const syncEpoch = syncEpochRef.current;
+      const pending = closingPathsRef.current.get(path);
+      if (pending && pending.workspaceId === workspaceId &&
+        pending.workspaceGeneration === workspaceGeneration && pending.syncEpoch === syncEpoch)
+        return pending.promise;
+      documentTopologyRevisionRef.current += 1;
+      const entry = { workspaceId, workspaceGeneration, syncEpoch, promise: Promise.resolve() };
+      entry.promise = Promise.resolve().then(async () => {
+        await waitForCurrentStartup(path);
+        if (workspaceIdRef.current !== workspaceId || workspaceGenerationRef.current !== workspaceGeneration ||
+          syncEpochRef.current !== syncEpoch) return;
+        await closeCurrentDocument(path);
+      }).finally(() => {
+        if (closingPathsRef.current.get(path) === entry) closingPathsRef.current.delete(path);
+      });
+      closingPathsRef.current.set(path, entry);
+      return entry.promise;
     },
     [closeCurrentDocument, waitForCurrentStartup],
   );
@@ -926,7 +958,23 @@ export function useJavaLanguageController(
       const initialSessionGeneration = statusRef.current?.generation ?? 0;
       if (!workspace?.id || workspaceIdRef.current !== workspace.id) return;
 
-      const existing = documentsRef.current.get(path);
+      let existing = documentsRef.current.get(path);
+      const pendingClose = closingPathsRef.current.get(path);
+      const closing = pendingClose?.workspaceId === workspace.id &&
+        pendingClose.workspaceGeneration === workspaceGeneration && pendingClose.syncEpoch === syncEpoch
+        ? pendingClose.promise : existing?.closing ? existing.closePromise : undefined;
+      if (closing) {
+        const lifetime = dependenciesRef.current.getEditorState().bufferLifetimes.get(path);
+        if (lifetime === undefined) return;
+        await closing;
+        const editor = dependenciesRef.current.getEditorState();
+        if (workspaceIdRef.current !== workspace.id ||
+          workspaceGenerationRef.current !== workspaceGeneration || syncEpochRef.current !== syncEpoch ||
+          (initialSessionGeneration !== 0 && statusRef.current?.generation !== initialSessionGeneration) ||
+          editor.bufferLifetimes.get(path) !== lifetime || editor.contents[path] === undefined) return;
+        text = editor.contents[path];
+        existing = documentsRef.current.get(path);
+      }
       if (
         existing?.open &&
         existing.workspaceId === workspace.id &&
@@ -1442,9 +1490,12 @@ export function useJavaLanguageController(
       const current = documentsRef.current.get(request.document.path);
       const editor = dependenciesRef.current.getEditorState();
       const ready = dependenciesRef.current.readyActiveDocument;
+      const closing = closingPathsRef.current.get(request.document.path);
       return Boolean(
         current &&
         current.open &&
+        !(closing && closing.workspaceId === request.workspaceId &&
+          closing.workspaceGeneration === workspaceGenerationRef.current && closing.syncEpoch === syncEpochRef.current) &&
         statusRef.current?.projectJdkHome === dependenciesRef.current.projectJdkHome &&
         (statusRef.current?.serverJdkHome ?? "") ===
           (dependenciesRef.current.serverJdkHome ?? "") &&
@@ -1519,6 +1570,9 @@ export function useJavaLanguageController(
       if (!currentDocumentMatches(request)) return { state: "stale" };
       const editor = dependenciesRef.current.getEditorState();
       const editorLifetimes = javaEditorLifetimes(editor);
+      if ([...closingPathsRef.current.values()].some((closing) =>
+        closing.workspaceId === request.workspaceId && closing.workspaceGeneration === workspaceGenerationRef.current &&
+        closing.syncEpoch === syncEpochRef.current)) return { state: "stale" };
       if ([...startupsRef.current.values()].some((startup) =>
         startup.workspaceId === request.workspaceId && startup.syncEpoch === syncEpochRef.current))
         return { state: "stale" };
@@ -1563,6 +1617,9 @@ export function useJavaLanguageController(
       const editorLifetimes = javaEditorLifetimes(editor);
       return (
         currentDocumentMatches(request) &&
+        ![...closingPathsRef.current.values()].some((closing) =>
+          closing.workspaceId === request.workspaceId && closing.workspaceGeneration === workspaceGenerationRef.current &&
+          closing.syncEpoch === syncEpochRef.current) &&
         [...frame.editorLifetimes].every(([path, lifetime]) => editorLifetimes.get(path) === lifetime) &&
         [...editorLifetimes.keys()].every((path) => frame.editorLifetimes.has(path) || allowedAdditional?.has(path)) &&
         (allowedAdditional !== undefined || frame.topologyRevision === documentTopologyRevisionRef.current) &&

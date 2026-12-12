@@ -111,6 +111,8 @@ Feature: Java language service lifecycle, document sync, and untrusted intellige
   Scenario: AC-007 - Java diagnostics and intelligence reach the native editor
     Given the native Java language-intelligence GUI has an isolated Java project and installed JDT LS
     When the person starts JDT LS and opens the Java language-intelligence source
+    When the person closes and reopens the Java source
+    Then Java hover works in the reopened document without changing saved source
     When the person reloads the WebView and verifies Java hover after an edited revision
     When the person opens a Java source with an unresolved type
     Then the Problems view presents the JDT LS diagnostic without changing saved source

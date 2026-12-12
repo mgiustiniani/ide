@@ -320,6 +320,30 @@ Then<StoryWorld>(
 );
 
 When<StoryWorld>(
+  "the person closes and reopens the Java source",
+  { timeout: 45_000 },
+  async function () {
+    const value = session(this);
+    try {
+      await value.closeAndReopenSource();
+    } catch (error) {
+      value.setFailure(error);
+      await value.captureFailure();
+      throw error;
+    }
+  },
+);
+
+Then<StoryWorld>(
+  "Java hover works in the reopened document without changing saved source",
+  async function () {
+    const evidence = session(this).evidence();
+    if (!evidence.reopenedDocumentHover || !evidence.savedSourceUnchanged)
+      throw new Error("Java hover did not recover after the document was reopened");
+  },
+);
+
+When<StoryWorld>(
   "the person reloads the WebView and verifies Java hover after an edited revision",
   { timeout: 120_000 },
   async function () {
