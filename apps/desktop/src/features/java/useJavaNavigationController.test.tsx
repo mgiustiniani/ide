@@ -219,17 +219,117 @@ describe("Java navigation editor authority", () => {
       if (reason === "canceled") h.hook.result.current.navigation!.cancel(request.requestId);
       else h.editor.updateContent("Main.java", `${draft}\n// newer`);
     });
+    let beforeRelease: JavaNavigationResult | "waiting" = "waiting";
+    if (reason === "canceled") await act(async () => {
+      beforeRelease = await Promise.race([pending, new Promise<"waiting">((resolve) => setTimeout(() => resolve("waiting"), 50))]);
+    });
     let response!: JavaNavigationResult;
     await act(async () => {
       release();
       await blocker;
       response = await pending;
     });
+    if (reason === "canceled") expect(beforeRelease).toMatchObject({ status: "refused" });
     expect(response).toMatchObject({ status: "refused" });
     if (reason === "edited") expect(response).toMatchObject({ message: expect.stringMatching(/Editor buffers changed/) });
     expect(loadSaved).not.toHaveBeenCalled();
     expect(h.port.query).not.toHaveBeenCalled();
     expect(h.disk.get("Main.java")).toBe(source);
+  });
+
+  it("retires queued reads when a request ID is reused without canceling the replacement", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const blocker = matchesJvmDraftBases(async (path) => {
+      await gate;
+      return { filePath: path, content: "saved" };
+    }, [{ path: "hold-1", savedBase: "saved" }, { path: "hold-2", savedBase: "saved" }]);
+    const h = await harness(() => ({ settings: projectSettings, context: effectiveProject() }));
+    const loadSaved = vi.fn(h.props.loadSaved);
+    h.props.loadSaved = loadSaved;
+    h.hook.rerender(h.props);
+    const draft = `// draft\n${source}`;
+    h.editor.updateContent("Main.java", draft);
+    let first!: Promise<JavaNavigationResult>;
+    let replacement!: Promise<JavaNavigationResult>;
+    act(() => {
+      const current = { ...request, document: { ...request.document, text: draft } };
+      first = h.hook.result.current.navigation!.query(current);
+      replacement = h.hook.result.current.navigation!.query(current);
+    });
+    let beforeRelease: JavaNavigationResult | "waiting" = "waiting";
+    await act(async () => {
+      beforeRelease = await Promise.race([first, new Promise<"waiting">((resolve) => setTimeout(() => resolve("waiting"), 50))]);
+    });
+    let accepted!: JavaNavigationResult;
+    await act(async () => {
+      release();
+      await blocker;
+      accepted = await replacement;
+    });
+    expect(beforeRelease).toMatchObject({ status: "refused" });
+    expect(accepted).toMatchObject({ status: "ready" });
+    expect(loadSaved).toHaveBeenCalled();
+    expect(h.port.query).toHaveBeenCalledOnce();
+  });
+
+  it("retires queued reads when the workspace changes", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const blocker = matchesJvmDraftBases(async (path) => {
+      await gate;
+      return { filePath: path, content: "saved" };
+    }, [{ path: "hold-1", savedBase: "saved" }, { path: "hold-2", savedBase: "saved" }]);
+    const h = await harness(() => ({ settings: projectSettings, context: effectiveProject() }));
+    const loadSaved = vi.fn(h.props.loadSaved);
+    h.props.loadSaved = loadSaved;
+    h.hook.rerender(h.props);
+    const draft = `// draft\n${source}`;
+    h.editor.updateContent("Main.java", draft);
+    let pending!: Promise<JavaNavigationResult>;
+    act(() => {
+      pending = h.hook.result.current.navigation!.query({ ...request, document: { ...request.document, text: draft } });
+      h.context.workspaceId = "two";
+      h.context.generation = 2;
+      h.hook.rerender({ ...h.props, workspaceId: "two", generation: 2 });
+    });
+    let beforeRelease: JavaNavigationResult | "waiting" = "waiting";
+    await act(async () => {
+      beforeRelease = await Promise.race([pending, new Promise<"waiting">((resolve) => setTimeout(() => resolve("waiting"), 50))]);
+      release();
+      await blocker;
+      await pending;
+    });
+    expect(beforeRelease).toMatchObject({ status: "refused" });
+    expect(loadSaved).not.toHaveBeenCalled();
+    expect(h.port.query).not.toHaveBeenCalled();
+  });
+
+  it("cancels a queued recheck when a reviewed Java result is dismissed", async () => {
+    const h = await harness(() => ({ settings: projectSettings, context: effectiveProject() }));
+    const draft = `// draft\n${source}`;
+    h.editor.updateContent("Main.java", draft);
+    expect(await h.query({ ...request, document: { ...request.document, text: draft } })).toMatchObject({ status: "ready" });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const blocker = matchesJvmDraftBases(async (path) => {
+      await gate;
+      return { filePath: path, content: "saved" };
+    }, [{ path: "hold-1", savedBase: "saved" }, { path: "hold-2", savedBase: "saved" }]);
+    let pending!: Promise<boolean>;
+    act(() => {
+      pending = h.hook.result.current.navigation!.openLocation!(request.requestId, location);
+      h.hook.result.current.navigation!.cancel(request.requestId);
+    });
+    let beforeRelease: boolean | "waiting" = "waiting";
+    await act(async () => {
+      beforeRelease = await Promise.race([pending, new Promise<"waiting">((resolve) => setTimeout(() => resolve("waiting"), 50))]);
+      release();
+      await blocker;
+      await pending;
+    });
+    expect(beforeRelease).toBe(false);
+    expect(h.navigate).not.toHaveBeenCalled();
   });
 
   it.each(["definition", "references"] as const)("refuses Java %s while a project build file has a draft", async kind => {

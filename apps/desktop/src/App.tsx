@@ -2442,7 +2442,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
         }
         const [saved, companionsMatch] = await Promise.all([
           loadSavedKotlinSource(path),
-          matchesJvmDraftBases(loadSavedKotlinSource, companions, () => !cancellation.aborted && current()),
+          matchesJvmDraftBases(loadSavedKotlinSource, companions, () => !cancellation.aborted && current(), cancellation),
         ]);
         if (cancellation.aborted || !current()) return null;
         if (saved.filePath !== path || saved.content !== savedBase || !companionsMatch) {
@@ -2493,7 +2493,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
         }
         if (result && !editsBuffer && (cancellation.aborted ||
             !await matchesJvmDraftBases(loadSavedKotlinSource, [{ path, savedBase: saved.content }, ...companions],
-              () => !cancellation.aborted && current()))) {
+              () => !cancellation.aborted && current(), cancellation))) {
           return null;
         }
         return { result, savedText: saved.content, styleRevisions };
@@ -2508,7 +2508,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
             const verified = await readWhileKotlinEditorCurrent(editorStore.subscribe, canApply, signal, async checking => {
               const [matches, companionsMatch, styleMatches] = await Promise.all([
                 matchesSavedNavigationFile(path, savedText),
-                matchesJvmDraftBases(loadSavedKotlinSource, companions, () => !checking.aborted && canApply()),
+                matchesJvmDraftBases(loadSavedKotlinSource, companions, () => !checking.aborted && canApply(), checking),
                 style && styleRevisions
                   ? readKotlinStyleRevisions(workspaceId, generation, style.paths).then(
                       found => found.length === styleRevisions.length &&
@@ -2991,7 +2991,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     const verifySavedSource = async (text = source.text, companions = noKotlinDraftCompanions) => {
       const [matches, companionsMatch] = await Promise.all([
         matchesSavedNavigationFile(path, text),
-        matchesJvmDraftBases(loadSavedKotlinSource, companions, current),
+        matchesJvmDraftBases(loadSavedKotlinSource, companions, current, cancellation.signal),
       ]);
       if (!current()) {
         clearNotice();
@@ -3025,7 +3025,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
       if (draftCompanions) {
         const [{ filePath, content: savedText }, companionsMatch] = await Promise.all([
           loadSavedKotlinSource(path),
-          matchesJvmDraftBases(loadSavedKotlinSource, draftCompanions, current),
+          matchesJvmDraftBases(loadSavedKotlinSource, draftCompanions, current, cancellation.signal),
         ]);
         if (!current()) return clearNotice();
         if (filePath !== path) throw new Error("Could not verify the saved base of the Kotlin draft.");
@@ -3281,7 +3281,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
         if (savedSource) {
           const [matches, companionsMatch] = await Promise.all([
             matchesSavedNavigationFile(savedSource.path, savedSource.text),
-            matchesJvmDraftBases(loadSavedKotlinSource, draftCompanions ?? noKotlinDraftCompanions, current),
+            matchesJvmDraftBases(loadSavedKotlinSource, draftCompanions ?? noKotlinDraftCompanions, current, cancellation.signal),
           ]);
           if (!current()) return null;
           if (!matches || !companionsMatch) {
@@ -3295,7 +3295,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
       if (draftCompanions) {
         const [saved, companionsMatch] = await Promise.all([
           loadSavedKotlinSource(path),
-          matchesJvmDraftBases(loadSavedKotlinSource, draftCompanions, current),
+          matchesJvmDraftBases(loadSavedKotlinSource, draftCompanions, current, cancellation.signal),
         ]);
         if (!current()) return;
         if (saved.filePath !== path) throw new Error("Could not verify the saved base of the Kotlin draft.");
@@ -3539,7 +3539,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
       const { path, text, dirty } = kotlinSearch.savedSource;
       const [matches, companionsMatch] = await Promise.all([
         matchesSavedNavigationFile(path, text),
-        matchesJvmDraftBases(loadSavedKotlinSource, kotlinSearch.draftCompanions ?? noKotlinDraftCompanions, searchIsCurrent),
+        matchesJvmDraftBases(loadSavedKotlinSource, kotlinSearch.draftCompanions ?? noKotlinDraftCompanions, searchIsCurrent, signal),
       ]);
       if (!searchIsCurrent()) return false;
       if (!matches || !companionsMatch) {

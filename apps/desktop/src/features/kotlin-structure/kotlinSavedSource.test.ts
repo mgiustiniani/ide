@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { matchesJvmDraftBases } from "./kotlinSavedSource";
 
 describe("saved JVM draft bases", () => {
@@ -113,6 +113,94 @@ describe("saved JVM draft bases", () => {
     release();
     expect(await blocker).toBe(true);
     expect(await check).toBe(false);
+  });
+
+  it("finishes a canceled queued check without waiting for active reads", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const blocker = matchesJvmDraftBases(async (path) => {
+      await gate;
+      return { filePath: path, content: "saved" };
+    }, [{ path: "hold-1", savedBase: "saved" }, { path: "hold-2", savedBase: "saved" }]);
+    const cancellation = new AbortController();
+    const load = vi.fn(async (path: string) => ({ filePath: path, content: "saved" }));
+    const queued = matchesJvmDraftBases(load, [{ path: "queued", savedBase: "saved" }],
+      () => true, cancellation.signal);
+    cancellation.abort();
+    const result = await Promise.race([queued, new Promise<"waiting">((resolve) => setTimeout(() => resolve("waiting"), 50))]);
+    release();
+    await blocker;
+    expect(result).toBe(false);
+    expect(load).not.toHaveBeenCalled();
+    expect(await matchesJvmDraftBases(load, [{ path: "later", savedBase: "saved" }],
+      () => true, cancellation.signal)).toBe(false);
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  it("keeps a slot until an already-started canceled read finishes", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const started: string[] = [];
+    const load = async (path: string) => {
+      started.push(path);
+      if (path.startsWith("active")) await gate;
+      return { filePath: path, content: "saved" };
+    };
+    const cancellation = new AbortController();
+    const active = matchesJvmDraftBases(load, [
+      { path: "active-1", savedBase: "saved" }, { path: "active-2", savedBase: "saved" },
+    ], () => true, cancellation.signal);
+    await Promise.resolve();
+    expect(started).toEqual(["active-1", "active-2"]);
+    const next = matchesJvmDraftBases(load, [{ path: "next", savedBase: "saved" }]);
+    cancellation.abort();
+    await Promise.resolve();
+    expect(started).toEqual(["active-1", "active-2"]);
+    release();
+    expect(await active).toBe(false);
+    expect(await next).toBe(true);
+    expect(started).toContain("next");
+  });
+
+  it("reclaims canceled queue capacity without disturbing active reads", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const load = vi.fn(async (path: string) => {
+      if (path.startsWith("active")) await gate;
+      return { filePath: path, content: "saved" };
+    });
+    const active = matchesJvmDraftBases(load, [
+      { path: "active-1", savedBase: "saved" }, { path: "active-2", savedBase: "saved" },
+    ]);
+    const cancellations = Array.from({ length: 64 }, () => new AbortController());
+    const queued = cancellations.map((cancellation, index) => matchesJvmDraftBases(load,
+      [{ path: `queued-${index}`, savedBase: "saved" }], () => true, cancellation.signal));
+    cancellations.forEach((cancellation) => cancellation.abort());
+    const canceled = await Promise.race([Promise.all(queued),
+      new Promise<"waiting">((resolve) => setTimeout(() => resolve("waiting"), 50))]);
+    const next = matchesJvmDraftBases(load, [{ path: "next", savedBase: "saved" }]);
+    release();
+    expect(await active).toBe(true);
+    expect(await next).toBe(true);
+    expect(canceled).toEqual(Array(64).fill(false));
+    expect(load).toHaveBeenCalledTimes(3);
+  });
+
+  it("removes the cancellation listener after a queued read is admitted", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const blocker = matchesJvmDraftBases(async (path) => {
+      await gate;
+      return { filePath: path, content: "saved" };
+    }, [{ path: "hold-1", savedBase: "saved" }, { path: "hold-2", savedBase: "saved" }]);
+    const cancellation = new AbortController();
+    const removed = vi.spyOn(cancellation.signal, "removeEventListener");
+    const queued = matchesJvmDraftBases(async (path) => ({ filePath: path, content: "saved" }),
+      [{ path: "queued", savedBase: "saved" }], () => true, cancellation.signal);
+    release();
+    expect(await blocker).toBe(true);
+    expect(await queued).toBe(true);
+    expect(removed).toHaveBeenCalledWith("abort", expect.any(Function));
   });
 
   it("refuses excess queued work and releases capacity after a read failure", async () => {

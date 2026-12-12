@@ -3,6 +3,42 @@ import type { KotlinDraftDiagnosticsResult } from "@ide/contracts";
 import { expect, it, vi } from "vitest";
 import { useKotlinDiagnostics } from "./useKotlinDiagnostics";
 import { kotlinBuildDraftMessage } from "./kotlinDraftOverlay";
+import { matchesJvmDraftBases } from "./kotlinSavedSource";
+
+it("cancels a queued companion check when Kotlin diagnostics is closed", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const blocker = matchesJvmDraftBases(async (path) => {
+    await gate;
+    return { filePath: path, content: "saved" };
+  }, [{ path: "hold-1", savedBase: "saved" }, { path: "hold-2", savedBase: "saved" }]);
+  const document = {
+    path: "Probe.kt", text: "val value = 2", savedBase: "val value = 1", lifetime: Symbol(), version: 2,
+    bufferDirty: true, dirty: true, canCheckDraft: true, diskChanged: false,
+    companions: [{ path: "Peer.java", text: "class Peer {}", savedBase: "class Peer {}", lifetime: Symbol(), version: 1 }],
+  };
+  const loadSaved = vi.fn(async (path: string) => ({ filePath: path, content: document.savedBase }));
+  const readDraft = vi.fn();
+  const settings = { projectPath: ".", sdkHome: "/jdk", mavenRepository: "",
+    activeMavenProfiles: [], inactiveMavenProfiles: [] };
+  const hook = renderHook(() => useKotlinDiagnostics({
+    document, workspaceId: "workspace", generation: 1, compilerRevision: 0, draftAvailable: true,
+    settings, getCurrentDocument: () => document, isWorkspaceCurrent: () => true,
+    loadSaved, read: vi.fn(), readDraft,
+  }));
+  let pending!: Promise<void>;
+  await act(async () => { pending = hook.result.current.check(); });
+  await waitFor(() => expect(loadSaved).toHaveBeenCalledWith("Probe.kt"));
+  act(() => hook.unmount());
+  const result = await Promise.race([pending.then(() => "finished"),
+    new Promise<"waiting">((resolve) => setTimeout(() => resolve("waiting"), 50))]);
+  release();
+  await blocker;
+  await pending;
+  expect(result).toBe("finished");
+  expect(loadSaved).not.toHaveBeenCalledWith("Peer.java");
+  expect(readDraft).not.toHaveBeenCalled();
+});
 
 it.each([false, true])("retains checked open documents across tab switches (draft %s)", async draft => {
   const first = {

@@ -82,6 +82,23 @@ interface ReviewedNavigation {
   sourceLifetime: symbol | undefined;
 }
 
+interface SavedBaseAuthority {
+  identity: symbol;
+  controller: AbortController;
+}
+
+function retireSavedBaseAuthority(authorities: Map<string, SavedBaseAuthority>, requestId: string, identity?: symbol) {
+  const authority = authorities.get(requestId);
+  if (!authority || (identity !== undefined && authority.identity !== identity)) return;
+  authorities.delete(requestId);
+  authority.controller.abort();
+}
+
+function retireAllSavedBaseAuthorities(authorities: Map<string, SavedBaseAuthority>) {
+  for (const authority of authorities.values()) authority.controller.abort();
+  authorities.clear();
+}
+
 const savedOverlayChanged = "A saved file used by Java navigation changed or could not be read. Review the files on disk and resolve the location again.";
 
 /** SDK queries preserve editor drafts; navigation revokes edited or replaced buffers. */
@@ -90,6 +107,7 @@ export function useJavaNavigationController(dependencies: Dependencies) {
   latest.current = dependencies;
   const approved = useRef(new Map<string, ReviewedNavigation>());
   const pending = useRef(new Map<string, symbol>());
+  const savedBaseAuthorities = useRef(new Map<string, SavedBaseAuthority>());
   const messageRequest = useRef<string | null>(null);
   const messageAnalysisIsCurrent = useRef<(() => boolean) | undefined>(undefined);
   const lifecycle = useRef(0);
@@ -115,6 +133,7 @@ export function useJavaNavigationController(dependencies: Dependencies) {
 
   useEffect(() => {
     lifecycle.current += 1;
+    retireAllSavedBaseAuthorities(savedBaseAuthorities.current);
     approved.current.clear();
     pending.current.clear();
     messageRequest.current = null;
@@ -122,6 +141,7 @@ export function useJavaNavigationController(dependencies: Dependencies) {
     const { workspaceId, generation, port } = dependencies;
     return () => {
       lifecycle.current += 1;
+      retireAllSavedBaseAuthorities(savedBaseAuthorities.current);
       approved.current.clear();
       pending.current.clear();
       messageRequest.current = null;
@@ -138,6 +158,7 @@ export function useJavaNavigationController(dependencies: Dependencies) {
       wasPending,
     });
     pending.current.delete(requestId);
+    retireSavedBaseAuthority(savedBaseAuthorities.current, requestId);
     if (wasPending) void latest.current.port.cancel(requestId).catch(() => undefined);
     approved.current.delete(requestId);
     if (messageRequest.current === requestId) {
@@ -182,6 +203,9 @@ export function useJavaNavigationController(dependencies: Dependencies) {
         buildInputsAreCurrent?.() !== false &&
         (projectRevision === undefined || latest.current.getProjectContext?.()?.revision === projectRevision);
       const identity = Symbol(request.requestId);
+      retireSavedBaseAuthority(savedBaseAuthorities.current, request.requestId);
+      const savedBaseController = new AbortController();
+      savedBaseAuthorities.current.set(request.requestId, { identity, controller: savedBaseController });
       pending.current.set(request.requestId, identity);
       approved.current.delete(request.requestId);
       recordNavigationLifecycleEvidence({
@@ -258,7 +282,7 @@ export function useJavaNavigationController(dependencies: Dependencies) {
                         approved.current.get(request.requestId)?.analysisIsCurrent !== analysisIsCurrent)) return false;
                   try { capture.verify(); return true; } catch { return false; }
                 };
-                verifySavedBases = () => matchesJvmDraftBases(latest.current.loadSaved, bases, basesAreCurrent);
+                verifySavedBases = () => matchesJvmDraftBases(latest.current.loadSaved, bases, basesAreCurrent, savedBaseController.signal);
               }
             }
             verifyBuffers = capture.verify;
@@ -403,8 +427,11 @@ export function useJavaNavigationController(dependencies: Dependencies) {
           analysisIsCurrent,
           sourceLifetime: latest.current.editor.bufferLifetime(request.document.path),
         });
-        while (approved.current.size > 2)
-          approved.current.delete(approved.current.keys().next().value!);
+        while (approved.current.size > 2) {
+          const oldest = approved.current.keys().next().value!;
+          approved.current.delete(oldest);
+          retireSavedBaseAuthority(savedBaseAuthorities.current, oldest);
+        }
         if (result.truncated || !result.complete || result.warningCount > 0)
           publish(
             `RefactorKit returned ${result.returned} of ${result.total} ${
@@ -425,6 +452,8 @@ export function useJavaNavigationController(dependencies: Dependencies) {
       } finally {
         if (pending.current.get(request.requestId) === identity)
           pending.current.delete(request.requestId);
+        if (approved.current.get(request.requestId)?.analysisIsCurrent !== analysisIsCurrent)
+          retireSavedBaseAuthority(savedBaseAuthorities.current, request.requestId, identity);
       }
     },
     [contextMatches],
@@ -447,6 +476,7 @@ export function useJavaNavigationController(dependencies: Dependencies) {
           return false;
         if (!basesMatch || !targetMatches) {
           approved.current.delete(requestId);
+          retireSavedBaseAuthority(savedBaseAuthorities.current, requestId);
           setNotice({
             message: !basesMatch ? savedOverlayChanged
               : "The saved Kotlin target changed or could not be read. Review the file on disk and resolve the location again.",
