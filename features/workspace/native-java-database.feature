@@ -31,7 +31,7 @@ Feature: Inspect and query JDBC databases
     Given the native Java database tool has an isolated workspace and H2 driver
     When the person connects to the empty H2 database and inspects its schema
     Then the database connection is explicit and the workspace remains unchanged
-    When the person commits and rolls back on the same connection with protected pending work
+    When the person commits and rolls back on the same connection with pending work protected across provider changes
     Then committed data survives reconnection and explicitly discarded data is absent
     When the person closes the database IDE window
     Then the database IDE exits cleanly and the workspace remains unchanged

@@ -168,7 +168,7 @@ After<StoryWorld>({ tags: "@REQ-IDE-JAVA-DATABASE-001 or @REQ-IDE-DATABASE-KEY-V
 });
 
 When<StoryWorld>(
-  "the person commits and rolls back on the same connection with protected pending work",
+  "the person commits and rolls back on the same connection with pending work protected across provider changes",
   { timeout: 90_000 },
   async function () {
     const value = session(this);

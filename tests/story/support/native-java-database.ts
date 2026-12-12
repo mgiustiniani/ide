@@ -639,6 +639,26 @@ export class NativeJavaDatabaseSession {
       "SELECT name FROM notes",
     );
     this.#proof.sessionSurvivesPanelSwitch = true;
+    const selector = browser.$('[aria-label="Database provider"]');
+    await selector.selectByAttribute("value", "local-key-value");
+    await browser.$('[aria-label="Local key browser"]').waitForDisplayed({ timeout: 5_000 });
+    const secondary = browser.$('button[role="option"][title^="database-secondary"]');
+    await secondary.click();
+    await browser.waitUntil(
+      async () => (await browser.$("body").getText()).includes(
+        "Commit, roll back, or explicitly disconnect the database",
+      ),
+      { timeout: 5_000 },
+    );
+    assert.equal(
+      JSON.parse(await readFile(path.join(this.#lease!.paths.ideHome, "workspaces.json"), "utf8"))
+        .currentWorkspaceId,
+      this.#primaryId,
+    );
+    assert.equal(await secondary.getAttribute("aria-selected"), "false");
+    await selector.selectByAttribute("value", "jdbc");
+    await browser.$("td=pending").waitForDisplayed({ timeout: 5_000 });
+    this.#proof.pendingWorkspaceSwitchRefused = true;
     await this.#application.requestNativeWindowClose();
     await browser.waitUntil(
       async () =>
@@ -650,23 +670,6 @@ export class NativeJavaDatabaseSession {
     await this.#application.assertRunning();
     await browser.$("td=pending").waitForDisplayed({ timeout: 5_000 });
     this.#proof.pendingCloseRefused = true;
-    const secondary = browser.$('button[role="option"][title^="database-secondary"]');
-    await secondary.click();
-    await browser.waitUntil(
-      async () =>
-        (await browser.$("body").getText()).includes(
-          "Commit, roll back, or explicitly disconnect the database",
-        ),
-      { timeout: 5_000 },
-    );
-    assert.equal(
-      JSON.parse(await readFile(path.join(this.#lease!.paths.ideHome, "workspaces.json"), "utf8"))
-        .currentWorkspaceId,
-      this.#primaryId,
-    );
-    assert.equal(await secondary.getAttribute("aria-selected"), "false");
-    await browser.$("td=pending").waitForDisplayed({ timeout: 5_000 });
-    this.#proof.pendingWorkspaceSwitchRefused = true;
     await this.runSql(browser, "SELECT name FROM notes");
     await browser.$("td=pending").waitForDisplayed({ timeout: 5_000 });
     await browser.$("button=Rollback").click();
