@@ -12,9 +12,14 @@ export async function matchesKotlinSavedSource(load: KotlinSavedSourceLoader, pa
 export async function matchesJvmDraftBases(
   load: KotlinSavedSourceLoader, documents: readonly { path: string; savedBase: string | undefined }[],
 ) {
-  const matches = await Promise.all(documents.map(({ path, savedBase }) =>
-    savedBase !== undefined && matchesKotlinSavedSource(load, path, savedBase)));
-  return matches.every(Boolean);
+  // Leave native file workers available for other editor operations.
+  const concurrentReads = 2;
+  for (let index = 0; index < documents.length; index += concurrentReads) {
+    const matches = await Promise.all(documents.slice(index, index + concurrentReads).map(({ path, savedBase }) =>
+      savedBase !== undefined && matchesKotlinSavedSource(load, path, savedBase)));
+    if (!matches.every(Boolean)) return false;
+  }
+  return true;
 }
 
 export async function kotlinSavedContentSha256(content: string): Promise<string> {
