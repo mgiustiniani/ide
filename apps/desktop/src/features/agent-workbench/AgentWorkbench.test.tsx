@@ -181,6 +181,65 @@ describe("AI Workbench terminal contributions", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("does not revive a pending launch failure after the workbench is disabled and enabled", async () => {
+    const snapshot: AgentHarnessLaunchSnapshot = { workspaceId: "one", generation: 1,
+      availability: "available", authorized: true, busy: false, atCapacity: false, error: null,
+      harnesses: [{ id: "other", label: "Other agent" }] };
+    let reject!: (reason: Error) => void;
+    const launcher: AgentHarnessLaunchPort = {
+      subscribe: () => () => undefined, getSnapshot: () => snapshot,
+      start: () => new Promise((_resolve, fail) => { reject = fail; }),
+    };
+    const workbench = (enabled: boolean) => <AgentWorkbench launcher={launcher} workspaceId="one" generation={1}
+      enabled={enabled} isWorkspaceCurrent={() => true} openTerminal={() => undefined}>Agent</AgentWorkbench>;
+    const view = render(workbench(true));
+    fireEvent.click(screen.getByRole("button", { name: "Start Other agent" }));
+    view.rerender(workbench(false));
+    view.rerender(workbench(true));
+    await act(async () => { reject(new Error("obsolete failure")); });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("ignores a pending launch failure after leaving and returning to a workspace", async () => {
+    const snapshot: AgentHarnessLaunchSnapshot = { workspaceId: "one", generation: 1,
+      availability: "available", authorized: true, busy: false, atCapacity: false, error: null,
+      harnesses: [{ id: "other", label: "Other agent" }] };
+    let reject!: (reason: Error) => void;
+    const launcher: AgentHarnessLaunchPort = {
+      subscribe: () => () => undefined, getSnapshot: () => snapshot,
+      start: () => new Promise((_resolve, fail) => { reject = fail; }),
+    };
+    const workbench = (workspaceId: string, generation: number) => <AgentWorkbench launcher={launcher}
+      workspaceId={workspaceId} generation={generation} enabled isWorkspaceCurrent={() => true}
+      openTerminal={() => undefined}>Agent</AgentWorkbench>;
+    const view = render(workbench("one", 1));
+    fireEvent.click(screen.getByRole("button", { name: "Start Other agent" }));
+    view.rerender(workbench("two", 2));
+    view.rerender(workbench("one", 1));
+    await act(async () => { reject(new Error("obsolete failure")); });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("does not revive an old provider error after switching providers and returning", async () => {
+    const snapshot: AgentHarnessLaunchSnapshot = { workspaceId: "one", generation: 1,
+      availability: "available", authorized: true, busy: false, atCapacity: false, error: null,
+      harnesses: [{ id: "other", label: "Other agent" }] };
+    const first: AgentHarnessLaunchPort = { subscribe: () => () => undefined, getSnapshot: () => snapshot,
+      start: vi.fn().mockRejectedValue(new Error("failure")) };
+    const second: AgentHarnessLaunchPort = { subscribe: () => () => undefined, getSnapshot: () => snapshot,
+      start: vi.fn() };
+    const workbench = (launcher: AgentHarnessLaunchPort) => <AgentWorkbench launcher={launcher} workspaceId="one" generation={1}
+      enabled isWorkspaceCurrent={() => true} openTerminal={() => undefined}>Agent</AgentWorkbench>;
+    const view = render(workbench(first));
+    fireEvent.click(screen.getByRole("button", { name: "Start Other agent" }));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    view.rerender(workbench(second));
+    view.rerender(workbench(first));
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Start Other agent" }));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+  });
+
   it("explains why another harness cannot start when the terminal limit is reached", async () => {
     const item = setup(); controller = item.controller;
     await screen.findByRole("button", { name: "Open terminal to trust Codex" });

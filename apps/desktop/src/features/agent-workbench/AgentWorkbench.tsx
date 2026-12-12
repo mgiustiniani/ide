@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { useRef, useState, useSyncExternalStore } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Button } from "@ide/ui";
 import type { AgentHarnessLaunchPort } from "@ide/web-core/ports";
 
@@ -16,8 +16,9 @@ interface AgentWorkbenchProps {
 /** Presents discovered terminal harnesses alongside the existing workspace agent. */
 export function AgentWorkbench({ launcher, workspaceId, generation, enabled, isWorkspaceCurrent, openTerminal, children }: AgentWorkbenchProps) {
   const state = useSyncExternalStore(launcher.subscribe, launcher.getSnapshot);
-  const [failedLaunch, setFailedLaunch] = useState<{ launcher: AgentHarnessLaunchPort; workspaceId: string; generation: number } | null>(null);
+  const [failedLaunch, setFailedLaunch] = useState<{ launcher: AgentHarnessLaunchPort; workspaceId: string; generation: number; attempt: number } | null>(null);
   const launchAttempt = useRef(0);
+  useLayoutEffect(() => () => { launchAttempt.current += 1; }, [launcher, workspaceId, generation, enabled]);
   const current = () => {
     return enabled && isWorkspaceCurrent() && !!workspaceId && launcher.getSnapshot() === state &&
       state.workspaceId === workspaceId && state.generation === generation;
@@ -26,10 +27,10 @@ export function AgentWorkbench({ launcher, workspaceId, generation, enabled, isW
   const harnesses = ready && state.availability === "available" ? state.harnesses : [];
   const reportFailure = (attempt: number) => {
     if (launchAttempt.current === attempt && workspaceId && isWorkspaceCurrent())
-      setFailedLaunch({ launcher, workspaceId, generation });
+      setFailedLaunch({ launcher, workspaceId, generation, attempt });
   };
   const failedHere = failedLaunch?.launcher === launcher && failedLaunch.workspaceId === workspaceId &&
-    failedLaunch.generation === generation;
+    failedLaunch.generation === generation && failedLaunch.attempt === launchAttempt.current;
   return (
     <section aria-label="AI Workbench" className="flex h-full min-h-0 flex-col">
       <div aria-label="Terminal agents" className="border-b border-[var(--border-default)] bg-[var(--surface-header)] p-2 text-xs">
