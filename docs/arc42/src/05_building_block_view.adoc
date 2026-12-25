@@ -11,7 +11,14 @@ link:../../c4/workspace.dsl[docs/c4/workspace.dsl].
 * link:../../c4/containers.md[C4 Containers Diagram]
 * link:../../c4/components.md[C4 Desktop and Native Components Diagram]
 
-NOTE: TODO (PDF export): export container and component PNGs from `docs/c4/workspace.dsl` to `docs/c4/images/` and embed them here.
+.C4 Containers (`IdeContainers`)
+image::../../c4/images/IdeContainers.png[C4 Containers for Paranoid IDE,width=560]
+
+.Desktop WebView Overview (`DesktopAppOverview`)
+image::../../c4/images/DesktopAppOverview.png[C4 Desktop WebView Overview,width=640]
+
+.Rust Backend Overview (`RustBackendOverview`)
+image::../../c4/images/RustBackendOverview.png[C4 Rust Backend Overview,width=640]
 
 [cols="2,4,3",options="header"]
 |===
@@ -70,6 +77,9 @@ NOTE: TODO (PDF export): export container and component PNGs from `docs/c4/works
 See link:../../c4/java-intelligence-components.md[C4 Java Intelligence Components]
 and planned candidates in link:../../c4/planned-java-extensions.md[C4 Planned Java Extensions].
 
+.Java Intelligence Native Components (`JavaIntelligenceNativeComponents`)
+image::../../c4/images/JavaIntelligenceNativeComponents.png[Java Intelligence Native Components,width=640]
+
 [cols="3,5",options="header"]
 |===
 |Component |Responsibility
@@ -90,6 +100,9 @@ and planned candidates in link:../../c4/planned-java-extensions.md[C4 Planned Ja
 ==== Agent Workbench and Runtime Adapters
 See link:../../c4/agent-workbench-components.md[C4 Agent Workbench Components].
 
+.Agent Workbench Native Components (`AgentWorkbenchNativeComponents`)
+image::../../c4/images/AgentWorkbenchNativeComponents.png[Agent Workbench Native Components,width=640]
+
 [cols="2,6",options="header"]
 |===
 |Surface |Lifecycle and Authority
@@ -109,6 +122,9 @@ See link:../../c4/agent-workbench-components.md[C4 Agent Workbench Components].
 
 ==== Database and Protocol Engines
 See link:../../c4/database-components.md[C4 Database Components].
+
+.Database Services Components (`DatabaseServicesComponents`)
+image::../../c4/images/DatabaseServicesComponents.png[Database Services Components,width=640]
 The Database Workbench isolates provider paradigms (JDBC, Redis/Valkey key-value,
 optional MongoDB read worker) behind a shared provider catalog and per-provider
 transition guards. The Rust backend owns worker lifecycles and retires
@@ -117,6 +133,9 @@ connections when workspace authority changes.
 ==== First-party XCOM 2 Tooling
 See link:../../c4/xcom2-components.md[C4 XCOM Integration Components]
 and planned candidates in link:../../c4/planned-xcom2-extensions.md[C4 Planned XCOM Extensions].
+
+.XCOM 2 Recognition Native Components (`Xcom2RecognitionRustComponents`)
+image::../../c4/images/Xcom2RecognitionRustComponents.png[XCOM 2 Recognition Rust Components,width=640]
 XCOM 2 is bundled as first-party, evidence-activated machine and project tooling
 (Project Foundry, WOTC SDK setup transactions with exact-digest external
 approval, and lexical UnrealScript syntax highlighting) — not a generic plugin

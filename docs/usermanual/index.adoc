@@ -51,7 +51,13 @@ the right.
 * **Keymap:** open **Settings → Keymap** to switch between `Default` and `IntelliJ IDEA (Windows/Linux)` presets or customize workbench shortcuts.
 * **Panel layout:** drag separators or use keyboard controls; sizes and visibility persist across restarts. Use **Reset Panel Layout** in Commands to restore defaults.
 
-NOTE: TODO (Screenshot): capture `images/02-workbench-layout-dark.png` and `images/03-settings-appearance-keymap.png` from a running desktop release (clean demo workspace, no private paths).
+.Web workbench layout (`apps/web`) in dark theme with `App.tsx` open in Monaco. Note: interactive terminals report as unavailable in the browser build and require the desktop application.
+image::02-workbench-layout-dark.png[Paranoid IDE web workbench in dark theme showing File Explorer, App.tsx open in Monaco, and the bottom Terminal panel reporting browser unavailability,width=720]
+
+.Web workbench layout (`apps/web`) in light theme with the same demo workspace and open file.
+image::02-workbench-layout-light.png[Paranoid IDE web workbench in light theme showing File Explorer, App.tsx open in Monaco, and the bottom Terminal panel reporting browser unavailability,width=720]
+
+NOTE: TODO (Screenshot): capture `images/03-settings-appearance-keymap.png` and a native desktop workbench capture from a running desktop release (clean demo workspace, no private paths).
 
 == Editing, Saving, and Recovery
 

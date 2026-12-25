@@ -14,7 +14,8 @@ The editable C4 system context view (`IdeSystemContext`) is defined in
 link:../../c4/workspace.dsl[docs/c4/workspace.dsl] and rendered in
 link:../../c4/system-context.md[C4 System Context].
 
-NOTE: TODO (PDF export): export `IdeSystemContext` from `docs/c4/workspace.dsl` to `docs/c4/images/SystemContext.png` via `structurizr-cli` and embed it in this section.
+.C4 System Context (`IdeSystemContext`)
+image::../../c4/images/IdeSystemContext.png[C4 System Context for Paranoid IDE,width=560]
 
 === Technical Context
 

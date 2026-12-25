@@ -15,7 +15,8 @@ See link:../../c4/deployment-linux-appimage.md[C4 Linux AppImage Deployment]
 for the mapping of WebView, Rust core, and Java tooling processes onto a
 developer workstation.
 
-NOTE: TODO (PDF export): export the deployment diagram PNG from `docs/c4/workspace.dsl` to `docs/c4/images/` and embed it here.
+.Linux AppImage Deployment (`LinuxAppImageDeployment`)
+image::../../c4/images/LinuxAppImageDeployment.png[C4 Linux AppImage Deployment,width=600]
 
 === External Runtime Dependencies
 
