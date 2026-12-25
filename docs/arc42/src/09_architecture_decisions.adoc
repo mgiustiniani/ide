@@ -178,4 +178,8 @@ its context, decision, and consequences. This chapter is the authoritative index
 |Stage repository clones before workspace activation
 |Accepted
 
+|link:../../adr/0043-native-git-worktree-listing-and-agent-activity-status.adoc[0043]
+|Native Git worktree listing and agent activity status
+|Accepted
+
 |===

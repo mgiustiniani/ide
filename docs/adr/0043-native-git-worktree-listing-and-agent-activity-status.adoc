@@ -1,0 +1,34 @@
+= ADR 0043 — Native Git Worktree Listing and Agent Activity Status
+
+**Status:** Accepted.
+
+== Context
+
+Multi-repository and multi-agent development (including Synapse Linux `.worktrees/`
+and parallel RefactorKit/IDE sessions) requires seeing linked Git worktrees
+inside the IDE and distinguishing active vs idle or background-finished agent
+terminal sessions — without introducing synthetic telemetry or coupling UI
+components to Tauri APIs.
+
+== Decision
+
+1. Expose a read-only `git_workspace_worktrees` Tauri command backed by
+   `git worktree list --porcelain -z` with bounded NUL-delimited parsing,
+   workspace-generation enforcement, and trust checks. Extend
+   `GitWorkspacePort` with an optional `worktrees()` method and surface it in
+   `GitWorktreesPanel` inside the Git Source Control view.
+2. Extend `AgentHarnessSession` with optional `activity` (`working`, `idle`,
+   `exited`, `stopped`, `failed`), `lastOutputAt`, and `unseenExit` fields.
+   `WorkspaceTerminalHarnessSessions` derives these strictly from observed PTY
+   byte-cursor advances and state transitions, using a bounded idle timer and
+   clearing `unseenExit` when the user reopens the session.
+
+== Consequences
+
+* Linked Git worktrees (including detached, locked, prunable, bare, and spaced
+  paths) are visible inside the IDE without saving editor buffers or modifying
+  repository state.
+* Users see which background agent sessions are producing output, sitting idle,
+  or finished since last viewed, with zero fabricated status signals.
+* Worktree creation/removal mutations and PTY reattachment across renderer
+  reload remain follow-up slices.

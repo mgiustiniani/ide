@@ -1,10 +1,17 @@
 export type AgentHarnessSessionAction = "stop" | "close";
+export type AgentHarnessSessionActivity = "working" | "idle" | "exited" | "stopped" | "failed";
 
 /** A retained session owned by a harness provider. */
 export interface AgentHarnessSession {
   readonly id: string;
   readonly label: string;
   readonly state: "running" | "exited" | "stopped" | "failed";
+  /** Derived from observed PTY byte-cursor advances while running. */
+  readonly activity?: AgentHarnessSessionActivity;
+  /** Epoch milliseconds of the latest observed PTY output advance, if any. */
+  readonly lastOutputAt?: number | null;
+  /** True when a background session exited or failed before being reopened. */
+  readonly unseenExit?: boolean;
   readonly action: AgentHarnessSessionAction | null;
   readonly busy: boolean;
   readonly error: string | null;

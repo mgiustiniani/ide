@@ -5,6 +5,7 @@ import { GitBranchDeletePanel } from "./GitBranchDeletePanel";
 import { GitMergePanel } from "./GitMergePanel";
 import { GitHistoryPanel } from "./GitHistoryPanel";
 import { GitBlamePanel } from "./GitBlamePanel";
+import { GitWorktreesPanel } from "./GitWorktreesPanel";
 import type { GitWorkspaceController } from "./useGitWorkspaceController";
 export function GitWorkspacePanel({ controller: git }: { controller: GitWorkspaceController }) {
   const [newBranch, setNewBranch] = useState("");
@@ -348,6 +349,7 @@ export function GitWorkspacePanel({ controller: git }: { controller: GitWorkspac
             </button>
           </fieldset>
           <GitHistoryPanel key={git.workspaceKey} git={git} />
+          <GitWorktreesPanel key={`worktrees:${git.workspaceKey}`} git={git} />
           <h3 className="font-semibold">Recent commits in this workspace</h3>
           <ol aria-label="Recent Git commits" className="space-y-2">
             {git.snapshot.commits.map((commit) => (

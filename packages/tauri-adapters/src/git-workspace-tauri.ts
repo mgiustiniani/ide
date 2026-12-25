@@ -14,6 +14,7 @@ import type {
   GitWorkspaceReview,
   GitWorkspaceReviewRequest,
   GitWorkspaceSnapshot,
+  GitWorkspaceWorktreesSnapshot,
 } from "@ide/contracts";
 import type { GitWorkspacePort } from "@ide/web-core/ports";
 import { isNormalizedWorkspaceRelativePath } from "@ide/web-core/editor-open-coordinator";
@@ -268,6 +269,31 @@ export class TauriGitWorkspaceAdapter implements GitWorkspacePort {
     )
       throw new Error("Git returned invalid or stale saved-source blame. Refresh Git.");
     return value as unknown as GitWorkspaceBlame;
+  }
+  async worktrees(request: GitWorkspaceRequest): Promise<GitWorkspaceWorktreesSnapshot> {
+    const value = await invokeTauri<unknown>("git_workspace_worktrees", { request });
+    if (
+      !record(value) ||
+      !Number.isSafeInteger(value.activation) ||
+      Number(value.activation) < 0 ||
+      typeof value.repositoryRoot !== "string" ||
+      !Array.isArray(value.worktrees) ||
+      value.worktrees.length > 256 ||
+      !value.worktrees.every(
+        (item) =>
+          record(item) &&
+          typeof item.path === "string" &&
+          item.path.length > 0 &&
+          item.path.length <= 32768 &&
+          (item.head === null || oid(item.head)) &&
+          (item.branch === null || text(item.branch)) &&
+          [item.bare, item.detached, item.locked, item.prunable, item.isCurrent].every(
+            (flag) => typeof flag === "boolean",
+          ),
+      )
+    )
+      throw new Error("Git returned invalid worktree metadata. Refresh before retrying.");
+    return value as unknown as GitWorkspaceWorktreesSnapshot;
   }
   async inspect(request: GitWorkspaceRequest) {
     return snapshot(await invokeTauri<unknown>("git_workspace_status", { request }));

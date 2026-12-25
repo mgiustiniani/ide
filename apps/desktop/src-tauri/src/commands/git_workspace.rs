@@ -1085,3 +1085,4 @@ mod tests;
 pub mod history;
 
 pub mod branch_delete;
+pub mod worktrees;
