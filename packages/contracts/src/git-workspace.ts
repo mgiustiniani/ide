@@ -165,3 +165,20 @@ export interface GitWorkspaceRebasePlan {
   commits: GitWorkspaceCommit[];
   fingerprint: string;
 }
+
+export interface GitWorkspaceWorktree {
+  path: string;
+  head: string | null;
+  branch: string | null;
+  bare: boolean;
+  detached: boolean;
+  locked: boolean;
+  prunable: boolean;
+  isCurrent: boolean;
+}
+
+export interface GitWorkspaceWorktreesSnapshot {
+  activation: number;
+  repositoryRoot: string;
+  worktrees: GitWorkspaceWorktree[];
+}

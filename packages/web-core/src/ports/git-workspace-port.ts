@@ -14,6 +14,7 @@ import type {
   GitWorkspaceReview,
   GitWorkspaceReviewRequest,
   GitWorkspaceSnapshot,
+  GitWorkspaceWorktreesSnapshot,
 } from "@ide/contracts";
 
 /** Explicit local Git actions. Implementations never save editor buffers. */
@@ -25,6 +26,7 @@ export interface GitWorkspacePort {
   commitReview?(request: GitWorkspaceCommitReviewRequest): Promise<GitWorkspaceCommitReview>;
   rebasePlan?(request: GitWorkspaceRebasePlanRequest): Promise<GitWorkspaceRebasePlan>;
   blame?(request: GitWorkspaceBlameRequest): Promise<GitWorkspaceBlame>;
+  worktrees?(request: GitWorkspaceRequest): Promise<GitWorkspaceWorktreesSnapshot>;
   inspect(request: GitWorkspaceRequest): Promise<GitWorkspaceSnapshot>;
   review(request: GitWorkspaceReviewRequest): Promise<GitWorkspaceReview>;
   mutate(request: GitWorkspaceMutationRequest): Promise<GitWorkspaceSnapshot>;

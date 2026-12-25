@@ -8,6 +8,7 @@ import type {
   GitWorkspaceMutationRequest,
   GitWorkspaceReview,
   GitWorkspaceSnapshot,
+  GitWorkspaceWorktreesSnapshot,
   WorkspaceInfo,
 } from "@ide/contracts";
 import type { GitWorkspacePort } from "@ide/web-core/ports";
@@ -62,6 +63,7 @@ export function useGitWorkspaceController(dependencies: Dependencies) {
       commitReview: null as GitWorkspaceCommitReview | null,
       rebasePlan: null as GitWorkspaceRebasePlan | null,
       deletePlan: null as GitWorkspaceBranchDeletePlan | null,
+      worktrees: null as GitWorkspaceWorktreesSnapshot | null,
       error: null as string | null,
       status: null as string | null,
       busy: null as string | null,
@@ -223,6 +225,34 @@ export function useGitWorkspaceController(dependencies: Dependencies) {
     },
     [scope, current, update],
   );
+  const loadWorktrees = useCallback(async () => {
+    const port = latest.current.port;
+    if (!current(scope) || !scope.trusted || !port?.worktrees || scope.busy || writing.current)
+      return false;
+    const request = ++sequence.current;
+    scope.busy = "Listing Git worktrees…";
+    scope.error = null;
+    update();
+    try {
+      const response = await port.worktrees({
+        workspacePath: scope.root!,
+        trusted: true,
+      });
+      if (!current(scope) || sequence.current !== request || !scope.trusted) return false;
+      scope.worktrees = response;
+      return true;
+    } catch (error) {
+      if (current(scope) && sequence.current === request) {
+        scope.error = errorMessage(error);
+      }
+      return false;
+    } finally {
+      if (liveScope.current === scope && sequence.current === request) {
+        scope.busy = null;
+        update();
+      }
+    }
+  }, [scope, current, update]);
   const loadHistory = useCallback(
     async (path: string | null = null, offset = 0) => {
       const snapshot = scope.snapshot,
@@ -1047,6 +1077,9 @@ export function useGitWorkspaceController(dependencies: Dependencies) {
       snapshot && scope.commitReview?.revision === snapshot.revision ? scope.commitReview : null,
     loadHistory,
     reviewCommit,
+    supportsWorktrees: Boolean(dependencies.port?.worktrees),
+    worktrees: available ? scope.worktrees : null,
+    loadWorktrees,
     supportsBlame: Boolean(dependencies.port?.blame),
     activeFilePath:
       dependencies.activeFilePath && isNormalizedWorkspaceRelativePath(dependencies.activeFilePath)
