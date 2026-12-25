@@ -4,6 +4,11 @@ import type { SelfUpgradePort } from "@ide/web-core/ports";
 import { Button } from "@ide/ui";
 
 const STORAGE_KEY = "ide:self-upgrade:preferences";
+const DEFAULT_LAN_BASE = "http://192.168.5.161";
+
+function defaultManifestForChannel(channel: ReleaseChannel): string {
+  return `${DEFAULT_LAN_BASE}/channels/${channel}.json`;
+}
 
 interface StoredPreferences {
   channel: ReleaseChannel;
@@ -14,15 +19,29 @@ interface StoredPreferences {
 function loadPreferences(): StoredPreferences {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { channel: "preview", manifestSource: "", allowInsecureLanHttp: false };
+    if (!raw) {
+      return {
+        channel: "preview",
+        manifestSource: defaultManifestForChannel("preview"),
+        allowInsecureLanHttp: true,
+      };
+    }
     const parsed = JSON.parse(raw) as Partial<StoredPreferences>;
+    const channel: ReleaseChannel = parsed.channel === "stable" ? "stable" : "preview";
     return {
-      channel: parsed.channel === "stable" ? "stable" : "preview",
-      manifestSource: typeof parsed.manifestSource === "string" ? parsed.manifestSource : "",
+      channel,
+      manifestSource:
+        typeof parsed.manifestSource === "string" && parsed.manifestSource.trim()
+          ? parsed.manifestSource
+          : defaultManifestForChannel(channel),
       allowInsecureLanHttp: parsed.allowInsecureLanHttp === true,
     };
   } catch {
-    return { channel: "preview", manifestSource: "", allowInsecureLanHttp: false };
+    return {
+      channel: "preview",
+      manifestSource: defaultManifestForChannel("preview"),
+      allowInsecureLanHttp: true,
+    };
   }
 }
 
@@ -97,6 +116,9 @@ export function UpdatesSettings({ port }: { port: SelfUpgradePort }) {
             onChange={(event) => {
               const next: ReleaseChannel =
                 event.target.value === "stable" ? "stable" : "preview";
+              if (manifestSource === defaultManifestForChannel(channel)) {
+                setManifestSource(defaultManifestForChannel(next));
+              }
               setChannel(next);
               setResult(null);
             }}
@@ -112,7 +134,7 @@ export function UpdatesSettings({ port }: { port: SelfUpgradePort }) {
           <input
             type="text"
             aria-label="Manifest URL or local path"
-            placeholder="http://192.168.5.161:<port>/channels/preview.json"
+            placeholder="http://192.168.5.161/channels/preview.json"
             value={manifestSource}
             disabled={checking}
             onChange={(event) => setManifestSource(event.target.value)}

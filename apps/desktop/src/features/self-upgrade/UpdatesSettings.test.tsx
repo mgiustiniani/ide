@@ -49,7 +49,7 @@ it("checks a manifest explicitly and displays digest, signature presence, and ap
   expect(port.checkForUpdate).toHaveBeenCalledWith({
     channel: "preview",
     manifestSource: "/tmp/releases/channels/preview.json",
-    allowInsecureLanHttp: false,
+    allowInsecureLanHttp: true,
   });
   expect(screen.getByRole("status").textContent).toContain("Update available: 0.2.0-preview");
   expect(screen.getByText(/Present \(verify with your PKI hook/)).toBeDefined();
@@ -78,4 +78,17 @@ it("reports up-to-date status and surfaces manifest failures honestly", async ()
     fireEvent.click(screen.getByRole("button", { name: "Check for updates" }));
   });
   expect(screen.getByRole("alert").textContent).toContain("channel mismatch");
+});
+
+it("defaults to the LAN port-80 manifest URL and updates when switching channel", () => {
+  const port = { checkForUpdate: vi.fn() };
+  render(<UpdatesSettings port={port} />);
+
+  const input = screen.getByLabelText("Manifest URL or local path") as HTMLInputElement;
+  expect(input.value).toBe("http://192.168.5.161/channels/preview.json");
+
+  fireEvent.change(screen.getByLabelText("Release channel"), {
+    target: { value: "stable" },
+  });
+  expect(input.value).toBe("http://192.168.5.161/channels/stable.json");
 });
