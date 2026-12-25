@@ -30,7 +30,7 @@ export function StatusBar({
   branch = "main",
 }: StatusBarProps): JSX.Element {
   return (
-    <div className="statusbar statusbar-gradient">
+    <div className="statusbar">
       <div className="statusbar-left">
         <span className="statusbar-item">
           <Icon type="git-branch" size={12} className="mr-0.5" />

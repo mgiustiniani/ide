@@ -18,7 +18,7 @@ export interface CommandPaletteCommand {
 export interface CommandPaletteProps {
   readonly open: boolean;
   readonly commands: readonly CommandPaletteCommand[];
-  readonly onOpen: () => void;
+  readonly onOpen?: () => void;
   readonly onClose: () => void;
 }
 
@@ -31,7 +31,6 @@ export function CommandPalette({
 }: CommandPaletteProps): JSX.Element | null {
   const inputRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLElement>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
   const openRef = useRef(open);
   const callbacksRef = useRef({ onOpen, onClose });
   const [query, setQuery] = useState("");
@@ -39,6 +38,7 @@ export function CommandPalette({
   const [error, setError] = useState<string | null>(null);
   openRef.current = open;
   callbacksRef.current = { onOpen, onClose };
+  const localShortcut = onOpen !== undefined;
 
   const filteredCommands = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -54,16 +54,23 @@ export function CommandPalette({
 
   useEffect(() => {
     if (!open) return;
-    previousFocusRef.current =
+    const previousFocus =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setQuery("");
     setSelectedIndex(0);
     setError(null);
-    requestAnimationFrame(() => inputRef.current?.focus());
-    return () => previousFocusRef.current?.focus();
+    const focusFrame = requestAnimationFrame(() => {
+      if (document.activeElement === previousFocus || document.activeElement === document.body)
+        inputRef.current?.focus();
+    });
+    return () => {
+      cancelAnimationFrame(focusFrame);
+      if (document.activeElement === document.body) previousFocus?.focus();
+    };
   }, [open]);
 
   useEffect(() => {
+    if (!localShortcut) return;
     const handleGlobalShortcut = (event: globalThis.KeyboardEvent) => {
       if (
         event.defaultPrevented ||
@@ -81,11 +88,11 @@ export function CommandPalette({
 
       event.preventDefault();
       if (openRef.current) callbacksRef.current.onClose();
-      else callbacksRef.current.onOpen();
+      else callbacksRef.current.onOpen?.();
     };
     window.addEventListener("keydown", handleGlobalShortcut);
     return () => window.removeEventListener("keydown", handleGlobalShortcut);
-  }, []);
+  }, [localShortcut]);
 
   if (!open) return null;
 

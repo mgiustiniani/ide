@@ -31,5 +31,12 @@ export interface KeyValueInspection extends KeyValueSessionScope {
   keyType: string;
   expiry: { state: "missing" } | { state: "persistent" } | { state: "expires"; milliseconds: string };
   valueBase64: string | null;
-  valueStatus: "available" | "missing" | "unsupported";
+  valueStatus: "available" | "missing" | "unsupported" | "sampled";
+  collectionSample?: KeyValueCollectionSample;
 }
+
+/** Hash entries are field/value pairs. Sorted-set entries are member/score pairs. */
+export type KeyValueCollectionSample = { readonly limited: boolean } & (
+  | { readonly kind: "list" | "set"; readonly entries: readonly string[] }
+  | { readonly kind: "hash" | "sortedSet"; readonly entries: readonly (readonly [string, string])[] }
+);

@@ -13,22 +13,22 @@ import type { FileTreePort, WorkspaceFileSearchPort } from "@ide/web-core/ports"
  * Parses a raw FileEntry from Rust into the contract FileNode shape.
  * The Rust side returns camelCase fields: name, path, type ("file"|"directory"), children.
  */
-function normalizePathSeparators(path: string): string {
-  return path.replace(/\\/g, "/").replace(/\/+/g, "/");
+function normalizePathSeparators(path: string, windows: boolean): string {
+  return (windows ? path.replace(/\\/g, "/") : path).replace(/\/+/g, "/");
 }
 
 function stripTrailingSlash(path: string): string {
   return path.length > 1 ? path.replace(/\/+$/g, "") : path;
 }
 
-function normalizeNodePath(path: string): string {
-  const normalized = normalizePathSeparators(path).replace(/^\.\//, "");
+function normalizeNodePath(path: string, windows: boolean): string {
+  const normalized = normalizePathSeparators(path, windows).replace(/^\.\//, "");
   return stripTrailingSlash(normalized);
 }
 
-function joinNodePath(parentPath: string, childPath: string): string {
-  const parent = normalizeNodePath(parentPath);
-  const child = normalizeNodePath(childPath);
+function joinNodePath(parentPath: string, childPath: string, windows: boolean): string {
+  const parent = normalizeNodePath(parentPath, windows);
+  const child = normalizeNodePath(childPath, windows);
 
   if (!parent || parent === ".") {
     return child;
@@ -41,9 +41,9 @@ function joinNodePath(parentPath: string, childPath: string): string {
   return `${parent}/${child}`;
 }
 
-function relativePathInside(parentPath: string, childPath: string): string | null {
-  const parent = stripTrailingSlash(normalizePathSeparators(parentPath));
-  const child = stripTrailingSlash(normalizePathSeparators(childPath));
+function relativePathInside(parentPath: string, childPath: string, windows: boolean): string | null {
+  const parent = stripTrailingSlash(normalizePathSeparators(parentPath, windows));
+  const child = stripTrailingSlash(normalizePathSeparators(childPath, windows));
 
   if (child === parent) {
     return "";
@@ -69,33 +69,35 @@ function deriveNodePath(
 ): string {
   const name = entry.name as string;
   const rawEntryPath = entryPath(entry);
+  // Native POSIX paths may contain a literal backslash. Only Windows roots use it as a separator.
+  const windows = /^(?:[A-Za-z]:[\\/]|\\\\)/u.test(rootEntryPath ?? "");
 
   if (rawEntryPath && rootEntryPath) {
-    const relativeToRoot = relativePathInside(rootEntryPath, rawEntryPath);
+    const relativeToRoot = relativePathInside(rootEntryPath, rawEntryPath, windows);
     if (relativeToRoot !== null) {
-      return normalizeNodePath(relativeToRoot);
+      return normalizeNodePath(relativeToRoot, windows);
     }
   }
 
   if (rawEntryPath && parentEntryPath) {
-    const relativeToParent = relativePathInside(parentEntryPath, rawEntryPath);
+    const relativeToParent = relativePathInside(parentEntryPath, rawEntryPath, windows);
     if (relativeToParent !== null) {
-      return joinNodePath(parentNodePath, relativeToParent);
+      return joinNodePath(parentNodePath, relativeToParent, windows);
     }
   }
 
   if (rawEntryPath && !isAbsolutePath(rawEntryPath)) {
-    return normalizeNodePath(rawEntryPath);
+    return normalizeNodePath(rawEntryPath, windows);
   }
 
   // Fall back to the old name-based construction only when Rust did not give
   // us a usable path. This keeps clicks aligned with the path checked by the
   // Rust workspace guard instead of accidentally inventing a sibling path.
-  return joinNodePath(parentNodePath, name);
+  return joinNodePath(parentNodePath, name, windows);
 }
 
 function nodeIdFromPath(path: string): string {
-  return `node-${path.replace(/[\/\.]/g, "-")}`;
+  return `node-${path}`;
 }
 
 function normalizeWorkspaceFileSearchResult(
@@ -180,6 +182,7 @@ function fileEntryToNode(
 export class TauriFileTreeAdapter implements FileTreePort, WorkspaceFileSearchPort {
   private workspaceRootPath: string | null = null;
   private workspaceGeneration: number | null = null;
+  private latestRootRead: object | null = null;
 
   private expectedWorkspaceRoot(): string {
     if (!this.workspaceRootPath) {
@@ -197,6 +200,8 @@ export class TauriFileTreeAdapter implements FileTreePort, WorkspaceFileSearchPo
 
   /** Retrieve the root-level nodes from the project directory. */
   async getRoot(): Promise<FileNode[]> {
+    const request = {};
+    this.latestRootRead = request;
     this.workspaceRootPath = null;
     this.workspaceGeneration = null;
     // Use the current working directory as the root. The Rust command
@@ -207,20 +212,23 @@ export class TauriFileTreeAdapter implements FileTreePort, WorkspaceFileSearchPo
 
     const entry = result as Record<string, unknown>;
     const children = entry.children as Array<Record<string, unknown>> | undefined;
-    this.workspaceRootPath = entryPath(entry);
-    this.workspaceGeneration =
-      typeof entry.workspaceGeneration === "number" &&
-      Number.isSafeInteger(entry.workspaceGeneration) &&
-      entry.workspaceGeneration >= 0
-        ? entry.workspaceGeneration
-        : null;
+    const root = entryPath(entry);
+    if (this.latestRootRead === request) {
+      this.workspaceRootPath = root;
+      this.workspaceGeneration =
+        typeof entry.workspaceGeneration === "number" &&
+        Number.isSafeInteger(entry.workspaceGeneration) &&
+        entry.workspaceGeneration >= 0
+          ? entry.workspaceGeneration
+          : null;
+    }
 
     if (!Array.isArray(children)) {
       return [];
     }
 
     return children.map((child) =>
-      fileEntryToNode(child, "", this.workspaceRootPath, this.workspaceRootPath),
+      fileEntryToNode(child, "", root, root),
     );
   }
 

@@ -145,6 +145,28 @@ it("correlates persistent session ownership and requires the requested transacti
   });
 });
 
+it("correlates the savepoint outcome and rejects a different or malformed savepoint stack", async () => {
+  const adapter = new TauriJavaDatabaseAdapter();
+  const scope = {
+    workspaceId: request.workspaceId, generation: request.generation, requestId: "rollback-to-1",
+    sessionId: "a".repeat(32),
+  };
+  const session = {
+    autoCommit: false, supportsTransactions: true, ddlCausesCommit: true, statementsSinceBoundary: 4,
+    sessionId: scope.sessionId, savepoints: [1, 3],
+  };
+  const command = { ...scope, action: "rollback-to" as const, savepointId: 3 };
+  const result = { ...scope, savepointId: 3, outcome: "savepoint-rolled-back", session };
+  vi.mocked(invoke).mockResolvedValueOnce(result);
+  await expect(adapter.controlSession(command)).resolves.toEqual({ ...command, session, outcome: "savepoint-rolled-back" });
+  vi.mocked(invoke).mockResolvedValueOnce({ ...result, savepointId: 1 });
+  await expect(adapter.controlSession(command)).rejects.toThrow("Uncorrelated JDBC savepoint");
+  vi.mocked(invoke).mockResolvedValueOnce({ ...result, session: { ...session, savepoints: [3, 3] } });
+  await expect(adapter.controlSession(command)).rejects.toThrow("Malformed or mismatched JDBC session");
+  vi.mocked(invoke).mockResolvedValueOnce({ ...result, session: { ...session, savepoints: [1, 3, 4] } });
+  await expect(adapter.controlSession(command)).rejects.toThrow("Uncorrelated JDBC savepoint");
+});
+
 describe("unusable connection responses", () => {
   beforeEach(() => vi.mocked(invoke).mockReset());
   afterEach(() => vi.mocked(invoke).mockReset());
@@ -331,6 +353,41 @@ describe("captured SQL result export boundary", () => {
   });
 });
 
+describe("JDBC index metadata", () => {
+  const inspection = {
+    workspaceId: "one", generation: 2, requestId: "indices", sessionId: "a".repeat(32),
+    table: { catalog: null, schema: "PUBLIC", name: "Job_%" },
+  };
+  const compound = {
+    name: "by_route", qualifier: null, unique: true, filter: null,
+    columns: [{ name: "route", direction: "descending" }, { name: "priority", direction: "ascending" }],
+  };
+  const result = {
+    ...inspection, indexes: [compound],
+    session: { sessionId: inspection.sessionId, autoCommit: false, supportsTransactions: true,
+      ddlCausesCommit: true, statementsSinceBoundary: 1 },
+  };
+
+  it("retains compound index order and uses the selected JDBC session and table", async () => {
+    vi.mocked(invoke).mockReset();
+    vi.mocked(invoke).mockResolvedValue(result);
+    await expect(new TauriJavaDatabaseAdapter().inspectIndexes(inspection)).resolves.toEqual(result);
+    expect(invoke).toHaveBeenCalledExactlyOnceWith("inspect_java_database_indexes", { request: inspection });
+  });
+
+  it.each([
+    { table: { ...inspection.table, schema: "OTHER" } },
+    { requestId: "retired" },
+    { indexes: [compound, compound] },
+    { indexes: [{ ...compound, columns: [{ name: "route", direction: "random" }] }] },
+    { session: { ...result.session, sessionId: "b".repeat(32) } },
+  ])("rejects foreign or malformed index metadata %o", async change => {
+    vi.mocked(invoke).mockReset();
+    vi.mocked(invoke).mockResolvedValue({ ...result, ...change });
+    await expect(new TauriJavaDatabaseAdapter().inspectIndexes(inspection)).rejects.toThrow();
+  });
+});
+
 describe("estimated JDBC plan boundary", () => {
   const scope = {
     workspaceId: "one",
@@ -364,8 +421,24 @@ describe("estimated JDBC plan boundary", () => {
     expect(value.planDialect).toBe("h2");
     expect(value.session.sessionId).toBe(scope.sessionId);
   });
+  it("retains SQLite plan steps and refuses an ordinary result labeled as a plan", async () => {
+    vi.mocked(invoke).mockReset();
+    vi.mocked(invoke).mockResolvedValueOnce({
+      ...result(),
+      planDialect: "sqlite",
+      columns: ["id", "parent", "notused", "detail"].map(name => ({ name, typeName: "TEXT" })),
+      rows: [["2", "0", "32", "SEARCH notes USING INTEGER PRIMARY KEY (rowid=?)"]],
+    }).mockResolvedValueOnce({ ...result(), planDialect: "sqlite" });
+    const adapter = new TauriJavaDatabaseAdapter();
+    await expect(adapter.explainSession(scope)).resolves.toMatchObject({
+      planDialect: "sqlite",
+      rows: [["2", "0", "32", expect.stringContaining("SEARCH notes")]],
+    });
+    await expect(adapter.explainSession(scope)).rejects.toThrow("supported estimated query plan");
+  });
   it.each([
     { planDialect: undefined },
+    { planDialect: "oracle" },
     { planDialect: "postgresql" },
     { updateCount: 1 },
     { session: { ...result().session, sessionId: "b".repeat(32) } },
@@ -376,6 +449,22 @@ describe("estimated JDBC plan boundary", () => {
     vi.mocked(invoke).mockReset();
     vi.mocked(invoke).mockResolvedValue({ ...result(), ...change });
     await expect(new TauriJavaDatabaseAdapter().explainSession(scope)).rejects.toThrow();
+  });
+  it("preserves PostgreSQL plan lines and requires at least one non-null line", async () => {
+    const plan = {
+      ...result(),
+      planDialect: "postgresql",
+      columns: [{ name: "QUERY PLAN", typeName: "text" }],
+      rows: [["Delete on notes"], ["  -> Index Scan using notes_pkey"]],
+    };
+    vi.mocked(invoke).mockReset();
+    vi.mocked(invoke).mockResolvedValueOnce(plan)
+      .mockResolvedValueOnce({ ...plan, rows: [] })
+      .mockResolvedValueOnce({ ...plan, rows: [[null]] });
+    const adapter = new TauriJavaDatabaseAdapter();
+    await expect(adapter.explainSession(scope)).resolves.toMatchObject({ rows: plan.rows, planDialect: "postgresql" });
+    await expect(adapter.explainSession(scope)).rejects.toThrow("supported estimated query plan");
+    await expect(adapter.explainSession(scope)).rejects.toThrow("supported estimated query plan");
   });
   it("does not accept an unknown plan dialect in metadata", async () => {
     vi.mocked(invoke).mockReset();

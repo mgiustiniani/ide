@@ -401,7 +401,7 @@ export function AiAgentPanel({
                                 </p>
                               )}
                               {command.location ? (
-                                <p className="mt-0.5 truncate text-[10px] text-[var(--text-tertiary)]">
+                                <p className="mt-0.5 truncate text-[10px] text-[var(--text-muted)]">
                                   Source: {command.location}
                                 </p>
                               ) : null}

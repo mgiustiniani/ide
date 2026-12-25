@@ -11,7 +11,7 @@ import { Terminal as XtermTerminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import type { TerminalOutput } from "@ide/contracts";
 import "@xterm/xterm/css/xterm.css";
-import { terminalTheme, useTerminalTheme } from "./terminal-theme";
+import { terminalAppearanceOptions, useTerminalTheme } from "./terminal-theme";
 import { Icon } from "../ui/Icon";
 
 export interface TerminalProps {
@@ -90,7 +90,7 @@ export function Terminal({
       cursorStyle: "block",
       fontSize: 14,
       fontFamily: '"JetBrains Mono", "Fira Code", monospace',
-      theme: terminalTheme(xtermRef.current),
+      ...terminalAppearanceOptions(xtermRef.current),
       allowTransparency: false,
       convertEol: true,
       // Enable input handling

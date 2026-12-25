@@ -26,10 +26,12 @@ const defaultLayout: PanelLayoutType = {
     bottomPanel: { visible: true, active: false },
   },
   sizes: {
+    ...DEFAULT_PANEL_LAYOUT.sizes,
     leftSidebarWidth: 280,
     bottomPanelHeight: 250,
   },
   minSizes: {
+    ...DEFAULT_PANEL_LAYOUT.minSizes,
     leftSidebarWidth: 160,
     bottomPanelHeight: 80,
   },
@@ -188,6 +190,8 @@ describe("PanelLayout", () => {
     expect(activityRail.contains(bottomPanel)).toBe(false);
     expect(searchSidebar.contains(bottomPanel)).toBe(false);
     expect(workspace.nextElementSibling).toBe(statusBar);
+    expect(verticalResizeHandle.getAttribute("aria-controls")).toBe(searchSidebar.id);
+    expect(horizontalResizeHandle.getAttribute("aria-controls")).toBe(bottomPanel.id);
 
     expect(screen.getByTestId("terminal")).toBeDefined();
     expect(bottomPanel.hidden).toBe(false);
@@ -234,6 +238,7 @@ describe("PanelLayout", () => {
   it("preserves separator ARIA values and keyboard resize behavior", () => {
     const onResizeLeft = vi.fn();
     const onResizeBottom = vi.fn();
+    const onResizeCommit = vi.fn();
 
     render(
       React.createElement(PanelLayout, {
@@ -243,6 +248,7 @@ describe("PanelLayout", () => {
         layout: defaultLayout,
         onResizeLeft,
         onResizeBottom,
+        onResizeCommit,
       }),
     );
 
@@ -265,11 +271,15 @@ describe("PanelLayout", () => {
 
     expect(onResizeLeft.mock.calls).toEqual([[270], [290]]);
     expect(onResizeBottom.mock.calls).toEqual([[260], [240]]);
+    expect(onResizeCommit.mock.calls).toEqual([
+      ["leftSidebar"], ["leftSidebar"], ["bottomPanel"], ["bottomPanel"],
+    ]);
   });
 
   it("preserves drag resize behavior for both panel boundaries", () => {
     const onResizeLeft = vi.fn();
     const onResizeBottom = vi.fn();
+    const onResizeCommit = vi.fn();
 
     render(
       React.createElement(PanelLayout, {
@@ -279,6 +289,7 @@ describe("PanelLayout", () => {
         layout: defaultLayout,
         onResizeLeft,
         onResizeBottom,
+        onResizeCommit,
       }),
     );
 
@@ -288,6 +299,7 @@ describe("PanelLayout", () => {
     fireEvent.mouseDown(verticalResizeHandle, { clientX: 400 });
     fireEvent.mouseMove(document, { clientX: 450 });
     expect(onResizeLeft).toHaveBeenLastCalledWith(330);
+    expect(onResizeCommit).not.toHaveBeenCalled();
     fireEvent.mouseUp(document);
 
     fireEvent.mouseDown(verticalResizeHandle, { clientX: 400 });
@@ -304,6 +316,9 @@ describe("PanelLayout", () => {
     fireEvent.mouseMove(document, { clientY: 450 });
     expect(onResizeBottom).toHaveBeenLastCalledWith(200);
     fireEvent.mouseUp(document);
+    expect(onResizeCommit.mock.calls).toEqual([
+      ["leftSidebar"], ["leftSidebar"], ["bottomPanel"], ["bottomPanel"],
+    ]);
   });
 
   it("does not expose sidebar or bottom-panel toggles without their optional callbacks", () => {
@@ -360,10 +375,36 @@ describe("PanelLayout", () => {
     expect(expandSidebar.tagName).toBe("BUTTON");
     expect(expandSidebar.getAttribute("aria-label")).toBe("Expand sidebar");
     expect(expandSidebar.getAttribute("aria-expanded")).toBe("false");
+    expect(expandSidebar.getAttribute("aria-controls")).toBe(screen.getByRole("tabpanel", { hidden: true }).id);
 
     fireEvent.click(expandSidebar);
 
     expect(onToggleLeftSidebar).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Explorer" }));
+  });
+
+  it("reopens a collapsed sidebar when its selected tab is activated", () => {
+    function Workbench() {
+      const [visible, setVisible] = React.useState(false);
+      return React.createElement(PanelLayout, {
+        leftSidebar: React.createElement("div", null, "Project files"),
+        mainContent: null,
+        bottomContent: null,
+        layout: {
+          ...defaultLayout,
+          visibility: { ...defaultLayout.visibility, leftSidebar: { visible, active: false } },
+        },
+        onResizeLeft: vi.fn(),
+        onResizeBottom: vi.fn(),
+        onToggleLeftSidebar: () => setVisible(!visible),
+      });
+    }
+    render(React.createElement(Workbench));
+
+    fireEvent.click(screen.getByRole("tab", { name: "Explorer" }));
+
+    expect(screen.getByText("Project files")).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Expand sidebar" })).toBeNull();
   });
 
   it("keeps the exact bottom toggle available in expanded and hidden states", () => {
@@ -466,10 +507,12 @@ describe("PanelLayout", () => {
 
     const workspace = container.querySelector(".ide-workspace") as HTMLElement;
     const activityRail = screen.getByRole("navigation", { name: "Primary activity" });
-    const sidebar = screen.getByRole("tabpanel", { name: "Explorer" });
+    const sidebar = screen.getByRole("tabpanel", { hidden: true });
     const contentColumn = container.querySelector(".ide-content-column") as HTMLElement;
 
     expect(screen.queryByText("Sidebar Content")).toBeNull();
+    expect(screen.queryByRole("tabpanel")).toBeNull();
+    expect(sidebar.getAttribute("aria-labelledby")).toBe(screen.getByRole("tab", { name: "Explorer" }).id);
     expect(sidebar.style.width).toBe("0px");
     expect(sidebar.style.minWidth).toBe("0px");
     expect(screen.queryByRole("separator", { name: "Resize file explorer" })).toBeNull();
@@ -579,8 +622,6 @@ describe("PanelLayout", () => {
     const tabList = within(activityNavigation).getByRole("tablist");
     const explorerTab = within(tabList).getByRole("tab", { name: "Explorer" });
     const searchTab = within(tabList).getByRole("tab", { name: "Search" });
-    const docsTab = within(tabList).getByRole("tab", { name: "Docs" });
-    const settingsTab = within(tabList).getByRole("tab", { name: "Settings" });
     const activityPanel = screen.getByRole("tabpanel", { name: "Search" });
 
     expect(tabList.getAttribute("aria-orientation")).toBe("vertical");
@@ -592,10 +633,7 @@ describe("PanelLayout", () => {
     expect(explorerTab.getAttribute("aria-controls")).toBe(activityPanel.id);
     expect(activityPanel.getAttribute("aria-labelledby")).toBe(searchTab.id);
     expect(within(activityPanel).getByText("Host semantic search")).toBeDefined();
-    expect(docsTab.getAttribute("aria-disabled")).toBe("true");
-    expect(settingsTab.getAttribute("aria-disabled")).toBe("true");
-    expect(docsTab.getAttribute("aria-controls")).toBeNull();
-    expect(settingsTab.getAttribute("aria-controls")).toBeNull();
+    expect(within(tabList).getAllByRole("tab")).toHaveLength(2);
 
     fireEvent.click(explorerTab);
 
@@ -677,16 +715,12 @@ describe("PanelLayout", () => {
       "Search",
       "XCOM 2 Project",
       "Database",
-      "Docs",
-      "Settings",
     ]);
 
     const explorerTab = within(navigation).getByRole("tab", { name: "Explorer" });
     const searchTab = within(navigation).getByRole("tab", { name: "Search" });
     const xcomTab = within(navigation).getByRole("tab", { name: "XCOM 2 Project" });
     const databaseTab = within(navigation).getByRole("tab", { name: "Database" });
-    const docsTab = within(navigation).getByRole("tab", { name: "Docs" });
-    const settingsTab = within(navigation).getByRole("tab", { name: "Settings" });
     const panel = screen.getByRole("tabpanel", { name: "XCOM 2 Project" });
 
     expect(xcomTab.title).toBe("Inspect XCOM 2 project recognition");
@@ -697,8 +731,6 @@ describe("PanelLayout", () => {
     for (const tab of [explorerTab, searchTab, xcomTab, databaseTab]) {
       expect(tab.getAttribute("aria-controls")).toBe(panel.id);
     }
-    expect(docsTab.getAttribute("aria-controls")).toBeNull();
-    expect(settingsTab.getAttribute("aria-controls")).toBeNull();
     expect(within(panel).getByText("Recognition evidence")).toBeDefined();
   });
 
@@ -724,7 +756,7 @@ describe("PanelLayout", () => {
     );
 
     const navigation = screen.getByRole("navigation", { name: "Primary activity" });
-    expect(within(navigation).getAllByRole("tab")).toHaveLength(4);
+    expect(within(navigation).getAllByRole("tab")).toHaveLength(1);
     for (const id of ["explorer", "search", "docs", "settings"]) {
       expect(within(navigation).queryByRole("tab", { name: `Injected ${id}` })).toBeNull();
       expect(screen.queryByText(`Injected ${id} content`)).toBeNull();
@@ -877,6 +909,48 @@ describe("PanelLayout", () => {
     ).toBeDefined();
   });
 
+  it("routes grouped views through one keyboard-accessible activity", async () => {
+    const navigation = { id: "navigation", label: "Navigation" };
+    const contributions = [
+      { id: "java", label: "Java", group: navigation, content: "Java symbols" },
+      { id: "run", label: "Run", content: "Run configuration" },
+      { id: "kotlin", label: "Kotlin", group: navigation, content: "Kotlin symbols" },
+    ];
+    function Layout() {
+      const [activity, setActivity] = React.useState("explorer");
+      return React.createElement(PanelLayout, {
+        leftSidebar: "Files",
+        activityContributions: contributions,
+        activeActivity: activity,
+        onActivityChange: setActivity,
+        mainContent: "Editor",
+        bottomContent: "Terminal",
+        layout: defaultLayout,
+        onResizeLeft: vi.fn(),
+        onResizeBottom: vi.fn(),
+      });
+    }
+
+    render(React.createElement(Layout));
+    const explorer = screen.getByRole("tab", { name: "Explorer" });
+    const tab = screen.getByRole("tab", { name: "Navigation" });
+    const keys = userEvent.setup();
+    explorer.focus();
+    await keys.keyboard("{ArrowDown}");
+    expect(document.activeElement).toBe(tab);
+    expect(screen.getByRole("tabpanel", { name: "Navigation" }).textContent).toContain("Java symbols");
+    const picker = screen.getByRole("combobox", { name: "Navigation view" });
+    await keys.selectOptions(picker, "kotlin");
+    expect(tab.getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("tabpanel", { name: "Navigation" }).textContent).toContain("Kotlin symbols");
+    expect(screen.queryByRole("tab", { name: "Kotlin" })).toBeNull();
+    expect(screen.queryByText("Java symbols")).toBeNull();
+    tab.focus();
+    await keys.keyboard("{ArrowDown}");
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Run" }));
+    expect(screen.queryByRole("combobox", { name: "Navigation view" })).toBeNull();
+  });
+
   it("falls back to Explorer after the selected contribution is removed", () => {
     const createLayout = (
       activityContributions: readonly Readonly<PanelLayoutActivityContribution>[],
@@ -955,11 +1029,9 @@ describe("PanelLayout", () => {
       }),
     );
 
-    const searchTab = screen.getByRole("tab", { name: "Search" });
     const explorerTab = screen.getByRole("tab", { name: "Explorer" });
 
-    expect(searchTab.getAttribute("aria-disabled")).toBe("true");
-    expect((searchTab as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole("tab", { name: "Search" })).toBeNull();
     expect(explorerTab.getAttribute("aria-selected")).toBe("true");
     expect(
       within(screen.getByRole("tabpanel", { name: "Explorer" })).getByText("Explorer files"),

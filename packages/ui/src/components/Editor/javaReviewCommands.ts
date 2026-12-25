@@ -10,6 +10,7 @@ interface EditorReviewCommand {
 export const javaReviewCommands = {
   "format-file": { input: "document", editorLabel: "Review Java formatting", paletteLabel: "Review Java Formatting" },
   "organize-imports": { input: "document", editorLabel: "Review Java imports", paletteLabel: "Review Java Imports", shortcut: "Shift+Alt+O" },
+  "cleanup-file": { input: "document", editorLabel: "Review Java file cleanup", paletteLabel: "Review Java File Cleanup" },
   "rename-class": { input: "cursor", editorLabel: "Review type rename at cursor", paletteLabel: "Review Java Type Rename", shortcut: "Shift+F6" },
   "rename-member": { input: "cursor", editorLabel: "Review member rename at cursor", paletteLabel: "Review Java Member Rename", shortcut: "F2" },
   "rename-symbol": { input: "cursor", editorLabel: "Review Java rename at cursor", paletteLabel: "Review Java Rename", shortcut: "F2" },
@@ -38,6 +39,8 @@ export const javaReviewCommands = {
   "push-down-member": { input: "cursor", paletteLabel: "Review Push Down Method" },
   "move-member": { input: "cursor", editorLabel: "Review Java Move Member at cursor", paletteLabel: "Review Move Member" },
   "lsp-change-visibility": { input: "cursor", editorLabel: "Review Java visibility change at cursor", paletteLabel: "Review Java Visibility Change" },
+  "lsp-change-field-type": { input: "cursor", editorLabel: "Review Java field widening in editor", paletteLabel: "Review Java Field Widening in Editor" },
+  "lsp-encapsulate-field": { input: "cursor", editorLabel: "Review Java field encapsulation in editor", paletteLabel: "Review Java Field Encapsulation in Editor" },
   "lsp-extract-parameter": { input: "selection", editorLabel: "Review Java Extract Parameter" },
   "lsp-extract-superclass": { input: "cursor", editorLabel: "Review Java Extract Superclass at cursor", paletteLabel: "Review Java Extract Superclass" },
 } as const satisfies Readonly<Record<string, EditorReviewCommand>>;

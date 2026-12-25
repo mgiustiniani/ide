@@ -89,9 +89,12 @@ export interface JavaIntelligencePanelProps {
   ) => void | Promise<unknown>;
   /** Query the symbol at the current editor cursor with JDT LS references. */
   onQueryJavaReferences?: () => Promise<JavaReferencesResponse>;
+  onCancelJavaReferences?: () => void;
   onNavigateJavaReference?: (location: JavaReferenceLocation) => void | Promise<unknown>;
   /** Query definitions for the current synchronized Java buffer using JDT LS. */
   onQueryJavaDefinitions?: (kind?: "definition" | "typeDefinition") => Promise<JavaDefinitionsResponse>;
+  /** Workspace, document version and cursor identity for JDT LS navigation results. */
+  javaCursorScope?: string;
   javaDefinitionScope?: string;
   onCancelJavaDefinitions?: () => void;
   onNavigateJavaDefinition?: (location: JavaReferenceLocation) => void | Promise<unknown>;
@@ -642,8 +645,10 @@ export function JavaIntelligencePanel({
   onQueryJavaPosition,
   onNavigateJavaPosition,
   onQueryJavaReferences,
+  onCancelJavaReferences,
   onNavigateJavaReference,
   onQueryJavaDefinitions,
+  javaCursorScope,
   javaDefinitionScope,
   onCancelJavaDefinitions,
   onNavigateJavaDefinition,
@@ -735,13 +740,25 @@ export function JavaIntelligencePanel({
   useEffect(
     () => () => {
       workspaceSymbolSearchSequence.current += 1;
+      onCancelWorkspaceSymbolSearch?.();
+    },
+    [onCancelWorkspaceSymbolSearch],
+  );
+
+  useEffect(() => {
+    setJavaReferencesBusy(false);
+    setJavaReferences(null);
+    setJavaReferencesError(null);
+    setJavaCallHierarchyBusy(false);
+    setJavaCallHierarchy(null);
+    setJavaCallHierarchyError(null);
+    return () => {
       javaReferencesSequence.current += 1;
       javaCallHierarchySequence.current += 1;
-      onCancelWorkspaceSymbolSearch?.();
+      onCancelJavaReferences?.();
       onCancelJavaCallHierarchy?.();
-    },
-    [onCancelJavaCallHierarchy, onCancelWorkspaceSymbolSearch],
-  );
+    };
+  }, [javaCursorScope, onCancelJavaReferences, onCancelJavaCallHierarchy]);
 
   useEffect(() => {
     setJavaDefinitionsBusy(false);
@@ -751,7 +768,7 @@ export function JavaIntelligencePanel({
       javaDefinitionsSequence.current += 1;
       onCancelJavaDefinitions?.();
     };
-  }, [javaDefinitionScope, onCancelJavaDefinitions]);
+  }, [javaCursorScope, javaDefinitionScope, onCancelJavaDefinitions]);
 
   useEffect(() => {
     if (focusWorkspaceSymbolSearch > 0 && !isSettingsMode) {

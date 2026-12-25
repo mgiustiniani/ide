@@ -26,6 +26,56 @@ describe("TauriWorkspaceAdapter", () => {
     invokeMock.mockReset();
   });
 
+  it("uses only the identifier returned by the native folder chooser", async () => {
+    const adapter = new TauriWorkspaceAdapter();
+    const workspace = { id: "one", name: "One", rootPath: "/one", authorityRevision: 7 };
+    invokeMock.mockResolvedValueOnce(null).mockResolvedValueOnce("12")
+      .mockResolvedValueOnce(workspace).mockResolvedValueOnce(null);
+    await expect(adapter.folders.choose()).resolves.toBeNull();
+    await expect(adapter.folders.choose()).resolves.toBe("12");
+    await expect(adapter.folders.activate("12")).resolves.toEqual(workspace);
+    await adapter.folders.discard("12");
+    expect(invokeMock.mock.calls).toEqual([
+      ["choose_workspace_folder", undefined],
+      ["choose_workspace_folder", undefined],
+      ["activate_workspace_folder", { selectionId: "12" }],
+      ["discard_workspace_folder", { selectionId: "12" }],
+    ]);
+
+    invokeMock.mockResolvedValueOnce({ path: "/unchecked/path" });
+    await expect(adapter.folders.choose()).rejects.toThrow("invalid folder selection identifier");
+  });
+
+  it("accepts activation authority only from successful native activation responses", async () => {
+    const adapter = new TauriWorkspaceAdapter();
+    const workspace = { id: "one", name: "One", rootPath: "/one" };
+    invokeMock.mockResolvedValueOnce({ ...workspace, authorityRevision: 7 });
+    await expect(adapter.ensureCurrentWorkspace()).resolves.toEqual({ ...workspace, authorityRevision: 7 });
+    invokeMock.mockResolvedValueOnce({ currentWorkspaceId: "one", workspaces: [{ ...workspace, authorityRevision: 99 }] });
+    await expect(adapter.listWorkspaces()).resolves.toEqual({ currentWorkspaceId: "one", workspaces: [workspace] });
+    invokeMock.mockResolvedValueOnce({ ...workspace, authorityRevision: -1 });
+    await expect(adapter.switchWorkspace("one")).rejects.toThrow("invalid authorityRevision");
+  });
+
+  it("uses the chosen parent for clone and activates only the separate completed selection", async () => {
+    const adapter = new TauriWorkspaceAdapter();
+    const port = adapter.repositoryClone;
+    const request = { selectionId: "12", source: "/source", directoryName: "copy" };
+    const completed = { selectionId: "13", path: "/parent/copy" };
+    const workspace = { id: "copy", name: "Copy", rootPath: "/parent/copy" };
+    invokeMock.mockResolvedValueOnce(true)
+      .mockResolvedValueOnce({ selectionId: "12", parentPath: "/parent" })
+      .mockResolvedValueOnce(completed).mockResolvedValueOnce(workspace);
+    await expect(port.available()).resolves.toBe(true);
+    await expect(port.chooseParent()).resolves.toEqual({ selectionId: "12", parentPath: "/parent" });
+    await expect(port.clone("12", "/source", "copy")).resolves.toEqual(completed);
+    expect(invokeMock).toHaveBeenLastCalledWith("clone_workspace_repository", request);
+    await expect(adapter.folders.activate(completed.selectionId)).resolves.toEqual(workspace);
+    expect(invokeMock).toHaveBeenLastCalledWith("activate_workspace_folder", { selectionId: "13" });
+    invokeMock.mockResolvedValueOnce({ selectionId: "13", path: "relative" });
+    await expect(port.clone("12", "/source", "copy")).rejects.toThrow("invalid clone path");
+  });
+
   it("invokes ensure_current_workspace and returns normalized workspace info", async () => {
     const adapter = new TauriWorkspaceAdapter();
 

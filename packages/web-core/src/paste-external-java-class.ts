@@ -38,7 +38,7 @@ export type PasteExternalJavaClassState =
   | { status: "checking-capability" }
   | { status: "previewing" }
   | { status: "applying"; planId: string }
-  | { status: "unavailable"; message: string }
+  | { status: "unavailable"; reason: "capability" | "request"; message: string }
   | {
       status: "refused";
       kind: PasteExternalJavaClassRefusalKind;
@@ -54,9 +54,16 @@ export interface PasteExternalJavaClassOptions {
   maxClipboardLength?: number;
 }
 
+export interface PasteExternalJavaClassApplyObserver {
+  onFailure?(): Promise<void>;
+  onApplied?(result: ApplyRefactorKitPlanResult): void;
+}
+
 const DEFAULT_MAX_CLIPBOARD_LENGTH = 1_048_576;
 const CAPABILITY_UNAVAILABLE_MESSAGE =
-  "Paste Java Class is unavailable because RefactorKit does not advertise java.importExternalClass with targetDirectory preview, apply, and rollback support.";
+  "Paste Java Class is unavailable because RefactorKit does not advertise a targetDirectory preview with discard support.";
+const APPLY_UNAVAILABLE_MESSAGE =
+  "Apply is unavailable because the installed RefactorKit does not establish the required import safety and rollback support.";
 
 /**
  * Coordinates an explicit clipboard paste without inspecting Java source or writing files.
@@ -107,12 +114,11 @@ export class PasteExternalJavaClass {
       if (
         !capability.supported ||
         !capability.targetDirectory ||
-        !capability.preview ||
-        !capability.apply ||
-        !capability.rollback
+        !capability.preview
       ) {
         return this.setIfCurrent(operation, {
           status: "unavailable",
+          reason: "capability",
           message: CAPABILITY_UNAVAILABLE_MESSAGE,
         });
       }
@@ -187,11 +193,22 @@ export class PasteExternalJavaClass {
         });
       }
 
-      return this.setIfCurrent(operation, { status: "preview", plan });
+      const reviewedPlan = (capability.apply && capability.rollback) || !plan.applyEligibility.eligible
+        ? plan
+        : {
+            ...plan,
+            applyEligibility: {
+              ...plan.applyEligibility,
+              eligible: false,
+              blockers: [...plan.applyEligibility.blockers, APPLY_UNAVAILABLE_MESSAGE],
+            },
+          };
+      return this.setIfCurrent(operation, { status: "preview", plan: reviewedPlan });
     } catch {
       return this.setIfCurrent(operation, {
         status: "unavailable",
-        message: "Paste Java Class is unavailable because the RefactorKit request failed.",
+        reason: "request",
+        message: "The clipboard or RefactorKit request failed. Check both and try again.",
       });
     } finally {
       // Do not retain clipboard source in the use-case object after request completion.
@@ -199,7 +216,18 @@ export class PasteExternalJavaClass {
     }
   }
 
-  async apply(approval: PasteExternalJavaClassApproval): Promise<PasteExternalJavaClassState> {
+  /**
+   * A retired Apply may still succeed at the provider. The optional retired
+   * callback can reconcile that result; its caller must recheck workspace
+   * authority. The completion callback receives only a correlated response.
+   * The failure callback reports an unconfirmed outcome without provider text;
+   * it does not prove whether the provider wrote anything.
+   */
+  async apply(
+    approval: PasteExternalJavaClassApproval,
+    onRetiredApply?: (result: ApplyRefactorKitPlanResult) => Promise<void>,
+    observer?: PasteExternalJavaClassApplyObserver,
+  ): Promise<PasteExternalJavaClassState> {
     const current = this.stateValue;
     if (current.status !== "preview" || current.plan.status !== "ready") {
       this.stateValue = {
@@ -225,6 +253,7 @@ export class PasteExternalJavaClass {
         kind: "approval-mismatch",
         reasons: ["The plan or workspace selection changed after preview. Preview again."],
       };
+      this.discardPlanIfNeeded(plan);
       return this.stateValue;
     }
 
@@ -239,12 +268,36 @@ export class PasteExternalJavaClass {
         requestId: approval.requestId,
         approval: approval.approval,
       });
+      if (result.planId !== plan.planId) throw new Error("Uncorrelated Apply response.");
+      try {
+        observer?.onApplied?.(result);
+      } catch {
+        // A consumer callback cannot turn a confirmed transaction into a provider failure.
+      }
+      // Cancellation retires the review, but cannot undo an already admitted
+      // provider transaction. Allow its owner to reconcile the affected tree
+      // without restoring the retired state.
+      if (!this.isCurrent(operation) && onRetiredApply) {
+        try {
+          await onRetiredApply(result);
+        } catch {
+          // Reconciliation is best-effort; do not replace a newer review.
+        }
+        return this.stateValue;
+      }
       return this.setIfCurrent(operation, { status: "applied", result });
     } catch {
+      if (observer?.onFailure) {
+        try {
+          await observer.onFailure();
+        } catch {
+          // Reporting and reconciliation are best-effort and must not expose provider details.
+        }
+      }
       return this.setIfCurrent(operation, {
         status: "refused",
         kind: "plan-error",
-        reasons: ["RefactorKit could not apply the reviewed patch plan."],
+        reasons: ["The import outcome could not be confirmed. Refresh the workspace and compare open buffers with disk."],
       });
     }
   }

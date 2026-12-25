@@ -1,10 +1,11 @@
 // ---------------------------------------------------------------------------
 // @ide/contracts – Panel Layout Types
 // ---------------------------------------------------------------------------
-// Shared types describing the three‑panel IDE layout.
+// Shared types describing the IDE layout.
 
 /** Identifies one of the three IDE panels. */
 export type PanelId = "leftSidebar" | "mainArea" | "bottomPanel";
+export type ResizablePanel = "leftSidebar" | "rightSidebar" | "bottomPanel";
 
 /** Visibility state for a single panel. */
 export interface PanelVisibility {
@@ -18,6 +19,8 @@ export interface PanelVisibility {
 export interface PanelSize {
   /** Width of the left sidebar (pixels). */
   leftSidebarWidth: number;
+  /** Preferred width of the optional right dock (pixels). */
+  rightSidebarWidth: number;
   /** Height of the bottom panel (pixels). */
   bottomPanelHeight: number;
 }
@@ -41,10 +44,12 @@ export const DEFAULT_PANEL_LAYOUT: PanelLayout = {
   },
   sizes: {
     leftSidebarWidth: 320,
+    rightSidebarWidth: 420,
     bottomPanelHeight: 300,
   },
   minSizes: {
     leftSidebarWidth: 220,
+    rightSidebarWidth: 320,
     bottomPanelHeight: 120,
   },
 };

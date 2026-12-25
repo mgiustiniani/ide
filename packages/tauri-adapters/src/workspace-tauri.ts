@@ -8,7 +8,7 @@
 import { WORKSPACE_MARKER_FOLDER, WORKSPACE_REGISTRY_VERSION } from "@ide/contracts";
 import { TauriAdapterError, invokeTauri } from "./errors";
 import type { WorkspaceInfo, WorkspaceRegistry } from "@ide/contracts";
-import type { WorkspacePort } from "@ide/web-core/ports";
+import type { WorkspaceClonePort, WorkspaceFolderPort, WorkspacePort } from "@ide/web-core/ports";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -96,6 +96,20 @@ function optionalRegistryVersion(
   return WORKSPACE_REGISTRY_VERSION;
 }
 
+function folderSelectionId(command: string, value: unknown): string {
+  if (typeof value !== "string" || !/^[1-9]\d{0,19}$/.test(value))
+    throw invalidShape(command, "invalid folder selection identifier", value);
+  return value;
+}
+
+function clonePath(command: string, response: unknown, key: "path" | "parentPath") {
+  const record = requireRecord(command, response);
+  const path = record[key];
+  if (typeof path !== "string" || !path.startsWith("/") || path.includes("\0"))
+    throw invalidShape(command, "invalid clone path", response);
+  return { path, selectionId: folderSelectionId(command, record.selectionId) };
+}
+
 function optionalMarkerFolder(
   command: string,
   response: unknown,
@@ -113,7 +127,7 @@ function optionalMarkerFolder(
   return WORKSPACE_MARKER_FOLDER;
 }
 
-function normalizeWorkspaceInfo(command: string, response: unknown): WorkspaceInfo {
+function normalizeWorkspaceInfo(command: string, response: unknown, activation = false): WorkspaceInfo {
   const record = requireRecord(command, response);
   const workspace: WorkspaceInfo = {
     id: requireString(command, response, record, "id"),
@@ -133,6 +147,14 @@ function normalizeWorkspaceInfo(command: string, response: unknown): WorkspaceIn
   }
   if (lastOpenedAt !== undefined) {
     workspace.lastOpenedAt = lastOpenedAt;
+  }
+
+  if (activation && record.authorityRevision !== undefined && record.authorityRevision !== null) {
+    const revision = record.authorityRevision;
+    if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 1) {
+      throw invalidShape(command, "invalid authorityRevision", response);
+    }
+    workspace.authorityRevision = revision;
   }
 
   return workspace;
@@ -184,12 +206,55 @@ function normalizeWorkspaceRegistry(command: string, response: unknown): Workspa
 }
 
 export class TauriWorkspaceAdapter implements WorkspacePort {
+  readonly folders: WorkspaceFolderPort = {
+    async choose() {
+      const command = "choose_workspace_folder";
+      const selection = await invokeTauri<unknown>(command);
+      if (selection === null) return null;
+      return folderSelectionId(command, selection);
+    },
+    activate(selectionId) {
+      return enqueueRootActivation(async () => {
+        const command = "activate_workspace_folder";
+        const response = await invokeTauri<unknown>(command, { selectionId });
+        return normalizeWorkspaceInfo(command, response, true);
+      });
+    },
+    async discard(selectionId) {
+      await invokeTauri("discard_workspace_folder", { selectionId });
+    },
+  };
+
+  readonly repositoryClone: WorkspaceClonePort = {
+    async available() {
+      const command = "workspace_clone_available";
+      const available = await invokeTauri<unknown>(command);
+      if (typeof available !== "boolean") throw invalidShape(command, "invalid availability", available);
+      return available;
+    },
+    async chooseParent() {
+      const command = "choose_workspace_clone_parent";
+      const result = await invokeTauri<unknown>(command);
+      if (result === null) return null;
+      const { selectionId, path } = clonePath(command, result, "parentPath");
+      return { selectionId, parentPath: path };
+    },
+    async clone(selectionId, source, directoryName) {
+      const command = "clone_workspace_repository";
+      const result = await invokeTauri<unknown>(command, { selectionId, source, directoryName });
+      return clonePath(command, result, "path");
+    },
+    async cancel(selectionId) {
+      await invokeTauri("cancel_workspace_clone", { selectionId });
+    },
+  };
+
   /** Ensure the current workspace marker/registry exist and return workspace metadata. */
   ensureCurrentWorkspace(): Promise<WorkspaceInfo> {
     return enqueueRootActivation(async () => {
       const command = "ensure_current_workspace";
       const response = await invokeTauri<unknown>(command);
-      return normalizeWorkspaceInfo(command, response);
+      return normalizeWorkspaceInfo(command, response, true);
     });
   }
 
@@ -210,7 +275,7 @@ export class TauriWorkspaceAdapter implements WorkspacePort {
     return enqueueRootActivation(async () => {
       const command = "switch_workspace";
       const response = await invokeTauri<unknown>(command, { workspaceId });
-      return normalizeWorkspaceInfo(command, response);
+      return normalizeWorkspaceInfo(command, response, true);
     });
   }
 }

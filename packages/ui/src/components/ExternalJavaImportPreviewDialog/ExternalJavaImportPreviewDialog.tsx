@@ -5,9 +5,10 @@ import type {
 } from "@ide/contracts";
 import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "../ui/Button";
+import { RefactorKitPatchDiff } from "../RefactorKitPatchDiff";
 
 export type ExternalJavaImportPreviewStatus =
-  "loading" | "unavailable" | "refused" | "preview" | "applying" | "applied" | "error";
+  "loading" | "unavailable" | "refused" | "preview" | "applying" | "applied" | "rolling-back" | "rolled-back" | "rollback-refused" | "rollback-error" | "error";
 
 export interface ExternalJavaImportPreviewDialogProps {
   status: ExternalJavaImportPreviewStatus;
@@ -19,6 +20,7 @@ export interface ExternalJavaImportPreviewDialogProps {
   onCancel: () => void;
   /** Receives the exact backend plan currently displayed and acknowledged. */
   onApply: (plan: RefactorKitPatchPlan) => void;
+  onRollback?: () => void;
 }
 
 function TextList({ items, empty }: { items: readonly string[]; empty?: string }): JSX.Element {
@@ -99,6 +101,7 @@ export function ExternalJavaImportPreviewDialog({
   errorMessage,
   onCancel,
   onApply,
+  onRollback,
 }: ExternalJavaImportPreviewDialogProps): JSX.Element {
   const titleId = useId();
   const descriptionId = useId();
@@ -193,6 +196,11 @@ export function ExternalJavaImportPreviewDialog({
           )}
           {status === "applying" && (
             <Notice tone="info">Applying the approved import transaction…</Notice>
+          )}
+          {status === "rolling-back" && <Notice tone="info">Undoing the import transaction…</Notice>}
+          {status === "rolled-back" && <Notice tone="success">Import undone.{errorMessage ? ` ${errorMessage}` : ""}</Notice>}
+          {(status === "rollback-refused" || status === "rollback-error" || ((status === "preview" || status === "applied") && errorMessage)) && (
+            <Notice tone="warning">{errorMessage ?? "The import could not be undone."}</Notice>
           )}
           {status === "error" && (
             <Notice tone="error">
@@ -293,22 +301,7 @@ export function ExternalJavaImportPreviewDialog({
               </Section>
 
               <Section title="Diff">
-                <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded bg-[var(--surface-background)] p-3 text-xs">
-                  {plan.renderedDiff || "No rendered diff returned"}
-                </pre>
-                {plan.structuredDiff.map((diff) => (
-                  <div key={`${diff.change}-${diff.path}`} className="space-y-1">
-                    <p className="text-xs font-medium">
-                      {diff.change.toUpperCase()} <code>{diff.path}</code>
-                    </p>
-                    {diff.hunks.map((hunk, index) => (
-                      <pre
-                        key={`${index}-${hunk.oldStart}-${hunk.newStart}`}
-                        className="max-h-48 overflow-auto whitespace-pre-wrap rounded bg-[var(--surface-background)] p-2 text-xs"
-                      >{`@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@\n${hunk.lines.join("\n")}`}</pre>
-                    ))}
-                  </div>
-                ))}
+                <RefactorKitPatchDiff renderedDiff={plan.renderedDiff} structuredDiff={plan.structuredDiff} />
               </Section>
 
               <Section title="Evidence and risk">
@@ -400,7 +393,7 @@ export function ExternalJavaImportPreviewDialog({
               </Section>
               <Section title="Apply blockers">
                 <p className="text-xs">
-                  Backend eligible: {plan.applyEligibility.eligible ? "Yes" : "No"}
+                  Apply eligible: {plan.applyEligibility.eligible ? "Yes" : "No"}
                 </p>
                 <TextList items={plan.applyEligibility.blockers} />
               </Section>
@@ -424,6 +417,12 @@ export function ExternalJavaImportPreviewDialog({
           <Button type="button" variant="secondary" onClick={onCancel}>
             Cancel
           </Button>
+          {onRollback && result && (status === "applied" || status === "rollback-refused" || status === "rolling-back") && (
+            <Button type="button" variant="secondary" disabled={status === "rolling-back"}
+              isLoading={status === "rolling-back"} onClick={onRollback}>
+              Undo Import
+            </Button>
+          )}
           <Button
             type="button"
             disabled={!canApply}

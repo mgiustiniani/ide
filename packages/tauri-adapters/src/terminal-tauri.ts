@@ -1,4 +1,5 @@
 import type {
+  AgentFollowUp,
   WorkspaceTerminalCapabilities,
   WorkspaceTerminalContext,
   WorkspaceTerminalSession,
@@ -8,6 +9,8 @@ import type {
 } from "@ide/contracts";
 import type { WorkspaceTerminalPort } from "@ide/web-core/ports";
 import { invokeTauri } from "./errors";
+import { conversationId, readConversationHistory } from "./agent-conversation-history";
+import { sendConversationTurn } from "./agent-conversation-turn";
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw new Error("Invalid terminal response.");
@@ -33,14 +36,24 @@ function nullableText(value: unknown, max: number) {
 function harnessId(value: unknown): value is string {
   return typeof value === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(value);
 }
+function discoveryId(value: unknown): value is string {
+  return typeof value === "string" && /^[1-9][0-9]{0,19}$/.test(value);
+}
 function validHarnesses(value: unknown): boolean {
   if (!Array.isArray(value) || value.length > 16) return false;
   const ids = new Set<string>();
+  const discoveries = new Set<string>();
   for (const item of value) {
     if (!item || !harnessId(item.id) || ids.has(item.id) ||
+        !discoveryId(item.discoveryId) || discoveries.has(item.discoveryId) ||
         typeof item.label !== "string" || !item.label.trim() || item.label.length > 64 ||
+        (item.configuration !== undefined && item.configuration !== "local-model") ||
+        (item.conversationHistory !== undefined && item.conversationHistory !== true) ||
+        (item.conversationFollowUp !== undefined && (item.conversationFollowUp !== true || item.conversationHistory !== true)) ||
+        (item.conversationStart !== undefined && (item.conversationStart !== true || item.conversationHistory !== true)) ||
         /[\u0000-\u001f\u007f]/.test(item.label)) return false;
     ids.add(item.id);
+    discoveries.add(item.discoveryId);
   }
   return true;
 }
@@ -101,9 +114,9 @@ function launchCancelled(): Error {
 }
 export class TauriTerminalAdapter implements WorkspaceTerminalPort {
   private readonly sessions = new Set<string>();
-  async capabilities(request: WorkspaceTerminalContext): Promise<WorkspaceTerminalCapabilities> {
+  async capabilities(request: WorkspaceTerminalContext, mode?: "refresh"): Promise<WorkspaceTerminalCapabilities> {
     const data = correlated(
-      await invokeTauri("get_workspace_terminal_capabilities", { request }),
+      await invokeTauri("get_workspace_terminal_capabilities", mode === "refresh" ? { request, refresh: true } : { request }),
       request,
     );
     if (
@@ -116,8 +129,36 @@ export class TauriTerminalAdapter implements WorkspaceTerminalPort {
       throw new Error("Invalid terminal capabilities.");
     return data as unknown as WorkspaceTerminalCapabilities;
   }
+  async models(context: WorkspaceTerminalContext, port: number): Promise<readonly string[]> {
+    if (!integer(port, 1, 65_535)) throw new Error("Enter a valid local server port.");
+    const result = correlated(await invokeTauri("get_workspace_terminal_models", { request: { context, port } }), context);
+    const models: unknown = result.models;
+    if (result.port !== port || !Array.isArray(models) || models.length > 128 ||
+        models.some((id) => typeof id !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,255}$/.test(id)) ||
+        new Set(models).size !== models.length)
+      throw new Error("Invalid local model catalog.");
+    return models as string[];
+  }
+  async conversationHistory(context: WorkspaceTerminalContext, authorityRevision: number, harness: string,
+    executable: string, selectedId?: string) {
+    if (!integer(authorityRevision, 1, Number.MAX_SAFE_INTEGER) || !harnessId(harness) || !discoveryId(executable) ||
+        (selectedId !== undefined && !conversationId(selectedId))) throw new Error("Invalid agent history selection.");
+    const request = { context, authorityRevision, harness, discoveryId: executable, trusted: true, conversationId: selectedId };
+    const result = correlated(await invokeTauri("read_agent_conversation_history", { request }), context);
+    if (result.authorityRevision !== authorityRevision || result.discoveryId !== executable)
+      throw new Error("Stale agent history response.");
+    return readConversationHistory(result.history, selectedId);
+  }
+  async sendConversationTurn(context: WorkspaceTerminalContext, authorityRevision: number, harness: string,
+    executable: string, followUp: AgentFollowUp) {
+    if (!integer(authorityRevision, 1, Number.MAX_SAFE_INTEGER) || !harnessId(harness) || !discoveryId(executable))
+      throw new Error("Invalid agent conversation selection.");
+    return sendConversationTurn(context, authorityRevision, harness, executable, followUp);
+  }
   async start(request: WorkspaceTerminalStart, signal?: AbortSignal) {
     if (signal?.aborted) throw launchCancelled();
+    if (request.harness === undefined ? request.harnessDiscoveryId !== undefined : !discoveryId(request.harnessDiscoveryId))
+      throw new Error("Refresh agents before starting the selected terminal program.");
     const { workspaceId, generation, clientId, ...settings } = request;
     const launchId = crypto.randomUUID();
     const recoveryId = crypto.randomUUID();

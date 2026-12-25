@@ -333,6 +333,9 @@ function harness(
         navigation,
         getCurrentNavigation: () => current,
         getCurrentSemantics: () => currentSemantics,
+        queryRefactorKit: (candidate, point, token) =>
+          navigationRegistration.queryImplementations(candidate, point, token),
+        onNavigationStatus: navigationStatus,
       })
     : undefined;
   const navigationRegistration = registerJavaNavigationProviders({
@@ -731,6 +734,91 @@ describe("Monaco Java binding navigation", () => {
     h.registration.dispose();
     expect(h.shortcutDispose).toHaveBeenCalledOnce();
   });
+  it("uses the qualified RefactorKit route for Go to Implementation ahead of JDT LS", async () => {
+    const h = harness(false, false, true);
+    h.setNavigation({ ...h.navigation, implementationsAvailable: true });
+
+    const locations = (await h
+      .implementationProvider()
+      .provideImplementation(h.model, h.point, h.token)) as Monaco.languages.Location[];
+
+    expect(h.navigation.query).toHaveBeenCalledWith(expect.objectContaining({
+      kind: "implementations",
+      position: { line: 0, character: text.indexOf("Helper") },
+      limit: 200,
+    }));
+    expect(h.semantics?.implementations).not.toHaveBeenCalled();
+    expect(locations).toHaveLength(1);
+    expect(locations[0]!.uri.toString()).toContain("refactorkit-java://");
+    expect(await h.open(locations[0]!.uri)).toBe(true);
+    expect(h.navigation.openLocation).toHaveBeenCalledOnce();
+    expect(h.navigation.navigateToImplementation).not.toHaveBeenCalled();
+  });
+
+  it("reports a typed RefactorKit implementation refusal without issuing a JDT LS query", async () => {
+    const h = harness(false, false, true);
+    h.setNavigation({ ...h.navigation, implementationsAvailable: true });
+    vi.mocked(h.navigation.query).mockImplementationOnce(async (request) => ({
+      ...ready(request), status: "refused", message: "Synchronize the changed Java project.",
+      refusalCode: "java.context.snapshotStale", projectContextRetired: true,
+    }));
+
+    expect(await h.implementationProvider().provideImplementation(h.model, h.point, h.token)).toBeNull();
+    expect(h.navigationStatus).toHaveBeenLastCalledWith("Synchronize the changed Java project.");
+    expect(h.semantics?.implementations).not.toHaveBeenCalled();
+  });
+
+  it("uses JDT LS for a complete saved-source miss and withdraws its target after authority is lost", async () => {
+    const h = harness(false, false, true);
+    h.setNavigation({ ...h.navigation, implementationsAvailable: true });
+    vi.mocked(h.navigation.query).mockImplementationOnce(async (request) => ({
+      ...ready(request), locations: [], sourceFiles: [], total: 0, returned: 0,
+    }));
+
+    const locations = await h.implementationProvider().provideImplementation(h.model, h.point, h.token) as Monaco.languages.Location[];
+    expect(h.semantics?.implementations).toHaveBeenCalledOnce();
+    expect(h.navigationStatus).toHaveBeenLastCalledWith(
+      "RefactorKit found no further workspace implementations. Showing the JDT LS result.",
+    );
+    expect(locations).toHaveLength(1);
+    h.setNavigation({ ...h.navigation, implementationsAvailable: false });
+    expect(await h.implementationOpener().openCodeEditor(
+      {} as Monaco.editor.ICodeEditor, locations[0]!.uri,
+    )).toBe(false);
+  });
+
+  it.each(["partial", "draft"] as const)("does not replace an empty %s RefactorKit search with JDT LS", async (kind) => {
+    const h = harness(false, false, true);
+    h.setNavigation({ ...h.navigation, implementationsAvailable: true });
+    vi.mocked(h.navigation.query).mockImplementationOnce(async (request) => ({
+      ...ready(request), locations: [], sourceFiles: [], total: 0, returned: 0, complete: kind !== "partial",
+      ...(kind === "draft" ? { editorOverlay: {
+        baseSnapshotHash: "a".repeat(64), providerSnapshotHash: "b".repeat(64), overlayHash: "c".repeat(64),
+        documents: [{ path: request.document.path, version: request.document.version, contentSha256: "d".repeat(64) }],
+      } } : {}),
+    }));
+
+    expect(await h.implementationProvider().provideImplementation(h.model, h.point, h.token)).toBeNull();
+    expect(h.semantics?.implementations).not.toHaveBeenCalled();
+  });
+
+  it("withdraws a late RefactorKit implementation when the route loses its authority", async () => {
+    const h = harness(false, false, true);
+    h.setNavigation({ ...h.navigation, implementationsAvailable: true });
+    let reply!: () => void;
+    vi.mocked(h.navigation.query).mockImplementationOnce(request => new Promise(resolve => {
+      reply = () => resolve(ready(request));
+    }));
+
+    const pending = h.implementationProvider().provideImplementation(h.model, h.point, h.token);
+    h.setNavigation({ ...h.navigation, implementationsAvailable: false });
+    reply();
+    expect(await pending).toBeNull();
+    expect(h.navigation.cancel).toHaveBeenCalledOnce();
+    expect(h.semantics?.implementations).not.toHaveBeenCalled();
+    expect(h.createModel).not.toHaveBeenCalled();
+  });
+
   it("queries current Java implementations and rejects opening the result after the source changes", async () => {
     const h = harness(false, false, true);
     const locations = (await h

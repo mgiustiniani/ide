@@ -1,5 +1,13 @@
 export type AgentTerminalProcessState = "starting" | "running" | "exited" | "stopped" | "failed";
 
+/** The selected terminal runtime could not be found or admitted. */
+export class AgentTerminalUnavailableError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "AgentTerminalUnavailableError";
+  }
+}
+
 /** The process and view association presented when a lifecycle action was requested. */
 export interface AgentTerminalProcessAuthority {
   workspaceId: string;

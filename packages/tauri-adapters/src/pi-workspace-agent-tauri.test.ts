@@ -89,6 +89,17 @@ beforeEach(() => {
 });
 
 describe("TauriPiWorkspaceAgentAdapter", () => {
+  it("reports an unavailable installed runtime separately from other attachment failures", async () => {
+    const adapter = new TauriPiWorkspaceAgentAdapter();
+    const request = { workspaceId: "workspace-a", workspaceName: "Workspace A", viewId: "docked:main", cols: 40, rows: 30 };
+    mocks.invoke.mockRejectedValueOnce({ code: "agentExecutableUnavailable", message: "The installed Pi executable is unavailable." });
+    await expect(adapter.attach(request)).rejects.toMatchObject({
+      name: "AgentTerminalUnavailableError", message: expect.stringContaining("Install Pi outside the workspace"),
+    });
+    mocks.invoke.mockRejectedValueOnce("The attachment is stale");
+    await expect(adapter.attach(request)).rejects.toMatchObject({ name: "TauriAdapterError" });
+  });
+
   it("attaches with exact workspace identity, view identity, and PTY geometry", async () => {
     mocks.invoke.mockResolvedValueOnce(attachment());
     const adapter = new TauriPiWorkspaceAgentAdapter();

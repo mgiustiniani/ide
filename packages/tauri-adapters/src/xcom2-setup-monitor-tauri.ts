@@ -486,6 +486,7 @@ export class TauriXcom2SetupMonitorAdapter implements Xcom2SetupMonitorPort {
   private polling = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private currentSnapshot: Xcom2SetupMonitorSnapshot | undefined;
+  private snapshotRequest = 0;
 
   constructor(options: Xcom2SetupMonitorPollOptions = {}) {
     this.pollIntervalMs = Math.max(50, options.pollIntervalMs ?? 250);
@@ -498,9 +499,18 @@ export class TauriXcom2SetupMonitorAdapter implements Xcom2SetupMonitorPort {
   }
 
   private async snapshot(command: string): Promise<Xcom2SetupMonitorSnapshot> {
+    const request = ++this.snapshotRequest;
     try {
       const result = normalizeSnapshot(command, await invokeTauri<unknown>(command));
-      this.currentSnapshot = result;
+      const current = this.currentSnapshot;
+      if (
+        request === this.snapshotRequest &&
+        (!current ||
+          result.generation > current.generation ||
+          (result.generation === current.generation && result.workspaceId === current.workspaceId))
+      ) {
+        this.currentSnapshot = result;
+      }
       return result;
     } catch (error) {
       throw toTauriAdapterError(command, error);

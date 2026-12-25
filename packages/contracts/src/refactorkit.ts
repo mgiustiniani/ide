@@ -454,14 +454,17 @@ export interface RefactorKitCapabilities {
     /** Per-operation provider attestations, separate from shared project-context authority. */
     operationCapabilities?: Array<{
       operation: string;
+      stability?: "stable";
+      mutationAuthority?: "managed-stable";
+      evidence?: "structural-parse";
       features?: { thisMethodReferenceMigration?: true; formatterProfile?: true };
-      /** Read-only workspace text-scan evidence for safe-delete previews. */
+      /** Requirements for reading Safe Delete evidence from an SDK-bound preview. */
       referenceAnalysis?: {
         schemaVersion: "java-safe-delete-reference-analysis-v1";
         scope: "workspace-text-v1";
         resultField: "referenceAnalysis";
         statusValues: ["complete", "incomplete"];
-        managedApplyAuthority: "none";
+        managedApplyAuthority: "none" | "conditional-snapshot-bound";
         completeProject: false;
       };
       /** Exact attestation for selecting a new move-class destination module. */
@@ -716,6 +719,7 @@ export type RefactoringOperation =
   | "safe-delete"
   | "format-file"
   | "organize-imports"
+  | "cleanup-file"
   | "batch-cleanup";
 
 /** An exact Java semantic element, saved file/project descriptor, or whole source root. */
@@ -750,6 +754,8 @@ export interface RefactorWorkspaceAuthority {
  * mirror the engine change descriptor (newName/fromName/newPackage/to/oldParameter/
  * newParameter/parameterName/newType).
  */
+export const JAVA_CLEANUP_MAX_FILES = 16;
+
 export interface JavaCleanupAction {
   operation: "format-file" | "organize-imports";
   /** Exact workspace-relative saved Java source path. */
@@ -832,6 +838,7 @@ export function refactorOperationRequiresIntent(operation: RefactoringOperation)
     "safe-delete",
     "format-file",
     "organize-imports",
+    "cleanup-file",
     "make-static",
     "make-public",
     "inline-variable",
@@ -904,7 +911,7 @@ export function javaRefactoringFormatsFiles(
   operation: RefactoringOperation,
   intent?: RefactorKitChangeIntent,
 ): boolean {
-  return operation === "format-file" || (operation === "batch-cleanup" &&
+  return operation === "format-file" || operation === "cleanup-file" || (operation === "batch-cleanup" &&
     intent?.operation === "batch-cleanup" && intent.actions.some((action) => action.operation === "format-file"));
 }
 
@@ -990,7 +997,7 @@ export function validateRefactorChangeIntent(
     case "batch-cleanup": {
       const actions = intent.actions;
       if (Object.keys(intent).some((key) => key !== "operation" && key !== "actions") ||
-          !Array.isArray(actions) || actions.length < 2 || actions.length > 16)
+          !Array.isArray(actions) || actions.length < 2 || actions.length > JAVA_CLEANUP_MAX_FILES)
         return "batch-cleanup requires 2–16 explicit actions on distinct saved Java files";
       const paths = new Set<string>();
       for (const action of actions) {
@@ -1214,18 +1221,29 @@ export interface JavaEditorRenameSelection {
   selectionHash: string;
 }
 
-export interface RefactorKitSafeDeleteReferenceAnalysis {
+export type RefactorKitSafeDeleteReferenceAnalysis = {
   schemaVersion: "java-safe-delete-reference-analysis-v1";
   operation: "safeDelete";
   scope: "workspace-text-v1";
-  status: "complete" | "incomplete";
   inputCount: number | null;
   verifiedBytes: number | null;
   snapshotHash: string;
-  managedApplyAuthority: "none";
-  completeProject: false;
-  referenceClosure: "incomplete";
-}
+} & (
+  | {
+    status: "complete" | "incomplete";
+    managedApplyAuthority: "none";
+    completeProject: false;
+    referenceClosure: "incomplete";
+  }
+  | {
+    status: "complete";
+    inputCount: number;
+    verifiedBytes: number;
+    managedApplyAuthority: "snapshot-bound";
+    completeProject: true;
+    referenceClosure: "maven-reactor-complete";
+  }
+);
 
 export interface RefactorKitTypedReferenceLocation {
   path: string;

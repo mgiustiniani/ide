@@ -77,6 +77,8 @@ export function javaContextRefactoringOperation(
       return "formatFile";
     case "organize-imports":
       return "organizeImports";
+    case "cleanup-file":
+      return "cleanupFile";
     case "rename-local-variable":
       return undefined;
   }
@@ -141,20 +143,22 @@ export function javaRefactoringMutationAuthorized(
   return javaLanguageKernelMutationAuthorized(capabilities, operation);
 }
 
-/** A successful Java-only search is insufficient authority to remove a project type. */
+/** A conditional advertisement only admits SDK-bound reviews with matching plan evidence. */
 export function javaSafeDeleteReferenceAnalysisQualified(
   capabilities: RefactorKitCapabilities | null,
+  usesProjectContext = false,
 ): boolean {
-  if (
-    capabilities?.javaContextRefactoring?.operationCapabilities?.some(
-      (entry) =>
-        entry.operation === "safeDelete" &&
-        entry.referenceAnalysis?.managedApplyAuthority === "none" &&
-        entry.referenceAnalysis.completeProject === false,
-    )
-  )
-    return false;
-  return capabilities?.safeDeleteReferenceAnalysis === "complete-project";
+  const authority = javaSafeDeleteReferenceAnalysisAuthority(capabilities);
+  return authority === "complete-project" ||
+    (usesProjectContext && authority === "conditional-snapshot-bound");
+}
+
+export function javaSafeDeleteReferenceAnalysisAuthority(capabilities: RefactorKitCapabilities | null) {
+  const rows = capabilities?.javaContextRefactoring?.operationCapabilities?.filter(
+    (entry) => entry.operation === "safeDelete" && entry.referenceAnalysis !== undefined,
+  );
+  if (!rows?.length) return capabilities?.safeDeleteReferenceAnalysis;
+  if (rows.length === 1) return rows[0].referenceAnalysis?.managedApplyAuthority;
 }
 
 function javaLanguageKernelMutationAuthorized(
@@ -189,7 +193,7 @@ export function javaContextRefactoringOffered(
   if (
     feature === "apply" &&
     operation === "safe-delete" &&
-    !javaSafeDeleteReferenceAnalysisQualified(capabilities)
+    !javaSafeDeleteReferenceAnalysisQualified(capabilities, true)
   )
     return false;
   if (operation === "create-maven-module" || operation === "create-gradle-module") {
@@ -233,6 +237,7 @@ export function javaContextRefactoringOffered(
     (feature !== "rollback" || advertisement.rollbackAuthority === true) &&
     providerOperation &&
     advertisement.operations.includes(providerOperation) &&
+    (operation !== "cleanup-file" || javaOrderedCleanupCapability(capabilities) !== undefined) &&
     methods?.some(
       (method) =>
         method.name === "project.context" &&
@@ -247,6 +252,23 @@ export function javaContextRefactoringOffered(
     ) &&
     (feature === "preview" || javaLanguageKernelMutationAuthorized(capabilities, operation)),
   );
+}
+
+function javaOrderedCleanupCapability(capabilities: RefactorKitCapabilities | null) {
+  const rows = capabilities?.javaContextRefactoring?.operationCapabilities
+    ?.filter((row) => row.operation === "cleanupFile");
+  const capability = rows?.length === 1 ? rows[0] : undefined;
+  return capability?.stability === "stable" && capability.mutationAuthority === "managed-stable" &&
+    capability.evidence === "structural-parse" ? capability : undefined;
+}
+
+export function javaCleanupFormatterProfileOffered(
+  capabilities: RefactorKitCapabilities | null,
+  operation: "cleanup-file" | "batch-cleanup",
+): boolean {
+  if (operation === "cleanup-file") return javaOrderedCleanupCapability(capabilities)?.features?.formatterProfile === true;
+  const rows = capabilities?.javaContextRefactoring?.operationCapabilities?.filter((row) => row.operation === "batchCleanup");
+  return rows?.length === 1 && rows[0].features?.formatterProfile === true;
 }
 
 function javaEditorProviderOperation(operation: RefactoringOperation): string | undefined {

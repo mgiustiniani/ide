@@ -1,21 +1,13 @@
 import type * as Monaco from "monaco-editor/esm/vs/editor/editor.api";
 
-interface CursorActionOptions {
+export interface CursorActionOptions {
   api: typeof Monaco;
   editor: Monaco.editor.IStandaloneCodeEditor;
   model: Monaco.editor.ITextModel;
   filePath: string;
 }
 
-type CursorAction = (filePath: string, position: { line: number; column: number }) => void;
-
-export const kotlinReviewActions = {
-  rename: { id: "ide.kotlin.rename", label: "Review Kotlin Rename" },
-  extractVariable: { id: "ide.kotlin.extract-variable", label: "Review Kotlin Extract Variable", requiresSelection: true },
-  extractMethod: { id: "ide.kotlin.extract-method", label: "Review Kotlin Extract Method", requiresSelection: true },
-  inlineVariable: { id: "ide.kotlin.inline-variable", label: "Review Kotlin Inline Variable" },
-  inlineMethod: { id: "ide.kotlin.inline-method", label: "Review Kotlin Inline Method" },
-};
+export type CursorAction = (filePath: string, position: { line: number; column: number }) => void;
 
 export function registerReferencesAction(options: CursorActionOptions & {
   language: "java" | "kotlin";
@@ -79,35 +71,7 @@ export function registerKotlinCallHierarchyAction(
   }, onShowHierarchy);
 }
 
-export function registerKotlinRenameAction(options: CursorActionOptions, onRename: CursorAction): Monaco.IDisposable {
-  return registerCursorAction(options, "kotlin", {
-    ...kotlinReviewActions.rename,
-    keybindings: [options.api.KeyCode.F2],
-    contextMenuOrder: 2,
-  }, onRename);
-}
-
-export function registerKotlinInlineVariableAction(
-  options: CursorActionOptions,
-  onInline: (path: string, position: { line: number; column: number }, text: string) => void,
-): Monaco.IDisposable {
-  return registerCursorAction(options, "kotlin", {
-    ...kotlinReviewActions.inlineVariable,
-    contextMenuOrder: 4,
-  }, (path, position) => onInline(path, position, options.model.getValue()));
-}
-
-export function registerKotlinInlineMethodAction(
-  options: CursorActionOptions,
-  onInline: (path: string, position: { line: number; column: number }, text: string) => void,
-): Monaco.IDisposable {
-  return registerCursorAction(options, "kotlin", {
-    ...kotlinReviewActions.inlineMethod,
-    contextMenuOrder: 5,
-  }, (path, position) => onInline(path, position, options.model.getValue()));
-}
-
-function registerCursorAction(
+export function registerCursorAction(
   { editor, model, filePath }: CursorActionOptions,
   language: "java" | "kotlin",
   descriptor: Pick<Monaco.editor.IActionDescriptor, "id" | "label" | "keybindings" | "contextMenuOrder">,

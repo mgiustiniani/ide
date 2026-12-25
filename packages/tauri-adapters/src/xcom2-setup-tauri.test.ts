@@ -8,6 +8,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 const invokeMock = vi.mocked(invoke);
 const digest = "a".repeat(64);
 const now = "2026-07-12T10:00:00Z";
+const prepareRequest = { plan: { workspaceId: "workspace-1", workspaceGeneration: 7 } } as never;
 
 const patchPaths = [
   "XComGame/Config/DefaultEngine.ini",
@@ -96,6 +97,18 @@ function waiting() {
     blockers: ["SDK monitor is not ready"],
   });
 }
+function appliedTransaction() {
+  return transaction({
+    state: "applied",
+    steps: operations().map((step, index) => ({
+      ...step,
+      status: "applied",
+      afterState: index === 14
+        ? { type: "symlink", target: "safe-relative-target" }
+        : { type: "file", sha256: "2".repeat(64), bytes: 8 },
+    })),
+  });
+}
 function event(sequence: number, overrides: Record<string, unknown> = {}) {
   return {
     sequence,
@@ -109,12 +122,121 @@ function event(sequence: number, overrides: Record<string, unknown> = {}) {
 }
 
 describe("TauriXcom2SetupAdapter commands and normalization", () => {
-  beforeEach(() => invokeMock.mockReset());
+  beforeEach(() => { invokeMock.mockReset(); });
+
+  it("orders requests for one transaction without blocking a different transaction", async () => {
+    let release!: (value: unknown) => void;
+    invokeMock.mockImplementation((command, args) => {
+      const id = (args as { transactionId?: string } | undefined)?.transactionId;
+      if (command === "get_xcom2_setup_transaction" && id === "tx-1") {
+        return new Promise((resolve) => { release = resolve; });
+      }
+      return Promise.resolve(id === "tx-2" ? transaction({ transactionId: "tx-2" }) : appliedTransaction());
+    });
+    const adapter = new TauriXcom2SetupAdapter();
+    const held = adapter.getTransaction({ transactionId: "tx-1" });
+    const apply = adapter.apply({ transactionId: "tx-1", approvalToken: digest });
+    await adapter.getTransaction({ transactionId: "tx-2" });
+    expect(invokeMock.mock.calls.map(([command]) => command)).toEqual([
+      "get_xcom2_setup_transaction", "get_xcom2_setup_transaction",
+    ]);
+    release(transaction());
+    await held;
+    expect(await apply).toMatchObject({ ok: true, value: { state: "applied" } });
+    expect(() => adapter.apply({ transactionId: "tx-1", approvalToken: digest })).toThrow(/does not allow apply/);
+  });
+
+  it("does not replace a completed Apply with an older history response", async () => {
+    let releaseList!: (value: unknown) => void;
+    invokeMock
+      .mockResolvedValueOnce(transaction())
+      .mockImplementationOnce(() => new Promise((resolve) => { releaseList = resolve; }))
+      .mockResolvedValueOnce(appliedTransaction());
+    const adapter = new TauriXcom2SetupAdapter();
+    await adapter.getTransaction({ transactionId: "tx-1" });
+    const oldList = adapter.listTransactions({ workspaceId: "workspace-1" });
+    await adapter.apply({ transactionId: "tx-1", approvalToken: digest });
+    releaseList([transaction()]);
+    await oldList;
+    invokeMock.mockResolvedValue(appliedTransaction());
+    expect(() => adapter.apply({ transactionId: "tx-1", approvalToken: digest })).toThrow(/does not allow apply/);
+  });
+
+  it("does not retain a partial history when a later row is malformed", async () => {
+    invokeMock
+      .mockResolvedValueOnce(appliedTransaction())
+      .mockResolvedValueOnce([transaction(), transaction({ transactionId: "bad/id" })]);
+    const adapter = new TauriXcom2SetupAdapter();
+    await adapter.getTransaction({ transactionId: "tx-1" });
+    await expect(adapter.listTransactions({ workspaceId: "workspace-1" })).rejects.toBeInstanceOf(TauriAdapterError);
+    invokeMock.mockResolvedValue(appliedTransaction());
+    expect(() => adapter.apply({ transactionId: "tx-1", approvalToken: digest })).toThrow(/does not allow apply/);
+  });
+
+  it("rejects mismatched transaction responses and duplicate history identities", async () => {
+    invokeMock
+      .mockResolvedValueOnce(transaction({ transactionId: "tx-other" }))
+      .mockResolvedValueOnce([transaction(), transaction()]);
+    const adapter = new TauriXcom2SetupAdapter();
+    await expect(adapter.getTransaction({ transactionId: "tx-1" })).rejects.toBeInstanceOf(TauriAdapterError);
+    await expect(adapter.listTransactions({ workspaceId: "workspace-1" })).rejects.toBeInstanceOf(TauriAdapterError);
+  });
+
+  it("rejects unsafe transaction identities before queuing native work", () => {
+    const adapter = new TauriXcom2SetupAdapter();
+    expect(() => adapter.getTransaction({ transactionId: "../foreign" })).toThrow(TauriAdapterError);
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  it("rechecks Apply after a queued read and does not send an ineligible operation", async () => {
+    let release!: (value: unknown) => void;
+    invokeMock.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
+    const adapter = new TauriXcom2SetupAdapter();
+    const held = adapter.getTransaction({ transactionId: "tx-1" });
+    const apply = adapter.apply({ transactionId: "tx-1", approvalToken: digest });
+    const refused = expect(apply).rejects.toThrow(/does not allow apply/);
+    release(appliedTransaction());
+    await held;
+    await refused;
+    expect(invokeMock).toHaveBeenCalledOnce();
+  });
+
+  it("keeps newer history and continues after a failed queued request", async () => {
+    let releaseList!: (value: unknown) => void;
+    invokeMock
+      .mockImplementationOnce(() => new Promise((resolve) => { releaseList = resolve; }))
+      .mockResolvedValueOnce([appliedTransaction()]);
+    const adapter = new TauriXcom2SetupAdapter();
+    const oldList = adapter.listTransactions({ workspaceId: "workspace-1" });
+    await adapter.listTransactions({ workspaceId: "workspace-1" });
+    releaseList([transaction()]);
+    await oldList;
+    expect(() => adapter.apply({ transactionId: "tx-1", approvalToken: digest })).toThrow(/does not allow apply/);
+
+    invokeMock.mockRejectedValueOnce("unavailable").mockResolvedValueOnce(transaction({ transactionId: "tx-2" }));
+    const first = adapter.getTransaction({ transactionId: "tx-2" });
+    const second = adapter.getTransaction({ transactionId: "tx-2" });
+    expect((await first).ok).toBe(false);
+    expect((await second).ok).toBe(true);
+  });
+
+  it("does not replace a newer transaction read with a late prepare response", async () => {
+    let releasePrepare!: (value: unknown) => void;
+    invokeMock
+      .mockImplementationOnce(() => new Promise((resolve) => { releasePrepare = resolve; }))
+      .mockResolvedValueOnce(appliedTransaction());
+    const adapter = new TauriXcom2SetupAdapter();
+    const pending = adapter.prepare(prepareRequest);
+    await adapter.getTransaction({ transactionId: "tx-1" });
+    releasePrepare(transaction());
+    await pending;
+    expect(() => adapter.apply({ transactionId: "tx-1", approvalToken: digest })).toThrow(/does not allow apply/);
+  });
 
   it("prepares without frontend paths or operations and keeps production blocked", async () => {
     invokeMock.mockResolvedValueOnce(waiting());
-    const result = await new TauriXcom2SetupAdapter().prepare({} as never);
-    expect(invokeMock).toHaveBeenCalledWith("prepare_xcom2_setup_transaction", undefined);
+    const result = await new TauriXcom2SetupAdapter().prepare(prepareRequest);
+    expect(invokeMock).toHaveBeenCalledWith("prepare_xcom2_setup_transaction", { workspaceId: "workspace-1", monitorGeneration: 7 });
     expect(result).toMatchObject({
       ok: true,
       value: {
@@ -123,6 +245,21 @@ describe("TauriXcom2SetupAdapter commands and normalization", () => {
         applyAvailability: { allowed: false, blockers: ["SDK monitor is not ready"] },
       },
     });
+  });
+
+  it("reports a stale monitor authority without exposing native details", async () => {
+    invokeMock.mockRejectedValueOnce("Workspace or monitor generation changed before preparation");
+    const result = await new TauriXcom2SetupAdapter().prepare(prepareRequest);
+    expect(result).toMatchObject({ ok: false, error: { code: "stale-plan" } });
+  });
+
+  it("rejects preparation evidence for a different workspace or generation", async () => {
+    invokeMock
+      .mockResolvedValueOnce(transaction({ workspaceId: "workspace-other" }))
+      .mockResolvedValueOnce(transaction({ generation: 8 }));
+    const adapter = new TauriXcom2SetupAdapter();
+    await expect(adapter.prepare(prepareRequest)).rejects.toBeInstanceOf(TauriAdapterError);
+    await expect(adapter.prepare(prepareRequest)).rejects.toBeInstanceOf(TauriAdapterError);
   });
 
   it("normalizes an executable live-shaped native prepare while redacting paths and native metadata", async () => {
@@ -188,10 +325,10 @@ describe("TauriXcom2SetupAdapter commands and normalization", () => {
       .mockResolvedValueOnce(transaction({ state: "rolledBack", steps: rolledBackSteps }))
       .mockResolvedValueOnce(transaction({ transactionId: "tx-2" }));
     const adapter = new TauriXcom2SetupAdapter();
-    await adapter.prepare({} as never);
+    await adapter.prepare(prepareRequest);
     const applied = await adapter.apply({ transactionId: "tx-1", approvalToken: digest });
     const rolledBack = await adapter.rollback({ transactionId: "tx-1", reason: "/not-forwarded" });
-    const preparedAgain = await adapter.prepare({} as never);
+    const preparedAgain = await adapter.prepare(prepareRequest);
     expect(applied).toMatchObject({
       ok: true,
       value: { state: "applied", rollbackAvailable: true },
@@ -236,6 +373,34 @@ describe("TauriXcom2SetupAdapter commands and normalization", () => {
         recoveryGuidance: ["Prepare and review a fresh native XCOM 2 setup transaction"],
       },
     });
+    expect(JSON.stringify(result)).not.toContain("/home/user");
+  });
+
+  it("reports preparation and history failures without paths or internal command names", async () => {
+    invokeMock
+      .mockRejectedValueOnce("Steam not found under /home/user/private")
+      .mockRejectedValueOnce("Steam not found under /home/user/private");
+    const adapter = new TauriXcom2SetupAdapter();
+    const prepared = await adapter.prepare(prepareRequest);
+    const history = await adapter.listTransactions({ workspaceId: "workspace-1" });
+
+    expect(prepared).toMatchObject({ ok: false, error: {
+      message: "Could not prepare XCOM 2 setup. Refresh Steam status and try again.",
+    } });
+    expect(history).toMatchObject({ ok: false, error: {
+      message: "Could not load XCOM 2 setup history.",
+    } });
+    expect(JSON.stringify([prepared, history])).not.toMatch(/\/home\/user|_xcom2_/);
+  });
+
+  it("asks the user to preserve an unreadable journal without exposing native paths", async () => {
+    invokeMock.mockRejectedValueOnce("Invalid transaction journal: /home/user/private/journal.json");
+    const result = await new TauriXcom2SetupAdapter().listTransactions({ workspaceId: "workspace-1" });
+
+    expect(result).toMatchObject({ ok: false, error: {
+      code: "recovery-required",
+      message: "XCOM 2 setup history is incomplete or unreadable. Keep its files and resolve the problem before retrying.",
+    } });
     expect(JSON.stringify(result)).not.toContain("/home/user");
   });
 

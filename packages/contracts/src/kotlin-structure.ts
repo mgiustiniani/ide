@@ -409,6 +409,8 @@ export interface KotlinEditMutation {
 export interface KotlinDiagnosticsResult {
   requestId: string;
   path: string;
+  /** The provider checked Gradle Kotlin DSL syntax without evaluating the build. */
+  analysisMode?: "syntax-only";
   diagnostics: LanguageDiagnostic[];
   otherDiagnostics: number;
 }
@@ -418,6 +420,7 @@ export interface KotlinDraftDiagnosticsResult {
   requestId: string;
   path: string;
   version: number;
+  analysisMode?: "syntax-only";
   diagnostics: LanguageDiagnostic[];
   total: number;
   truncated: boolean;

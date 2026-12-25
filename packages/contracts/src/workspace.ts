@@ -29,6 +29,8 @@ export interface WorkspaceInfo {
   createdAt?: string;
   /** ISO-8601 timestamp for the last successful workspace open/ensure. */
   lastOpenedAt?: string;
+  /** Ephemeral authority from a successful activation; registry listings do not provide it. */
+  authorityRevision?: number;
 }
 
 /** User-level registry of workspaces known to the IDE. */

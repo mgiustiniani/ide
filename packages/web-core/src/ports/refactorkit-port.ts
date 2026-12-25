@@ -17,6 +17,12 @@ import type {
   RollbackRefactorKitTransactionRequest,
   RollbackRefactorKitTransactionResult,
   SavedSnapshotDefinitionRequest,
+  SavedCSymbolApproval,
+  SavedCSymbolRequest,
+  SavedCSymbolResult,
+  SavedCRenameMutation,
+  SavedCRenameRequest,
+  SavedCRenameReview,
   SavedSnapshotDefinitionResult,
   SavedSnapshotSemanticSessionStartRequest,
   SavedSnapshotSemanticSessionStartResult,
@@ -49,6 +55,14 @@ export class RefactorRollbackNotStartedError extends Error {
 
 /** Provider-neutral boundary. Adapters alone translate these calls to an installed API. */
 export interface RefactorKitPort {
+  approveSavedCSymbolSession?(approval: SavedCSymbolApproval): Promise<void>;
+  withdrawSavedCSymbolSession?(approvalId: string): Promise<void>;
+  querySavedCSymbols?(request: SavedCSymbolRequest): Promise<SavedCSymbolResult>;
+  cancelSavedCSymbolQuery?(requestId: string): Promise<void>;
+  previewSavedCRename?(request: SavedCRenameRequest): Promise<SavedCRenameReview>;
+  discardSavedCRename?(reviewId: string): Promise<void>;
+  applySavedCRename?(reviewId: string): Promise<SavedCRenameMutation>;
+  rollbackSavedCRename?(transactionId: string): Promise<SavedCRenameMutation>;
   /** Explicit editor-owned transactions; absence means unavailable. Never delegates to saved-source Apply. */
   editorTransaction?(request: JavaEditorTransactionRequest): Promise<JavaEditorTransactionResult>;
   selectJavaEditorRename?(request: JavaEditorRenameSelectionRequest): Promise<JavaEditorRenameSelection>;

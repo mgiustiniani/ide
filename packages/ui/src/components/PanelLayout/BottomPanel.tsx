@@ -6,6 +6,7 @@
 import type { KeyboardEvent, ReactNode } from "react";
 import { useRef } from "react";
 import type { DiagnosticSeverity } from "../diagnostics";
+import { useVisibleToolTab } from "./useVisibleToolTab";
 
 export interface BottomPanelBadgeMetadata {
   /** Visible badge value; use count when the value is numeric. */
@@ -60,6 +61,8 @@ export function BottomPanel({
   const activeTab = tabs.find((tab) => tab.isActive);
   const focusableTabIndex = tabs.findIndex((tab) => tab.isActive && !tab.disabled);
   const fallbackFocusableTabIndex = tabs.findIndex((tab) => !tab.disabled);
+  const tabStop = focusableTabIndex >= 0 ? focusableTabIndex : fallbackFocusableTabIndex;
+  const { listRef, focusTab } = useVisibleToolTab("horizontal", tabs[tabStop]?.id, tabs.map(tab => tab.id));
 
   function handleKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number): void {
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
@@ -81,7 +84,7 @@ export function BottomPanel({
       targetIndex = enabledIndexes[nextPosition];
     }
 
-    tabRefs.current[targetIndex]?.focus();
+    focusTab(tabRefs.current[targetIndex]);
     onTabActivate(tabs[targetIndex].id);
   }
 
@@ -89,6 +92,7 @@ export function BottomPanel({
     <div className="flex h-full flex-col">
       <div className="panel-header flex min-w-0 shrink-0 items-stretch">
         <div
+          ref={listRef}
           aria-label="Tool windows"
           className="flex min-w-0 flex-1 items-stretch gap-0 overflow-x-auto overflow-y-hidden"
           role="tablist"
@@ -109,7 +113,7 @@ export function BottomPanel({
                 id={`bottom-panel-tab-${tab.id}`}
                 type="button"
                 className={[
-                  "relative inline-flex h-7 shrink-0 items-center gap-1.5 border-b-2 px-2.5 text-xs transition-colors duration-100 focus-visible:z-10 focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--border-focus)]",
+                  "relative inline-flex h-7 shrink-0 items-center gap-1.5 border-b-2 px-2.5 text-xs transition-colors duration-100 focus-visible:z-10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--border-focus)]",
                   tab.isActive
                     ? "border-[var(--tab-active-border)] bg-[var(--tab-active-bg)] font-medium text-[var(--text-primary)]"
                     : "border-transparent text-[var(--text-secondary)] hover:bg-[var(--tab-hover-bg)] hover:text-[var(--text-primary)]",
@@ -124,11 +128,7 @@ export function BottomPanel({
                 aria-controls="bottom-panel-content"
                 aria-label={badgeAriaLabel ? `${tab.label} ${badgeAriaLabel}` : undefined}
                 aria-selected={tab.isActive}
-                tabIndex={
-                  index === (focusableTabIndex >= 0 ? focusableTabIndex : fallbackFocusableTabIndex)
-                    ? 0
-                    : -1
-                }
+                tabIndex={index === tabStop ? 0 : -1}
                 title={tab.title}
                 data-scope={tab.scope ?? "core"}
                 onClick={() => onTabActivate(tab.id)}

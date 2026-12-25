@@ -30,6 +30,7 @@ import {
 } from "./git-diff-review-tauri";
 import { TauriRefactorKitAdapter } from "./refactorkit-tauri";
 export { readRefactorKitRuntimePreference, saveRefactorKitRuntimePreference } from "./refactorkit-tauri";
+export { readRefactorKitDocumentSymbols } from "./refactorkit-document-symbols-tauri";
 import { TauriLanguageSessionAdapter } from "./language-session-tauri";
 import { TauriJavaIntelligenceAdapter } from "./java-intelligence-tauri";
 import { TauriJavaLspRefactoringAdapter } from "./java-lsp-refactoring-tauri";
@@ -166,3 +167,4 @@ export { TauriJavaEditorDiagnosticsAdapter } from "./java-editor-diagnostics-tau
 
 export { applyKotlinEdit, readKotlinChangeSignatureParameters, previewKotlinAddParameter, previewKotlinRemoveParameter, previewKotlinChangeParameterType, previewKotlinChangeReturnType, previewKotlinReorderParameters, previewKotlinExtractMethod, previewKotlinExtractVariable, previewKotlinFormat, previewKotlinInlineMethod, previewKotlinInlineVariable, previewKotlinMove, previewKotlinOrganizeImports, previewKotlinRename, previewKotlinSafeDelete, rollbackKotlinEdit, discoverKotlinCompiler, readKotlinCompilerSettings, saveKotlinCompilerSettings, readKotlinDefinition, readKotlinTypeDefinition, readKotlinDraftDefinition, readKotlinDraftTypeDefinition, readKotlinDraftReferences, readKotlinDraftImplementations, readKotlinDraftTypeHierarchy, readKotlinDraftCallHierarchy, readKotlinTestSource, readKotlinDiagnostics, readKotlinDraft, readKotlinDraftDiagnostics, readKotlinImplementations, readKotlinTypeHierarchy, readKotlinCallHierarchy, readKotlinReferences, readKotlinStructure, searchKotlinWorkspaceSymbols, discoverKotlinEntryPoints, readKotlinScriptDraftOutline, readKotlinScriptParameterHints, readKotlinDraftOutline } from "./kotlin-structure-tauri";
 export { readKotlinStyleRevisions } from "./kotlin-structure-tauri";
+export { TauriLocalModelPresetPersistence } from "./local-model-presets-tauri";

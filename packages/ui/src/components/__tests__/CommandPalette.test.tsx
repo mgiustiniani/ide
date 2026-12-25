@@ -71,4 +71,37 @@ describe("CommandPalette", () => {
     fireEvent.keyDown(input, { key: "Escape" });
     expect(onClose).toHaveBeenCalledOnce();
   });
+
+  it("preserves focus assigned by a command when the palette closes", async () => {
+    const onClose = vi.fn();
+    const focusResult = { id: "inspect", label: "Inspect Java", run: () => screen.getByText("Result").focus() };
+    const frame = (open: boolean) => <>
+      <button type="button">Commands</button>
+      <button type="button">Result</button>
+      <CommandPalette open={open} commands={[focusResult]} onClose={onClose} />
+    </>;
+    const { rerender } = render(frame(false));
+    screen.getByText("Commands").focus();
+    rerender(frame(true));
+    const input = screen.getByRole("combobox", { name: "Search commands" });
+    input.focus();
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+    rerender(frame(false));
+    expect(document.activeElement).toBe(screen.getByText("Result"));
+  });
+
+  it("restores focus to the opener after dismissal from inside the palette", () => {
+    const frame = (open: boolean) => <>
+      <button type="button">Commands</button>
+      <CommandPalette open={open} commands={commands} onClose={vi.fn()} />
+    </>;
+    const { rerender } = render(frame(false));
+    const opener = screen.getByText("Commands");
+    opener.focus();
+    rerender(frame(true));
+    screen.getByRole("combobox", { name: "Search commands" }).focus();
+    rerender(frame(false));
+    expect(document.activeElement).toBe(opener);
+  });
 });

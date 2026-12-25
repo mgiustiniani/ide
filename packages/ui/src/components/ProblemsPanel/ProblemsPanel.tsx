@@ -36,6 +36,8 @@ export interface ProblemsPanelProps {
   /** Allows the host to revalidate a provider-owned problem before opening it. */
   onNavigateProblem?: (item: ProblemItem) => void;
   emptyMessage?: string;
+  /** An expected report is still pending. Existing source locations remain visible. */
+  pendingMessage?: string;
   /** A provider availability limitation, without an invented source location. */
   notice?: string;
   /** Optional accessible name when more than one Problems panel is present. */
@@ -103,41 +105,47 @@ export function ProblemsPanel({
   onNavigate,
   onNavigateProblem,
   emptyMessage = "No problems detected.",
+  pendingMessage,
   notice,
   ariaLabel = "Problems",
 }: ProblemsPanelProps): JSX.Element {
   const counts = getProblemCounts(items);
   const groups = groupProblems(items);
+  const pending = notice ? undefined : pendingMessage;
+  const showCounts = counts.total > 0 || (!notice && !pending);
 
   return (
     <section
       className="flex h-full min-h-0 flex-col bg-[var(--surface-panel)] text-[var(--text-primary)]"
       aria-label={ariaLabel}
     >
-      <header className="flex min-h-8 shrink-0 flex-wrap items-center gap-2 border-b border-[var(--border-default)] px-3 py-1 text-xs">
-        <strong>
-          {counts.total} {counts.total === 1 ? "problem" : "problems"}
-        </strong>
-        {(["error", "warning", "info", "hint"] as const).map((severity) => (
-          <span
-            key={severity}
-            className="inline-flex items-center gap-1 rounded-full bg-[var(--input-bg)] px-1.5 py-0.5"
-            data-severity={severity}
-            aria-label={`${counts[severity]} ${severity}${counts[severity] === 1 ? "" : "s"}`}
-          >
-            <span aria-hidden="true">{severitySymbol(severity)}</span>
-            {counts[severity]}
-          </span>
-        ))}
-      </header>
+      {showCounts ? (
+        <header className="flex min-h-8 shrink-0 flex-wrap items-center gap-2 border-b border-[var(--border-default)] px-3 py-1 text-xs">
+          <strong>
+            {counts.total} {counts.total === 1 ? "problem" : "problems"}
+          </strong>
+          {(["error", "warning", "info", "hint"] as const).map((severity) => (
+            <span
+              key={severity}
+              className="inline-flex items-center gap-1 rounded-full bg-[var(--input-bg)] px-1.5 py-0.5"
+              data-severity={severity}
+              aria-label={`${counts[severity]} ${severity}${counts[severity] === 1 ? "" : "s"}`}
+            >
+              <span aria-hidden="true">{severitySymbol(severity)}</span>
+              {counts[severity]}
+            </span>
+          ))}
+        </header>
+      ) : null}
 
       {notice ? <p role="alert" className="px-3 py-2 text-sm">{notice}</p> : null}
+      {pending && groups.length > 0 ? <p role="status" className="px-3 py-2 text-sm">{pending}</p> : null}
       {groups.length === 0 ? (
         <div
           className="flex flex-1 items-center justify-center p-6 text-sm text-[var(--text-muted)]"
           role="status"
         >
-          {notice ? "No source locations are available." : emptyMessage}
+          {notice ? "No source locations are available." : pending ?? emptyMessage}
         </div>
       ) : (
         <div className="min-h-0 flex-1 overflow-auto" data-testid="problems-scroll-region">

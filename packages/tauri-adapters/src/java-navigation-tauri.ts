@@ -9,6 +9,8 @@ import type {
   JavaNavigationResult,
   JavaSignatureQuery,
   JavaSignatureQueryResult,
+  JavaEditorPositionQuery,
+  JavaStaticCompletionResult,
   JavaProjectOperationContext,
   JavaProjectContextAttestation,
 } from "@ide/contracts";
@@ -661,6 +663,42 @@ function normalizeJavaSignatureHelp(value: unknown, request: JavaSignatureQuery)
   return { status: "ready", label, activeParameter: { start, end } };
 }
 
+const STATIC_COMPLETION_LIMIT = 32;
+const JAVA_NAME = /^[$_\p{ID_Start}\p{Sc}\p{Pc}][$\p{ID_Continue}\p{Sc}\p{Pc}]*$/u;
+
+function normalizeJavaStaticCompletion(value: unknown, request: JavaEditorPositionQuery): JavaStaticCompletionResult {
+  const response = object(value);
+  if (response.kind !== "completion" || response.requestId !== request.requestId ||
+      response.workspaceId !== request.workspaceId || response.generation !== request.generation ||
+      response.documentPath !== request.document.path || response.documentVersion !== request.document.version)
+    throw new Error(INVALID);
+  if (response.status === "refused" || response.status === "unavailable") {
+    if (!boundedText(response.message, 4096) || response.items !== undefined) throw new Error(INVALID);
+    return { status: response.status, message: response.message,
+      ...(response.projectContextRetired === true ? { projectContextRetired: true } : {}) };
+  }
+  if (response.status !== "ready" || response.snapshotHash !== request.projectContext.snapshotHash ||
+      response.incomplete !== true || !Array.isArray(response.items) || response.items.length > STATIC_COMPLETION_LIMIT)
+    throw new Error(INVALID);
+  normalizeJavaEditorOverlayAttestation(response.editorOverlay, request.editorOverlay.documents, request.projectContext.snapshotHash);
+  const lineOffset = request.document.text.split("\n").slice(0, request.position.line)
+    .reduce((offset, line) => offset + line.length + 1, 0);
+  const items = response.items.map(value => {
+    const { label, detail, range } = object(value);
+    const bounds = object(range);
+    const start = position(bounds.start, request.document.text);
+    const end = position(bounds.end, request.document.text);
+    const from = lineOffset + start.character;
+    const to = lineOffset + end.character;
+    if (!boundedText(label, 512) || !JAVA_NAME.test(label) || !boundedText(detail, 4096) ||
+        start.line !== request.position.line || end.line !== request.position.line ||
+        end.character !== request.position.character || start.character >= end.character ||
+        !label.startsWith(request.document.text.slice(from, to))) throw new Error(INVALID);
+    return { label, detail, start: from, end: to };
+  });
+  return { status: "ready", items, incomplete: true };
+}
+
 export class TauriJavaNavigationAdapter implements JavaNavigationPort {
   #activeRequests = new Map<
     string,
@@ -687,14 +725,19 @@ export class TauriJavaNavigationAdapter implements JavaNavigationPort {
     return normalizeJavaSignatureHelp(await this.#read(query), request);
   }
 
+  async queryStaticCompletion(request: JavaEditorPositionQuery): Promise<JavaStaticCompletionResult> {
+    const query = { ...request, kind: "completion", limit: STATIC_COMPLETION_LIMIT, includeDeclaration: false } as const;
+    return normalizeJavaStaticCompletion(await this.#read(query), request);
+  }
+
   async query(request: JavaNavigationRequest): Promise<JavaNavigationResult> {
     const response = await this.#read(request);
     recordJavaNavigationResponseShape(response, request);
     return normalizeJavaNavigation(response, request);
   }
 
-  async #read(request: JavaNavigationRequest | (JavaSignatureQuery & {
-    kind: "signatureHelp"; limit: 1; includeDeclaration: false; direction?: never;
+  async #read(request: JavaNavigationRequest | (JavaEditorPositionQuery & {
+    kind: "signatureHelp" | "completion"; limit: number; includeDeclaration: false; direction?: never;
   })): Promise<unknown> {
     if (
       !path(request.document.path) ||
@@ -725,6 +768,7 @@ export class TauriJavaNavigationAdapter implements JavaNavigationPort {
         "callHierarchy",
         "implementations",
         "signatureHelp",
+        "completion",
       ].includes(request.kind) ||
       (request.kind === "typeHierarchy" &&
         !["supertypes", "subtypes", "both"].includes(request.direction ?? "")) ||
@@ -748,7 +792,8 @@ export class TauriJavaNavigationAdapter implements JavaNavigationPort {
         new Set(documents.map((document) => document.path)).size !== documents.length ||
         !documents.some(
           (document) =>
-            document.path === request.document.path && document.text === request.document.text,
+            document.path === request.document.path && document.text === request.document.text &&
+            (request.kind !== "completion" || document.version === request.document.version),
         ) ||
         documents.some(
           (document) =>

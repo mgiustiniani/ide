@@ -5,54 +5,16 @@
 // transitions on collapse/expand and stable flex sizing for embedded editors.
 // ---------------------------------------------------------------------------
 
-import { type KeyboardEvent, type ReactNode, useId, useRef } from "react";
-import type { PanelLayout as PanelLayoutType } from "@ide/contracts";
+import { type ReactNode, useId } from "react";
+import type { PanelLayout as PanelLayoutType, ResizablePanel } from "@ide/contracts";
+import { organiseActivities, type PanelLayoutActivityContribution } from "./activityContributions";
+import { ActivityRail } from "./ActivityRail";
+import { PanelResizeSeparator } from "./PanelResizeSeparator";
+import { useBottomPanelDisclosure } from "./useBottomPanelDisclosure";
+import { usePanelDimensions } from "./usePanelDimensions";
 
+export type { PanelLayoutActivityContribution } from "./activityContributions";
 export type PanelLayoutActivity = "explorer" | "search" | (string & {});
-
-/** Host-provided activity content. Input order is preserved by the activity rail. */
-export interface PanelLayoutActivityContribution {
-  readonly id: string;
-  readonly label: string;
-  readonly title?: string;
-  readonly content: ReactNode;
-}
-
-interface ActivityRailTab {
-  readonly id: string;
-  readonly label: string;
-  readonly title?: string;
-  readonly isActive: boolean;
-  readonly disabled?: boolean;
-}
-
-const RESERVED_ACTIVITY_IDS = new Set(["explorer", "search", "docs", "settings"]);
-
-function validActivityContributions(
-  contributions: readonly Readonly<PanelLayoutActivityContribution>[],
-): readonly Readonly<PanelLayoutActivityContribution>[] {
-  const ids = new Set(RESERVED_ACTIVITY_IDS);
-
-  return contributions.filter((contribution) => {
-    if (
-      !contribution ||
-      typeof contribution !== "object" ||
-      typeof contribution.id !== "string" ||
-      contribution.id.length === 0 ||
-      contribution.id.trim() !== contribution.id ||
-      typeof contribution.label !== "string" ||
-      contribution.label.trim().length === 0 ||
-      (contribution.title !== undefined && typeof contribution.title !== "string") ||
-      !Object.prototype.hasOwnProperty.call(contribution, "content") ||
-      ids.has(contribution.id)
-    ) {
-      return false;
-    }
-
-    ids.add(contribution.id);
-    return true;
-  });
-}
 
 export interface PanelLayoutProps {
   /** Left sidebar content used by the default Explorer activity. */
@@ -61,22 +23,26 @@ export interface PanelLayoutProps {
   explorerActivityLabel?: string;
   /** Optional host-composed content for the generic Search activity. */
   searchActivityContent?: ReactNode;
-  /** Immutable host-composed project activities, rendered in the supplied order. */
+  /** Immutable host-composed views, optionally sharing a primary activity. */
   activityContributions?: readonly Readonly<PanelLayoutActivityContribution>[];
-  /** Host-controlled selected activity. Defaults to Explorer. */
+  /** Host-controlled selected view. Defaults to Explorer. */
   activeActivity?: PanelLayoutActivity;
   /** Enables host-controlled activity selection. */
   onActivityChange?: (activity: PanelLayoutActivity) => void;
   /** Main content area (editor). */
   mainContent: ReactNode;
-  /** Bottom panel content (terminal). */
-  bottomContent: ReactNode;
+  /** Bottom content or a renderer that manages its own lifetime using panel visibility. */
+  bottomContent: ReactNode | ((expanded: boolean) => ReactNode);
   /** Current layout state. */
   layout: PanelLayoutType;
   /** Called when the user resizes the left sidebar width. */
   onResizeLeft: (width: number) => void;
+  /** Enables resize controls for the optional right dock. */
+  onResizeRight?: (width: number) => void;
   /** Called when the user resizes the bottom panel height. */
   onResizeBottom: (height: number) => void;
+  /** Called after a keyboard resize or when a changed drag ends. */
+  onResizeCommit?: (panel: ResizablePanel) => void;
   /** Optional controlled request to toggle whole-sidebar visibility. */
   onToggleLeftSidebar?: () => void;
   /** Optional controlled request to toggle bottom-panel visibility. */
@@ -87,6 +53,10 @@ export interface PanelLayoutProps {
   statusBarRight?: ReactNode;
   /** Optional side panel rendered directly next to the editor. */
   rightSidebarContent?: ReactNode;
+  /** Shows the supplied side panel. Hidden content stays mounted. */
+  rightSidebarOpen?: boolean;
+  /** Independent activity rail control for the right side panel. */
+  rightSidebarToggle?: { label: string; title: string; disabled?: boolean; onToggle: () => void };
   /** Width for the optional right side panel. */
   rightSidebarWidth?: number;
   /** Minimum width for the optional right side panel. */
@@ -111,33 +81,38 @@ export function PanelLayout({
   bottomContent,
   layout,
   onResizeLeft,
+  onResizeRight,
   onResizeBottom,
+  onResizeCommit,
   onToggleLeftSidebar,
   onToggleBottomPanel,
   statusBarLeft,
   statusBarRight,
   rightSidebarContent,
-  rightSidebarWidth = 420,
-  rightSidebarMinWidth = 320,
+  rightSidebarOpen = true,
+  rightSidebarToggle,
+  rightSidebarWidth = layout.sizes.rightSidebarWidth,
+  rightSidebarMinWidth = layout.minSizes.rightSidebarWidth,
   rightSidebarAriaLabel = "Secondary side panel",
   showBottomPanel = true,
 }: PanelLayoutProps): JSX.Element {
   const activityIdPrefix = useId();
-  const activityTabRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
-  const { visibility, sizes, minSizes } = layout;
-
-  const contributions = validActivityContributions(activityContributions);
-  const contributionById = new Map(
-    contributions.map((contribution) => [contribution.id, contribution] as const),
+  const { visibility } = layout;
+  const rightSidebarVisible = rightSidebarOpen && Boolean(rightSidebarContent);
+  const { workspace, rail, leftSeparator, rightSeparator, sidebar, bottom, dock } = usePanelDimensions(
+    layout,
+    rightSidebarVisible ? { preferred: rightSidebarWidth, minimum: rightSidebarMinWidth } : undefined,
+    Boolean(onResizeRight),
   );
+
+  const { entries, entryByView } = organiseActivities(activityContributions);
   const searchEnabled = searchActivityContent !== undefined && Boolean(onActivityChange);
-  const selectedContribution = contributionById.get(activeActivity);
+  const selectedEntry = entryByView.get(activeActivity);
+  const selectedContribution = selectedEntry?.views.find((view) => view.id === activeActivity);
   const selectedActivity: PanelLayoutActivity =
     activeActivity === "search" && searchEnabled
       ? "search"
-      : selectedContribution
-        ? selectedContribution.id
-        : "explorer";
+      : selectedEntry?.id ?? "explorer";
   const selectedActivityContent =
     selectedActivity === "search"
       ? searchActivityContent
@@ -145,137 +120,45 @@ export function PanelLayout({
         ? selectedContribution.content
         : leftSidebar;
   const activityPanelId = `${activityIdPrefix}-activity-panel`;
-  const contributionTabs: ActivityRailTab[] = contributions.map((contribution) => ({
-    id: contribution.id,
-    label: contribution.label,
-    title: contribution.title,
-    isActive: selectedActivity === contribution.id,
-  }));
-  const activityTabs: ActivityRailTab[] = [
-    {
-      id: "explorer",
-      label: explorerActivityLabel,
-      title: explorerActivityLabel,
-      isActive: selectedActivity === "explorer",
-    },
-    {
-      id: "search",
-      label: "Search",
-      isActive: selectedActivity === "search",
-      disabled: !searchEnabled,
-    },
-    ...contributionTabs,
-    { id: "docs", label: "Docs", isActive: false, disabled: true },
-    { id: "settings", label: "Settings", isActive: false, disabled: true },
+  const activityTabs = [
+    { id: "explorer", label: explorerActivityLabel },
+    ...(searchEnabled ? [{ id: "search", label: "Search" }] : []),
+    ...entries.values(),
   ];
-  const selectableActivities: PanelLayoutActivity[] = [
-    "explorer",
-    ...(searchEnabled ? (["search"] as const) : []),
-    ...contributions.map(({ id }) => id),
-  ];
-
-  const handleActivityKeyDown = (
-    event: KeyboardEvent<HTMLButtonElement>,
-    activity: PanelLayoutActivity,
-  ): void => {
-    const currentIndex = selectableActivities.indexOf(activity);
-    if (currentIndex < 0) return;
-
-    let nextActivity: PanelLayoutActivity | undefined;
-
-    if (event.key === "ArrowUp" || event.key === "ArrowLeft") {
-      nextActivity =
-        selectableActivities[
-          (currentIndex - 1 + selectableActivities.length) % selectableActivities.length
-        ];
-    } else if (event.key === "ArrowDown" || event.key === "ArrowRight") {
-      nextActivity = selectableActivities[(currentIndex + 1) % selectableActivities.length];
-    } else if (event.key === "Home") {
-      nextActivity = selectableActivities[0];
-    } else if (event.key === "End") {
-      nextActivity = selectableActivities[selectableActivities.length - 1];
-    }
-
-    if (nextActivity) {
-      event.preventDefault();
-      activityTabRefs.current.get(nextActivity)?.focus();
-      onActivityChange?.(nextActivity);
-    }
+  const selectActivity = (id: PanelLayoutActivity) => {
+    const entry = entries.get(id);
+    const view = entry === selectedEntry ? selectedContribution : entry?.views[0];
+    onActivityChange?.(view?.id ?? id);
+    if (!visibility.leftSidebar.visible) onToggleLeftSidebar?.();
   };
 
   const sidebarVisible = visibility.leftSidebar.visible;
   const bottomMounted = visibility.bottomPanel.visible;
   const bottomExpanded = showBottomPanel && bottomMounted;
-  const sidebarWidth = sidebarVisible ? sizes.leftSidebarWidth : 0;
-  const bottomHeight = bottomExpanded ? sizes.bottomPanelHeight : 0;
-  const rightSidebarVisible = Boolean(rightSidebarContent);
-  const rightSidebarResponsiveMinWidth = `min(${rightSidebarMinWidth}px, 50%)`;
-  const rightSidebarResponsiveMaxWidth = `min(${rightSidebarWidth}px, 50%)`;
+  const bottomDisclosure = useBottomPanelDisclosure(bottomExpanded, onToggleBottomPanel);
+  const sidebarWidth = sidebarVisible ? sidebar.size : 0;
+  const bottomHeight = bottomExpanded ? bottom.size : 0;
+  const rightSidebarId = `${activityIdPrefix}-right-sidebar`;
+  const bottomPanelId = `${activityIdPrefix}-bottom-panel`;
 
   return (
     <div className="ide-shell h-full w-full min-h-0 min-w-0 overflow-hidden flex flex-col">
       {/* Main content area: activity rail + sidebar + editor */}
-      <div className="ide-workspace flex-1 min-h-0 min-w-0 flex overflow-hidden">
-        {/* Kate/KDE-style side tabs. Docs and Settings remain placeholders. */}
-        <nav className="activity-rail" aria-label="Primary activity">
-          <div className="activity-rail-tabs" role="tablist" aria-orientation="vertical">
-            {activityTabs.map((tab) => {
-              const selectableActivity = tab.disabled ? undefined : tab.id;
-
-              return (
-                <button
-                  key={tab.id}
-                  id={`${activityIdPrefix}-${tab.id}-tab`}
-                  ref={
-                    selectableActivity
-                      ? (element) => {
-                          if (element) activityTabRefs.current.set(selectableActivity, element);
-                          else activityTabRefs.current.delete(selectableActivity);
-                        }
-                      : undefined
-                  }
-                  type="button"
-                  className={`activity-rail-tab ${tab.isActive ? "activity-rail-tab--active" : ""}`}
-                  role="tab"
-                  tabIndex={tab.isActive ? 0 : -1}
-                  aria-selected={tab.isActive}
-                  aria-controls={tab.disabled ? undefined : activityPanelId}
-                  aria-disabled={tab.disabled ? true : undefined}
-                  aria-label={tab.label}
-                  disabled={tab.disabled}
-                  title={tab.disabled ? `${tab.label} (coming soon)` : (tab.title ?? tab.label)}
-                  onClick={
-                    selectableActivity ? () => onActivityChange?.(selectableActivity) : undefined
-                  }
-                  onKeyDown={
-                    selectableActivity
-                      ? (event) => handleActivityKeyDown(event, selectableActivity)
-                      : undefined
-                  }
-                >
-                  <span className="activity-rail-label" aria-hidden="true" data-label={tab.label} />
-                </button>
-              );
-            })}
-          </div>
-
-          {!sidebarVisible && onToggleLeftSidebar ? (
-            <button
-              type="button"
-              className="activity-rail-tab"
-              aria-label="Expand sidebar"
-              aria-expanded={false}
-              title="Expand sidebar"
-              onClick={onToggleLeftSidebar}
-            >
-              <span
-                className="activity-rail-label"
-                aria-hidden="true"
-                data-label="Expand sidebar"
-              />
-            </button>
-          ) : null}
-        </nav>
+      <div ref={workspace} className="ide-workspace flex-1 min-h-0 min-w-0 flex overflow-hidden">
+        <ActivityRail
+          elementRef={rail}
+          tabs={activityTabs}
+          selectedId={selectedActivity}
+          idPrefix={activityIdPrefix}
+          panelId={activityPanelId}
+          onSelect={selectActivity}
+          agent={rightSidebarToggle && {
+            ...rightSidebarToggle,
+            expanded: rightSidebarVisible,
+            controls: rightSidebarVisible ? rightSidebarId : undefined,
+          }}
+          sidebar={onToggleLeftSidebar && { expanded: sidebarVisible, onToggle: onToggleLeftSidebar }}
+        />
 
         {/* Left sidebar with smooth width transition */}
         <div
@@ -283,45 +166,46 @@ export function PanelLayout({
           className="ide-sidebar relative min-h-0 overflow-hidden bg-[var(--surface-sidebar)] panel-transition-width glass-panel panel-shadow"
           role="tabpanel"
           aria-labelledby={`${activityIdPrefix}-${selectedActivity}-tab`}
+          aria-hidden={!sidebarVisible}
           style={{
             width: sidebarWidth,
-            minWidth: sidebarWidth > 0 ? minSizes.leftSidebarWidth : 0,
+            minWidth: sidebarWidth > 0 ? sidebar.min : 0,
+            maxWidth: sidebar.max ?? "66.6667%",
             minHeight: 0,
             flexShrink: 0,
           }}
         >
-          <div className="h-full min-h-0 w-full min-w-0 panel-transition-opacity">
-            {sidebarVisible ? selectedActivityContent : null}
-          </div>
+          {sidebarVisible && selectedEntry && selectedEntry.views.length > 1 ? (
+            <div className="flex h-full min-h-0 w-full min-w-0 flex-col panel-transition-opacity">
+              <div className="shrink-0 border-b border-[var(--border-default)] p-2">
+                <select
+                  aria-label={`${selectedEntry.label} view`}
+                  className="w-full rounded border border-[var(--border-default)] bg-[var(--surface-panel)] p-1 text-sm"
+                  value={selectedContribution?.id}
+                  onChange={(event) => onActivityChange?.(event.target.value)}
+                >
+                  {selectedEntry.views.map((view) => <option key={view.id} value={view.id}>{view.label}</option>)}
+                </select>
+              </div>
+              <div className="min-h-0 flex-1 overflow-auto">{selectedActivityContent}</div>
+            </div>
+          ) : (
+            <div className="h-full min-h-0 w-full min-w-0 panel-transition-opacity">
+              {sidebarVisible ? selectedActivityContent : null}
+            </div>
+          )}
         </div>
 
         {/* Vertical resize handle (visible when sidebar is shown) */}
         {sidebarVisible && (
-          <div
-            className="resize-handle resize-handle--vertical cursor-col-resize gradient-accent"
-            role="separator"
-            tabIndex={0}
-            aria-label="Resize file explorer"
-            aria-orientation="vertical"
-            aria-valuemin={minSizes.leftSidebarWidth}
-            aria-valuenow={sizes.leftSidebarWidth}
-            onKeyDown={(e) => {
-              if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-                e.preventDefault();
-                const delta = e.key === "ArrowLeft" ? -10 : 10;
-                onResizeLeft(Math.max(minSizes.leftSidebarWidth, sizes.leftSidebarWidth + delta));
-              }
-            }}
-            onMouseDown={(e) => {
-              e.preventDefault();
-              startResize(
-                "horizontal",
-                e.clientX,
-                sizes.leftSidebarWidth,
-                minSizes.leftSidebarWidth,
-                onResizeLeft,
-              );
-            }}
+          <PanelResizeSeparator
+            elementRef={leftSeparator}
+            growsToward="right"
+            label="Resize file explorer"
+            controls={activityPanelId}
+            dimension={sidebar}
+            onResize={onResizeLeft}
+            onCommit={() => onResizeCommit?.("leftSidebar")}
           />
         )}
 
@@ -336,15 +220,28 @@ export function PanelLayout({
               {mainContent}
             </main>
 
-            {rightSidebarVisible && (
+            {rightSidebarVisible && onResizeRight && (
+              <PanelResizeSeparator
+                elementRef={rightSeparator}
+                growsToward="left"
+                label={`Resize ${rightSidebarAriaLabel}`}
+                controls={rightSidebarId}
+                dimension={dock}
+                onResize={onResizeRight}
+                onCommit={() => onResizeCommit?.("rightSidebar")}
+              />
+            )}
+            {Boolean(rightSidebarContent) && (
               <aside
+                id={rightSidebarId}
+                hidden={!rightSidebarVisible}
                 className="ide-right-sidebar-pane min-h-0 min-w-0 max-w-full overflow-hidden bg-[var(--surface-sidebar)] panel-shadow"
                 aria-label={rightSidebarAriaLabel}
                 style={{
-                  width: rightSidebarWidth,
-                  minWidth: rightSidebarResponsiveMinWidth,
-                  maxWidth: rightSidebarResponsiveMaxWidth,
-                  flexShrink: 1,
+                  width: dock.size,
+                  minWidth: dock.min,
+                  maxWidth: dock.max ?? "50%",
+                  flexShrink: 0,
                 }}
               >
                 {rightSidebarContent}
@@ -354,58 +251,44 @@ export function PanelLayout({
 
           {/* Horizontal resize handle (visible only when bottom panel is expanded) */}
           {bottomExpanded && (
-            <div
-              className="resize-handle resize-handle--horizontal cursor-row-resize gradient-accent"
-              role="separator"
-              tabIndex={0}
-              aria-label="Resize bottom panel"
-              aria-orientation="horizontal"
-              aria-valuemin={minSizes.bottomPanelHeight}
-              aria-valuenow={sizes.bottomPanelHeight}
-              onKeyDown={(e) => {
-                if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-                  e.preventDefault();
-                  const delta = e.key === "ArrowUp" ? 10 : -10;
-                  onResizeBottom(
-                    Math.max(minSizes.bottomPanelHeight, sizes.bottomPanelHeight + delta),
-                  );
-                }
-              }}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                startResize(
-                  "vertical",
-                  e.clientY,
-                  sizes.bottomPanelHeight,
-                  minSizes.bottomPanelHeight,
-                  onResizeBottom,
-                );
-              }}
+            <PanelResizeSeparator
+              growsToward="up"
+              label="Resize bottom panel"
+              controls={bottomPanelId}
+              dimension={bottom}
+              onResize={onResizeBottom}
+              onCommit={() => onResizeCommit?.("bottomPanel")}
             />
           )}
 
           {/* Bottom panel with smooth height transition */}
           <div
+            ref={bottomDisclosure.panel}
+            id={bottomPanelId}
             className="ide-bottom-panel min-w-0 overflow-hidden bg-[var(--surface-panel)] panel-transition-height glass-panel panel-shadow"
+            role="region"
+            aria-label="Bottom tool windows"
+            tabIndex={-1}
             hidden={!bottomExpanded}
             aria-hidden={!bottomExpanded}
             style={{
               height: bottomHeight,
-              minHeight: bottomHeight > 0 ? minSizes.bottomPanelHeight : 0,
+              minHeight: bottomHeight > 0 ? bottom.min : 0,
+              maxHeight: "66.6667%",
               flexShrink: 0,
               boxSizing: "border-box",
               borderWidth: bottomExpanded ? undefined : 0,
             }}
           >
             <div className="h-full min-h-0 w-full min-w-0 panel-transition-opacity">
-              {bottomExpanded ? bottomContent : null}
+              {typeof bottomContent === "function" ? bottomContent(bottomExpanded) : bottomExpanded ? bottomContent : null}
             </div>
           </div>
         </div>
       </div>
 
       {/* Status bar */}
-      <div className="statusbar statusbar-gradient">
+      <div className="statusbar">
         <div className="statusbar-left">{statusBarLeft}</div>
         <div className="statusbar-right">
           {onToggleBottomPanel ? (
@@ -414,7 +297,8 @@ export function PanelLayout({
               className="statusbar-item"
               aria-label={bottomExpanded ? "Collapse bottom panel" : "Expand bottom panel"}
               aria-expanded={bottomExpanded}
-              onClick={onToggleBottomPanel}
+              aria-controls={bottomPanelId}
+              onClick={bottomDisclosure.activate}
             >
               {bottomExpanded ? "Collapse bottom panel" : "Expand bottom panel"}
             </button>
@@ -424,37 +308,4 @@ export function PanelLayout({
       </div>
     </div>
   );
-}
-
-/* ---------------------------------------------------------------------------
- * Drag‑to‑resize helper
- * --------------------------------------------------------------------------- */
-
-function startResize(
-  direction: "horizontal" | "vertical",
-  startPos: number,
-  startSize: number,
-  minSize: number,
-  onResize: (newSize: number) => void,
-): void {
-  const initialPos = startPos;
-  const initialSize = startSize;
-
-  const handleMouseMove = (e: MouseEvent) => {
-    const delta = direction === "horizontal" ? e.clientX - initialPos : initialPos - e.clientY;
-    const newSize = Math.max(minSize, initialSize + delta);
-    onResize(newSize);
-  };
-
-  const handleMouseUp = () => {
-    document.removeEventListener("mousemove", handleMouseMove);
-    document.removeEventListener("mouseup", handleMouseUp);
-    document.body.style.cursor = "";
-    document.body.style.userSelect = "";
-  };
-
-  document.addEventListener("mousemove", handleMouseMove);
-  document.addEventListener("mouseup", handleMouseUp);
-  document.body.style.cursor = direction === "horizontal" ? "col-resize" : "row-resize";
-  document.body.style.userSelect = "none";
 }

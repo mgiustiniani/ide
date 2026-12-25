@@ -8,7 +8,9 @@ import type {
 import type { DiffReviewOutcome, HunkLevelDiff } from "@ide/web-core/ports";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
+import { UnifiedDiffView } from "../ui/UnifiedDiffView";
 import { PiNativeTerminal, type PiTerminalFeedSource } from "./PiNativeTerminal";
+import { PiAttachmentUnavailable } from "./PiAttachmentUnavailable";
 
 export type PiWorkspaceAgentTab = "pi" | "changes" | "activity" | "resources" | "sessions";
 
@@ -21,11 +23,13 @@ export interface PiWorkspaceAgentScreenProps {
   isAttaching: boolean;
   isAccessoryLoading: boolean;
   error?: string | null;
+  attachmentFailure?: string | null;
   accessoryError?: string | null;
   detached?: boolean;
   onData(data: string): void;
   onResize(cols: number, rows: number): void;
   onRefresh(): void | Promise<void>;
+  onRetryAttachment?(): void;
   onRefreshAccessories(): void | Promise<void>;
   onStart(): void | Promise<void>;
   onStop(authority: AgentTerminalProcessAuthority): void | Promise<void>;
@@ -64,11 +68,13 @@ export function PiWorkspaceAgentScreen({
   isAttaching,
   isAccessoryLoading,
   error,
+  attachmentFailure,
   accessoryError,
   detached = false,
   onData,
   onResize,
   onRefresh,
+  onRetryAttachment,
   onRefreshAccessories,
   onStart,
   onStop,
@@ -80,6 +86,7 @@ export function PiWorkspaceAgentScreen({
   const [activeTab, setActiveTab] = useState<PiWorkspaceAgentTab>("pi");
   const [confirmStop, setConfirmStop] = useState<AgentTerminalProcessAuthority | null>(null);
   const session = attachment?.session ?? null;
+  const selectedTab = session ? activeTab : "pi";
   const isRunning = session?.processState === "running";
   const stopIsCurrent = Boolean(confirmStop && isRunning && session && attachment &&
     confirmStop.workspaceId === workspaceId && session.workspaceId === workspaceId &&
@@ -114,16 +121,14 @@ export function PiWorkspaceAgentScreen({
               />
               <h2 className="truncate text-xs font-semibold">Agent · {workspaceName}</h2>
             </div>
-            <p
+            {(session || isAttaching) && <p
               className="truncate pl-3.5 text-[0.68rem] text-[var(--text-muted)]"
               title={workspaceId}
             >
               {session
                 ? `${STATE_LABELS[session.processState]} · ${session.sessionId}`
-                : isAttaching
-                  ? "Attaching to workspace Pi…"
-                  : "Pi is unavailable"}
-            </p>
+                : "Attaching to workspace Pi…"}
+            </p>}
           </div>
           <div className="flex shrink-0 items-center gap-1">
             {canStart ? (
@@ -134,9 +139,8 @@ export function PiWorkspaceAgentScreen({
             {isRunning ? (
               <Button
                 type="button"
-                variant="ghost"
+                variant="danger"
                 size="sm"
-                className="text-red-200"
                 onClick={() => {
                   if (session && attachment) setConfirmStop({ workspaceId,
                     processGeneration: session.processGeneration,
@@ -146,7 +150,7 @@ export function PiWorkspaceAgentScreen({
                 Stop Pi
               </Button>
             ) : null}
-            {!detached && onDetach ? (
+            {session && !detached && onDetach ? (
               <Button
                 type="button"
                 variant="ghost"
@@ -162,7 +166,7 @@ export function PiWorkspaceAgentScreen({
         </div>
       </header>
 
-      <div className="shrink-0 overflow-x-auto border-b border-[var(--border-default)] bg-[var(--surface-panel)] px-1 py-1">
+      {session && <div className="shrink-0 overflow-x-auto border-b border-[var(--border-default)] bg-[var(--surface-panel)] px-1 py-1">
         <div className="flex min-w-max gap-0.5" role="tablist" aria-label="Agent screen sections">
           {TABS.map((tab) => (
             <button
@@ -189,11 +193,11 @@ export function PiWorkspaceAgentScreen({
             </button>
           ))}
         </div>
-      </div>
+      </div>}
 
-      {error ? (
+      {error && session ? (
         <div
-          className="shrink-0 border-b border-red-500/30 bg-red-500/10 px-2 py-1.5 text-xs text-red-200"
+          className="shrink-0 border-b border-[var(--danger-text)] bg-[var(--danger-bg)] px-2 py-1.5 text-xs text-[var(--danger-text)]"
           role="alert"
         >
           {error}
@@ -204,10 +208,10 @@ export function PiWorkspaceAgentScreen({
         {/* Keep xterm mounted while accessory tabs are selected so live PTY output is not lost. */}
         <div
           id="pi-agent-pi-panel"
-          role="tabpanel"
-          aria-labelledby="pi-agent-pi-tab"
-          className={`absolute inset-0 ${activeTab === "pi" ? "block" : "invisible"}`}
-          aria-hidden={activeTab !== "pi"}
+          role={session ? "tabpanel" : undefined}
+          aria-labelledby={session ? "pi-agent-pi-tab" : undefined}
+          className={`absolute inset-0 ${selectedTab === "pi" ? "block" : "invisible"}`}
+          aria-hidden={selectedTab !== "pi"}
         >
           <PiNativeTerminal
             feed={terminalFeed}
@@ -217,13 +221,15 @@ export function PiWorkspaceAgentScreen({
             onResize={onResize}
           />
           {!isAttaching && !session ? (
-            <div className="absolute inset-0 flex items-center justify-center bg-[#0f1117]/90 p-4 text-center text-xs text-[var(--text-secondary)]">
-              Pi could not be attached to this workspace.
-            </div>
+            <PiAttachmentUnavailable
+              message={attachmentFailure ?? "Pi could not be attached to this workspace."}
+              details={error}
+              retry={attachmentFailure ? onRetryAttachment : undefined}
+            />
           ) : null}
         </div>
 
-        {activeTab !== "pi" ? (
+        {selectedTab !== "pi" ? (
           <div
             id={`pi-agent-${activeTab}-panel`}
             role="tabpanel"
@@ -240,7 +246,7 @@ export function PiWorkspaceAgentScreen({
             />
             {accessoryError ? (
               <p
-                className="mb-2 rounded border border-amber-500/30 bg-amber-500/10 p-2 text-xs text-amber-100"
+                className="mb-2 rounded border border-[var(--warning-text)] bg-[var(--warning-bg)] p-2 text-xs text-[var(--warning-text)]"
                 role="alert"
               >
                 {accessoryError}
@@ -249,7 +255,7 @@ export function PiWorkspaceAgentScreen({
             {accessories?.warnings.map((warning) => (
               <p
                 key={warning}
-                className="mb-2 rounded border border-amber-500/20 bg-amber-500/5 p-2 text-xs text-amber-100"
+                className="mb-2 rounded border border-[var(--warning-text)] bg-[var(--warning-bg)] p-2 text-xs text-[var(--warning-text)]"
               >
                 {warning}
               </p>
@@ -272,10 +278,10 @@ export function PiWorkspaceAgentScreen({
         ) : null}
       </div>
 
-      <footer className="shrink-0 border-t border-[var(--border-default)] bg-[var(--surface-panel)] px-2 py-1 text-[0.65rem] text-[var(--text-muted)]">
+      {session && <footer className="shrink-0 border-t border-[var(--border-default)] bg-[var(--surface-panel)] px-2 py-1 text-[0.65rem] text-[var(--text-muted)]">
         Native Pi TUI · view attachment only · closing this view does not stop Pi
         {attachment?.transcriptTruncated ? " · bounded transcript tail retained" : ""}
-      </footer>
+      </footer>}
 
       {confirmStop ? (
         <div
@@ -284,15 +290,15 @@ export function PiWorkspaceAgentScreen({
           aria-modal="true"
           aria-labelledby="pi-stop-confirm-title"
         >
-          <div className="w-full max-w-sm rounded-md border border-red-500/40 bg-[var(--surface-panel)] p-3 shadow-2xl">
-            <h3 id="pi-stop-confirm-title" className="text-sm font-semibold text-red-100">
+          <div className="w-full max-w-sm rounded-md border border-[var(--danger-text)] bg-[var(--surface-panel)] p-3 shadow-2xl">
+            <h3 id="pi-stop-confirm-title" className="text-sm font-semibold text-[var(--text-primary)]">
               Stop Pi for {workspaceName}?
             </h3>
             <p className="mt-2 text-xs leading-5 text-[var(--text-secondary)]">
               This terminates the live Pi process for this workspace. Closing or detaching the Agent
               view never does this.
             </p>
-            {!stopIsCurrent ? <p role="alert" className="mt-2 text-xs text-amber-200">
+            {!stopIsCurrent ? <p role="alert" className="mt-2 text-xs text-[var(--warning-text)]">
               The Pi session changed. Cancel and review it before stopping.
             </p> : null}
             <div className="mt-3 flex justify-end gap-2">
@@ -393,7 +399,7 @@ function ChangesView({
                 <HunkPanel diff={review.diff} onOpenRange={onOpenRange} />
               ) : review?.kind === "unavailable" ? (
                 <p
-                  className="rounded border border-amber-500/20 bg-amber-500/5 px-2 py-1.5 text-[0.66rem] text-[var(--text-muted)]"
+                  className="rounded border border-[var(--warning-text)] bg-[var(--warning-bg)] px-2 py-1.5 text-[0.66rem] text-[var(--warning-text)]"
                   role="note"
                 >
                   Diff review unavailable: {review.reason}
@@ -442,9 +448,12 @@ function HunkPanel({
                 Open range
               </button>
             </header>
-            <pre className="overflow-x-auto whitespace-pre font-mono text-[0.66rem] leading-4 text-[var(--text-secondary)]">
-              {hunk.text}
-            </pre>
+            <UnifiedDiffView
+              label={`Git hunk ${index + 1} for ${diff.path}`}
+              text={hunk.text}
+              hunk={hunk}
+              className="font-mono text-[0.66rem] leading-4"
+            />
           </section>
         );
       })}

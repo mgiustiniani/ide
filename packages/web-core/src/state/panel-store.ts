@@ -1,10 +1,10 @@
 // ---------------------------------------------------------------------------
 // @ide/web-core – Panel Layout Store (Zustand)
 // ---------------------------------------------------------------------------
-// Manages the three‑panel layout: visibility, sizes, active panel.
+// Manages panel sizes and the shared visibility and focus state.
 
 import { create } from "zustand";
-import type { PanelLayout, PanelId } from "@ide/contracts";
+import type { PanelLayout, PanelId, PanelSize } from "@ide/contracts";
 import { DEFAULT_PANEL_LAYOUT } from "@ide/contracts";
 
 /** Slice of the store exposed to consumers. */
@@ -22,6 +22,8 @@ export interface PanelStoreSlice {
   setActivePanel(panel: PanelId): void;
   /** Update left sidebar width. */
   setLeftSidebarWidth(width: number): void;
+  /** Update right dock width without changing its visibility. */
+  setRightSidebarWidth(width: number): void;
   /** Update bottom panel height. */
   setBottomPanelHeight(height: number): void;
   /** Reset layout to defaults. */
@@ -32,9 +34,16 @@ export type PanelStore = PanelStoreSlice;
 
 export type { PanelId } from "@ide/contracts";
 
-export function createPanelStore() {
+function resizedLayout(layout: PanelLayout, key: keyof PanelSize, size: number): PanelLayout {
+  return {
+    ...layout,
+    sizes: { ...layout.sizes, [key]: Math.max(size, layout.minSizes[key]) },
+  };
+}
+
+export function createPanelStore(initialLayout: PanelLayout = DEFAULT_PANEL_LAYOUT) {
   return create<PanelStoreSlice>((set) => ({
-    layout: { ...DEFAULT_PANEL_LAYOUT },
+    layout: { ...initialLayout },
 
     toggleVisibility(panel: PanelId) {
       set((state) => ({
@@ -80,27 +89,15 @@ export function createPanelStore() {
     },
 
     setLeftSidebarWidth(width: number) {
-      set((state) => ({
-        layout: {
-          ...state.layout,
-          sizes: {
-            ...state.layout.sizes,
-            leftSidebarWidth: Math.max(width, state.layout.minSizes.leftSidebarWidth),
-          },
-        },
-      }));
+      set(({ layout }) => ({ layout: resizedLayout(layout, "leftSidebarWidth", width) }));
+    },
+
+    setRightSidebarWidth(width: number) {
+      set(({ layout }) => ({ layout: resizedLayout(layout, "rightSidebarWidth", width) }));
     },
 
     setBottomPanelHeight(height: number) {
-      set((state) => ({
-        layout: {
-          ...state.layout,
-          sizes: {
-            ...state.layout.sizes,
-            bottomPanelHeight: Math.max(height, state.layout.minSizes.bottomPanelHeight),
-          },
-        },
-      }));
+      set(({ layout }) => ({ layout: resizedLayout(layout, "bottomPanelHeight", height) }));
     },
 
     resetLayout() {

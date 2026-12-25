@@ -939,3 +939,51 @@ it("decodes the compiler signature only for the correlated immutable Java query"
   native.mockResolvedValueOnce({ ...response, documentVersion: cursor.document.version - 1 });
   await expect(adapter.querySignatureHelp(query)).rejects.toThrow("uncorrelated");
 });
+
+it("admits only a correlated static method replacement ending at the captured UTF-16 caret", async () => {
+  const text = "package pkg;\r\nclass Main { String result = /* 😀 */ Runner.pen; }\r\n";
+  const start = text.indexOf("pen");
+  const column = start - text.indexOf("\n") - 1;
+  const document = { ...request.document, text };
+  const query = {
+    workspaceId: request.workspaceId, generation: request.generation, requestId: request.requestId,
+    document, position: { line: 1, character: column + 3 },
+    editorOverlay: { documents: [document] },
+    projectContext: {
+      projectPath: "", sdkHome: "/jdk", mavenRepository: "",
+      activeMavenProfiles: [], inactiveMavenProfiles: [],
+      snapshotHash: "a".repeat(64), contextHash: "b".repeat(64), platformIdentities: ["c".repeat(64)],
+    },
+  };
+  const item = {
+    label: "pending", detail: "String pending()",
+    range: { start: { line: 1, character: column }, end: query.position },
+  };
+  const response = {
+    ...ready(), kind: "completion", incomplete: true, items: [item],
+    editorOverlay: {
+      baseSnapshotHash: query.projectContext.snapshotHash,
+      providerSnapshotHash: "d".repeat(64), overlayHash: "e".repeat(64),
+      documents: [{ path: document.path, version: document.version, contentSha256: "f".repeat(64) }],
+    },
+  };
+  const native = vi.mocked(invoke);
+  native.mockResolvedValueOnce(response);
+  const adapter = new TauriJavaNavigationAdapter();
+  await expect(adapter.queryStaticCompletion(query)).resolves.toEqual({
+    status: "ready", incomplete: true, items: [{ label: "pending", detail: "String pending()", start, end: start + 3 }],
+  });
+  expect(native).toHaveBeenLastCalledWith("query_refactorkit_java_navigation", {
+    request: { ...query, kind: "completion", limit: 32, includeDeclaration: false },
+  });
+  for (const invalid of [
+    { ...response, incomplete: false },
+    { ...response, documentVersion: document.version - 1 },
+    { ...response, items: [{ ...item, label: "pending()" }] },
+    { ...response, items: [{ ...item, range: { ...item.range, end: { line: 1, character: column + 4 } } }] },
+    { ...response, items: [{ ...item, range: { ...item.range, start: { line: 1, character: text.indexOf("😀") - text.indexOf("\n") } } }] },
+  ]) {
+    native.mockResolvedValueOnce(invalid);
+    await expect(adapter.queryStaticCompletion(query)).rejects.toThrow("uncorrelated");
+  }
+});

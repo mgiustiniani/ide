@@ -235,16 +235,20 @@ describe("local key browser authority", () => {
     expect(port.close).toHaveBeenCalledOnce();
   });
 
-  it("retains an independent copy of the validated expiry observation", async () => {
+  it("retains an independent copy of the expiry and the validated collection sample", async () => {
     const { controller, port } = setup();
     controller.setTrusted(true);
     await controller.connect(6379);
     await controller.scan(false);
     const expiry = { state: "expires" as const, milliseconds: "20" };
+    const entries: [string, string][] = [["AP94", "YQ=="]];
     vi.mocked(port.inspect).mockImplementationOnce(async (scope, keyBase64) => ({ ...scope, keyBase64,
-      keyType: "string", expiry, valueStatus: "available", valueBase64: "YQ==" }));
+      keyType: "hash", expiry, valueStatus: "sampled", valueBase64: null,
+      collectionSample: { kind: "hash", entries, limited: false } }));
     await controller.inspect("AP94");
     expiry.milliseconds = "999";
+    entries[0][1] = "changed";
     expect(controller.getSnapshot().inspection?.expiry).toEqual({ state: "expires", milliseconds: "20" });
+    expect(controller.getSnapshot().inspection?.collectionSample?.entries).toEqual([["AP94", "YQ=="]]);
   });
 });

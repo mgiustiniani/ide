@@ -89,6 +89,36 @@ describe("local key-value database adapter", () => {
   });
 
   it.each([
+    ["list", "list", ["AP94", ""]],
+    ["set", "set", ["YQ=="]],
+    ["hash", "hash", [["AP94", "Yg=="]]],
+    ["zset", "sortedSet", [["Yg==", "-1.25"], ["YQ==", "inf"]]],
+  ])("retains the bounded sample and binary parts of a %s", async (keyType, kind, entries) => {
+    const result = { ...session, keyBase64: "", keyType, expiry: { state: "persistent" },
+      valueBase64: null, valueStatus: "sampled", collectionSample: { kind, entries, limited: false } };
+    native.mockResolvedValueOnce(result);
+    expect(await new TauriKeyValueDatabaseAdapter().inspect(session, "")).toEqual(result);
+  });
+
+  it.each([
+    { kind: "list", entries: [""], limited: true },
+    { kind: "list", entries: Array(17).fill(""), limited: false },
+    { kind: "list", entries: ["YR=="], limited: false },
+    { kind: "list", entries: Array(9).fill("YWFh".repeat(2730)), limited: false },
+    { kind: "hash", entries: [["YQ==", "Yg=="]], limited: false },
+  ])("rejects an invalid or mismatched collection sample", async (collectionSample) => {
+    native.mockResolvedValueOnce({ ...session, keyBase64: "", keyType: "list", expiry: { state: "persistent" },
+      valueBase64: null, valueStatus: "sampled", collectionSample });
+    await expect(new TauriKeyValueDatabaseAdapter().inspect(session, "")).rejects.toThrow();
+  });
+
+  it("rejects a sorted-set sample with a malformed score", async () => {
+    native.mockResolvedValueOnce({ ...session, keyBase64: "", keyType: "zset", expiry: { state: "persistent" },
+      valueBase64: null, valueStatus: "sampled", collectionSample: { kind: "sortedSet", entries: [["YQ==", "NaN"]], limited: false } });
+    await expect(new TauriKeyValueDatabaseAdapter().inspect(session, "")).rejects.toThrow();
+  });
+
+  it.each([
     { keyBase64: "YQ==" }, { generation: 2 }, { keyType: "list" }, { valueBase64: "YR==" },
     { expiry: { state: "expires", milliseconds: "-3" } }, { expiry: { state: "expires", milliseconds: "9223372036854775808" } }, { valueStatus: "missing" },
   ])("rejects malformed or stale key inspection: %j", async (patch) => {

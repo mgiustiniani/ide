@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal as XtermTerminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
-import { terminalTheme, useTerminalTheme } from "./terminal-theme";
+import { terminalAppearanceOptions, useTerminalTheme } from "./terminal-theme";
 
 import type { RawTerminalFeed } from "@ide/contracts";
 export interface RawTerminalProps {
@@ -43,7 +43,7 @@ export function RawTerminal({ feed, isRunning, onData, onResize }: RawTerminalPr
       fontSize: 13,
       scrollback: 10_000,
       screenReaderMode: true,
-      theme: terminalTheme(host),
+      ...terminalAppearanceOptions(host),
     });
     const fitAddon = new FitAddon();
     terminal.loadAddon(fitAddon);

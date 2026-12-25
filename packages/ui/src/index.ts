@@ -22,6 +22,7 @@ export * from "./components/JavaIntelligencePanel";
 export * from "./components/JavaProjectTextSearchPanel";
 export * from "./components/CommandPalette";
 export * from "./components/RefactorKitLanguageLab";
+export { RefactorKitPatchDiff } from "./components/RefactorKitPatchDiff";
 export * from "./components/ProblemsPanel";
 export * from "./components/Xcom2SetupPanel";
 export * from "./components/Xcom2ModuleConfigurationDiagnosticAlert";
@@ -35,6 +36,7 @@ export type { WorkspaceInfo, WorkspaceRegistry } from "@ide/contracts";
 // (exported from Editor index)
 export { WelcomePage } from "./components/Editor";
 export type { WelcomePageProps } from "./components/Editor";
+export { WelcomeCreateFile } from "./components/Editor/WelcomeCreateFile";
 
 // PanelLayout – re-export explicitly to avoid StatusBar name conflict
 export {

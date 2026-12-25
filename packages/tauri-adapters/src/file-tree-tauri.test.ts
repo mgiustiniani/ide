@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TauriFileTreeAdapter } from "./file-tree-tauri";
+import { EditorOpenCoordinator } from "@ide/web-core/editor-open-coordinator";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
@@ -12,6 +13,133 @@ const invokeMock = vi.mocked(invoke);
 describe("TauriFileTreeAdapter", () => {
   beforeEach(() => {
     invokeMock.mockReset();
+  });
+
+  it("keeps the newest workspace authority when root listings finish out of order", async () => {
+    const adapter = new TauriFileTreeAdapter();
+    let first!: (value: unknown) => void;
+    let second!: (value: unknown) => void;
+    invokeMock.mockImplementationOnce(() => new Promise(resolve => { first = resolve; }))
+      .mockImplementationOnce(() => new Promise(resolve => { second = resolve; }))
+      .mockResolvedValueOnce({ workspaceGeneration: 2, files: [], truncated: false, partial: false });
+    const oldListing = adapter.getRoot();
+    const newListing = adapter.getRoot();
+    second({ name: "b", path: "/workspace/b", type: "directory", workspaceGeneration: 2, children: [] });
+    await newListing;
+    first({ name: "a", path: "/workspace/a", type: "directory", workspaceGeneration: 1, children: [] });
+    await oldListing;
+    await adapter.searchFiles("main");
+    expect(invokeMock).toHaveBeenLastCalledWith("search_workspace_files", {
+      query: "main", expectedWorkspaceRoot: "/workspace/b", expectedWorkspaceGeneration: 2,
+    });
+  });
+
+  it("does not restore older authority after the latest root listing fails", async () => {
+    const adapter = new TauriFileTreeAdapter();
+    let first!: (value: unknown) => void;
+    invokeMock.mockImplementationOnce(() => new Promise(resolve => { first = resolve; }))
+      .mockRejectedValueOnce(new Error("new workspace unavailable"));
+    const oldListing = adapter.getRoot();
+    await expect(adapter.getRoot()).rejects.toThrow();
+    first({ name: "a", path: "/workspace/a", type: "directory", workspaceGeneration: 1, children: [] });
+    await oldListing;
+    await expect(adapter.searchFiles("main")).rejects.toThrow(/must load its workspace/i);
+    expect(invokeMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("preserves literal POSIX backslashes instead of redirecting a file to a sibling path", async () => {
+    const adapter = new TauriFileTreeAdapter();
+    invokeMock.mockResolvedValueOnce({
+      name: "project", path: "/workspace/project", type: "directory", workspaceGeneration: 1,
+      children: [
+        { name: "folder", path: "/workspace/project/folder", type: "directory", children: [] },
+        { name: "folder\\item.uc", path: "/workspace/project/folder\\item.uc", type: "file" },
+      ],
+    }).mockResolvedValueOnce({
+      name: "folder", path: "/workspace/project/folder", type: "directory",
+      children: [{ name: "item.uc", path: "/workspace/project/folder/item.uc", type: "file" }],
+    });
+    const nodes = await adapter.getRoot();
+    const sibling = (await adapter.getChildren("folder"))[0];
+    expect(nodes[1].name).toBe("folder\\item.uc");
+    expect(nodes[1].path).toBe("folder\\item.uc");
+    expect(sibling.path).toBe("folder/item.uc");
+    expect(nodes[1].path).not.toBe(sibling.path);
+
+    const state: { activeFilePath: string | null; contents: Record<string, string> } = {
+      activeFilePath: "draft.java", contents: { "draft.java": "unsaved draft" },
+    };
+    const editor = {
+      openFile: vi.fn(async (path: string) => { state.activeFilePath = path; state.contents[path] = "sibling"; }),
+      cancelPendingOpen: vi.fn(),
+    };
+    const coordinator = new EditorOpenCoordinator(editor, () => state);
+    await coordinator.open(nodes[1].path);
+    expect(coordinator.state.status).toBe("error");
+    expect(editor.openFile).not.toHaveBeenCalled();
+    expect(state).toEqual({ activeFilePath: "draft.java", contents: { "draft.java": "unsaved draft" } });
+    await coordinator.open(sibling.path);
+    expect(coordinator.state.status).toBe("ready");
+    expect(editor.openFile).toHaveBeenCalledExactlyOnceWith("folder/item.uc");
+  });
+
+  it("gives distinct sibling names distinct React identities", async () => {
+    const adapter = new TauriFileTreeAdapter();
+    invokeMock.mockResolvedValueOnce({
+      name: "project", path: "/workspace/project", type: "directory",
+      children: [
+        { name: "a.b", path: "/workspace/project/a.b", type: "file" },
+        { name: "a-b", path: "/workspace/project/a-b", type: "file" },
+      ],
+    });
+    const nodes = await adapter.getRoot();
+    expect(nodes[0].id).not.toBe(nodes[1].id);
+  });
+
+  it("preserves POSIX backslashes in workspace and directory names", async () => {
+    const adapter = new TauriFileTreeAdapter();
+    invokeMock.mockResolvedValueOnce({
+      name: "pro\\ject", path: "/workspace/pro\\ject", type: "directory",
+      children: [{ name: "part\\src", path: "/workspace/pro\\ject/part\\src", type: "directory", children: [] }],
+    }).mockResolvedValueOnce({
+      name: "part\\src", path: "/workspace/pro\\ject/part\\src", type: "directory",
+      children: [{ name: "Main.java", path: "/workspace/pro\\ject/part\\src/Main.java", type: "file" }],
+    });
+    expect((await adapter.getRoot())[0].path).toBe("part\\src");
+    expect((await adapter.getChildren("part\\src"))[0].path).toBe("part\\src/Main.java");
+    expect(invokeMock).toHaveBeenLastCalledWith("list_directory", { path: "part\\src" });
+  });
+
+  it("does not reinterpret a backslash when the workspace root is unavailable", async () => {
+    const adapter = new TauriFileTreeAdapter();
+    invokeMock.mockResolvedValueOnce({
+      name: "project", type: "directory",
+      children: [{ name: "folder\\item.uc", path: "folder\\item.uc", type: "file" }],
+    });
+    expect((await adapter.getRoot())[0].path).toBe("folder\\item.uc");
+    invokeMock.mockResolvedValueOnce({
+      name: "project", path: "project", type: "directory",
+      children: [{ name: "folder\\item.uc", path: "folder\\item.uc", type: "file" }],
+    });
+    expect((await adapter.getRoot())[0].path).toBe("folder\\item.uc");
+  });
+
+  it("continues to normalize Windows workspace separators", async () => {
+    const adapter = new TauriFileTreeAdapter();
+    invokeMock.mockResolvedValueOnce({
+      name: "project", path: "C:\\workspace\\project", type: "directory",
+      children: [{ name: "Main.java", path: "C:\\workspace\\project\\src\\Main.java", type: "file" }],
+    });
+    expect((await adapter.getRoot())[0].path).toBe("src/Main.java");
+  });
+
+  it("keeps Windows network workspace paths usable", async () => {
+    const adapter = new TauriFileTreeAdapter();
+    invokeMock.mockResolvedValueOnce({
+      name: "project", path: "\\\\server\\share\\project", type: "directory",
+      children: [{ name: "Main.java", path: "\\\\server\\share\\project\\src\\Main.java", type: "file" }],
+    });
+    expect((await adapter.getRoot())[0].path).toBe("src/Main.java");
   });
 
   it("derives relative node paths from absolute entry.path values", async () => {

@@ -1,14 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { JavaProjectContextRequest } from "@ide/contracts";
+import type { JavaProjectContextRequest, JavaProjectDependencyCyclesRequest } from "@ide/contracts";
 import type { JavaProjectLanguageSettingsRequest } from "@ide/contracts";
 import { javaProjectContextResponse } from "../../../tests/story/fixtures/java-project-context-response";
 import {
   normalizeJavaProjectContext,
   TauriJavaProjectContextAdapter,
 } from "./java-project-context-tauri";
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(),
+  Channel: class { constructor(public onmessage: (value: null) => void) {} },
+}));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 const request: JavaProjectContextRequest = {
   workspaceId: "one",
@@ -502,6 +505,74 @@ describe("Java project-context provider boundary", () => {
       refusalCode: "java.context.sourceAnalysisUnqualified",
     });
     expect("gradleSync" in result && result.gradleSync?.gradleRuntimeHome).toBe("/jdk-21");
+  });
+
+  it("accepts only correlated cycle groups, refusals and requested cancellations", async () => {
+    const adapter = new TauriJavaProjectContextAdapter();
+    const inspection: JavaProjectDependencyCyclesRequest = {
+      workspaceId: "one",
+      generation: 3,
+      requestId: "cycles-1",
+      providerId: "maven-effective-v1",
+      projectContext: {
+        projectPath: "services",
+        sdkHome: "/sdk",
+        mavenRepository: "/repository",
+        activeMavenProfiles: [],
+        inactiveMavenProfiles: [],
+        contextSchemaVersion: "java-project-context-v2",
+        snapshotHash: "a".repeat(64),
+        contextHash: "b".repeat(64),
+        platformIdentities: ["d".repeat(64)],
+      },
+    };
+    const { projectContext, ...query } = inspection;
+    const authority = {
+      ...query,
+      projectPath: projectContext.projectPath,
+      snapshotHash: projectContext.snapshotHash,
+      contextHash: projectContext.contextHash,
+      contextSchemaVersion: projectContext.contextSchemaVersion,
+      schemaVersion: 1,
+      dependencyScope: "main-compile",
+    };
+    const ready = { ...authority, status: "ready", cyclicModuleGroups: [[":api", ":service"]] };
+    const refused = { ...authority, status: "refused", reason: "architecture.snapshotStale" };
+    vi.mocked(invoke).mockResolvedValueOnce(ready).mockResolvedValueOnce(refused);
+    await expect(adapter.inspectDependencyCycles(inspection)).resolves.toEqual(ready);
+    await expect(adapter.inspectDependencyCycles(inspection)).resolves.toEqual(refused);
+    expect(invoke).toHaveBeenLastCalledWith("inspect_refactorkit_project_dependency_cycles", { request: inspection });
+    for (const invalid of [
+      { ...ready, snapshotHash: "c".repeat(64) },
+      { ...ready, providerId: "gradle-effective-v1" },
+      { ...ready, cyclicModuleGroups: [[":api", ":service"], [":api"]] },
+      { ...refused, cyclicModuleGroups: [] },
+      { ...authority, status: "cancelled" },
+    ]) {
+      vi.mocked(invoke).mockResolvedValueOnce(invalid);
+      await expect(adapter.inspectDependencyCycles(inspection)).rejects.toThrow("uncorrelated");
+    }
+
+    vi.mocked(invoke).mockClear();
+    const operation = new AbortController();
+    const cancelled = { ...authority, status: "cancelled" };
+    let reply!: (result: typeof cancelled) => void;
+    vi.mocked(invoke).mockImplementationOnce(() => new Promise(resolve => { reply = resolve; }));
+    vi.mocked(invoke).mockResolvedValueOnce(undefined);
+    const pending = adapter.inspectDependencyCycles(inspection, operation.signal);
+    operation.abort();
+    expect(invoke).toHaveBeenCalledTimes(1);
+    const args = vi.mocked(invoke).mock.calls[0][1] as { onRegistered: Channel<null> };
+    args.onRegistered.onmessage(null);
+    args.onRegistered.onmessage(null);
+    expect(invoke).toHaveBeenCalledTimes(2);
+    expect(invoke).toHaveBeenLastCalledWith("cancel_refactorkit_project_dependency_cycles", {
+      workspaceId: query.workspaceId, generation: query.generation, requestId: query.requestId,
+    });
+    reply(cancelled);
+    await expect(pending).resolves.toEqual(cancelled);
+    await expect(adapter.inspectDependencyCycles(inspection, operation.signal)).resolves.toBeNull();
+    expect(invoke).toHaveBeenCalledTimes(2);
   });
 
   it("applies only a correlated project-context compiler setting and can clear its session override", async () => {

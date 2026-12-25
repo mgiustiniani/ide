@@ -1,6 +1,10 @@
 import type {
   JavaDatabaseConnectionInput,
   JavaDatabaseEstimatedPlanResult,
+  JavaDatabaseIndex,
+  JavaDatabaseIndexesRequest,
+  JavaDatabaseIndexesResult,
+  JavaDatabasePlanDialect,
   JavaDatabaseResultExportRequest,
   JavaDatabaseResultExport,
   JavaDatabaseCancelRequest,
@@ -19,6 +23,7 @@ import type {
   JavaDatabaseSessionCloseResult,
 } from "@ide/contracts";
 import type { JavaDatabasePort } from "@ide/web-core/ports";
+import { isJavaDatabaseIndexTable, JDBC_SAVEPOINT_LIMIT } from "@ide/contracts";
 import { invokeTauri } from "./errors";
 
 export const JAVA_DATABASE_INSPECT_COMMAND = "inspect_java_database";
@@ -51,8 +56,56 @@ function identityMatches(data: Record<string, unknown>, request: Correlation) {
   );
 }
 
+function normalizeIndexes(value: unknown): JavaDatabaseIndex[] {
+  const invalid = "Invalid JDBC index metadata from the desktop host.";
+  if (!Array.isArray(value) || value.length > 128) throw new Error(invalid);
+  let columnCount = 0;
+  const identities = new Set<string>();
+  return value.map(entry => {
+    const { qualifier, name, unique, filter, columns } = object(entry);
+    if (!requiredText(name, 511) || (qualifier !== null && !requiredText(qualifier, 511)) ||
+        (unique !== null && typeof unique !== "boolean") ||
+        (filter !== null && typeof filter !== "string") ||
+        (typeof filter === "string" && filter.length > 1024) ||
+        !Array.isArray(columns) || columns.length === 0 || columns.length > 64) {
+      throw new Error(invalid);
+    }
+    const key = JSON.stringify([qualifier, name]);
+    columnCount += columns.length;
+    if (columnCount > 512 || identities.has(key)) throw new Error(invalid);
+    identities.add(key);
+    return { qualifier, name, unique, filter, columns: columns.map(column => {
+      const { name, direction } = object(column);
+      if ((name !== null && !requiredText(name, 511)) ||
+          (direction !== null && direction !== "ascending" && direction !== "descending")) {
+        throw new Error(invalid);
+      }
+      return { name, direction };
+    }) };
+  });
+}
+
 function elapsed(value: unknown): value is number {
   return Number.isSafeInteger(value) && (value as number) >= 0;
+}
+
+function estimatedPlanDialect(value: unknown): value is JavaDatabasePlanDialect {
+  return value === "h2" || value === "sqlite" || value === "postgresql";
+}
+
+function isEstimatedPlan(dialect: JavaDatabasePlanDialect, result: JavaDatabaseQueryResult): boolean {
+  if (result.updateCount !== null) return false;
+  if (dialect === "h2") {
+    return result.columns.length === 1 && result.columns[0].name === "PLAN" &&
+      result.rows.length === 1 && result.rows[0][0] !== null;
+  }
+  if (dialect === "postgresql") {
+    return result.columns.length === 1 && result.columns[0].name === "QUERY PLAN" &&
+      result.rows.length > 0 && result.rows.every(row => row[0] !== null);
+  }
+  const labels = ["id", "parent", "notused", "detail"];
+  return result.columns.length === labels.length && labels.every((name, index) => result.columns[index].name === name) &&
+    result.rows.every((row) => row.every((cell) => cell !== null));
 }
 
 function normalizeConnectionResult(
@@ -78,7 +131,7 @@ function normalizeConnectionResult(
     !(
       data.estimatedPlanDialect === undefined ||
       data.estimatedPlanDialect === null ||
-      data.estimatedPlanDialect === "h2"
+      estimatedPlanDialect(data.estimatedPlanDialect)
     ) ||
     !Array.isArray(data.tables) ||
     data.tables.length > MAX_TABLES ||
@@ -135,7 +188,7 @@ function normalizeConnectionResult(
     productName: data.productName,
     productVersion: data.productVersion,
     ...(data.estimatedPlanDialect !== undefined
-      ? { estimatedPlanDialect: data.estimatedPlanDialect as "h2" | null }
+      ? { estimatedPlanDialect: data.estimatedPlanDialect as JavaDatabasePlanDialect | null }
       : {}),
     ...(data.identifierQuoteString !== undefined
       ? { identifierQuoteString: data.identifierQuoteString as string | null }
@@ -202,6 +255,7 @@ function normalizeQueryResult(value: unknown, request: Correlation): JavaDatabas
 
 function normalizeSession(value: unknown, expectedId?: string): JavaDatabaseSessionState {
   const data = object(value);
+  const savepoints = data.savepoints;
   if (
     typeof data.sessionId !== "string" ||
     !/^[a-f0-9]{32}$/.test(data.sessionId) ||
@@ -211,7 +265,9 @@ function normalizeSession(value: unknown, expectedId?: string): JavaDatabaseSess
     typeof data.ddlCausesCommit !== "boolean" ||
     !Number.isSafeInteger(data.statementsSinceBoundary) ||
     (data.statementsSinceBoundary as number) < 0 ||
-    (data.statementsSinceBoundary as number) > 1_000_000
+    (data.statementsSinceBoundary as number) > 1_000_000 ||
+    (savepoints !== undefined && (!validSavepoints(savepoints) || !data.supportsTransactions ||
+      (data.autoCommit && savepoints.length !== 0)))
   ) {
     throw new Error("Malformed or mismatched JDBC session from the desktop host.");
   }
@@ -221,7 +277,32 @@ function normalizeSession(value: unknown, expectedId?: string): JavaDatabaseSess
     supportsTransactions: data.supportsTransactions,
     ddlCausesCommit: data.ddlCausesCommit,
     statementsSinceBoundary: data.statementsSinceBoundary as number,
+    ...(savepoints !== undefined ? { savepoints: savepoints as number[] } : {}),
   };
+}
+
+function validSavepointId(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value > 0 && value <= 2_147_483_647;
+}
+
+function validSavepoints(value: unknown): value is number[] {
+  return Array.isArray(value) && value.length <= JDBC_SAVEPOINT_LIMIT &&
+    value.every((id, index) => validSavepointId(id) && (index === 0 || value[index - 1] < id));
+}
+
+function confirmSavepoint(
+  request: JavaDatabaseTransactionRequest,
+  session: JavaDatabaseSessionState,
+  id: unknown,
+): boolean {
+  const ids = session.autoCommit ? undefined : session.savepoints;
+  switch (request.action) {
+    case "savepoint": return validSavepointId(id) && ids?.at(-1) === id && request.savepointId === undefined;
+    case "rollback-to": return validSavepointId(id) && id === request.savepointId && ids?.at(-1) === id;
+    case "release": return validSavepointId(id) && id === request.savepointId &&
+      ids !== undefined && ids.every(retained => retained < id);
+    default: return id === undefined;
+  }
 }
 
 export class TauriJavaDatabaseAdapter implements JavaDatabasePort {
@@ -302,6 +383,18 @@ export class TauriJavaDatabaseAdapter implements JavaDatabasePort {
     };
   }
 
+  async inspectIndexes(request: JavaDatabaseIndexesRequest): Promise<JavaDatabaseIndexesResult> {
+    const { table } = request;
+    if (!isJavaDatabaseIndexTable(table)) throw new Error("Select an exact table from the current schema.");
+    const data = object(await invokeTauri("inspect_java_database_indexes", { request }));
+    const selected = object(data.table);
+    if (!identityMatches(data, request) || data.sessionId !== request.sessionId ||
+        selected.catalog !== table.catalog || selected.schema !== table.schema || selected.name !== table.name) {
+      throw new Error("The JDBC index metadata does not match the selected table.");
+    }
+    return { ...request, indexes: normalizeIndexes(data.indexes), session: normalizeSession(data.session, request.sessionId) };
+  }
+
   async executeSession(
     request: JavaDatabaseSessionQueryRequest,
   ): Promise<JavaDatabaseSessionQueryResult> {
@@ -317,20 +410,13 @@ export class TauriJavaDatabaseAdapter implements JavaDatabasePort {
   ): Promise<JavaDatabaseEstimatedPlanResult> {
     const data = object(await invokeTauri("explain_java_database_session", { request }));
     const result = normalizeQueryResult(data, request);
-    if (
-      data.planDialect !== "h2" ||
-      result.updateCount !== null ||
-      result.columns.length !== 1 ||
-      result.columns[0].name !== "PLAN" ||
-      result.rows.length !== 1 ||
-      result.rows[0][0] === null
-    ) {
+    if (!estimatedPlanDialect(data.planDialect) || !isEstimatedPlan(data.planDialect, result)) {
       throw new Error("The desktop host did not return a supported estimated query plan.");
     }
     return {
       ...result,
       session: normalizeSession(data.session, request.sessionId),
-      planDialect: "h2",
+      planDialect: data.planDialect,
     };
   }
 
@@ -344,6 +430,9 @@ export class TauriJavaDatabaseAdapter implements JavaDatabasePort {
       rollback: "rolled-back",
       "auto-commit": "auto-commit-enabled",
       status: "status",
+      savepoint: "savepoint-created",
+      "rollback-to": "savepoint-rolled-back",
+      release: "savepoint-released",
     } as const;
     if (
       !identityMatches(data, request) ||
@@ -352,10 +441,15 @@ export class TauriJavaDatabaseAdapter implements JavaDatabasePort {
     ) {
       throw new Error("Uncorrelated JDBC transaction result from the desktop host.");
     }
+    const session = normalizeSession(data.session, request.sessionId);
+    if (!confirmSavepoint(request, session, data.savepointId)) {
+      throw new Error("Uncorrelated JDBC savepoint result from the desktop host.");
+    }
     return {
       ...request,
-      session: normalizeSession(data.session, request.sessionId),
+      session,
       outcome: expected[request.action],
+      ...(validSavepointId(data.savepointId) ? { savepointId: data.savepointId } : {}),
     };
   }
 

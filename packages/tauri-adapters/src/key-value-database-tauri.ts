@@ -74,7 +74,8 @@ export class TauriKeyValueDatabaseAdapter implements KeyValueDatabasePort {
     });
     if (!isKeyValueInspection(response, session, keyBase64)) throw new Error("Invalid key inspection response.");
     return { ...sessionRequest(session), keyBase64, keyType: response.keyType,
-      expiry: { ...response.expiry }, valueBase64: response.valueBase64, valueStatus: response.valueStatus };
+      expiry: { ...response.expiry }, valueBase64: response.valueBase64, valueStatus: response.valueStatus,
+      ...(response.collectionSample ? { collectionSample: response.collectionSample } : {}) };
   }
 
   async close(session: KeyValueSessionScope): Promise<void> {

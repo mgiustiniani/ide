@@ -9,7 +9,7 @@ import type {
 import { invoke } from "@tauri-apps/api/core";
 import { JavaProjectContextRetiredError, RefactorRollbackNotStartedError } from "@ide/web-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { TauriRefactorKitAdapter } from "./refactorkit-tauri";
+import { normalizeRefactorApply, TauriRefactorKitAdapter } from "./refactorkit-tauri";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 const mockedInvoke = vi.mocked(invoke);
@@ -37,6 +37,22 @@ const request: RefactorPreviewRequest = {
 };
 const formatterProfile = { path: "config/team.xml", profileName: "Team" };
 const formatterProfileSha256 = "d".repeat(64);
+
+it("accepts a stale Apply result only when no write evidence is present", () => {
+  const stale = {
+    planId: "sdk-plan", operation: "cleanup-file", outcome: "stale", changedFiles: [],
+    primaryFile: null, diagnostics: [], provider: "refactorkit", providerVersion: null,
+  };
+  const command = "apply_refactorkit_engine_refactoring";
+  expect(normalizeRefactorApply(command, stale)).toMatchObject({ outcome: "stale", changedFiles: [] });
+  for (const effects of [
+    { transactionId: "tx" }, { primaryFile: "project/A.java" },
+    { changedFiles: [{ change: "edit", path: "project/A.java", primary: false }] },
+    { appliedSnapshotHash: "a".repeat(64) }, { appliedContextHash: "b".repeat(64) },
+  ]) expect(() => normalizeRefactorApply(command, { ...stale, ...effects }))
+    .toThrow("a stale Apply reply contains write evidence");
+});
+
 function capabilities(): TestRefactorKitCapabilities {
   return {
     api: "refactorkit",
@@ -453,6 +469,33 @@ describe("SDK-bound RefactorKit transport", () => {
       { ...input, target: { ...input.target, path: "project/Other.java" } },
       { ...input, editorOverlay: { documents: [{ path: input.target.path, text: "class A {}", version: 1 }], position: { line: 0, character: 0 } } },
     ]) await expect(new TauriRefactorKitAdapter().previewRefactoring(changed)).rejects.toThrow("Batch cleanup requires");
+    expect(mockedInvoke).not.toHaveBeenCalled();
+  });
+
+  it("admits ordered file cleanup only with one explicit saved-context operation descriptor", async () => {
+    const base = capabilities();
+    base.javaContextRefactoring.operations = ["cleanupFile"];
+    const descriptor = {
+      operation: "cleanupFile", stability: "stable", mutationAuthority: "managed-stable",
+      evidence: "structural-parse", features: { formatterProfile: true },
+    } as const;
+    const input: RefactorPreviewRequest = { ...request, operation: "cleanup-file" };
+    const response = { ...preview(), operation: input.operation };
+    for (const operationCapabilities of [[], [descriptor, descriptor]]) {
+      base.javaContextRefactoring.operationCapabilities = operationCapabilities;
+      install(base, response);
+      await expect(new TauriRefactorKitAdapter().previewRefactoring(input)).rejects.toThrow("does not advertise");
+      expect(mockedInvoke).not.toHaveBeenCalledWith("preview_refactorkit_engine_refactoring", expect.anything());
+    }
+
+    base.javaContextRefactoring.operationCapabilities = [descriptor];
+    install(base, response);
+    await expect(new TauriRefactorKitAdapter().previewRefactoring(input)).resolves.toMatchObject({ operation: input.operation });
+    expect(mockedInvoke).toHaveBeenCalledWith("preview_refactorkit_engine_refactoring", { request: input });
+    mockedInvoke.mockClear();
+    await expect(new TauriRefactorKitAdapter().previewRefactoring({
+      ...input, target: { ...input.target, selection: { start: 0, end: 0 } },
+    })).rejects.toThrow("exact saved Java file target");
     expect(mockedInvoke).not.toHaveBeenCalled();
   });
 

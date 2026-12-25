@@ -10,9 +10,11 @@ import { toGetState } from "../state/store-accessor";
 import type { FileTreePort } from "../ports/file-tree-port";
 import type { FileNode } from "@ide/contracts";
 import { isNormalizedWorkspaceRelativePath } from "../editor-open-coordinator";
+import { FileTreeReadOrder } from "./file-tree-read-order";
 
 export class FileTreeViewModel {
   private readonly getState: () => FileTreeStoreSlice;
+  private readonly reads = new FileTreeReadOrder();
 
   constructor(
     store: StoreAccessor<FileTreeStoreSlice>,
@@ -44,12 +46,18 @@ export class FileTreeViewModel {
   /** Load the root tree from the port and update the store. */
   async loadRoot(isCurrent: () => boolean = () => true): Promise<void> {
     if (!isCurrent()) return;
+    const request = this.reads.beginRoot();
+    const current = () => this.reads.isRootCurrent(request) && isCurrent();
     this.getState().setLoading(true);
     try {
-      const nodes = await this.hydrateExpandedFolders(await this.port.getRoot(), isCurrent);
-      if (isCurrent()) this.getState().setRootNodes(nodes);
+      if (!current()) return;
+      const nodes = await this.hydrateExpandedFolders(await this.port.getRoot(), current);
+      if (current()) this.getState().setRootNodes(this.reads.publishRoot(request, nodes));
+    } catch (error) {
+      if (current()) throw error;
     } finally {
-      if (isCurrent()) this.getState().setLoading(false);
+      if (current()) this.getState().setLoading(false);
+      this.reads.endRoot(request);
     }
   }
 
@@ -59,11 +67,18 @@ export class FileTreeViewModel {
    */
   async refreshDirectory(path: string, isCurrent: () => boolean = () => true): Promise<void> {
     if (!isCurrent()) return;
-    const children = await this.hydrateExpandedFolders(
-      await this.port.getChildren(path),
-      isCurrent,
-    );
-    if (isCurrent()) this.getState().setChildren(path, children);
+    const request = this.reads.beginFolder(path);
+    const current = () => this.reads.isFolderCurrent(request) && isCurrent();
+    try {
+      const children = await this.hydrateExpandedFolders(await this.port.getChildren(path), current);
+      if (current()) {
+        this.getState().setChildren(path, this.reads.publishFolder(request, children));
+      }
+    } catch (error) {
+      if (current()) throw error;
+    } finally {
+      this.reads.endFolder(request);
+    }
   }
 
   /** Materialize and expand one directory path using the existing lazy tree. */
@@ -118,26 +133,35 @@ export class FileTreeViewModel {
   }
 
   /** Toggle a folder – load children on first expansion. */
-  async toggleFolder(path: string): Promise<void> {
+  async toggleFolder(path: string, isCurrent: () => boolean = () => true): Promise<void> {
+    if (!isCurrent()) return;
     const wasExpanded = this.isExpanded(path);
+    const request = this.reads.beginFolder(path);
+    const current = () => isCurrent() && this.reads.isFolderCurrent(request);
     this.getState().toggleExpand(path);
 
-    if (!wasExpanded) {
+    if (!wasExpanded && current() && this.isExpanded(path)) {
       // Load children on expand.
       try {
         const children = await this.port.getChildren(path);
-        this.getState().setChildren(path, children);
+        if (current() && this.isExpanded(path)) {
+          this.getState().setChildren(path, this.reads.publishFolder(request, children));
+        }
       } catch {
         // If loading fails, revert expand if it is still expanded.
-        if (this.isExpanded(path)) {
+        if (current() && this.isExpanded(path)) {
           this.getState().toggleExpand(path);
         }
+      } finally {
+        this.reads.endFolder(request);
       }
+    } else {
+      this.reads.endFolder(request);
     }
   }
 
-  /** Select a file and notify the port. */
-  selectFile(filePath: string): void {
+  /** Update the selected file, or clear the selection. */
+  selectFile(filePath: string | null): void {
     this.getState().setSelectedFilePath(filePath);
     // Port subscription handled by the adapter; we just update store state.
   }

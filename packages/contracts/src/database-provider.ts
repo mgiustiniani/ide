@@ -15,6 +15,9 @@ export type DatabaseParadigm = (typeof DATABASE_PARADIGMS)[number];
 export const DATABASE_CAPABILITIES = Object.freeze([
   "connection",
   "metadata",
+  "document-sample",
+  "document-lookup",
+  "index-inspection",
   "query",
   "data-editing",
   "cancellation",

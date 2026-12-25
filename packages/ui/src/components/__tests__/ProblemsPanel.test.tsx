@@ -64,7 +64,20 @@ describe("ProblemsPanel", () => {
     render(<ProblemsPanel items={[]} notice="Java 26 preview requires a compatible compiler." />);
     expect(screen.getByRole("alert").textContent).toContain("Java 26 preview");
     expect(screen.queryByText("No problems detected.")).toBeNull();
+    expect(screen.queryByText("0 problems")).toBeNull();
     expect(screen.queryByRole("treeitem")).toBeNull();
+  });
+
+  it("shows pending diagnostics alongside results already reported by another provider", () => {
+    const message = "Waiting for diagnostics for this file.";
+    const { rerender } = render(<ProblemsPanel items={[]} pendingMessage={message} />);
+    expect(screen.getByRole("status").textContent).toBe(message);
+    expect(screen.queryByText("0 problems")).toBeNull();
+
+    rerender(<ProblemsPanel items={[items[0]]} pendingMessage={message} />);
+    expect(screen.getByRole("status").textContent).toBe(message);
+    expect(screen.getByText("1 problem")).toBeTruthy();
+    expect(screen.getByRole("treeitem")).toBeTruthy();
   });
   it("sorts by severity, file, and zero-based position and creates normalized groups", () => {
     expect(sortProblems(items).map((item) => item.id)).toEqual([

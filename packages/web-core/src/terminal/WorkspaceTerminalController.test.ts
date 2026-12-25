@@ -81,6 +81,330 @@ async function running() {
   return item;
 }
 describe("interactive workspace terminal transport", () => {
+  it.each([{ workspaceId: "other" }, { generation: 2 }, { clientId: "other" }])(
+    "refuses terminal capabilities with a different context before any launch: %o", async (mismatch) => {
+    const initial = setup();
+    controllers.push(initial.controller);
+    initial.controller.dispose();
+    vi.mocked(initial.port.capabilities).mockImplementationOnce(async (context) => ({
+      ...context, ...mismatch, available: true, defaultShell: "/bin/bash", reason: null,
+    }));
+    const controller = new WorkspaceTerminalController(initial.port);
+    controllers.push(controller);
+    controller.setContext({ workspaceId: "one", generation: 1 });
+    await tick();
+    controller.trust(true);
+    await controller.start(".");
+    expect(initial.port.start).not.toHaveBeenCalled();
+    expect(controller.getState().capabilities?.available).toBe(false);
+    expect(controller.getState().capabilities?.reason).toMatch(/stale/i);
+  });
+  it("enforces terminal capacity before asking any provider to start a ninth session", async () => {
+    const { controller, port } = setup();
+    controllers.push(controller);
+    await tick();
+    controller.trust(true);
+    let sequence = 0;
+    vi.mocked(port.start).mockImplementation(async (request) => snapshot(request, { sessionId: `pty-${++sequence}` }));
+    for (let index = 0; index < 9; index++) await controller.start(".");
+    expect(port.start).toHaveBeenCalledTimes(8);
+    expect(controller.getState().sessions).toHaveLength(8);
+    expect(controller.getState().error).toMatch(/close a terminal/i);
+  });
+  it("keeps read failures with their session while other output continues and clears them on recovery", async () => {
+    const { controller, port } = await running();
+    vi.mocked(port.start).mockImplementationOnce(async (request) => snapshot(request, { sessionId: "pty-2" }));
+    await controller.start(".");
+    let recover = false;
+    vi.mocked(port.read).mockImplementation(async (request) => {
+      if (request.sessionId === "pty-1" && !recover) throw new Error("First terminal read failed");
+      return snapshot(request, {
+        sessionId: request.sessionId, dataBase64: bytes("x"), firstCursor: request.cursor,
+        nextCursor: request.cursor + 1, endCursor: request.cursor + 1,
+      });
+    });
+    await vi.advanceTimersByTimeAsync(100);
+    const first = () => controller.getState().sessions.find(({ snapshot: item }) => item.sessionId === "pty-1");
+    const second = () => controller.getState().sessions.find(({ snapshot: item }) => item.sessionId === "pty-2");
+    expect(first()?.readError).toBe("First terminal read failed");
+    expect(second()?.readError).toBeNull();
+    expect(second()?.snapshot.nextCursor).toBe(1);
+    expect(controller.getState().error).toBeNull();
+    recover = true;
+    await vi.advanceTimersByTimeAsync(100);
+    expect(first()?.readError).toBeNull();
+    expect(first()?.snapshot.nextCursor).toBe(1);
+  });
+
+  it("does not erase a command failure when another session produces output", async () => {
+    const { controller, port } = await running();
+    vi.mocked(port.start).mockImplementationOnce(async (request) => snapshot(request, { sessionId: "pty-2" }));
+    await controller.start(".");
+    vi.mocked(port.write).mockRejectedValueOnce(new Error("Input delivery failed"));
+    controller.input("x");
+    await tick();
+    expect(controller.getState().error).toBe("Input delivery failed");
+    vi.mocked(port.read).mockImplementation(async (request) => snapshot(request, {
+      sessionId: request.sessionId,
+      dataBase64: bytes("x"), firstCursor: request.cursor,
+      nextCursor: request.cursor + 1, endCursor: request.cursor + 1,
+    }));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(controller.getState().sessions[0].snapshot.nextCursor).toBe(1);
+    expect(controller.getState().error).toBe("Input delivery failed");
+    controller.dismissError();
+    expect(controller.getState().error).toBeNull();
+  });
+
+  it("ignores a late read failure after a workspace replaces the session", async () => {
+    const { controller, port } = await running();
+    let reject!: (error: Error) => void;
+    vi.mocked(port.read).mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail; }));
+    await vi.advanceTimersByTimeAsync(100);
+    controller.setContext({ workspaceId: "two", generation: 2 });
+    await tick();
+    controller.trust(true);
+    await controller.start(".");
+    reject(new Error("Old workspace read failed"));
+    await tick();
+    expect(controller.getState().sessions[0].snapshot.workspaceId).toBe("two");
+    expect(controller.getState().sessions[0].readError).toBeNull();
+    expect(controller.getState().error).toBeNull();
+  });
+  it("rejects output attributed to a different workspace before updating the feed", async () => {
+    const { controller, port } = await running();
+    vi.mocked(port.read).mockImplementationOnce(async (request) => snapshot(request, {
+      workspaceId: "other", dataBase64: bytes("x"), nextCursor: 1, endCursor: 1,
+    }));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(controller.getState().sessions[0].snapshot.workspaceId).toBe("one");
+    expect(controller.getState().sessions[0].snapshot.nextCursor).toBe(0);
+    expect(controller.getState().sessions[0].readError).toMatch(/stale/i);
+  });
+  it("rejects an inconsistent output byte range without advancing the cursor", async () => {
+    const { controller, port } = await running();
+    vi.mocked(port.read).mockImplementationOnce(async (request) => snapshot(request, {
+      dataBase64: bytes("x"), nextCursor: 2, endCursor: 2,
+    }));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(controller.getState().sessions[0].snapshot.nextCursor).toBe(0);
+    expect(controller.getState().sessions[0].readError).toMatch(/output range/i);
+  });
+  it.each([
+    { dataBase64: "invalid!", nextCursor: 0, endCursor: 0 },
+    { dataBase64: "", firstCursor: -1, nextCursor: 0, endCursor: 0 },
+    { dataBase64: bytes("x"), nextCursor: 1, endCursor: 0 },
+    { dataBase64: btoa("x".repeat(65_537)), nextCursor: 65_537, endCursor: 65_537 },
+  ])("rejects malformed or oversized provider output without advancing", async (patch) => {
+    const { controller, port } = await running();
+    vi.mocked(port.read).mockImplementationOnce(async (request) => snapshot(request, patch));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(controller.getState().sessions[0].snapshot.nextCursor).toBe(0);
+    expect(controller.getState().sessions[0].readError).toBeTruthy();
+  });
+  it("rejects a reset that moves the output start behind the accepted cursor", async () => {
+    const { controller, port } = await running();
+    vi.mocked(port.read).mockImplementationOnce(async (request) => snapshot(request, {
+      dataBase64: bytes("x"), nextCursor: 1, endCursor: 1,
+    })).mockImplementationOnce(async (request) => snapshot(request, {
+      reset: true, dataBase64: bytes("x"), firstCursor: 0, nextCursor: 1, endCursor: 1,
+    }));
+    await vi.advanceTimersByTimeAsync(200);
+    expect(controller.getState().sessions[0].snapshot.nextCursor).toBe(1);
+    expect(controller.getState().sessions[0].readError).toMatch(/out of order/i);
+  });
+
+  it("keeps polling another session while one read is stalled", async () => {
+    const { controller, port } = await running();
+    vi.mocked(port.start).mockImplementationOnce(async (request) => snapshot(request, { sessionId: "pty-2" }));
+    await controller.start(".");
+    let release!: (value: WorkspaceTerminalSnapshot) => void;
+    let stalledRequest: Parameters<WorkspaceTerminalPort["read"]>[0] | undefined;
+    vi.mocked(port.read).mockImplementation((request) => {
+      if (request.sessionId === "pty-1") {
+        stalledRequest = request;
+        return new Promise((resolve) => { release = resolve; });
+      }
+      return Promise.resolve(snapshot(request, {
+        sessionId: request.sessionId,
+        dataBase64: bytes("x"), firstCursor: request.cursor,
+        nextCursor: request.cursor + 1, endCursor: request.cursor + 1,
+      }));
+    });
+    try {
+      await vi.advanceTimersByTimeAsync(350);
+      const calls = vi.mocked(port.read).mock.calls.map(([request]) => request.sessionId);
+      expect(calls.filter((id) => id === "pty-1")).toHaveLength(1);
+      expect(calls.filter((id) => id === "pty-2").length).toBeGreaterThanOrEqual(3);
+      expect(controller.getState().sessions.find(({ snapshot: item }) => item.sessionId === "pty-2")?.snapshot.nextCursor).toBeGreaterThanOrEqual(3);
+    } finally {
+      if (stalledRequest) release(snapshot(stalledRequest));
+      await tick();
+    }
+  });
+
+  it("drains a stopped session even when its previous read is stalled", async () => {
+    const { controller, port } = await running();
+    let release!: (value: WorkspaceTerminalSnapshot) => void;
+    let staleRequest: Parameters<WorkspaceTerminalPort["read"]>[0] | undefined;
+    vi.mocked(port.read).mockImplementationOnce((request) => {
+      staleRequest = request;
+      return new Promise((resolve) => { release = resolve; });
+    }).mockImplementation(async (request) => snapshot(request, {
+      state: "stopped", dataBase64: bytes("done"), firstCursor: request.cursor,
+      nextCursor: request.cursor + 4, endCursor: request.cursor + 4,
+    }));
+    vi.mocked(port.stop).mockImplementationOnce(async (request) => snapshot(request, {
+      state: "stopped", firstCursor: request.cursor, nextCursor: request.cursor, endCursor: 4,
+    }));
+    try {
+      await vi.advanceTimersByTimeAsync(100);
+      expect(staleRequest).toBeDefined();
+      await controller.stop();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(controller.getState().sessions[0].snapshot.nextCursor).toBe(4);
+      let replay = "";
+      controller.getState().sessions[0].feed.subscribe((event) => { replay += new TextDecoder().decode(event.data); })();
+      expect(replay).toBe("done");
+    } finally {
+      if (staleRequest) release(snapshot(staleRequest, {
+        dataBase64: bytes("old"), firstCursor: 0, nextCursor: 3, endCursor: 3,
+      }));
+      await tick();
+    }
+    expect(controller.getState().sessions[0].snapshot.nextCursor).toBe(4);
+    let replay = "";
+    controller.getState().sessions[0].feed.subscribe((event) => { replay += new TextDecoder().decode(event.data); })();
+    expect(replay).toBe("done");
+  });
+
+  it("keeps the newer read in flight when an obsolete read finishes", async () => {
+    const { controller, port } = await running();
+    let releaseOld!: (value: WorkspaceTerminalSnapshot) => void;
+    let releaseNew!: (value: WorkspaceTerminalSnapshot) => void;
+    let oldRequest!: Parameters<WorkspaceTerminalPort["read"]>[0];
+    let newRequest!: Parameters<WorkspaceTerminalPort["read"]>[0];
+    vi.mocked(port.read).mockImplementationOnce((request) => {
+      oldRequest = request;
+      return new Promise((resolve) => { releaseOld = resolve; });
+    }).mockImplementationOnce((request) => {
+      newRequest = request;
+      return new Promise((resolve) => { releaseNew = resolve; });
+    });
+    vi.mocked(port.stop).mockImplementationOnce(async (request) => snapshot(request, {
+      state: "stopped", firstCursor: request.cursor, nextCursor: request.cursor, endCursor: 4,
+    }));
+    await vi.advanceTimersByTimeAsync(100);
+    await controller.stop();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(port.read).toHaveBeenCalledTimes(2);
+    releaseOld(snapshot(oldRequest));
+    await vi.advanceTimersByTimeAsync(350);
+    expect(port.read).toHaveBeenCalledTimes(2);
+    releaseNew(snapshot(newRequest, {
+      state: "stopped", dataBase64: bytes("done"), firstCursor: 0, nextCursor: 4, endCursor: 4,
+    }));
+    await tick();
+    expect(controller.getState().sessions[0].snapshot.nextCursor).toBe(4);
+  });
+
+  it("isolates a failed state observer while starting a terminal", async () => {
+    const { controller, port } = setup();
+    controllers.push(controller);
+    await tick();
+    controller.trust(true);
+    const broken = vi.fn(() => {
+      if (controller.getState().pending) throw new Error("private observer failure");
+    });
+    const observed: Array<string | null> = [];
+    const healthy = vi.fn(() => observed.push(controller.getState().error));
+    const stopBroken = controller.subscribe(broken);
+    const stopHealthy = controller.subscribe(healthy);
+    try {
+      await controller.start(".");
+      expect(port.start).toHaveBeenCalledOnce();
+      expect(controller.getState().sessions.map(({ snapshot }) => snapshot.sessionId)).toEqual(["pty-1"]);
+      expect(controller.getState().pending).toBe(false);
+      expect(controller.getState().error).toBe("A terminal view stopped updating. Reopen it to try again.");
+      expect(controller.getState().error).not.toContain("private observer failure");
+      expect(broken).toHaveBeenCalledOnce();
+      expect(healthy).toHaveBeenCalled();
+      expect(observed).toContain("A terminal view stopped updating. Reopen it to try again.");
+    } finally { stopBroken(); stopHealthy(); }
+  });
+
+  it("preserves a provider error if an observer fails while it is published", async () => {
+    const { controller, port } = setup();
+    controllers.push(controller);
+    await tick();
+    controller.trust(true);
+    vi.mocked(port.start).mockRejectedValueOnce(new Error("The provider refused this launch."));
+    const stopBroken = controller.subscribe(() => {
+      if (controller.getState().error) throw new Error("view details");
+    });
+    try {
+      await controller.start(".");
+      expect(controller.getState().error).toBe("The provider refused this launch.");
+      expect(controller.getState().pending).toBe(false);
+    } finally { stopBroken(); }
+  });
+
+  it("keeps an adopted process polled if an observer fails during adoption", async () => {
+    const { controller, port } = setup();
+    controllers.push(controller);
+    await tick();
+    controller.trust(true);
+    const broken = vi.fn(() => {
+      if (controller.getState().sessions.length > 0) throw new Error("observer failed");
+    });
+    const stopBroken = controller.subscribe(broken);
+    try {
+      await controller.start(".");
+      expect(controller.getState().sessions).toHaveLength(1);
+      expect(controller.getState().pending).toBe(false);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(port.read).toHaveBeenCalledOnce();
+      expect(port.close).not.toHaveBeenCalled();
+    } finally { stopBroken(); }
+  });
+
+  it("honors trust withdrawal even if the same observer subsequently throws", async () => {
+    const { controller, port } = setup();
+    controllers.push(controller);
+    await tick();
+    controller.trust(true);
+    const stopBroken = controller.subscribe(() => {
+      if (controller.getState().pending && controller.getState().trusted) {
+        controller.trust(false);
+        throw new Error("observer failed after revocation");
+      }
+    });
+    try {
+      await controller.start(".");
+      expect(port.start).not.toHaveBeenCalled();
+      expect(controller.getState()).toMatchObject({ trusted: false, pending: false });
+    } finally { stopBroken(); }
+  });
+
+  it("still retires the old process and discovers the new workspace if an observer fails", async () => {
+    const { controller, port } = await running();
+    const old = controller.getState().sessions[0].snapshot;
+    const broken = vi.fn(() => {
+      if (controller.getState().pending && !controller.getState().capabilities) throw new Error("view failed");
+    });
+    const stopBroken = controller.subscribe(broken);
+    try {
+      controller.setContext({ workspaceId: "two", generation: 2 });
+      await tick();
+      expect(port.close).toHaveBeenCalledWith(expect.objectContaining({
+        workspaceId: "one", generation: 1, sessionId: old.sessionId,
+      }));
+      expect(port.capabilities).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: "two", generation: 2 }));
+      expect(controller.getState()).toMatchObject({ trusted: false, pending: false, sessions: [] });
+      expect(broken).toHaveBeenCalledOnce();
+    } finally { stopBroken(); }
+  });
+
   it("keeps output and its cursor intact when one terminal view fails", async () => {
     const { controller, port } = await running();
     const feed = controller.getState().sessions[0].feed;
@@ -362,6 +686,118 @@ describe("interactive workspace terminal transport", () => {
     expect(controller.getState().sessions.map(({ snapshot }) => snapshot.sessionId)).toEqual(["pty-1"]);
     expect(controller.getState().pending).toBe(false);
   });
+  it("closes a uniquely identified launch whose initial output cannot be adopted", async () => {
+    const { controller, port } = await running();
+    let finishClose!: () => void;
+    vi.mocked(port.start).mockImplementationOnce(async (request) => snapshot(request, {
+      sessionId: "new-pty", firstCursor: 1,
+    }));
+    vi.mocked(port.close).mockImplementationOnce(() => new Promise((resolve) => { finishClose = resolve; }));
+    const pending = controller.start(".");
+    await tick();
+    expect(port.close).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "new-pty", workspaceId: "one" }));
+    expect(controller.getState().pending).toBe(true);
+    expect(controller.getState().sessions.map(({ snapshot: item }) => item.sessionId)).toEqual(["pty-1"]);
+    finishClose();
+    await pending;
+    expect(controller.getState().error).toContain("out of order");
+    expect(controller.getState().pending).toBe(false);
+  });
+  it("closes a new launch if its output range is inconsistent", async () => {
+    const { controller, port } = await running();
+    vi.mocked(port.start).mockImplementationOnce(async (request) => snapshot(request, {
+      sessionId: "new-pty", dataBase64: bytes("x"), nextCursor: 2, endCursor: 2,
+    }));
+    await controller.start(".");
+    expect(port.close).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "new-pty" }));
+    expect(controller.getState().sessions.map(({ snapshot: item }) => item.sessionId)).toEqual(["pty-1"]);
+    expect(controller.getState().error).toMatch(/output range/i);
+  });
+  it("closes a new session when the provider started a different program", async () => {
+    const { controller, port } = await running();
+    vi.mocked(port.start).mockImplementationOnce(async (request) => snapshot(request, {
+      sessionId: "new-pty", harness: "other",
+    }));
+    await controller.start(".");
+    expect(port.close).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "new-pty" }));
+    expect(controller.getState().sessions.map(({ snapshot: item }) => item.sessionId)).toEqual(["pty-1"]);
+    expect(controller.getState().error).toMatch(/unexpected terminal program/i);
+  });
+  it("reports failed cleanup after an unadoptable launch without hiding its original failure", async () => {
+    const { controller, port } = await running();
+    vi.mocked(port.start).mockImplementationOnce(async (request) => snapshot(request, {
+      sessionId: "new-pty", firstCursor: 1,
+    }));
+    vi.mocked(port.close).mockRejectedValueOnce(new Error("Cleanup refused"));
+    await controller.start(".");
+    expect(controller.getState().error).toContain("out of order");
+    expect(controller.getState().error).toContain("Cleanup refused");
+    expect(controller.getState().capabilities?.available).toBe(false);
+    expect(controller.getState().sessions.map(({ snapshot: item }) => item.sessionId)).toEqual(["pty-1"]);
+  });
+  it("refuses an ambiguous duplicate launch without replacing or closing the existing session", async () => {
+    const { controller, port } = await running();
+    const original = controller.getState().sessions[0];
+    vi.mocked(port.start).mockImplementationOnce(async (request) => snapshot(request, { sessionId: "pty-1" }));
+    await controller.start(".");
+    expect(port.close).not.toHaveBeenCalled();
+    expect(controller.getState().sessions).toHaveLength(1);
+    expect(controller.getState().sessions[0].feed).toBe(original.feed);
+    expect(controller.getState().capabilities?.available).toBe(false);
+    expect(controller.getState().error).toMatch(/existing session/i);
+    await controller.start(".");
+    expect(port.start).toHaveBeenCalledTimes(2);
+    expect(controller.getState().error).toMatch(/reopen the workspace/i);
+    await controller.stop(true);
+    expect(port.close).toHaveBeenCalledOnce();
+    expect(port.close).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "pty-1" }));
+    expect(controller.getState().sessions).toHaveLength(0);
+  });
+  it("does not close an existing session when a canceled launch returns its identity", async () => {
+    const { controller, port } = await running();
+    let resolve!: (value: WorkspaceTerminalSnapshot) => void;
+    vi.mocked(port.start).mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+    const pending = controller.start(".");
+    const request = vi.mocked(port.start).mock.calls[1][0];
+    controller.trust(false);
+    resolve(snapshot(request, { sessionId: "pty-1" }));
+    await pending;
+    expect(port.close).not.toHaveBeenCalled();
+    expect(controller.getState().sessions.map(({ snapshot: item }) => item.sessionId)).toEqual(["pty-1"]);
+    expect(controller.getState().capabilities?.available).toBe(false);
+    expect(controller.getState().error).toMatch(/existing session/i);
+  });
+  it("refuses a response for a different workspace without targeting an unverified session", async () => {
+    const { controller, port } = await running();
+    vi.mocked(port.start).mockImplementationOnce(async (request) => snapshot(request, {
+      sessionId: "unverified", workspaceId: "other",
+    }));
+    await controller.start(".");
+    expect(port.close).not.toHaveBeenCalled();
+    expect(controller.getState().sessions.map(({ snapshot: item }) => item.sessionId)).toEqual(["pty-1"]);
+    expect(controller.getState().capabilities?.available).toBe(false);
+    expect(controller.getState().error).toMatch(/unverified/i);
+  });
+  it("does not report an old cleanup failure in a replacement workspace", async () => {
+    const { controller, port } = await running();
+    let rejectClose!: (error: Error) => void;
+    vi.mocked(port.start).mockImplementationOnce(async (request) => snapshot(request, {
+      sessionId: "unadoptable", firstCursor: 1,
+    }));
+    vi.mocked(port.close).mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectClose = reject; }));
+    const pending = controller.start(".");
+    await tick();
+    expect(port.close).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "unadoptable" }));
+    controller.setContext({ workspaceId: "two", generation: 2 });
+    await tick();
+    controller.trust(true);
+    await controller.start(".");
+    rejectClose(new Error("Old cleanup failed"));
+    await pending;
+    expect(controller.getState().sessions[0].snapshot.workspaceId).toBe("two");
+    expect(controller.getState().capabilities?.available).toBe(true);
+    expect(controller.getState().error).toBeNull();
+  });
   it("serializes resize and applies the latest dimensions after an in-flight resize", async () => {
     const { controller, port } = await running();
     let finish!: (value: WorkspaceTerminalSnapshot) => void;
@@ -391,6 +827,100 @@ describe("interactive workspace terminal transport", () => {
     expect(controller.getState().sessions[0].snapshot.state).toBe("running");
     expect(controller.getState().sessions[0].busy).toBe(false);
     expect(controller.getState().error).toBe("owned process still running");
+  });
+  it.each(["acknowledgement", "failure"] as const)(
+    "delivers only new input after a refused Stop and a retired write's %s",
+    async (outcome) => {
+      const { controller, port } = await running();
+      let settleOldWrite!: () => void;
+      vi.mocked(port.write).mockImplementationOnce((request) => new Promise((resolve, reject) => {
+        settleOldWrite = () => {
+          if (outcome === "failure") reject(new Error("Retired write failed"));
+          else resolve({ ...request, acceptedBytes: 1 });
+        };
+      }));
+      controller.input("old");
+      controller.input("discard this too");
+      vi.mocked(port.stop).mockRejectedValueOnce(new Error("Stop refused"));
+      await controller.stop();
+      controller.input("new");
+      expect(port.write).toHaveBeenCalledTimes(1);
+
+      settleOldWrite();
+      await tick();
+
+      expect(vi.mocked(port.write).mock.calls.map(([request]) => atob(request.dataBase64)))
+        .toEqual(["old", "new"]);
+      expect(controller.getState().error).toBe("Stop refused");
+    },
+  );
+  it("delivers only the latest fresh geometry after a refused Stop and a retired resize", async () => {
+    const { controller, port } = await running();
+    let finishOldResize!: () => void;
+    vi.mocked(port.resize).mockImplementationOnce((request) => new Promise((resolve) => {
+      finishOldResize = () => resolve(snapshot(request, { cols: request.cols, rows: request.rows }));
+    }));
+    const old = controller.resize(90, 25);
+    await controller.resize(95, 26);
+    vi.mocked(port.stop).mockRejectedValueOnce(new Error("Stop refused"));
+    await controller.stop();
+    await controller.resize(105, 30);
+    await controller.resize(120, 35);
+    expect(port.resize).toHaveBeenCalledTimes(1);
+
+    finishOldResize();
+    await old;
+    await tick();
+
+    expect(vi.mocked(port.resize).mock.calls.map(([{ cols, rows }]) => [cols, rows]))
+      .toEqual([[90, 25], [120, 35]]);
+    expect(controller.getState().sessions[0].snapshot).toMatchObject({ cols: 120, rows: 35 });
+    expect(controller.getState().error).toBe("Stop refused");
+  });
+  it("does not send a retired queued resize when Stop is refused without a fresh resize", async () => {
+    const { controller, port } = await running();
+    let finishOldResize!: () => void;
+    vi.mocked(port.resize).mockImplementationOnce((request) => new Promise((resolve) => {
+      finishOldResize = () => resolve(snapshot(request, { cols: request.cols, rows: request.rows }));
+    }));
+    const old = controller.resize(90, 25);
+    await controller.resize(95, 26);
+    vi.mocked(port.stop).mockRejectedValueOnce(new Error("Stop refused"));
+    await controller.stop();
+
+    finishOldResize();
+    await old;
+    await tick();
+
+    expect(port.resize).toHaveBeenCalledTimes(1);
+  });
+  it("does not adopt a stop response for another workspace", async () => {
+    const { controller, port } = await running();
+    vi.mocked(port.stop).mockImplementationOnce(async (request) => snapshot(request, {
+      workspaceId: "other", state: "stopped",
+    }));
+    await controller.stop();
+    expect(controller.getState().sessions[0].snapshot.workspaceId).toBe("one");
+    expect(controller.getState().sessions[0].snapshot.state).toBe("running");
+    expect(controller.getState().error).toMatch(/stale/i);
+  });
+  it("does not accept input acknowledgements from another session", async () => {
+    const { controller, port } = await running();
+    vi.mocked(port.write).mockImplementationOnce(async (request) => ({
+      ...request, sessionId: "other", acceptedBytes: 1,
+    }));
+    controller.input("x");
+    await tick();
+    expect(controller.getState().error).toMatch(/stale/i);
+  });
+  it("does not apply dimensions from another terminal", async () => {
+    const { controller, port } = await running();
+    vi.mocked(port.resize).mockImplementationOnce(async (request) => snapshot(request, {
+      sessionId: "other", cols: request.cols, rows: request.rows,
+    }));
+    await controller.resize(90, 30);
+    expect(controller.getState().sessions[0].snapshot.cols).toBe(80);
+    expect(controller.getState().error).toMatch(/stale/i);
   });
   it("bounds the replay transcript and applies a native output gap as a reset", async () => {
     const { controller, port } = await running();

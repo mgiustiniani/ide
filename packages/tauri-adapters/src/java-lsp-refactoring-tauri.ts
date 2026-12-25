@@ -50,20 +50,26 @@ function projectPath(value: unknown): string | null {
 
 function normalizeCapabilities(value: unknown): JavaLspRefactoringCapabilities {
   const raw = record(value);
+  const { changeType, encapsulateField } = raw;
   if (
     typeof raw.available !== "boolean" ||
     typeof raw.changeVisibility !== "boolean" ||
     typeof raw.extractParameter !== "boolean" ||
     typeof raw.extractSuperclass !== "boolean" ||
+    (changeType !== undefined && typeof changeType !== "boolean") ||
+    (encapsulateField !== undefined && typeof encapsulateField !== "boolean") ||
     (raw.serverVersion !== null && typeof raw.serverVersion !== "string") ||
     (raw.detail !== null && typeof raw.detail !== "string") ||
-    raw.available !== (raw.changeVisibility || raw.extractParameter || raw.extractSuperclass)
+    raw.available !== (raw.changeVisibility || raw.extractParameter || raw.extractSuperclass ||
+      changeType === true || encapsulateField === true)
   )
     throw new Error(INVALID);
   return {
     available: raw.available,
     serverVersion: raw.serverVersion,
     changeVisibility: raw.changeVisibility,
+    ...(changeType === undefined ? {} : { changeType }),
+    ...(encapsulateField === undefined ? {} : { encapsulateField }),
     extractParameter: raw.extractParameter,
     extractSuperclass: raw.extractSuperclass,
     detail: raw.detail,
@@ -109,14 +115,16 @@ function preview(
   )
     throw new Error(INVALID);
   const workspaceEdit = record(raw.workspaceEdit);
+  const encapsulate = request.operation === "encapsulateField";
   if (
     !Array.isArray(workspaceEdit.documentChanges) ||
     workspaceEdit.documentChanges.length < 1 ||
-    workspaceEdit.documentChanges.length > 2
+    workspaceEdit.documentChanges.length > (encapsulate ? 8 : 2)
   )
     throw new Error(INVALID);
-  const source = request.documents.find((document) => document.path === request.file);
-  if (!source) throw new Error(INVALID);
+  const captured = new Map(request.documents.map(document => [document.path, document.version]));
+  if (!captured.has(request.file) || captured.size !== request.documents.length) throw new Error(INVALID);
+  const edited = new Set<string>();
   const changes: JavaLspRefactoringDocumentChange[] = workspaceEdit.documentChanges.map((item) => {
     const change = record(item);
     if (change.kind === "create") {
@@ -131,19 +139,22 @@ function preview(
       if (new TextEncoder().encode(text).length > MAX_BYTES) throw new Error(INVALID);
       return { kind: "create", path, text };
     }
+    if (change.kind !== "edit") throw new Error(INVALID);
+    const path = workspacePath(change.path);
+    const version = captured.get(path);
     if (
-      change.kind !== "edit" ||
-      change.path !== request.file ||
-      change.version !== source.version ||
+      (!encapsulate && path !== request.file) ||
+      version === undefined || change.version !== version || edited.has(path) ||
       !Array.isArray(change.edits) ||
       change.edits.length < 1 ||
-      change.edits.length > 8
+      change.edits.length > (encapsulate ? 64 : 8)
     )
       throw new Error(INVALID);
+    edited.add(path);
     return {
       kind: "edit",
-      path: request.file,
-      version: source.version,
+      path,
+      version,
       edits: change.edits.map(textEdit),
     };
   });
@@ -151,7 +162,9 @@ function preview(
   const create = changes.filter((change) => change.kind === "create");
   const editCount = sourceEdit.reduce((count, change) => count + change.edits.length, 0);
   if (
-    (request.operation === "changeVisibility" && (changes.length !== 1 || editCount !== 1)) ||
+    ((request.operation === "changeVisibility" || request.operation === "changeType") &&
+      (changes.length !== 1 || editCount !== 1)) ||
+    (encapsulate && !edited.has(request.file)) ||
     (request.operation === "extractParameter" && (changes.length !== 1 || editCount !== 3)) ||
     (request.operation === "extractSuperclass" &&
       (changes.length !== 2 || create.length !== 1 || editCount !== 2))

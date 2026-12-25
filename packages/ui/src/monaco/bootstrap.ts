@@ -6,6 +6,8 @@ import { loader } from "@monaco-editor/react";
 import * as monaco from "monaco-editor/esm/vs/editor/editor.api";
 import { registerDocumentLanguages } from "../components/Editor/documentLanguages";
 import { kotlinMonarchLanguage } from "./kotlinMonarchLanguage";
+import { registerMonacoWorkbenchTheme } from "./workbenchTheme";
+import { registerEditorLanguageContribution, type EditorLanguageContribution } from "../components/Editor/monacoLanguage";
 import "monaco-editor/esm/vs/basic-languages/java/java.contribution";
 // Provider registration alone does not install Monaco's keyboard, peek and Ctrl-click actions.
 import "monaco-editor/esm/vs/editor/contrib/gotoSymbol/browser/goToCommands";
@@ -104,46 +106,7 @@ export function configureLocalMonaco(): typeof monaco {
     },
   });
 
-  monaco.editor.defineTheme("ide-java-dark", {
-    base: "vs-dark",
-    inherit: true,
-    rules: [
-      { token: "delimiter.rawString", foreground: "ce9178" },
-      { token: "class", foreground: "4ec9b0" },
-      { token: "interface", foreground: "4ec9b0" },
-      { token: "enum", foreground: "b8d7a3" },
-      { token: "method", foreground: "dcdcaa" },
-      { token: "function", foreground: "dcdcaa" },
-      { token: "parameter", foreground: "9cdcfe" },
-      { token: "variable", foreground: "9cdcfe" },
-      { token: "property", foreground: "9cdcfe" },
-      { token: "typeParameter", foreground: "4ec9b0" },
-      { token: "annotation", foreground: "dcdcaa" },
-      { token: "*.static", foreground: "d4d4d4", fontStyle: "italic" },
-      { token: "*.deprecated", foreground: "858585", fontStyle: "strikethrough" },
-    ],
-    colors: {},
-  });
-  monaco.editor.defineTheme("ide-java-light", {
-    base: "vs",
-    inherit: true,
-    rules: [
-      { token: "delimiter.rawString", foreground: "a31515" },
-      { token: "class", foreground: "267f99" },
-      { token: "interface", foreground: "267f99" },
-      { token: "enum", foreground: "098658" },
-      { token: "method", foreground: "795e26" },
-      { token: "function", foreground: "795e26" },
-      { token: "parameter", foreground: "001080" },
-      { token: "variable", foreground: "001080" },
-      { token: "property", foreground: "001080" },
-      { token: "typeParameter", foreground: "267f99" },
-      { token: "annotation", foreground: "795e26" },
-      { token: "*.static", foreground: "001080", fontStyle: "italic" },
-      { token: "*.deprecated", foreground: "858585", fontStyle: "strikethrough" },
-    ],
-    colors: {},
-  });
+  registerMonacoWorkbenchTheme(monaco.editor.defineTheme);
 
   const workerGlobal = globalThis as MonacoWorkerGlobal;
   workerGlobal.MonacoEnvironment = {
@@ -171,4 +134,9 @@ export function configureLocalMonaco(): typeof monaco {
 
   configured = true;
   return monaco;
+}
+
+/** Register a bundled language after the shared Monaco configuration is ready. */
+export function contributeEditorLanguage(contribution: EditorLanguageContribution): boolean {
+  return registerEditorLanguageContribution(configureLocalMonaco() as never, contribution);
 }

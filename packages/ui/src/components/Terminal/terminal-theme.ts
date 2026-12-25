@@ -1,6 +1,6 @@
 import { useEffect, type RefObject } from "react";
-import type { ITheme, Terminal } from "@xterm/xterm";
-import { colorScheme, useColorScheme } from "../../styles/color-scheme";
+import type { ITerminalOptions, ITheme, Terminal } from "@xterm/xterm";
+import { colorScheme, useColorScheme } from "../../appearance";
 
 const darkAnsi: ITheme = {
   black: "#161922", red: "#ef6b73", green: "#80c77b", yellow: "#e5c07b",
@@ -16,7 +16,7 @@ const lightAnsi: ITheme = {
   brightBlue: "#235cbd", brightMagenta: "#922694", brightCyan: "#00747e", brightWhite: "#ffffff",
 };
 
-export function terminalTheme(host: HTMLElement): ITheme {
+function terminalTheme(host: HTMLElement): ITheme {
   const dark = colorScheme() === "dark";
   const style = getComputedStyle(host);
   const token = (name: string, fallback: string) => style.getPropertyValue(name).trim() || fallback;
@@ -29,6 +29,10 @@ export function terminalTheme(host: HTMLElement): ITheme {
     selectionBackground: token("--selection-bg", dark ? "#264f78" : "#d6e9ff"),
     selectionForeground: token("--selection-text", foreground),
   };
+}
+
+export function terminalAppearanceOptions(host: HTMLElement): Pick<ITerminalOptions, "theme" | "minimumContrastRatio"> {
+  return { theme: terminalTheme(host), minimumContrastRatio: 4.5 };
 }
 
 /** Recolor the existing renderer without changing its buffer or process attachment. */

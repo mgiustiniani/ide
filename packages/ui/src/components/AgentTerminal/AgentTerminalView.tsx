@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal as XtermTerminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
-import { terminalTheme, useTerminalTheme } from "../Terminal/terminal-theme";
+import { terminalAppearanceOptions, useTerminalTheme } from "../Terminal/terminal-theme";
 
 import type { AgentTerminalFeedSource } from "@ide/contracts";
 
@@ -12,6 +12,7 @@ export interface AgentTerminalViewProps {
   isLoading?: boolean;
   onData(data: string): void;
   onResize(cols: number, rows: number): void;
+  supportsSize(cols: number, rows: number): boolean;
   terminalLabel: string;
   loadingLabel: string;
   hostAttributes?: Record<`data-${string}`, string>;
@@ -20,7 +21,7 @@ export interface AgentTerminalViewProps {
 
 /** Renders backend-owned terminal bytes without interpreting the conversation. */
 export function AgentTerminalView({
-  feed, isRunning, isLoading = false, onData, onResize,
+  feed, isRunning, isLoading = false, onData, onResize, supportsSize,
   terminalLabel, loadingLabel, hostAttributes, encodeKey,
 }: AgentTerminalViewProps): JSX.Element {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -57,7 +58,7 @@ export function AgentTerminalView({
       fontFamily: '"JetBrains Mono", "Fira Code", monospace',
       fontSize: 13,
       scrollback: 10_000,
-      theme: terminalTheme(host),
+      ...terminalAppearanceOptions(host),
     });
     const fitAddon = new FitAddon();
     terminal.loadAddon(fitAddon);
@@ -72,7 +73,9 @@ export function AgentTerminalView({
     });
 
     const dataDisposable = terminal.onData((data) => onDataRef.current(data));
-    const resizeDisposable = terminal.onResize(({ cols, rows }) => onResizeRef.current(cols, rows));
+    const resizeDisposable = terminal.onResize(({ cols, rows }) => {
+      if (supportsSize(cols, rows)) onResizeRef.current(cols, rows);
+    });
     const unsubscribeFeed = feed.subscribe((event) => {
       if (event.kind === "reset") terminal.reset();
       if (event.data.length > 0) terminal.write(event.data);
@@ -85,7 +88,8 @@ export function AgentTerminalView({
     const fit = (): void => {
       if (host.clientWidth <= 0 || host.clientHeight <= 0) return;
       try {
-        fitAddon.fit();
+        const size = fitAddon.proposeDimensions();
+        if (size && supportsSize(size.cols, size.rows)) fitAddon.fit();
       } catch {
         // A hidden activity can report transient zero geometry; the next
         // ResizeObserver notification will retry without affecting the PTY.
@@ -104,7 +108,7 @@ export function AgentTerminalView({
       terminalRef.current = null;
       fitAddonRef.current = null;
     };
-  }, [feed]);
+  }, [feed, supportsSize]);
 
   useEffect(() => {
     if (terminalRef.current) terminalRef.current.options.disableStdin = !isRunning;

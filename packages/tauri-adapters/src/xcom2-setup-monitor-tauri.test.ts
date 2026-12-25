@@ -475,6 +475,62 @@ describe("TauriXcom2SetupMonitorAdapter polling", () => {
     unsubscribe();
   });
 
+  it("keeps the newer workspace when an older snapshot completes late", async () => {
+    let resolveOld!: (value: unknown) => void;
+    invokeMock
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveOld = resolve; }))
+      .mockResolvedValueOnce(activeSnapshot({ workspaceId: "workspace-2", generation: 8 }))
+      .mockResolvedValueOnce([event(1, activeSnapshot({ workspaceId: "workspace-2", generation: 8 }))]);
+    const adapter = new TauriXcom2SetupMonitorAdapter({ pollIntervalMs: 50 });
+    const old = adapter.getSnapshot();
+    await adapter.getSnapshot();
+    resolveOld(activeSnapshot());
+    await old;
+    const listener = vi.fn();
+    const unsubscribe = adapter.subscribe(listener);
+    await startPoll();
+    expect(listener).toHaveBeenCalledOnce();
+    expect(listener.mock.calls[0]?.[0].snapshot.workspaceId).toBe("workspace-2");
+    unsubscribe();
+  });
+
+  it("does not replace a newer polled generation with a late snapshot", async () => {
+    let resolveOld!: (value: unknown) => void;
+    invokeMock
+      .mockResolvedValueOnce(activeSnapshot())
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveOld = resolve; }))
+      .mockResolvedValueOnce([event(1, activeSnapshot({ generation: 8 }))])
+      .mockResolvedValueOnce([event(2, activeSnapshot({ generation: 7 }))]);
+    const adapter = new TauriXcom2SetupMonitorAdapter({ pollIntervalMs: 50 });
+    await adapter.getSnapshot();
+    const old = adapter.refresh();
+    const listener = vi.fn();
+    const unsubscribe = adapter.subscribe(listener);
+    await startPoll();
+    resolveOld(activeSnapshot());
+    await old;
+    await vi.advanceTimersByTimeAsync(50);
+    expect(listener).toHaveBeenCalledOnce();
+    expect(listener.mock.calls[0]?.[0].snapshot.generation).toBe(8);
+    unsubscribe();
+  });
+
+  it("does not let a later request restore an older workspace generation", async () => {
+    invokeMock
+      .mockResolvedValueOnce(activeSnapshot({ workspaceId: "workspace-2", generation: 8 }))
+      .mockResolvedValueOnce(activeSnapshot())
+      .mockResolvedValueOnce([event(1, activeSnapshot({ workspaceId: "workspace-2", generation: 8 }))]);
+    const adapter = new TauriXcom2SetupMonitorAdapter({ pollIntervalMs: 50 });
+    await adapter.getSnapshot();
+    await adapter.refresh();
+    const listener = vi.fn();
+    const unsubscribe = adapter.subscribe(listener);
+    await startPoll();
+    expect(listener).toHaveBeenCalledOnce();
+    expect(listener.mock.calls[0]?.[0].snapshot.workspaceId).toBe("workspace-2");
+    unsubscribe();
+  });
+
   it("advances past malformed material events and keeps polling", async () => {
     invokeMock.mockResolvedValueOnce([{ ...event(4), cause: "bad" }]).mockResolvedValueOnce([]);
     const adapter = new TauriXcom2SetupMonitorAdapter({ pollIntervalMs: 50 });

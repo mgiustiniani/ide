@@ -139,7 +139,9 @@ export class LocalKeyBrowserController {
       const result = await this.port.inspect(scope, keyBase64);
       if (!this.active(attempt, revision)) return;
       if (!isKeyValueInspection(result, scope, keyBase64)) throw new Error("Invalid inspection");
-      this.publish({ status: "ready", inspection: { ...result, expiry: { ...result.expiry } } });
+      const { collectionSample } = result;
+      this.publish({ status: "ready", inspection: { ...result, expiry: { ...result.expiry },
+        ...(collectionSample ? { collectionSample: structuredClone(collectionSample) } : {}) } });
     } catch {
       if (!this.active(attempt, revision)) return;
       this.retire({ error: "Could not inspect the key. It may have changed, be unavailable, or exceed the value limit; reconnect to try again." });

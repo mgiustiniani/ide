@@ -128,6 +128,84 @@ function harness(text = "public class Example {}", patchPlan = plan()) {
 }
 
 describe("PasteExternalJavaClass", () => {
+  it("reports a retired successful apply without replacing a newer preview", async () => {
+    const h = harness();
+    let finish!: (value: ApplyRefactorKitPlanResult) => void;
+    const pending = new Promise<ApplyRefactorKitPlanResult>(resolve => { finish = resolve; });
+    h.applyPlan.mockReturnValueOnce(pending);
+    await h.useCase.preview(selection);
+    const reconcile = vi.fn(async () => { throw new Error("tree unavailable"); });
+    const apply = h.useCase.apply(approval(), reconcile);
+    h.useCase.cancel();
+    await h.useCase.preview(selection);
+    const result: ApplyRefactorKitPlanResult = {
+      transactionId: "tx-retired", planId: "plan-42", changedFiles: plan().affectedFiles,
+      primaryFile: plan().affectedFiles[0].path, diagnostics: [],
+      provider: "refactorkit", providerVersion: "0.3.0",
+    };
+    finish(result);
+    expect(await apply).toMatchObject({ status: "preview" });
+    expect(h.useCase.state).toMatchObject({ status: "preview" });
+    expect(reconcile).toHaveBeenCalledExactlyOnceWith(result);
+  });
+
+  it("does not report a retired apply when the provider fails", async () => {
+    const h = harness();
+    let fail!: (reason: Error) => void;
+    const pending = new Promise<ApplyRefactorKitPlanResult>((_resolve, reject) => { fail = reject; });
+    h.applyPlan.mockReturnValueOnce(pending);
+    await h.useCase.preview(selection);
+    const reconcile = vi.fn(async () => undefined);
+    const apply = h.useCase.apply(approval(), reconcile);
+    h.useCase.cancel();
+    fail(new Error("provider failed"));
+    expect(await apply).toEqual({ status: "idle" });
+    expect(reconcile).not.toHaveBeenCalled();
+  });
+
+  it("reports an unconfirmed retired Apply without exposing the provider error", async () => {
+    const h = harness();
+    let fail!: (reason: Error) => void;
+    h.applyPlan.mockReturnValueOnce(new Promise((_resolve, reject) => { fail = reject; }));
+    await h.useCase.preview(selection);
+    const uncertain = vi.fn(async () => undefined);
+    const applied = vi.fn();
+    const applying = h.useCase.apply(approval(), undefined, { onFailure: uncertain, onApplied: applied });
+    h.useCase.cancel();
+    fail(new Error("private provider details"));
+    expect(await applying).toEqual({ status: "idle" });
+    expect(uncertain).toHaveBeenCalledOnce();
+    expect(applied).not.toHaveBeenCalled();
+    expect(JSON.stringify(h.useCase.state)).not.toContain("private provider details");
+  });
+
+  it("does not publish an Apply response for a different plan", async () => {
+    const h = harness();
+    await h.useCase.preview(selection);
+    h.applyPlan.mockImplementationOnce(async () => ({
+      transactionId: "tx-other", planId: "other-plan", changedFiles: [], primaryFile: null,
+      diagnostics: [], provider: "refactorkit", providerVersion: null,
+    }));
+    const uncertain = vi.fn(async () => undefined);
+    const applied = vi.fn();
+    const state = await h.useCase.apply(approval(), undefined, { onFailure: uncertain, onApplied: applied });
+    expect(state).toMatchObject({ status: "refused", kind: "plan-error" });
+    expect(uncertain).toHaveBeenCalledOnce();
+    expect(applied).not.toHaveBeenCalled();
+  });
+
+  it("keeps a confirmed Apply when an observer throws", async () => {
+    const h = harness();
+    await h.useCase.preview(selection);
+    const uncertain = vi.fn(async () => undefined);
+    const state = await h.useCase.apply(approval(), undefined, {
+      onApplied: () => { throw new Error("observer failed"); },
+      onFailure: uncertain,
+    });
+    expect(state).toMatchObject({ status: "applied", result: { transactionId: "tx-1" } });
+    expect(uncertain).not.toHaveBeenCalled();
+  });
+
   it("stays unavailable when targetDirectory capability is absent", async () => {
     const h = harness();
     vi.mocked(h.refactorKit.getCapabilities).mockResolvedValue({
@@ -140,29 +218,29 @@ describe("PasteExternalJavaClass", () => {
 
     expect(state).toEqual({
       status: "unavailable",
+      reason: "capability",
       message:
-        "Paste Java Class is unavailable because RefactorKit does not advertise java.importExternalClass with targetDirectory preview, apply, and rollback support.",
+        "Paste Java Class is unavailable because RefactorKit does not advertise a targetDirectory preview with discard support.",
     });
     expect(h.readText).not.toHaveBeenCalled();
     expect(h.previewExternalJavaImport).not.toHaveBeenCalled();
   });
 
-  it("stays unavailable without rollback capability before reading the clipboard", async () => {
+  it.each(["apply", "rollback"] as const)("keeps preview read-only without %s authority", async (missing) => {
     const h = harness();
     vi.mocked(h.refactorKit.getCapabilities).mockResolvedValue({
       ...capabilities,
-      javaImportExternalClass: { ...capabilities.javaImportExternalClass, rollback: false },
+      javaImportExternalClass: { ...capabilities.javaImportExternalClass, [missing]: false },
     });
 
     const state = await h.useCase.preview(selection);
-
-    expect(state).toEqual({
-      status: "unavailable",
-      message:
-        "Paste Java Class is unavailable because RefactorKit does not advertise java.importExternalClass with targetDirectory preview, apply, and rollback support.",
-    });
-    expect(h.readText).not.toHaveBeenCalled();
-    expect(h.previewExternalJavaImport).not.toHaveBeenCalled();
+    expect(state).toMatchObject({ status: "preview", plan: { applyEligibility: { eligible: false } } });
+    expect(h.readText).toHaveBeenCalledOnce();
+    expect(h.previewExternalJavaImport).toHaveBeenCalledOnce();
+    expect(await h.useCase.apply(approval())).toMatchObject({ status: "refused", kind: "approval-mismatch" });
+    expect(h.applyPlan).not.toHaveBeenCalled();
+    h.useCase.cancel();
+    expect(h.discardPlan).toHaveBeenCalledOnce();
   });
 
   it("does not read the clipboard when the capability probe fails", async () => {
@@ -173,7 +251,8 @@ describe("PasteExternalJavaClass", () => {
 
     expect(state).toEqual({
       status: "unavailable",
-      message: "Paste Java Class is unavailable because the RefactorKit request failed.",
+      reason: "request",
+      message: "The clipboard or RefactorKit request failed. Check both and try again.",
     });
     expect(h.readText).not.toHaveBeenCalled();
     expect(h.previewExternalJavaImport).not.toHaveBeenCalled();
@@ -527,7 +606,8 @@ describe("PasteExternalJavaClass", () => {
     const state = await h.useCase.preview(selection);
     expect(state).toEqual({
       status: "unavailable",
-      message: "Paste Java Class is unavailable because the RefactorKit request failed.",
+      reason: "request",
+      message: "The clipboard or RefactorKit request failed. Check both and try again.",
     });
     expect(h.previewExternalJavaImport).toHaveBeenCalledOnce();
     expect(JSON.stringify(state)).not.toContain("public class Example");

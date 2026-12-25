@@ -99,6 +99,25 @@ function renderDialog(
 }
 
 describe("ExternalJavaImportPreviewDialog", () => {
+  it("shows an editor protection refusal while keeping the reviewed plan available", () => {
+    renderDialog({ errorMessage: "Save all editor buffers before refactoring." });
+    expect(screen.getByText("Save all editor buffers before refactoring.")).toBeDefined();
+    expect((screen.getByRole("button", { name: "Apply Import" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("offers Undo only for an applied transaction and prevents a second request while it runs", async () => {
+    const onRollback = vi.fn();
+    const view = renderDialog({ status: "applied", result, onRollback });
+    await userEvent.click(screen.getByRole("button", { name: "Undo Import" }));
+    expect(onRollback).toHaveBeenCalledOnce();
+    view.rerender(<ExternalJavaImportPreviewDialog status="rolling-back" selectedTargetDirectory="src/main/java/demo"
+      plan={plan()} result={result} onCancel={vi.fn()} onApply={vi.fn()} onRollback={onRollback} />);
+    expect((screen.getByRole("button", { name: /Undo Import/ }) as HTMLButtonElement).disabled).toBe(true);
+    view.rerender(<ExternalJavaImportPreviewDialog status="rolled-back" selectedTargetDirectory="src/main/java/demo"
+      plan={plan()} result={result} onCancel={vi.fn()} onApply={vi.fn()} onRollback={onRollback} />);
+    expect(screen.queryByRole("button", { name: /Undo Import/ })).toBeNull();
+    expect(screen.getByText(/Import undone/)).toBeDefined();
+  });
   it("renders all backend evidence, escaped diffs, and a multi-file primary marker", () => {
     const { container } = renderDialog();
     for (const text of [

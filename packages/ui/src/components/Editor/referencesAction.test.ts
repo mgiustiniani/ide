@@ -1,6 +1,7 @@
 import type * as Monaco from "monaco-editor/esm/vs/editor/editor.api";
 import { describe, expect, it, vi } from "vitest";
-import { registerKotlinCallHierarchyAction, registerKotlinImplementationsAction, registerKotlinInlineVariableAction, registerKotlinTypeHierarchyAction, registerReferencesAction } from "./referencesAction";
+import { registerKotlinCallHierarchyAction, registerKotlinImplementationsAction, registerKotlinTypeHierarchyAction, registerReferencesAction } from "./referencesAction";
+import { registerKotlinInlineVariableAction } from "./kotlinReviewActions";
 
 function harness(language: "java" | "kotlin" = "java") {
   const descriptors: Monaco.editor.IActionDescriptor[] = [];

@@ -1,4 +1,5 @@
 import type { JavaEditorFileActions } from "./javaReviewCommands";
+import type { EditorCursorCommand } from "./editorCursorActions";
 import type { KotlinTestTemplateFramework } from "./kotlinTemplates";
 import type {
   EditorTab as EditorTabType,
@@ -131,6 +132,7 @@ export interface JavaEditorSemantics {
 export interface JavaEditorNavigation {
   readonly context: { workspaceId: string; generation: number };
   readonly typeDefinitionAvailable?: boolean;
+  readonly implementationsAvailable?: boolean;
   /** Read preview text from a current draft or a read-only workspace snapshot. */
   readSource?(filePath: string, isCurrent: () => boolean): Promise<string | null>;
   query(request: JavaNavigationRequest): Promise<JavaNavigationResult>;
@@ -242,6 +244,7 @@ export interface EditorProps {
   onGoToJavaDefinition?(filePath: string, position: CursorPosition): void | Promise<void>;
   onGoToKotlinDefinition?(filePath: string, position: CursorPosition): void | Promise<void>;
   onGoToKotlinTypeDefinition?(filePath: string, position: CursorPosition): void | Promise<void>;
+  cursorNavigationCommands?: readonly EditorCursorCommand[];
   /** Opens a correlated JDT LS definition returned as a fallback for RefactorKit navigation. */
   onNavigateJavaDefinition?(
     location: JavaReferenceLocation,
@@ -267,6 +270,11 @@ export interface EditorProps {
   onCreateNewFile?: (name: string) => void | Promise<void>;
   /** Optional destination shown beside the create-file form. */
   createFileTargetLabel?: string;
+  /** Application-specific content for the editor with no active document. */
+  emptyContent?: React.ReactNode;
+  onWelcomeGoToFile?: () => void;
+  onWelcomeOpenFolder?: () => void;
+  onWelcomeOpenRecentWorkspaces?: () => void;
   onWelcomeOpenRecent?: () => void;
   onWelcomeRecentFileClick?: (path: string) => void;
   welcomeRecentFiles?: { name: string; path: string }[];
@@ -523,9 +531,12 @@ export function Editor(props: EditorProps): JSX.Element {
 
       <div className="editor-content flex-1 min-h-0 min-w-0 overflow-hidden relative">
         {!hasActiveFile ? (
-          <WelcomePage
+          props.emptyContent ?? <WelcomePage
             onCreateNewFile={props.onCreateNewFile}
             createFileTargetLabel={props.createFileTargetLabel}
+            onGoToFile={props.onWelcomeGoToFile}
+            onOpenFolder={props.onWelcomeOpenFolder}
+            onOpenRecentWorkspaces={props.onWelcomeOpenRecentWorkspaces}
             onOpenRecent={props.onWelcomeOpenRecent}
             recentFiles={props.welcomeRecentFiles}
             onRecentFileClick={props.onWelcomeRecentFileClick}
@@ -583,6 +594,7 @@ export function Editor(props: EditorProps): JSX.Element {
                       onGoToJavaDefinition={props.onGoToJavaDefinition}
                       onGoToKotlinDefinition={props.onGoToKotlinDefinition}
                       onGoToKotlinTypeDefinition={props.onGoToKotlinTypeDefinition}
+                      cursorNavigationCommands={props.cursorNavigationCommands}
                       onNavigateJavaDefinition={props.onNavigateJavaDefinition}
                       onRevealHandled={props.onRevealHandled}
                       filePath={filePath}

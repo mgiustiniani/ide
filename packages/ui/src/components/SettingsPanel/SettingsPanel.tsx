@@ -35,12 +35,14 @@ import {
 } from "../JavaIntelligencePanel";
 import { Xcom2SetupPanel } from "../Xcom2SetupPanel";
 import { Xcom2ModuleConfigurationDiagnosticAlert } from "../Xcom2ModuleConfigurationDiagnosticAlert";
+import { AppearanceSettings } from "./AppearanceSettings";
 
-export type SettingsPanelSection = "ai-agents" | "java" | "xcom2" | "workspace" | "editor";
+export type SettingsPanelSection = "ai-agents" | "java" | "xcom2" | "workspace" | "editor" | "appearance" | "keymap";
 export type SettingsPanelAction =
   "close" | "refresh" | "refresh-workspace" | "switch-workspace" | "save" | "install";
 
 export interface SettingsPanelProps {
+  keymapSettings?: ReactNode;
   /** Additional desktop language-tooling preferences. */
   languageSettingsExtension?: ReactNode;
   requestedSection?: SettingsPanelSection;
@@ -192,6 +194,16 @@ const TAB_ITEMS: Array<{
     label: "Editor",
     description: "Workspace editing defaults",
   },
+  {
+    id: "appearance",
+    label: "Appearance",
+    description: "Color theme",
+  },
+  {
+    id: "keymap",
+    label: "Keymap",
+    description: "Keyboard shortcuts",
+  },
 ];
 
 function toDraft(settings?: PiAgentSettings): PiAgentSettingsDraft {
@@ -336,6 +348,7 @@ function WorkspaceListItem({
 
 export function SettingsPanel({
   isOpen = true,
+  keymapSettings,
   aiAgentSettings,
   aiAgentStatus,
   workspaceInfo,
@@ -486,7 +499,11 @@ export function SettingsPanel({
           ? "Manage global machine setup. Project tools will activate only for detected or configured XCOM modules (future capability)."
           : activeSection === "editor"
             ? "Set workspace-specific indentation defaults used by the editor and Java formatting commands."
-            : "View current workspace metadata and the user workspace registry.";
+            : activeSection === "appearance"
+              ? "Choose the color theme for the editor and tool windows."
+              : activeSection === "keymap"
+                ? "Choose a preset and customize workbench shortcuts."
+                : "View current workspace metadata and the user workspace registry.";
 
   if (!isOpen) return null;
 
@@ -623,7 +640,7 @@ export function SettingsPanel({
 
           <nav aria-label="Settings sections" className="flex-1 overflow-y-auto p-3">
             <div className="space-y-1" role="tablist" aria-orientation="vertical">
-              {TAB_ITEMS.map((tab) => {
+              {TAB_ITEMS.filter((tab) => tab.id !== "keymap" || keymapSettings).map((tab) => {
                 const isActive = tab.id === activeSection;
                 return (
                   <button
@@ -684,7 +701,9 @@ export function SettingsPanel({
                 : "overflow-y-auto",
             ].join(" ")}
           >
-            {activeSection === "ai-agents" ? (
+            {activeSection === "keymap" ? keymapSettings : activeSection === "appearance" ? (
+              <AppearanceSettings />
+            ) : activeSection === "ai-agents" ? (
               <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
                 <section className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-panel)] p-5">
                   <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
@@ -729,9 +748,9 @@ export function SettingsPanel({
                   </div>
 
                   <div className="grid gap-4">
-                    <div className="rounded-lg border border-sky-500/30 bg-sky-500/10 p-4">
-                      <h5 className="text-sm font-semibold text-sky-100">Native Agent authority</h5>
-                      <p className="mt-1 text-sm text-sky-100/80">
+                    <div className="rounded-lg border border-[var(--highlight-border)] bg-[var(--highlight-bg)] p-4">
+                      <h5 className="text-sm font-semibold text-[var(--text-primary)]">Native Agent authority</h5>
+                      <p className="mt-1 text-sm text-[var(--text-secondary)]">
                         Chat, history, tools, models, commands, extensions, trust, and compaction
                         stay inside the interactive Pi TUI. RPC is retained only as a legacy
                         compatibility setting.

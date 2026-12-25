@@ -5,12 +5,15 @@ import type {
   JavaProjectContextRequest,
   JavaProjectContextResult,
   JavaSavedSourceRecoveryRequest,
+  JavaProjectDependencyCyclesRequest,
+  JavaProjectDependencyCyclesResult,
 } from "@ide/contracts";
 
 /** RefactorKit owns project discovery and the analysis environment. */
 export interface JavaProjectContextPort {
   query(request: JavaProjectContextRequest): Promise<JavaProjectContextResult>;
   recoverSavedSources?(request: JavaSavedSourceRecoveryRequest): Promise<void>;
+  inspectDependencyCycles?(request: JavaProjectDependencyCyclesRequest, signal?: AbortSignal): Promise<JavaProjectDependencyCyclesResult | null>;
   stop(authority: JavaProjectContextAuthority): Promise<void>;
   applyLanguageSettings?(
     request: JavaProjectLanguageSettingsRequest,

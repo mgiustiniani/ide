@@ -30,4 +30,6 @@ export { WelcomePage } from "./WelcomePage";
 export type { WelcomePageProps } from "./WelcomePage";
 
 export { javaReviewPaletteCommands } from "./javaReviewPalette";
+export { javaReviewCommand } from "./javaReviewCommands";
 export type { JavaEditorFileActions } from "./javaReviewCommands";
+export type { EditorCursorCommand } from "./editorCursorActions";

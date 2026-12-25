@@ -4,9 +4,10 @@ import { access, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer as createNetServer } from "node:net";
 import { join } from "node:path";
 
-import { chromium, type Browser, type Page } from "@playwright/test";
+import { chromium, expect as browserExpect, type Browser, type Page } from "@playwright/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+const expectLayout = browserExpect.configure({ timeout: 1_500 });
 const workspaceRoot = join(import.meta.dirname, "../../../../..");
 const uiRoot = join(workspaceRoot, "packages/ui");
 const webRoot = join(workspaceRoot, "apps/web");
@@ -111,11 +112,140 @@ describe("PanelLayout responsive right sidebar", () => {
       expect(geometry.documentClientWidth).toBe(geometry.viewportWidth);
     },
   );
+
+  it("limits both panels in a smaller viewport and restores their preferred dimensions when it grows", async () => {
+    await openComposition(1680, 320, "&preferredPanels=large");
+    await expectLayout(page.locator(".ide-workspace")).toHaveCSS("display", "flex");
+    const sidebar = page.getByRole("separator", { name: "Resize file explorer" });
+    const bottom = page.getByRole("separator", { name: "Resize bottom panel" });
+    await expectLayout(sidebar).toHaveAttribute("aria-valuenow", "740");
+    await expectLayout(bottom).toHaveAttribute("aria-valuenow", "430");
+
+    await page.setViewportSize({ width: 600, height: 420 });
+    await expect.poll(async () => Number(await sidebar.getAttribute("aria-valuenow")), { timeout: 1_500 }).toBeLessThan(400);
+    await expect.poll(async () => Number(await bottom.getAttribute("aria-valuenow")), { timeout: 1_500 }).toBeLessThan(280);
+    const narrow = await measureLayout();
+    expect(narrow.editorWidth).toBeGreaterThan(240);
+    expect(narrow.workspaceScrollWidth).toBe(narrow.workspaceClientWidth);
+
+    await page.setViewportSize({ width: 1680, height: 720 });
+    await expectLayout(sidebar).toHaveAttribute("aria-valuenow", "740");
+    await expectLayout(bottom).toHaveAttribute("aria-valuenow", "430");
+  });
+
+  it("reserves editor width before sizing both tool panes and restores the requested widths", async () => {
+    await openComposition(1800, 420, "&preferredPanels=large&resizeDock=true&manyActivities=true");
+    const sidebar = page.getByRole("separator", { name: "Resize file explorer" });
+    const dock = page.getByRole("separator", { name: "Resize Agent tool window" });
+    const agent = page.getByRole("button", { name: "Agent" });
+    await expectLayout(sidebar).toHaveAttribute("aria-valuenow", "740");
+    await expectLayout(dock).toHaveAttribute("aria-valuenow", "420");
+
+    await page.setViewportSize({ width: 1024, height: 800 });
+    await expect.poll(async () => (await measureLayout()).editorWidth, { timeout: 1_500 }).toBeGreaterThanOrEqual(440);
+    expect(Number(await sidebar.getAttribute("aria-valuenow"))).toBeLessThan(740);
+    expect(Number(await dock.getAttribute("aria-valuenow"))).toBeLessThan(420);
+    await sidebar.press("ArrowRight");
+    await dock.press("ArrowLeft");
+    expect((await measureLayout()).editorWidth).toBeGreaterThanOrEqual(440);
+
+    const narrowSidebar = Number(await sidebar.getAttribute("aria-valuenow"));
+    await agent.click();
+    await expectLayout(agent).toHaveAttribute("aria-expanded", "false");
+    await expect.poll(async () => Number(await sidebar.getAttribute("aria-valuenow")), { timeout: 1_500 })
+      .toBeGreaterThan(narrowSidebar);
+    await agent.click();
+    await expectLayout(agent).toHaveAttribute("aria-expanded", "true");
+    await expectLayout(sidebar).toHaveAttribute("aria-valuenow", String(narrowSidebar));
+
+    await page.setViewportSize({ width: 1800, height: 720 });
+    await expectLayout(sidebar).toHaveAttribute("aria-valuenow", "740");
+    await expectLayout(dock).toHaveAttribute("aria-valuenow", "420");
+  });
+
+  it("resizes the right dock toward the editor and restores its preferred width after a narrow viewport", async () => {
+    await openComposition(1280, 420, "&resizeDock=true");
+    const handle = page.getByRole("separator", { name: "Resize Agent tool window" });
+    await expectLayout(handle).toHaveAttribute("aria-valuenow", "420");
+    await handle.press("ArrowLeft");
+    await expectLayout(handle).toHaveAttribute("aria-valuenow", "430");
+    const start = await handle.boundingBox();
+    if (!start) throw new Error("The Agent resize separator has no bounds");
+    await page.mouse.move(start.x + start.width / 2, start.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(start.x + start.width / 2 + 32, start.y + 20, { steps: 4 });
+    await page.mouse.up();
+    await expectLayout(handle).toHaveAttribute("aria-valuenow", "398");
+
+    await page.setViewportSize({ width: 650, height: 720 });
+    await expectLayout(handle).not.toHaveAttribute("aria-valuenow", "398");
+    const narrow = await measureLayout();
+    expect(narrow.editorWidth).toBeGreaterThan(0);
+    expect(narrow.rightSidebarWidth).toBeLessThanOrEqual(narrow.editorRowClientWidth / 2);
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await expectLayout(handle).toHaveAttribute("aria-valuenow", "398");
+  });
+
+  it("keeps independent tools reachable and reveals an activity opened from the editor in a short window", async () => {
+    await openComposition(800, 420, "&manyActivities=true");
+    await page.setViewportSize({ width: 800, height: 330 });
+    const rail = page.getByRole("navigation", { name: "Primary activity" });
+    const agent = rail.getByRole("button", { name: "Agent" });
+    const openFromEditor = page.getByRole("button", { name: "Open the last activity" });
+
+    await openFromEditor.click();
+    const last = rail.getByRole("tab", { name: "Workspace tool 12" });
+    await expectLayout(last).toHaveAttribute("aria-selected", "true");
+    await expectLayout(last).toBeInViewport({ ratio: 1 });
+    await expectLayout(agent).toBeInViewport({ ratio: 1 });
+    await expectLayout(openFromEditor).toBeFocused();
+    expect(await last.evaluate(element => getComputedStyle(element.firstElementChild!).writingMode)).toBe("horizontal-tb");
+    expect(await rail.getByRole("tab", { name: "Docs" }).count()).toBe(0);
+
+    await page.setViewportSize({ width: 800, height: 260 });
+    await expectLayout(last).toBeInViewport({ ratio: 1 });
+    await expectLayout(agent).toBeInViewport({ ratio: 1 });
+
+    await last.press("Home");
+    const explorer = rail.getByRole("tab", { name: "Explorer" });
+    await expectLayout(explorer).toBeFocused();
+    await expectLayout(explorer).toHaveCSS("outline-style", "solid");
+    await expectLayout(agent).toBeInViewport({ ratio: 1 });
+  });
+
+  it("reveals the selected bottom tool on resize and only moves focus for keyboard expansion", async () => {
+    await openComposition(1280, 420, "&bottomTools=true");
+    const reveal = page.getByRole("button", { name: "Open Database" });
+    const tab = page.getByRole("tab", { name: "Database" });
+    await reveal.click();
+    await expectLayout(tab).toHaveAttribute("aria-selected", "true");
+    await expectLayout(reveal).toBeFocused();
+
+    await page.setViewportSize({ width: 380, height: 720 });
+    const strip = page.getByRole("tablist", { name: "Tool windows" });
+    expect(await strip.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
+    await expectLayout(tab).toBeInViewport({ ratio: 0.99 });
+    await expectLayout(reveal).toBeFocused();
+
+    const collapse = page.getByRole("button", { name: "Collapse bottom panel" });
+    const expand = page.getByRole("button", { name: "Expand bottom panel" });
+    await collapse.press("Space");
+    await expectLayout(expand).toBeFocused();
+    await expand.press("Enter");
+    await expectLayout(tab).toBeFocused();
+    await expectLayout(tab).toBeInViewport({ ratio: 0.99 });
+    await tab.press("Home");
+    await expectLayout(strip.getByRole("tab", { name: "Terminal" })).toBeFocused();
+
+    await collapse.click();
+    await expand.click();
+    await expectLayout(collapse).toBeFocused();
+  });
 });
 
-async function openComposition(viewportWidth: number, requestedWidth: number): Promise<void> {
+async function openComposition(viewportWidth: number, requestedWidth: number, extraQuery = ""): Promise<void> {
   await page.setViewportSize({ width: viewportWidth, height: 720 });
-  await page.goto(`${origin}/?rightWidth=${requestedWidth}`, { waitUntil: "domcontentloaded" });
+  await page.goto(`${origin}/?rightWidth=${requestedWidth}${extraQuery}`, { waitUntil: "domcontentloaded" });
   await page.locator("[data-panel-layout-ready]").waitFor({ state: "visible" });
 }
 
@@ -213,7 +343,10 @@ async function launchAvailableChromium(): Promise<Browser> {
 
 async function writeBrowserFixture(root: string): Promise<void> {
   const panelLayoutUrl = `/@fs/${join(uiRoot, "src/components/PanelLayout/PanelLayout.tsx")}`;
+  const bottomPanelUrl = `/@fs/${join(uiRoot, "src/components/PanelLayout/BottomPanel.tsx")}`;
   const globalsUrl = `/@fs/${join(uiRoot, "src/styles/globals.css")}`;
+  await writeFile(join(root, "postcss.config.mjs"),
+    `export { default } from ${JSON.stringify(join(webRoot, "postcss.config.js"))};`);
   await writeFile(
     join(root, "index.html"),
     '<!doctype html><html class="dark"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/></head><body><div id="root"></div><script type="module" src="/main.tsx"></script></body></html>',
@@ -223,34 +356,64 @@ async function writeBrowserFixture(root: string): Promise<void> {
     `import React from "react";
 import ReactDOM from "react-dom/client";
 import { PanelLayout } from ${JSON.stringify(panelLayoutUrl)};
+import { BottomPanel } from ${JSON.stringify(bottomPanelUrl)};
 import ${JSON.stringify(globalsUrl)};
 
-const requestedWidth = Number(new URLSearchParams(window.location.search).get("rightWidth")) || 420;
+const query = new URLSearchParams(window.location.search);
+const requestedWidth = Number(query.get("rightWidth")) || 420;
+const resizeDock = query.get("resizeDock") === "true";
+const largePanels = query.get("preferredPanels") === "large";
+const manyActivities = query.get("manyActivities") === "true";
+const bottomTools = query.get("bottomTools") === "true";
+const activities = manyActivities ? Array.from({ length: 12 }, (_, index) => {
+  const label = "Workspace tool " + (index + 1);
+  return { id: "tool-" + (index + 1), label, content: <p>{label} content</p> };
+}) : undefined;
 const layout = {
   visibility: {
     leftSidebar: { visible: true, active: false },
     mainArea: { visible: true, active: true },
     bottomPanel: { visible: true, active: false },
   },
-  sizes: { leftSidebarWidth: 280, bottomPanelHeight: 250 },
-  minSizes: { leftSidebarWidth: 160, bottomPanelHeight: 80 },
+  sizes: { leftSidebarWidth: largePanels ? 740 : 280, rightSidebarWidth: requestedWidth, bottomPanelHeight: largePanels ? 430 : 250 },
+  minSizes: { leftSidebarWidth: 160, rightSidebarWidth: 320, bottomPanelHeight: 80 },
 };
 
-ReactDOM.createRoot(document.getElementById("root")!).render(
-  <div data-panel-layout-ready style={{ height: "100vh", width: "100vw" }}>
+function Fixture() {
+  const [dockWidth, setDockWidth] = React.useState(requestedWidth);
+  const [activity, setActivity] = React.useState("explorer");
+  const [showAgent, setShowAgent] = React.useState(true);
+  const [bottomVisible, setBottomVisible] = React.useState(true);
+  const [tool, setTool] = React.useState("Terminal");
+  const tabs = ["Terminal", "HTTP Client", "Problems", "Database"].map((label, index) => ({
+    id: String(index), label, isActive: tool === label,
+  }));
+  const bottomContent = bottomTools
+    ? <BottomPanel tabs={tabs} onTabActivate={id => setTool(tabs[Number(id)].label)}>{tool} contents</BottomPanel>
+    : <div>Terminal</div>;
+  const editor = bottomTools ? <button onClick={() => setTool("Database")}>Open Database</button> : <div>Editor</div>;
+  return <div data-panel-layout-ready style={{ height: "100vh", width: "100vw" }}>
     <PanelLayout
       leftSidebar={<div>Files</div>}
-      mainContent={<div>Editor</div>}
-      bottomContent={<div>Terminal</div>}
-      rightSidebarContent={<div>Agent</div>}
-      rightSidebarWidth={requestedWidth}
-      layout={layout}
+      activityContributions={activities}
+      activeActivity={activity}
+      onActivityChange={setActivity}
+      mainContent={manyActivities ? <button onClick={() => setActivity("tool-12")}>Open the last activity</button> : editor}
+      bottomContent={bottomContent}
+      rightSidebarContent={showAgent ? <div>Agent</div> : null}
+      rightSidebarToggle={manyActivities ? { label: "Agent", title: "AI Workbench", onToggle: () => setShowAgent(!showAgent) } : undefined}
+      rightSidebarWidth={dockWidth}
+      rightSidebarAriaLabel="Agent tool window"
+      onResizeRight={resizeDock ? setDockWidth : undefined}
+      layout={{ ...layout, visibility: { ...layout.visibility, bottomPanel: { visible: bottomVisible, active: false } } }}
       onResizeLeft={() => undefined}
       onResizeBottom={() => undefined}
+      onToggleBottomPanel={bottomTools ? () => setBottomVisible(visible => !visible) : undefined}
       statusBarLeft={<span>Ready</span>}
     />
-  </div>,
-);
+  </div>;
+}
+ReactDOM.createRoot(document.getElementById("root")!).render(<Fixture />);
 `,
   );
 }

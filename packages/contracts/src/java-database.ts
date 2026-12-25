@@ -24,6 +24,22 @@ export interface JavaDatabaseTable {
   columnsTruncated: boolean;
 }
 
+export type JavaDatabaseTableIdentity = Pick<JavaDatabaseTable, "catalog" | "schema" | "name">;
+
+/** Unqualified names and the ordinals come from JDBC metadata for the selected table. */
+export interface JavaDatabaseIndex {
+  qualifier: string | null;
+  name: string;
+  unique: boolean | null;
+  filter: string | null;
+  columns: { name: string | null; direction: "ascending" | "descending" | null }[];
+}
+
+export function isJavaDatabaseIndexTable(table: JavaDatabaseTableIdentity): boolean {
+  const identifier = (value: string) => value.length > 0 && value.length < 512 && !/\p{Cc}/u.test(value);
+  return identifier(table.name) && [table.catalog, table.schema].every(value => value === null || identifier(value));
+}
+
 export interface JavaDatabaseConnectionResult {
   workspaceId: string;
   generation: number;
@@ -31,7 +47,7 @@ export interface JavaDatabaseConnectionResult {
   productName: string;
   productVersion: string;
   /** Native JDBC bridge support; omitted or null means estimated plans are unavailable. */
-  estimatedPlanDialect?: "h2" | null;
+  estimatedPlanDialect?: JavaDatabasePlanDialect | null;
   /** Driver-reported identifier quoting; absent on older hosts, null when unsupported. */
   identifierQuoteString?: string | null;
   /** Current connection catalog; null when the driver has no catalog information. */
@@ -77,6 +93,13 @@ export interface JavaDatabaseSessionState {
   supportsTransactions: boolean;
   ddlCausesCommit: boolean;
   statementsSinceBoundary: number;
+  /** Omitted when the JDBC worker does not support savepoints. */
+  savepoints?: readonly number[];
+}
+export const JDBC_SAVEPOINT_LIMIT = 16;
+
+export function hasJavaDatabasePendingWork(session: JavaDatabaseSessionState): boolean {
+  return !session.autoCommit && (session.statementsSinceBoundary > 0 || (session.savepoints?.length ?? 0) > 0);
 }
 export interface JavaDatabaseSessionScope {
   workspaceId: string;
@@ -84,8 +107,17 @@ export interface JavaDatabaseSessionScope {
   requestId: string;
   sessionId: string;
 }
+
+export interface JavaDatabaseIndexesRequest extends JavaDatabaseSessionScope {
+  table: JavaDatabaseTableIdentity;
+}
+
+export interface JavaDatabaseIndexesResult extends JavaDatabaseIndexesRequest {
+  indexes: JavaDatabaseIndex[];
+  session: JavaDatabaseSessionState;
+}
 export type JavaDatabaseTransactionAction =
-  "begin" | "commit" | "rollback" | "auto-commit" | "status";
+  "begin" | "commit" | "rollback" | "auto-commit" | "status" | "savepoint" | "rollback-to" | "release";
 export interface JavaDatabaseSessionConnectionResult extends JavaDatabaseConnectionResult {
   session: JavaDatabaseSessionState;
 }
@@ -98,10 +130,13 @@ export interface JavaDatabaseSessionQueryResult extends JavaDatabaseQueryResult 
 }
 export interface JavaDatabaseTransactionRequest extends JavaDatabaseSessionScope {
   action: JavaDatabaseTransactionAction;
+  savepointId?: number;
 }
 export interface JavaDatabaseTransactionResult extends JavaDatabaseSessionScope {
   session: JavaDatabaseSessionState;
-  outcome: "transaction-started" | "committed" | "rolled-back" | "auto-commit-enabled" | "status";
+  outcome: "transaction-started" | "committed" | "rolled-back" | "auto-commit-enabled" | "status" |
+    "savepoint-created" | "savepoint-rolled-back" | "savepoint-released";
+  savepointId?: number;
 }
 export interface JavaDatabaseSessionCloseRequest extends JavaDatabaseSessionScope {
   /** Explicit user consent to discard pending transaction work. */
@@ -149,7 +184,9 @@ export interface JavaDatabaseResultExport {
   spreadsheetText: boolean;
 }
 
+export type JavaDatabasePlanDialect = "h2" | "sqlite" | "postgresql";
+
 /** An estimated plan returned on the existing JDBC connection; never requests ANALYZE. */
 export interface JavaDatabaseEstimatedPlanResult extends JavaDatabaseSessionQueryResult {
-  planDialect: "h2";
+  planDialect: JavaDatabasePlanDialect;
 }

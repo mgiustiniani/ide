@@ -44,8 +44,8 @@ const monacoHarness = vi.hoisted(() => ({
   modelChangeListeners: new Set<() => void>(),
   cursorChangeListeners: new Set<(event: { source: string }) => void>(),
   deferModelContentSync: false,
-  skipControlledValueSync: false,
   rejectEditorEdits: false,
+  synchronizationSteps: [] as string[],
   modelContentChangeListeners: new Set<() => void>(),
   navigationRegistration: vi.fn((_request: { filePath: string; model: unknown }) => ({
     dispose: vi.fn(),
@@ -67,6 +67,7 @@ const monacoHarness = vi.hoisted(() => ({
         column: number;
       };
       isDisposed: () => boolean;
+      pushStackElement: () => void;
       pushEditOperations?: (selections: unknown, edits: { text: string }[]) => unknown;
     }
   >(),
@@ -78,6 +79,7 @@ const monacoHarness = vi.hoisted(() => ({
     getFullModelRange: () => unknown;
     getLineCount: () => number;
     getLineMaxColumn: (line: number) => number;
+    pushStackElement: () => void;
     validatePosition: (position: { lineNumber: number; column: number }) => {
       lineNumber: number;
       column: number;
@@ -107,7 +109,7 @@ vi.mock("@monaco-editor/react", async () => {
         uri: {
           toString: () => (monacoHarness.normalizeModelUri ? path.replaceAll("%2F", "/") : path),
         },
-        content: String(props.value ?? ""),
+        content: String(props.value ?? props.defaultValue ?? ""),
         getValue: () => model!.content,
         onDidChangeContent: (listener: () => void) => {
           monacoHarness.modelContentChangeListeners.add(listener);
@@ -118,15 +120,19 @@ vi.mock("@monaco-editor/react", async () => {
         getLineMaxColumn: (line: number) => (model!.content.split("\n")[line - 1]?.length ?? 0) + 1,
         validatePosition: monacoHarness.validatePosition,
         isDisposed: () => false,
+        pushStackElement: () => { monacoHarness.synchronizationSteps.push("undo boundary"); },
         pushEditOperations: (_selections: unknown, edits: { text: string }[]) => {
+          monacoHarness.synchronizationSteps.push("model edit");
           model!.content = edits[0]?.text ?? model!.content;
           monacoHarness.modelContentChangeListeners.forEach((listener) => listener());
         },
       };
       monacoHarness.models.set(path, model);
     }
-    if (!monacoHarness.deferModelContentSync && !monacoHarness.skipControlledValueSync)
-      model.content = String(props.value ?? "");
+    if (!monacoHarness.deferModelContentSync && typeof props.value === "string" && model.content !== props.value) {
+      model.content = props.value;
+      monacoHarness.synchronizationSteps.push("wrapper edit");
+    }
     if (!monacoHarness.deferModelChange || !monacoHarness.activeModel)
       monacoHarness.activeModel = model;
     ReactModule.useEffect(() => {
@@ -160,6 +166,7 @@ vi.mock("@monaco-editor/react", async () => {
               if (monacoHarness.rejectEditorEdits) return false;
               const model = monacoHarness.activeModel;
               if (!model || monacoHarness.deferModelContentSync) return true;
+              monacoHarness.synchronizationSteps.push("editor edit");
               model.content = edits[0]?.text ?? model.content;
               monacoHarness.modelContentChangeListeners.forEach((listener) => listener());
               return true;
@@ -208,7 +215,7 @@ vi.mock("@monaco-editor/react", async () => {
       "data-format-on-type": String((props.options as { formatOnType?: boolean }).formatOnType),
       "data-inlay-hints": (props.options as { inlayHints?: { enabled: string } }).inlayHints?.enabled,
       "data-path": props.path,
-      value: props.value as string,
+      value: model.content,
       onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) =>
         (props.onChange as ((value: string) => void) | undefined)?.(event.currentTarget.value),
     });
@@ -324,8 +331,8 @@ describe("Editor", () => {
     monacoHarness.modelChangeListeners.clear();
     monacoHarness.cursorChangeListeners.clear();
     monacoHarness.deferModelContentSync = false;
-    monacoHarness.skipControlledValueSync = false;
     monacoHarness.rejectEditorEdits = false;
+    monacoHarness.synchronizationSteps.length = 0;
     monacoHarness.modelContentChangeListeners.clear();
     monacoHarness.navigationRegistration.mockClear();
     monacoHarness.typingRegistration.mockClear();
@@ -364,10 +371,39 @@ describe("Editor", () => {
     vi.mocked(configureLocalMonaco).mockClear();
     render(<Editor {...baseProps} content="" filePath="" />);
     expect(screen.getByRole("heading", { name: "No document open" })).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Go to File" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Recent Workspaces" })).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Create a new file" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Open Recent" })).toBeNull();
     expectNoEditor();
     expect(configureLocalMonaco).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Monaco" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Native" })).toBeNull();
+  });
+
+  it("offers only the configured empty editor actions", () => {
+    const goToFile = vi.fn();
+    const showRecentWorkspaces = vi.fn();
+    const openRecentFile = vi.fn();
+    render(
+      <Editor
+        {...baseProps}
+        content=""
+        filePath=""
+        onWelcomeGoToFile={goToFile}
+        onWelcomeOpenRecentWorkspaces={showRecentWorkspaces}
+        welcomeRecentFiles={[{ name: "Main.java", path: "src/Main.java" }]}
+        onWelcomeRecentFileClick={openRecentFile}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Go to File" }));
+    fireEvent.click(screen.getByRole("button", { name: "Recent Workspaces" }));
+    fireEvent.click(screen.getByRole("button", { name: "Main.java src/Main.java" }));
+    expect(goToFile).toHaveBeenCalledOnce();
+    expect(showRecentWorkspaces).toHaveBeenCalledOnce();
+    expect(openRecentFile).toHaveBeenCalledWith("src/Main.java");
+    expect(screen.queryByRole("textbox", { name: "Create a new file" })).toBeNull();
   });
 
   it("applies workspace indentation preferences to the active Monaco model", async () => {
@@ -507,22 +543,23 @@ describe("Editor", () => {
     expect(monacoHarness.currentPosition).toEqual({ lineNumber: 2, column: 8 });
   });
 
-  it("synchronizes accepted workspace content while Monaco rejects editor edits in read-only mode", async () => {
+  it.each([false, true])("isolates accepted buffer synchronization from the previous typing (readOnly=%o)", async (readOnly) => {
     const props = {
       ...baseProps,
       filePath: "Main.java",
       language: "java" as const,
       content: "class Before {}",
-      readOnly: true,
+      readOnly,
     };
     const { rerender } = render(<Editor {...props} />);
     await waitFor(() => expect(screen.getByTestId("editor-monaco-layer")).toBeDefined());
     await giveMonacoHostPositiveSize();
     await waitFor(() => expect(monacoHarness.activeModel?.getValue()).toBe(props.content));
-    monacoHarness.skipControlledValueSync = true;
-    monacoHarness.rejectEditorEdits = true;
+    monacoHarness.rejectEditorEdits = readOnly;
     rerender(<Editor {...props} content="class After {}" />);
     await waitFor(() => expect(monacoHarness.activeModel?.getValue()).toBe("class After {}"));
+    const edit = readOnly ? "model edit" : "editor edit";
+    expect(monacoHarness.synchronizationSteps).toEqual(["undo boundary", edit, "undo boundary"]);
     await act(async () => {
       monacoHarness.activeModel!.content = "stale reattached model";
       monacoHarness.modelChangeListeners.forEach((listener) => listener());
@@ -668,6 +705,7 @@ describe("Editor", () => {
         return { dispose: () => monacoHarness.modelContentChangeListeners.delete(listener) };
       },
       getFullModelRange: () => ({}),
+      pushStackElement: () => {},
       getLineCount: () => Math.max(1, helperModelValue.split("\n").length),
       getLineMaxColumn: (line: number) => (helperModelValue.split("\n")[line - 1]?.length ?? 0) + 1,
       validatePosition: monacoHarness.validatePosition,
@@ -739,6 +777,7 @@ describe("Editor", () => {
         return { dispose: () => monacoHarness.modelContentChangeListeners.delete(listener) };
       },
       getFullModelRange: () => ({}),
+      pushStackElement: () => {},
       getLineCount: () => 3,
       getLineMaxColumn: (line: number) => (helperContent.split("\n")[line - 1]?.length ?? 0) + 1,
       validatePosition: monacoHarness.validatePosition,

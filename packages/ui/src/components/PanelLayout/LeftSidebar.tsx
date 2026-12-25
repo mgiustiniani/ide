@@ -11,8 +11,8 @@ export interface LeftSidebarProps {
   title?: string;
   /** Whether the whole sidebar is visible. */
   isVisible: boolean;
-  /** Called to toggle whole-sidebar visibility. */
-  onToggle: () => void;
+  /** Standalone collapse control when the host has no activity rail. */
+  onToggle?: () => void;
   /** File explorer content. */
   children: ReactNode;
   /** Optional workspace explorer content. Omitting it preserves the single-section layout. */
@@ -84,15 +84,17 @@ export function LeftSidebar({
     <div className="left-sidebar flex flex-col h-full min-h-0" data-accordion-layout={layoutState}>
       <div className="panel-header left-sidebar-titlebar">
         <span>{title}</span>
-        <button
-          type="button"
-          className="left-sidebar-icon-button"
-          onClick={onToggle}
-          aria-label={isVisible ? "Collapse sidebar" : "Expand sidebar"}
-          aria-expanded={isVisible}
-        >
-          <Icon type={isVisible ? "chevron-down" : "chevron-right"} size={12} />
-        </button>
+        {onToggle && (
+          <button
+            type="button"
+            className="left-sidebar-icon-button"
+            onClick={onToggle}
+            aria-label={isVisible ? "Collapse sidebar" : "Expand sidebar"}
+            aria-expanded={isVisible}
+          >
+            <Icon type={isVisible ? "chevron-down" : "chevron-right"} size={12} />
+          </button>
+        )}
       </div>
 
       <div

@@ -14,6 +14,12 @@ import { getMonacoLanguage } from "./monacoLanguage";
 let sequence = 0;
 let definitionProviderSequence = 0;
 
+type QueryJavaImplementations = (
+  candidate: Monaco.editor.ITextModel,
+  position: Monaco.Position,
+  token: Monaco.CancellationToken,
+) => Promise<Monaco.languages.Location[] | null>;
+
 /** Monaco receives immutable source views; application navigation opens the real workspace buffer. */
 export function registerJavaNavigationProviders({
   api,
@@ -38,7 +44,9 @@ export function registerJavaNavigationProviders({
     location: JavaReferenceLocation,
     isCurrent: (afterOpen: boolean) => boolean,
   ) => boolean | Promise<boolean>) | undefined;
-}): Monaco.IDisposable {
+}): Monaco.IDisposable & {
+  queryImplementations: QueryJavaImplementations;
+} {
   let disposed = false;
   const previews = new Map<
     string,
@@ -512,7 +520,7 @@ export function registerJavaNavigationProviders({
         document: { path: filePath, text: candidate.getValue(), version },
         position: { line: point.lineNumber - 1, character: point.column - 1 },
         includeDeclaration,
-        limit: kind === "references" ? 1000 : 1,
+        limit: kind === "references" ? 1000 : kind === "implementations" ? 200 : 1,
       };
       const result = await navigation.query(request);
       if (kind === "definition") {
@@ -574,6 +582,7 @@ export function registerJavaNavigationProviders({
             (kind === "definition" &&
               (result.status === "unavailable" || result.status === "refused")) ||
             (kind === "references" && result.status === "refused") ||
+            kind === "implementations" ||
             (kind === "typeDefinition" &&
               (result.status === "unavailable" || result.status === "refused"))
           )) ||
@@ -585,6 +594,10 @@ export function registerJavaNavigationProviders({
         result.generation !== navigation.context.generation
       ) {
         if (!requestIsCurrent()) navigation.cancel(requestId);
+        return null;
+      }
+      if (kind === "implementations" && result.status !== "ready") {
+        onNavigationStatus?.(result.message);
         return null;
       }
       if (kind === "definition" && result.status === "refused") {
@@ -738,6 +751,26 @@ export function registerJavaNavigationProviders({
         return null;
       }
       if (result.status !== "ready") return null;
+      if (kind === "implementations") {
+        if (getCurrentNavigation()?.implementationsAvailable !== true) {
+          navigation.cancel(requestId);
+          return null;
+        }
+        // A complete saved-source miss can still have a concrete declaration
+        // that JDT LS exposes as an implementation.
+        if (result.complete && result.total === 0 && !result.truncated && result.warningCount === 0 &&
+          result.locations.length === 0 && !result.editorOverlay) return [];
+        onNavigationStatus?.(
+          !result.complete
+            ? "RefactorKit could verify only part of the workspace implementation search."
+            : result.truncated
+              ? "RefactorKit omitted implementations beyond the result limit."
+              : result.locations.length === 0
+                ? "No workspace Java implementation was found."
+                : null,
+        );
+        if (result.locations.length === 0) return null;
+      }
       if (kind === "references") {
         if (!result.complete && result.locations.length === 0) {
           const fallback = await tryJdtReferences(candidate, point, version, includeDeclaration, token);
@@ -1035,6 +1068,8 @@ export function registerJavaNavigationProviders({
   };
   const opener = api.editor.registerEditorOpener(editorOpener);
   return {
+    queryImplementations: (candidate, point, token) =>
+      query(candidate, point, "implementations", false, token),
     dispose() {
       if (pending.size > 0)
         appendNavigationEvidence("data-java-definition-provider-history", {
@@ -1069,7 +1104,7 @@ export function registerJavaNavigationProviders({
   };
 }
 
-/** Register JDT-backed implementation navigation independently from RefactorKit definitions. */
+/** Prefer RefactorKit and retain JDT LS navigation for a complete saved-source miss. */
 export function registerJavaImplementationNavigation({
   api,
   model,
@@ -1077,6 +1112,8 @@ export function registerJavaImplementationNavigation({
   navigation,
   getCurrentNavigation,
   getCurrentSemantics,
+  queryRefactorKit,
+  onNavigationStatus,
 }: {
   api: typeof Monaco;
   model: Monaco.editor.ITextModel;
@@ -1084,6 +1121,8 @@ export function registerJavaImplementationNavigation({
   navigation: JavaEditorNavigation;
   getCurrentNavigation(): JavaEditorNavigation | undefined;
   getCurrentSemantics(): JavaEditorSemantics | undefined;
+  queryRefactorKit: QueryJavaImplementations;
+  onNavigationStatus?(message: string | null): void;
 }): Monaco.IDisposable {
   let disposed = false;
   const trace = (value: Record<string, unknown>) => {
@@ -1096,7 +1135,11 @@ export function registerJavaImplementationNavigation({
         JSON.stringify(value),
       );
   };
-  const locations = new Map<string, { location: JavaNavigationLocation; sourceVersion: number }>();
+  const locations = new Map<string, {
+    location: JavaNavigationLocation;
+    sourceVersion: number;
+    providerStillAdmitted: () => boolean;
+  }>();
   const pending = new Map<string, string>();
   const matches = (candidate: Monaco.editor.ITextModel) =>
     !disposed &&
@@ -1106,6 +1149,17 @@ export function registerJavaImplementationNavigation({
     getCurrentNavigation()?.context.generation === navigation.context.generation;
   const implementations = api.languages.registerImplementationProvider("java", {
     async provideImplementation(candidate, point, token) {
+      if (!matches(candidate) || token.isCancellationRequested) return null;
+      const sourceVersion = candidate.getVersionId();
+      const useRefactorKit = getCurrentNavigation()?.implementationsAvailable === true;
+      const providerStillAdmitted = () => !useRefactorKit || getCurrentNavigation()?.implementationsAvailable === true;
+      if (useRefactorKit) {
+        trace({ phase: "provider-called", provider: "RefactorKit" });
+        const found = await queryRefactorKit(candidate, point, token);
+        if (found?.length !== 0) return found;
+        if (!matches(candidate) || candidate.getVersionId() !== sourceVersion ||
+          token.isCancellationRequested || !providerStillAdmitted()) return null;
+      }
       const current = getCurrentSemantics();
       const context = current?.context;
       const currentNavigation = getCurrentNavigation();
@@ -1125,6 +1179,8 @@ export function registerJavaImplementationNavigation({
       };
       trace({
         phase: "provider-called",
+        provider: "JDT LS",
+        afterRefactorKitEmpty: useRefactorKit,
         guardChecks,
       });
       // Workspace navigation and Java language-service generations have separate owners.
@@ -1139,7 +1195,6 @@ export function registerJavaImplementationNavigation({
         token.isCancellationRequested
       )
         return null;
-      const sourceVersion = candidate.getVersionId();
       const requestId = `java-implementation-${++sequence}`;
       const cancellationId = `java-implementation-cancel-${++sequence}`;
       const request: JavaSemanticRequest = {
@@ -1161,6 +1216,8 @@ export function registerJavaImplementationNavigation({
         const response = await current.implementations(request);
         trace({
           phase: "provider-response",
+          provider: "JDT LS",
+          afterRefactorKitEmpty: useRefactorKit,
           ok: response.ok,
           locationCount: response.ok ? response.result.locations.length : 0,
           errorKind: response.ok ? null : response.error.kind,
@@ -1170,6 +1227,7 @@ export function registerJavaImplementationNavigation({
           cancelled ||
           token.isCancellationRequested ||
           !matches(candidate) ||
+          !providerStillAdmitted() ||
           candidate.getVersionId() !== sourceVersion ||
           latest?.context?.workspaceId !== context.workspaceId ||
           latest.context.generation !== context.generation ||
@@ -1184,13 +1242,16 @@ export function registerJavaImplementationNavigation({
           response.result.document.version !== sourceVersion
         )
           return null;
+        if (useRefactorKit && response.result.locations.length > 0) {
+          onNavigationStatus?.("RefactorKit found no further workspace implementations. Showing the JDT LS result.");
+        }
         return response.result.locations.map((location, index) => {
           const uri = api.Uri.from({
             scheme: "ide-java-implementation",
             authority: `${requestId}-${index}`,
             path: `/${location.path}`,
           });
-          locations.set(uri.toString(), { location, sourceVersion });
+          locations.set(uri.toString(), { location, sourceVersion, providerStillAdmitted });
           return {
             uri,
             range: new api.Range(
@@ -1217,7 +1278,8 @@ export function registerJavaImplementationNavigation({
     async openCodeEditor(_source, resource) {
       const target = locations.get(resource.toString());
       const isCurrent = () => {
-        if (!target || model.isDisposed() || model.getVersionId() !== target.sourceVersion)
+        if (!target || !target.providerStillAdmitted() ||
+          model.isDisposed() || model.getVersionId() !== target.sourceVersion)
           return false;
         const activeNavigation = getCurrentNavigation();
         return (

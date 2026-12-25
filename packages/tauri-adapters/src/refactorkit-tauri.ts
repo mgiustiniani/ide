@@ -79,6 +79,12 @@ import type {
   JavaFormatterProfile,
   RollbackRefactorKitTransactionRequest,
   RollbackRefactorKitTransactionResult,
+  SavedCSymbolApproval,
+  SavedCSymbolRequest,
+  SavedCSymbolResult,
+  SavedCRenameRequest,
+  SavedCRenameReview,
+  SavedCRenameMutation,
   SavedSnapshotDefinitionRequest,
   SavedSnapshotDefinitionResult,
   SavedSnapshotDefinitionResultCandidate,
@@ -179,6 +185,7 @@ const REFACTORING_OPERATIONS = [
 // Keep it out of the older general CLI capability surface.
 const PROJECT_CONTEXT_REFACTORING_OPERATIONS = [
   "batch-cleanup",
+  "cleanup-file",
   ...REFACTORING_OPERATIONS,
   "create-maven-module",
   "create-gradle-module",
@@ -2722,7 +2729,8 @@ function normalizeOperationCapabilities(
         analysis.statusValues.length !== 2 ||
         analysis.statusValues[0] !== "complete" ||
         analysis.statusValues[1] !== "incomplete" ||
-        analysis.managedApplyAuthority !== "none" ||
+        (analysis.managedApplyAuthority !== "none" &&
+          analysis.managedApplyAuthority !== "conditional-snapshot-bound") ||
         analysis.completeProject !== false
       )
         return undefined;
@@ -2733,7 +2741,7 @@ function normalizeOperationCapabilities(
           scope: "workspace-text-v1",
           resultField: "referenceAnalysis",
           statusValues: ["complete", "incomplete"],
-          managedApplyAuthority: "none",
+          managedApplyAuthority: analysis.managedApplyAuthority,
           completeProject: false,
         },
       });
@@ -2765,6 +2773,18 @@ function normalizeOperationCapabilities(
   if (batchRows.length === 1 && batchFeatures && typeof batchFeatures === "object" &&
       !Array.isArray(batchFeatures) && Reflect.get(batchFeatures, "formatterProfile") === true) {
     normalized.push({ operation: "batchCleanup", features: { formatterProfile: true } });
+  }
+  const cleanupRows = value.filter((candidate) =>
+    candidate && typeof candidate === "object" && !Array.isArray(candidate) && candidate.operation === "cleanupFile");
+  const cleanup = cleanupRows[0];
+  if (cleanupRows.length === 1 && cleanup.stability === "stable" &&
+      cleanup.mutationAuthority === "managed-stable" && cleanup.evidence === "structural-parse") {
+    const features: unknown = cleanup.features;
+    normalized.push({
+      operation: "cleanupFile", stability: "stable", mutationAuthority: "managed-stable", evidence: "structural-parse",
+      ...(features && typeof features === "object" && !Array.isArray(features) &&
+          Reflect.get(features, "formatterProfile") === true ? { features: { formatterProfile: true } } : {}),
+    });
   }
   return normalized.length > 0 ? normalized : undefined;
 }
@@ -3146,6 +3166,11 @@ function validatePreviewRefactoringRequest(
   command: string,
 ): RecordValue {
   validateRefactoringOperation(request.operation, command, request.projectContext !== undefined);
+  if (request.operation === "cleanup-file" &&
+      (request.editorOverlay || request.changeIntent || request.target.selection ||
+       request.target.kind !== "file" || request.target.identity !== request.target.path ||
+       !request.target.path.endsWith(".java")))
+    throw new TauriAdapterError(command, "Java file cleanup requires an exact saved Java file target.");
   // RQR-RFK-ENGINE-001: the real-engine request carries an operation-specific
   // changeIntent. An operation that requires intent but is absent, mismatched, or
   // incomplete is honestly refused here (never fabricated, never an empty change
@@ -3529,24 +3554,27 @@ function normalizeSafeDeleteReferenceAnalysis(
     record.operation !== "safeDelete" ||
     record.scope !== "workspace-text-v1" ||
     (status === "complete" && (inputCount === null || verifiedBytes === null)) ||
-    !/^[a-f0-9]{64}$/.test(snapshotHash) ||
-    record.managedApplyAuthority !== "none" ||
-    record.completeProject !== false ||
-    record.referenceClosure !== "incomplete"
+    !/^[a-f0-9]{64}$/.test(snapshotHash)
   )
     throw invalidProtocolShape(command, "invalid safe-delete reference analysis attestation");
-  return {
+  const analysis = {
     schemaVersion: "java-safe-delete-reference-analysis-v1",
     operation: "safeDelete",
     scope: "workspace-text-v1",
-    status,
-    inputCount,
-    verifiedBytes,
     snapshotHash,
-    managedApplyAuthority: "none",
-    completeProject: false,
-    referenceClosure: "incomplete",
-  };
+  } as const;
+  if (record.managedApplyAuthority === "none" && record.completeProject === false &&
+      record.referenceClosure === "incomplete") {
+    return { ...analysis, status, inputCount, verifiedBytes, managedApplyAuthority: "none",
+      completeProject: false, referenceClosure: "incomplete" };
+  }
+  if (record.managedApplyAuthority === "snapshot-bound" && record.completeProject === true &&
+      record.referenceClosure === "maven-reactor-complete" && status === "complete" &&
+      inputCount !== null && verifiedBytes !== null) {
+    return { ...analysis, status, inputCount, verifiedBytes, managedApplyAuthority: "snapshot-bound",
+      completeProject: true, referenceClosure: "maven-reactor-complete" };
+  }
+  throw invalidProtocolShape(command, "invalid safe-delete reference analysis attestation");
 }
 
 function normalizeTypedReferenceAnalysis(
@@ -3700,6 +3728,10 @@ export function normalizeRefactorApply(command: string, response: unknown): Refa
       throw invalidProtocolShape(command, "invalid post-apply Java snapshot");
     result.appliedSnapshotHash = snapshot;
   }
+  if (result.outcome === "stale" && (
+    result.changedFiles.length > 0 || result.primaryFile !== null || result.transactionId !== undefined ||
+    result.appliedSnapshotHash !== undefined || record.appliedContextHash !== undefined
+  )) throw invalidProtocolShape(command, "a stale Apply reply contains write evidence");
   return result;
 }
 
@@ -3926,6 +3958,38 @@ export class TauriRefactorKitAdapter implements RefactorKitPort {
   private currentSavedSnapshotSymbolSearchResult:
     Readonly<SavedSnapshotSymbolSearchResult> | undefined;
   private savedSnapshotSearchSequence = 0;
+
+  approveSavedCSymbolSession(approval: SavedCSymbolApproval): Promise<void> {
+    return invokeTauri("approve_saved_c_symbol_session", { approval });
+  }
+
+  withdrawSavedCSymbolSession(approvalId: string): Promise<void> {
+    return invokeTauri("withdraw_saved_c_symbol_session", { approvalId });
+  }
+
+  querySavedCSymbols(request: SavedCSymbolRequest): Promise<SavedCSymbolResult> {
+    return invokeTauri("query_saved_c_symbols", { request });
+  }
+
+  cancelSavedCSymbolQuery(requestId: string): Promise<void> {
+    return invokeTauri("cancel_saved_c_symbol_query", { requestId });
+  }
+
+  previewSavedCRename(request: SavedCRenameRequest): Promise<SavedCRenameReview> {
+    return invokeTauri("preview_saved_c_rename", { request });
+  }
+
+  discardSavedCRename(reviewId: string): Promise<void> {
+    return invokeTauri("discard_saved_c_rename", { reviewId });
+  }
+
+  applySavedCRename(reviewId: string): Promise<SavedCRenameMutation> {
+    return invokeTauri("apply_saved_c_rename", { reviewId });
+  }
+
+  rollbackSavedCRename(transactionId: string): Promise<SavedCRenameMutation> {
+    return invokeTauri("rollback_saved_c_rename", { transactionId });
+  }
 
   async getStatus(): Promise<RefactorKitStatus> {
     const command = "get_refactorkit_status";

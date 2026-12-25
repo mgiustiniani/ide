@@ -118,6 +118,43 @@ describe("TauriJavaLspRefactoringAdapter", () => {
     }
   });
 
+  it("accepts only open, uniquely versioned field edits and requires the declaring buffer", async () => {
+    const adapter = new TauriJavaLspRefactoringAdapter();
+    const field = { ...request, operation: "encapsulateField" as const };
+    const declaration = superclassPreview.workspaceEdit.documentChanges[0];
+    const reader = { ...declaration, path: "src/Other.java", version: 2 };
+    const result = (documentChanges: object[]) => ({
+      ...superclassPreview,
+      operation: "encapsulateField",
+      workspaceEdit: { documentChanges },
+    });
+    const valid = result([reader, declaration]);
+    invokeMock.mockResolvedValueOnce(valid);
+    await expect(adapter.preview(field)).resolves.toEqual(valid);
+    for (const changes of [
+      [reader],
+      [declaration, { ...reader, version: 1 }],
+      [declaration, { ...reader, path: "src/Closed.java" }],
+      [reader, declaration, declaration],
+      [reader, declaration, { kind: "create", path: "src/New.java", text: "class New {}" }],
+    ]) {
+      invokeMock.mockResolvedValueOnce(result(changes));
+      await expect(adapter.preview(field)).rejects.toBeInstanceOf(TauriAdapterError);
+    }
+  });
+
+  it("discovers field proposals independently of the established LSP commands", async () => {
+    const authority = { workspaceId: request.workspaceId, generation: request.generation, sdkHome: request.sdkHome };
+    const fields = {
+      ...capabilities, changeVisibility: false, extractParameter: false, extractSuperclass: false,
+      changeType: true, encapsulateField: false,
+    };
+    invokeMock.mockResolvedValueOnce(fields).mockResolvedValueOnce({ ...fields, encapsulateField: "true" });
+    const adapter = new TauriJavaLspRefactoringAdapter();
+    await expect(adapter.getCapabilities(authority)).resolves.toEqual(fields);
+    await expect(adapter.getCapabilities(authority)).rejects.toBeInstanceOf(TauriAdapterError);
+  });
+
   it("rejects an invalid native capability report", async () => {
     invokeMock.mockResolvedValueOnce({ ...capabilities, available: false });
     await expect(

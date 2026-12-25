@@ -7,10 +7,13 @@ export type { WorkspaceFileSearchPort } from "./workspace-file-search-port";
 export type { EditorPort } from "./editor-port";
 export type { EditorRecoveryPort } from "./editor-recovery-port";
 export type { TerminalPort } from "./terminal-port";
-export type { WorkspacePort } from "./workspace-port";
+export type { ClonedWorkspace, WorkspaceCloneParent, WorkspaceClonePort, WorkspaceFolderPort, WorkspacePort } from "./workspace-port";
 export type { AiAgentPort, PiRpcAgentPort } from "./ai-agent-port";
 export type { AgentTerminalPort, AgentTerminalUnsubscribe } from "./agent-terminal-port";
 export type { AgentHarnessLaunchPort, AgentHarnessLaunchSnapshot } from "./agent-harness-launch-port";
+export type {
+  AgentHarnessSession, AgentHarnessSessionAction, AgentHarnessSessionsPort, AgentHarnessSessionsSnapshot,
+} from "./agent-harness-sessions-port";
 export type { DetachedAgentNavigationPort, DetachedAgentNavigationRequest, DetachedAgentNavigationResult, DetachedAgentRange } from "./detached-agent-navigation-port";
 export type { PiWorkspaceAgentPort, PiWorkspaceAgentUnsubscribe } from "./pi-workspace-agent-port";
 export type { ClipboardPort } from "./clipboard-port";
@@ -62,8 +65,10 @@ export type { WorkspaceTerminalPort } from "./workspace-terminal-port";
 export type { HttpClientPort } from "./http-client-port";
 export type { JavaDatabasePort } from "./java-database-port";
 export type { KeyValueDatabasePort } from "./key-value-database-port";
+export type { MongoMetadataPort } from "./mongodb-metadata-port";
 export type { GitWorkspacePort } from "./git-workspace-port";
 
 export { JavaProjectContextRetiredError } from "./java-project-context-port";
 export type { JavaEntryPointPort } from "./java-entry-point-port";
+export type { JavaSavedSymbolsPort } from "./java-saved-symbols-port";
 export type { JavaProjectDeclarationPort } from "./java-project-declaration-port";

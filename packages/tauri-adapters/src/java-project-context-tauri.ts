@@ -26,6 +26,7 @@ import { isJavaGradleSettings } from "@ide/contracts";
 import type { JavaProjectContextChangeEvent, JavaProjectContextPort } from "@ide/web-core";
 import { isNormalizedWorkspaceRelativePath } from "@ide/web-core/editor-open-coordinator";
 import { invokeTauri } from "./errors";
+import { inspectProjectDependencyCycles } from "./java-project-dependency-cycles";
 
 const INVALID = "Invalid or uncorrelated Java project context.";
 const MISSING_GRADLE_COMPOSITE_IDENTITY =
@@ -1387,6 +1388,8 @@ export function normalizeJavaProjectContext(
 }
 
 export class TauriJavaProjectContextAdapter implements JavaProjectContextPort {
+  inspectDependencyCycles = inspectProjectDependencyCycles;
+
   async query(request: JavaProjectContextRequest) {
     const requiredFacts = request.requiredFacts;
     const aggregateGradleContext = request.aggregateGradleCompositeContext;

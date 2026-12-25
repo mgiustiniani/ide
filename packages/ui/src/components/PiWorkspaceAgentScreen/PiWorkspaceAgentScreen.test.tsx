@@ -122,6 +122,19 @@ function props(overrides: Partial<PiWorkspaceAgentScreenProps> = {}) {
 }
 
 describe("PiWorkspaceAgentScreen", () => {
+  it("offers a retry instead of terminal actions while the installed runtime is missing", () => {
+    const onRetryAttachment = vi.fn();
+    const message = "Install Pi outside the workspace and make it available on the IDE’s PATH.";
+    render(<PiWorkspaceAgentScreen {...props({ attachment: null, attachmentFailure: message, error: message,
+      onRetryAttachment })} />);
+    expect(screen.getByRole("status").textContent).toContain(message);
+    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(screen.queryByRole("button", { name: /detach/i })).toBeNull();
+    expect(screen.queryByText("Technical details")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Retry Pi attachment" }));
+    expect(onRetryAttachment).toHaveBeenCalledOnce();
+  });
+
   beforeEach(() => vi.clearAllMocks());
 
   it("keeps native Pi and all four accessory views on one composite screen", () => {
@@ -197,6 +210,7 @@ describe("PiWorkspaceAgentScreen", () => {
       const view = render(<PiWorkspaceAgentScreen {...input} />);
       fireEvent.click(screen.getByRole("button", { name: "Stop Pi" }));
       const workspaceId = changed === "workspace" ? "workspace-b" : "workspace-a";
+      if (!input.attachment) throw new Error("The test requires an attached Pi session");
       const next = { ...input.attachment,
         attachmentGeneration: input.attachment.attachmentGeneration + (changed === "attachment" ? 1 : 0),
         session: { ...input.attachment.session, workspaceId,
@@ -257,11 +271,10 @@ describe("PiWorkspaceAgentScreen", () => {
     expect(screen.getByText("modified")).toBeDefined();
     // Hunk metadata and read-only body appear.
     expect(screen.getByText(/new 5 · 4 lines/)).toBeDefined();
-    // getByText normalizes element text (collapsing newlines to spaces) but compares
-    // against the raw expected string, so assert the normalized hunk body.
-    expect(
-      screen.getByText("-const old = true; +const next = true; context"),
-    ).toBeDefined();
+    const hunk = screen.getByLabelText("Git hunk 1 for src/App.tsx");
+    expect(hunk.textContent).toBe("-const old = true;\n+const next = true;\n context");
+    expect(hunk.querySelector('[data-diff-line="removed"]')?.textContent).toBe("-const old = true;");
+    expect(hunk.querySelector('[data-diff-line="added"]')?.textContent).toBe("+const next = true;");
     // Clicking the open-range control forwards the exact new-range.
     fireEvent.click(screen.getByRole("button", { name: "Open range src/App.tsx:5-8" }));
     expect(input.onOpenRange).toHaveBeenCalledWith("src/App.tsx", 5, 8);

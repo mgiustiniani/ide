@@ -1,7 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TauriTerminalAdapter } from "./terminal-tauri";
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(),
+  Channel: class { constructor(readonly onmessage: (event: unknown) => void) {} },
+}));
 const native = vi.mocked(invoke);
 const context = { workspaceId: "one", generation: 1, clientId: "renderer-one" };
 const request = { ...context, sessionId: "pty-1", cursor: 0 };
@@ -34,6 +37,91 @@ beforeEach(() => {
     .mockReturnValueOnce(secondLaunch).mockReturnValue(secondRecovery);
 });
 afterEach(() => vi.restoreAllMocks());
+
+it("accepts only history matching the workspace activation, discovered executable and selected conversation", async () => {
+  const adapter = new TauriTerminalAdapter();
+  const conversation = { id: firstLaunch, title: "Fixture", updatedAt: 1 };
+  const history = { kind: "conversation", conversation, messages: [{ role: "assistant", text: "Reply" }], partial: false };
+  const response = { ...context, authorityRevision: 7, discoveryId: "2", history };
+  const read = () => adapter.conversationHistory(context, 7, "codex", "2", firstLaunch);
+  native.mockResolvedValueOnce(response);
+  expect(await read()).toEqual(history);
+  expect(native).toHaveBeenLastCalledWith("read_agent_conversation_history", {
+    request: { context, authorityRevision: 7, harness: "codex", discoveryId: "2", trusted: true, conversationId: firstLaunch },
+  });
+  native.mockResolvedValueOnce({ ...response, authorityRevision: 8 });
+  await expect(read()).rejects.toThrow("Stale agent history response");
+  native.mockResolvedValueOnce({ ...response, history: { ...history, conversation: { ...conversation, id: secondLaunch } } });
+  await expect(read()).rejects.toThrow("stale agent conversation history");
+});
+
+it("stops the exact registered turn when Stop overtakes registration", async () => {
+  const adapter = new TauriTerminalAdapter();
+  const stop = new AbortController();
+  const progress = vi.fn();
+  let settle!: (response: unknown) => void;
+  native.mockImplementationOnce(() => new Promise(resolve => { settle = resolve; }));
+  native.mockResolvedValueOnce(undefined);
+  const outcome = adapter.sendConversationTurn(context, 7, "codex", "2", {
+    conversationId: firstRecovery, text: "Follow up", progress, signal: stop.signal,
+  });
+  const [command, arguments_] = native.mock.calls[0];
+  expect(command).toBe("send_agent_conversation_turn");
+  const { request: turn, progress: channel } = arguments_ as unknown as {
+    request: { identity: { requestId: string; scope: { context: typeof context; conversationId: string } } };
+    progress: { onmessage(event: unknown): void };
+  };
+  stop.abort();
+  expect(native).toHaveBeenCalledTimes(1);
+  channel.onmessage({ kind: "registered" });
+  expect(native).toHaveBeenLastCalledWith("stop_agent_conversation_turn", { identity: turn.identity });
+  channel.onmessage({ kind: "accepted", turnId: secondLaunch });
+  settle({ requestId: turn.identity.requestId, conversationId: firstRecovery, outcome: { status: "interrupted", turnId: secondLaunch } });
+  await expect(outcome).resolves.toEqual({ conversationId: firstRecovery, outcome: { status: "interrupted", turnId: secondLaunch } });
+  expect(progress).toHaveBeenCalledWith({ kind: "accepted", turnId: secondLaunch });
+});
+
+it("correlates a newly created conversation to the registration before exposing its turn", async () => {
+  const adapter = new TauriTerminalAdapter();
+  const progress = vi.fn();
+  const send = () => adapter.sendConversationTurn(context, 7, "codex", "2", {
+    conversationId: null, text: "First message", progress, signal: new AbortController().signal,
+  });
+  const complete = (returnedId: string) => {
+    native.mockImplementationOnce((_command, arguments_) => {
+      const { request, progress: channel } = arguments_ as unknown as {
+        request: { identity: { requestId: string } }; progress: { onmessage(event: unknown): void };
+      };
+      expect(request).toMatchObject({ startConversation: true, identity: { scope: { conversationId: null } } });
+      channel.onmessage({ kind: "registered" });
+      channel.onmessage({ kind: "created", conversationId: firstRecovery });
+      channel.onmessage({ kind: "accepted", turnId: secondLaunch });
+      return Promise.resolve({ requestId: request.identity.requestId, conversationId: returnedId,
+        outcome: { status: "completed", turnId: secondLaunch, text: "Reply", truncated: false } });
+    });
+    return send();
+  };
+  await expect(complete(firstRecovery)).resolves.toMatchObject({ conversationId: firstRecovery, outcome: { status: "completed" } });
+  await expect(complete(secondRecovery)).rejects.toThrow("Invalid or stale agent turn");
+});
+
+it("retires an uncorrelated delta instead of exposing it as the selected agent's text", async () => {
+  const stop = new AbortController();
+  const progress = vi.fn();
+  native.mockImplementationOnce((_command, arguments_) => {
+    const channel = (arguments_ as unknown as { progress: { onmessage(event: unknown): void } }).progress;
+    channel.onmessage({ kind: "registered" });
+    channel.onmessage({ kind: "accepted", turnId: firstLaunch });
+    channel.onmessage({ kind: "delta", turnId: secondLaunch, text: "Foreign turn text" });
+    return Promise.resolve({});
+  }).mockResolvedValueOnce(undefined);
+  await expect(new TauriTerminalAdapter().sendConversationTurn(context, 7, "codex", "2", {
+    conversationId: firstRecovery, text: "Follow up", progress, signal: stop.signal,
+  })).rejects.toThrow("Invalid or stale agent turn");
+  expect(progress.mock.calls).toEqual([[{ kind: "accepted", turnId: firstLaunch }]]);
+  expect(native.mock.calls[1][0]).toBe("stop_agent_conversation_turn");
+});
+
 describe("native PTY adapter", () => {
   it("uses closed nested native requests and preserves raw output/control bytes", async () => {
     native.mockResolvedValue(result);
@@ -76,17 +164,26 @@ describe("native PTY adapter", () => {
 it("validates discovered harness IDs and correlates the started terminal program", async () => {
   const adapter = new TauriTerminalAdapter();
   const caps = { ...context, available: true, defaultShell: "/bin/bash", reason: null };
-  native.mockResolvedValueOnce({ ...caps, harnesses: [{ id: "codex", label: "Codex" }] });
-  expect((await adapter.capabilities(context)).harnesses).toEqual([{ id: "codex", label: "Codex" }]);
-  native.mockResolvedValueOnce({ ...caps, defaultShell: null, harnesses: [{ id: "codex", label: "Codex" }] });
+  const codex = { id: "codex", label: "Codex", discoveryId: "2" };
+  const pi = { id: "pi", label: "Pi", discoveryId: "1" };
+  native.mockResolvedValueOnce({ ...caps, harnesses: [codex] });
+  expect((await adapter.capabilities(context)).harnesses).toEqual([codex]);
+  native.mockResolvedValueOnce({ ...caps, harnesses: [pi] });
+  expect((await adapter.capabilities(context, "refresh")).harnesses).toEqual([pi]);
+  expect(native).toHaveBeenLastCalledWith("get_workspace_terminal_capabilities", { request: context, refresh: true });
+  native.mockResolvedValueOnce({ ...caps, defaultShell: null, harnesses: [codex] });
   expect((await adapter.capabilities(context)).available).toBe(true);
-  native.mockResolvedValueOnce({ ...caps, harnesses: [{ id: "../codex", label: "Codex" }] });
+  native.mockResolvedValueOnce({ ...caps, harnesses: [{ ...codex, id: "../codex" }] });
   await expect(adapter.capabilities(context)).rejects.toThrow("terminal capabilities");
-  const start = { ...context, trusted: true, cwd: ".", harness: "codex", cols: 80, rows: 24 };
+  native.mockResolvedValueOnce({ ...caps, harnesses: [codex, { ...pi, discoveryId: codex.discoveryId }] });
+  await expect(adapter.capabilities(context)).rejects.toThrow("terminal capabilities");
+  const start = { ...context, trusted: true, cwd: ".", harness: "codex", harnessDiscoveryId: codex.discoveryId, cols: 80, rows: 24 };
+  await expect(adapter.start({ ...start, harnessDiscoveryId: undefined })).rejects.toThrow("Refresh agents");
+  await expect(adapter.start({ ...start, harness: undefined })).rejects.toThrow("Refresh agents");
   native.mockResolvedValueOnce({ ...result, sessionId: launchedId(firstLaunch), harness: "codex", shell: "/tools/codex" });
   expect((await adapter.start(start)).harness).toBe("codex");
   expect(native).toHaveBeenLastCalledWith("start_workspace_terminal", {
-    request: expect.objectContaining({ context, launchId: firstLaunch, recoveryId: firstRecovery }),
+    request: expect.objectContaining({ context, launchId: firstLaunch, recoveryId: firstRecovery, harnessDiscoveryId: codex.discoveryId }),
   });
   native.mockResolvedValueOnce({ ...result, sessionId: launchedId(secondLaunch) });
   native.mockResolvedValueOnce(undefined);

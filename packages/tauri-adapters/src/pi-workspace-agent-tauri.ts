@@ -1,5 +1,6 @@
 import { listen, type Event as TauriEvent } from "@tauri-apps/api/event";
 import {
+  AgentTerminalUnavailableError,
   PI_WORKSPACE_AGENT_PROTOCOL_VERSION,
   type AgentTerminalProcessAuthority,
   type AgentTerminalStartAuthority,
@@ -379,10 +380,25 @@ async function subscribe<T>(
   }
 }
 
+async function invokeTerminalAttachment(command: string, args: Record<string, unknown>) {
+  try {
+    return normalizeAttachment(command, await invokeTauri(command, args));
+  } catch (error) {
+    if (error instanceof TauriAdapterError && isRecord(error.cause) &&
+      error.cause.code === "agentExecutableUnavailable") {
+      throw new AgentTerminalUnavailableError(
+        "Install Pi outside the workspace and make it available on the IDE’s PATH.",
+        { cause: error },
+      );
+    }
+    throw error;
+  }
+}
+
 export class TauriPiWorkspaceAgentAdapter implements PiWorkspaceAgentPort {
   async attach(request: AttachPiWorkspaceAgentRequest): Promise<PiWorkspaceAgentAttachment> {
     const command = PI_WORKSPACE_AGENT_COMMANDS.attach;
-    return normalizeAttachment(command, await invokeTauri(command, { ...request }));
+    return invokeTerminalAttachment(command, { ...request });
   }
 
   async detach(request: DetachPiWorkspaceAgentRequest): Promise<void> {
@@ -415,12 +431,12 @@ export class TauriPiWorkspaceAgentAdapter implements PiWorkspaceAgentPort {
     rows: number,
   ): Promise<PiWorkspaceAgentAttachment> {
     const command = PI_WORKSPACE_AGENT_COMMANDS.start;
-    return normalizeAttachment(command, await invokeTauri(command, {
+    return invokeTerminalAttachment(command, {
       workspaceId: authority.workspaceId, cols, rows,
       expectedProcessGeneration: authority.processGeneration,
       expectedAttachmentGeneration: authority.attachmentGeneration,
       expectedProcessState: authority.processState,
-    }));
+    });
   }
 
   async stop(authority: AgentTerminalProcessAuthority, confirmed: true): Promise<PiWorkspaceAgentAttachment> {

@@ -118,6 +118,22 @@ describe("PiNativeTerminal", () => {
     expect(harness.instance.write).not.toHaveBeenCalled();
   });
 
+  it("retains the last accepted PTY size through a transient one-row viewport", () => {
+    const onResize = vi.fn();
+    render(<PiNativeTerminal feed={{ subscribe: () => () => {} }} isRunning
+      onData={vi.fn()} onResize={onResize} />);
+
+    act(() => harness.resizeHandler?.({ cols: 90, rows: 35 }));
+    act(() => {
+      harness.resizeHandler?.({ cols: 90, rows: 1 });
+      harness.resizeHandler?.({ cols: 1, rows: 35 });
+      harness.resizeHandler?.({ cols: 501, rows: 35 });
+    });
+    expect(onResize).toHaveBeenCalledExactlyOnceWith(90, 35);
+    act(() => harness.resizeHandler?.({ cols: 72, rows: 26 }));
+    expect(onResize).toHaveBeenNthCalledWith(2, 72, 26);
+  });
+
   it("removes the prior feed's terminal before a changed view is painted", () => {
     const observations: string[] = [];
     const Probe = () => {

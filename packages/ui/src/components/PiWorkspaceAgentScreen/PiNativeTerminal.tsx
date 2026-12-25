@@ -11,6 +11,11 @@ function encodePiKey(event: KeyboardEvent): string | undefined {
   if (event.altKey && !event.shiftKey) return "\u001b[13;3u";
 }
 
+function supportsPiSize(cols: number, rows: number): boolean {
+  return Number.isInteger(cols) && Number.isInteger(rows) &&
+    cols >= 2 && cols <= 500 && rows >= 2 && rows <= 500;
+}
+
 export function PiNativeTerminal(props: PiNativeTerminalProps): JSX.Element {
   return (
     <AgentTerminalView
@@ -18,6 +23,7 @@ export function PiNativeTerminal(props: PiNativeTerminalProps): JSX.Element {
       terminalLabel="Interactive Pi terminal"
       loadingLabel="Attaching to Pi…"
       hostAttributes={{ "data-pi-native-terminal": "true" }}
+      supportsSize={supportsPiSize}
       encodeKey={encodePiKey}
     />
   );

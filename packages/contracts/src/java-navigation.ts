@@ -33,13 +33,27 @@ export interface JavaNavigationRequest extends JavaNavigationContext {
   limit: number;
 }
 
-export interface JavaSignatureQuery extends Omit<JavaNavigationRequest, "kind" | "direction" | "reviewKotlinTarget" | "includeDeclaration" | "limit"> {
+export interface JavaEditorPositionQuery extends Omit<JavaNavigationRequest, "kind" | "direction" | "reviewKotlinTarget" | "includeDeclaration" | "limit"> {
   projectContext: JavaProjectOperationContext;
   editorOverlay: NonNullable<JavaNavigationRequest["editorOverlay"]>;
 }
 
+export type JavaSignatureQuery = JavaEditorPositionQuery;
+
 export type JavaSignatureQueryResult =
   | { status: "ready"; label: string; activeParameter: { start: number; end: number } | null }
+  | { status: "unavailable" | "refused"; message: string; projectContextRetired?: true };
+
+export interface JavaStaticCompletionItem {
+  label: string;
+  detail: string;
+  /** UTF-16 offsets into the queried document. */
+  start: number;
+  end: number;
+}
+
+export type JavaStaticCompletionResult =
+  | { status: "ready"; items: readonly JavaStaticCompletionItem[]; incomplete: true }
   | { status: "unavailable" | "refused"; message: string; projectContextRetired?: true };
 
 export interface JavaNavigationLocation {

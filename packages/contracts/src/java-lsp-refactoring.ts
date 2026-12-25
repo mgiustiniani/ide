@@ -5,6 +5,8 @@ export interface JavaLspRefactoringCapabilities {
   available: boolean;
   serverVersion: string | null;
   changeVisibility: boolean;
+  changeType?: boolean;
+  encapsulateField?: boolean;
   extractParameter: boolean;
   extractSuperclass: boolean;
   detail: string | null;
@@ -23,6 +25,15 @@ export type JavaLspRefactoringPreviewRequest =
       operation: "changeVisibility";
       position: { line: number; character: number };
       visibility: "public";
+    })
+  | (JavaLspRefactoringRequestBase & {
+      operation: "changeType";
+      position: { line: number; character: number };
+      newType: "long";
+    })
+  | (JavaLspRefactoringRequestBase & {
+      operation: "encapsulateField";
+      position: { line: number; character: number };
     })
   | (JavaLspRefactoringRequestBase & {
       operation: "extractParameter";

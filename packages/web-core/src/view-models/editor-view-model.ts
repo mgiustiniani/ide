@@ -16,6 +16,7 @@ import type {
   EditorTab,
   CursorPosition,
   EditorDiskComparison,
+  EditorDiskInspectionContext,
   EditorBufferReplacement,
 } from "@ide/contracts";
 
@@ -269,6 +270,43 @@ export class EditorViewModel {
       }
     }
     return { files, warnings };
+  }
+
+  /** Retire an open saved buffer after the current provider write removed its source. */
+  async closeDeletedCleanBuffer(
+    filePath: string,
+    context: EditorDiskInspectionContext,
+    isCurrent: () => boolean,
+  ): Promise<boolean> {
+    const token = this.externalWrite;
+    const generation = this.saveGeneration;
+    if (token === null)
+      throw new Error("Closing a transformed file requires an active workspace write.");
+    const current = () =>
+      token === this.externalWrite && generation === this.saveGeneration && isCurrent();
+    if (!current()) return false;
+    const initial = this.getState();
+    const tab = initial.tabs.find((item) => item.filePath === filePath);
+    if (!tab) return false;
+    const lifetime = this.bufferLifetime(filePath);
+    const version = this.bufferVersion(filePath);
+    const retained = () => new Error("The deleted file's open buffer could not be retired.");
+    if (!lifetime || tab.isDirty || tab.isNew || !isNormalizedWorkspaceRelativePath(filePath))
+      throw retained();
+
+    const disk = await this.port.inspectDiskStatus?.(context, filePath);
+    if (!current()) return false;
+    const after = this.getState();
+    const open = after.tabs.find((item) => item.filePath === filePath);
+    if (!open) return false;
+    if (
+      disk?.status !== "missing" || disk.filePath !== filePath ||
+      open.isDirty || open.isNew || this.bufferLifetime(filePath) !== lifetime ||
+      this.bufferVersion(filePath) !== version || after.contents[filePath] !== initial.contents[filePath]
+    ) throw retained();
+
+    await this.closeFile(filePath);
+    return current() && this.bufferLifetime(filePath) === undefined;
   }
 
   /** Move an open clean tab to the actual post-refactoring file and its fresh save baseline. */

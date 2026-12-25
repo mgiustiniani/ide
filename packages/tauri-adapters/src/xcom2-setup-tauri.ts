@@ -650,11 +650,25 @@ function normalizeTransaction(command: string, response: unknown): NormalizedTra
 function failure(command: string, error: unknown): Xcom2SetupFailure {
   const normalized = toTauriAdapterError(command, error);
   const nativeMessage = normalized.message.toLowerCase();
+  if (nativeMessage.includes("workspace or monitor generation changed")) {
+    return {
+      code: "stale-plan",
+      message: "The workspace or Steam setup status changed before the operation",
+      recoveryGuidance: ["Refresh Steam setup status and review a new transaction"],
+    };
+  }
   if (nativeMessage.includes("build, manifest, or canonical install identity changed")) {
     return {
       code: "stale-plan",
       message: "The native Steam build fingerprint changed after preparation",
       recoveryGuidance: ["Prepare and review a fresh native XCOM 2 setup transaction"],
+    };
+  }
+  if (nativeMessage.includes("transaction journal") || nativeMessage.includes("transaction state directory")) {
+    return {
+      code: "recovery-required",
+      message: "XCOM 2 setup history is incomplete or unreadable. Keep its files and resolve the problem before retrying.",
+      recoveryGuidance: ["Preserve the saved setup history and restore a trusted backup if available"],
     };
   }
   if (nativeMessage.includes("digest")) {
@@ -667,7 +681,11 @@ function failure(command: string, error: unknown): Xcom2SetupFailure {
   // Native failures can contain filesystem paths. Never forward their payload.
   return {
     code: "native-unavailable",
-    message: `Native XCOM 2 transaction command ${command} failed`,
+    message: command === COMMANDS.prepare
+      ? "Could not prepare XCOM 2 setup. Refresh Steam status and try again."
+      : command === COMMANDS.list || command === COMMANDS.get
+        ? "Could not load XCOM 2 setup history."
+        : "Could not complete the XCOM 2 setup operation. Refresh and try again.",
     recoveryGuidance: ["Retry after the native desktop service is available"],
   };
 }
@@ -708,6 +726,12 @@ export class TauriXcom2SetupAdapter implements Xcom2SetupPort {
   private failures = 0;
   private polling = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  // Reads can return after a transaction changes. Keep their admission order
+  // until all overlapping history and prepare requests have settled.
+  private readonly transactionQueues = new Map<string, Promise<void>>();
+  private readonly activity = new Map<string, number>();
+  private readonly activeReads = new Set<number>();
+  private activityClock = 0;
 
   constructor(options: Xcom2SetupPollOptions = {}) {
     this.pollIntervalMs = Math.max(50, options.pollIntervalMs ?? 250);
@@ -724,16 +748,63 @@ export class TauriXcom2SetupAdapter implements Xcom2SetupPort {
     });
     return value.detail;
   }
+
+  private rememberRead(value: NormalizedTransaction, startedAt: number): Xcom2SetupTransactionDetail {
+    const id = value.detail.transactionId;
+    if (!this.transactionQueues.has(id) && (this.activity.get(id) ?? 0) <= startedAt) {
+      this.remember(value);
+      this.activity.set(id, startedAt);
+    }
+    return value.detail;
+  }
+
+  private pruneActivity(): void {
+    if (this.activeReads.size > 0) return;
+    for (const id of this.activity.keys()) {
+      if (!this.transactionQueues.has(id)) this.activity.delete(id);
+    }
+  }
+
+  private enqueue<T>(id: string, action: () => Promise<T>): Promise<T> {
+    safeId("xcom2_setup_transaction", undefined, id, "transactionId");
+    this.activity.set(id, ++this.activityClock);
+    const previous = this.transactionQueues.get(id);
+    const run = async (): Promise<T> => {
+      try {
+        return await action();
+      } finally {
+        this.activity.set(id, ++this.activityClock);
+      }
+    };
+    const result = previous ? previous.then(run, run) : run();
+    const tail = result.then(() => undefined, () => undefined);
+    this.transactionQueues.set(id, tail);
+    void tail.then(() => {
+      if (this.transactionQueues.get(id) === tail) {
+        this.transactionQueues.delete(id);
+        this.pruneActivity();
+      }
+    });
+    return result;
+  }
   private async transaction(
     command: string,
     args?: Record<string, unknown>,
   ): Promise<Xcom2SetupResult<Xcom2SetupTransactionDetail>> {
+    const startedAt = ++this.activityClock;
+    if (command === COMMANDS.prepare) this.activeReads.add(startedAt);
     try {
+      const value = normalizeTransaction(command, await invokeTauri<unknown>(command, args));
+      if (typeof args?.transactionId === "string" && value.detail.transactionId !== args.transactionId) {
+        throw invalid(command, "response transaction identity does not match the request", value.detail);
+      }
+      if (command === COMMANDS.prepare &&
+          (value.detail.workspaceId !== args?.workspaceId || value.detail.workspaceGeneration !== args?.monitorGeneration)) {
+        throw invalid(command, "response workspace authority does not match the request", value.detail);
+      }
       return {
         ok: true,
-        value: this.remember(
-          normalizeTransaction(command, await invokeTauri<unknown>(command, args)),
-        ),
+        value: command === COMMANDS.prepare ? this.rememberRead(value, startedAt) : this.remember(value),
       };
     } catch (error) {
       if (
@@ -742,13 +813,22 @@ export class TauriXcom2SetupAdapter implements Xcom2SetupPort {
       )
         throw error;
       return { ok: false, error: failure(command, error) };
+    } finally {
+      if (command === COMMANDS.prepare) {
+        this.activeReads.delete(startedAt);
+        this.pruneActivity();
+      }
     }
   }
 
   prepare(
-    _request: Xcom2SetupPrepareRequest,
+    request: Xcom2SetupPrepareRequest,
   ): Promise<Xcom2SetupResult<Xcom2SetupTransactionDetail>> {
-    return this.transaction(COMMANDS.prepare);
+    if (!request?.plan) throw invalid(COMMANDS.prepare, "workspace authority is required", request);
+    const workspaceId = safeId(COMMANDS.prepare, request, request.plan.workspaceId, "workspaceId");
+    const monitorGeneration = integer(COMMANDS.prepare, request, request.plan.workspaceGeneration, "workspaceGeneration");
+    if (monitorGeneration === 0) throw invalid(COMMANDS.prepare, "workspace generation must be positive", request);
+    return this.transaction(COMMANDS.prepare, { workspaceId, monitorGeneration });
   }
   async approve(request: Xcom2SetupApproveRequest): Promise<Xcom2SetupResult<Xcom2SetupApproval>> {
     try {
@@ -809,6 +889,17 @@ export class TauriXcom2SetupAdapter implements Xcom2SetupPort {
     }
   }
   apply(request: Xcom2SetupApplyRequest): Promise<Xcom2SetupResult<Xcom2SetupTransactionDetail>> {
+    this.validateApply(request);
+    return this.enqueue(request.transactionId, () => {
+      this.validateApply(request);
+      return this.transaction(COMMANDS.apply, {
+        transactionId: request.transactionId,
+        approvalDigest: request.approvalToken.toLowerCase(),
+      });
+    });
+  }
+
+  private validateApply(request: Xcom2SetupApplyRequest): void {
     if (!SHA256.test(request.approvalToken))
       throw invalid(
         COMMANDS.apply,
@@ -824,25 +915,27 @@ export class TauriXcom2SetupAdapter implements Xcom2SetupPort {
       );
     if (known && !canApplyXcom2SetupTransaction(known.detail))
       throw invalid(COMMANDS.apply, "native transaction evidence does not allow apply", request);
-    return this.transaction(COMMANDS.apply, {
-      transactionId: request.transactionId,
-      approvalDigest: request.approvalToken.toLowerCase(),
-    });
   }
   getTransaction(
     request: Xcom2SetupGetTransactionRequest,
   ): Promise<Xcom2SetupResult<Xcom2SetupTransactionDetail>> {
-    return this.transaction(COMMANDS.get, { transactionId: request.transactionId });
+    return this.enqueue(request.transactionId, () => this.transaction(COMMANDS.get, { transactionId: request.transactionId }));
   }
   async listTransactions(
     request: Xcom2SetupListTransactionsRequest,
   ): Promise<Xcom2SetupResult<Xcom2SetupTransactionList>> {
     const limit = Math.min(64, Math.max(1, Math.floor(request.limit ?? 64)));
+    const startedAt = ++this.activityClock;
+    this.activeReads.add(startedAt);
     try {
       const response = await invokeTauri<unknown>(COMMANDS.list, { limit });
-      const values = array(COMMANDS.list, response, response, "transactions").map((value) =>
-        this.remember(normalizeTransaction(COMMANDS.list, value)),
+      const normalized = array(COMMANDS.list, response, response, "transactions").map((value) =>
+        normalizeTransaction(COMMANDS.list, value),
       );
+      if (new Set(normalized.map((value) => value.detail.transactionId)).size !== normalized.length) {
+        throw invalid(COMMANDS.list, "duplicate transaction identities", response);
+      }
+      const values = normalized.map((value) => this.rememberRead(value, startedAt));
       const filtered = values.filter(
         (value) =>
           value.workspaceId === request.workspaceId &&
@@ -856,21 +949,24 @@ export class TauriXcom2SetupAdapter implements Xcom2SetupPort {
       )
         throw error;
       return { ok: false, error: failure(COMMANDS.list, error) };
+    } finally {
+      this.activeReads.delete(startedAt);
+      this.pruneActivity();
     }
   }
   cancel(request: Xcom2SetupCancelRequest): Promise<Xcom2SetupResult<Xcom2SetupTransactionDetail>> {
-    return this.transaction(COMMANDS.cancel, { transactionId: request.transactionId });
+    return this.enqueue(request.transactionId, () => this.transaction(COMMANDS.cancel, { transactionId: request.transactionId }));
   }
   rollback(
     request: Xcom2SetupRollbackRequest,
   ): Promise<Xcom2SetupResult<Xcom2SetupTransactionDetail>> {
-    return this.transaction(COMMANDS.rollback, { transactionId: request.transactionId });
+    return this.enqueue(request.transactionId, () => this.transaction(COMMANDS.rollback, { transactionId: request.transactionId }));
   }
   recover(
     request: Xcom2SetupRecoverRequest,
   ): Promise<Xcom2SetupResult<Xcom2SetupTransactionDetail>> {
     const strategy = nativeRecoveryStrategy(request.strategy);
-    return this.transaction(COMMANDS.recover, { transactionId: request.transactionId, strategy });
+    return this.enqueue(request.transactionId, () => this.transaction(COMMANDS.recover, { transactionId: request.transactionId, strategy }));
   }
 
   subscribe(filter: Xcom2SetupSubscription, listener: Xcom2SetupEventListener): () => void {

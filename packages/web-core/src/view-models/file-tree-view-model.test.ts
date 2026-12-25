@@ -36,6 +36,557 @@ function createPort(): FileTreePort {
 }
 
 describe("FileTreeViewModel guarded refresh", () => {
+  it("keeps a newer descendant result when an older ancestor finishes later", async () => {
+    const store = createFileTreeStore();
+    const port = createPort();
+    const viewModel = new FileTreeViewModel(store.getState, port);
+    store.getState().setRootNodes([folder("src", [folder("src/main")]), folder("docs", [file("docs/Guide.md")])]);
+    const reads = new Map<string, (nodes: FileNode[]) => void>();
+    vi.mocked(port.getChildren).mockImplementation(path => new Promise(resolve => reads.set(path, resolve)));
+    const parent = viewModel.refreshDirectory("src");
+    const child = viewModel.refreshDirectory("src/main");
+    reads.get("src/main")!([file("src/main/New.java")]);
+    await child;
+    reads.get("src")!([folder("src/main", [file("src/main/Old.java")]), file("src/Other.java")]);
+    await parent;
+    expect(store.getState().rootNodes[0].children).toEqual([
+      folder("src/main", [file("src/main/New.java")]), file("src/Other.java"),
+    ]);
+    expect(store.getState().rootNodes[1]).toEqual(folder("docs", [file("docs/Guide.md")]));
+  });
+
+  it("discards an older descendant result after a newer ancestor succeeds", async () => {
+    const store = createFileTreeStore();
+    const port = createPort();
+    const viewModel = new FileTreeViewModel(store.getState, port);
+    store.getState().setRootNodes([folder("src", [folder("src/main")])]);
+    const reads = new Map<string, (nodes: FileNode[]) => void>();
+    vi.mocked(port.getChildren).mockImplementation(path => new Promise(resolve => reads.set(path, resolve)));
+    const child = viewModel.refreshDirectory("src/main");
+    const parent = viewModel.refreshDirectory("src");
+    reads.get("src")!([folder("src/main", [file("src/main/New.java")])]);
+    await parent;
+    reads.get("src/main")!([file("src/main/Old.java")]);
+    await child;
+    expect(store.getState().rootNodes[0].children?.[0].children).toEqual([file("src/main/New.java")]);
+  });
+
+  it("keeps a newer descendant read when the older ancestor completes first", async () => {
+    const store = createFileTreeStore();
+    const port = createPort();
+    const viewModel = new FileTreeViewModel(store.getState, port);
+    store.getState().setRootNodes([folder("src", [folder("src/main")])]);
+    const reads = new Map<string, (nodes: FileNode[]) => void>();
+    vi.mocked(port.getChildren).mockImplementation(path => new Promise(resolve => reads.set(path, resolve)));
+    const parent = viewModel.refreshDirectory("src");
+    const child = viewModel.refreshDirectory("src/main");
+    reads.get("src")!([folder("src/main", [file("src/main/Old.java")])]);
+    await parent;
+    reads.get("src/main")!([file("src/main/New.java")]);
+    await child;
+    expect(store.getState().rootNodes[0].children?.[0].children).toEqual([file("src/main/New.java")]);
+  });
+
+  it("lets a newer ancestor replace an older descendant that completes first", async () => {
+    const store = createFileTreeStore();
+    const port = createPort();
+    const viewModel = new FileTreeViewModel(store.getState, port);
+    store.getState().setRootNodes([folder("src", [folder("src/main")])]);
+    const reads = new Map<string, (nodes: FileNode[]) => void>();
+    vi.mocked(port.getChildren).mockImplementation(path => new Promise(resolve => reads.set(path, resolve)));
+    const child = viewModel.refreshDirectory("src/main");
+    const parent = viewModel.refreshDirectory("src");
+    reads.get("src/main")!([file("src/main/Old.java")]);
+    await child;
+    reads.get("src")!([folder("src/main", [file("src/main/New.java")])]);
+    await parent;
+    expect(store.getState().rootNodes[0].children?.[0].children).toEqual([file("src/main/New.java")]);
+  });
+
+  it("keeps an older descendant read when the newer ancestor fails", async () => {
+    const store = createFileTreeStore();
+    const port = createPort();
+    const viewModel = new FileTreeViewModel(store.getState, port);
+    store.getState().setRootNodes([folder("src", [folder("src/main")])]);
+    let child!: (nodes: FileNode[]) => void;
+    vi.mocked(port.getChildren).mockImplementation(path => path === "src/main"
+      ? new Promise(resolve => { child = resolve; }) : Promise.reject(new Error("unavailable")));
+    const olderChild = viewModel.refreshDirectory("src/main");
+    await expect(viewModel.refreshDirectory("src")).rejects.toThrow("unavailable");
+    child([file("src/main/Current.java")]);
+    await olderChild;
+    expect(store.getState().rootNodes[0].children?.[0].children).toEqual([file("src/main/Current.java")]);
+  });
+
+  it("keeps an older ancestor result when the newer descendant fails", async () => {
+    const store = createFileTreeStore();
+    const port = createPort();
+    const viewModel = new FileTreeViewModel(store.getState, port);
+    store.getState().setRootNodes([folder("src", [folder("src/main")])]);
+    let parent!: (nodes: FileNode[]) => void;
+    vi.mocked(port.getChildren).mockImplementation(path => path === "src"
+      ? new Promise(resolve => { parent = resolve; }) : Promise.reject(new Error("unavailable")));
+    const olderParent = viewModel.refreshDirectory("src");
+    await expect(viewModel.refreshDirectory("src/main")).rejects.toThrow("unavailable");
+    parent([folder("src/main", [file("src/main/Current.java")])]);
+    await olderParent;
+    expect(store.getState().rootNodes[0].children?.[0].children).toEqual([file("src/main/Current.java")]);
+  });
+
+  it("does not collapse a descendant when its old read fails after a newer ancestor", async () => {
+    const store = createFileTreeStore();
+    const port = createPort();
+    const viewModel = new FileTreeViewModel(store.getState, port);
+    store.getState().setRootNodes([folder("src", [folder("src/main")])]);
+    let reject!: (error: Error) => void;
+    vi.mocked(port.getChildren).mockImplementation(path => path === "src/main"
+      ? new Promise((_resolve, fail) => { reject = fail; })
+      : Promise.resolve([folder("src/main", [file("src/main/New.java")])]));
+    const olderChild = viewModel.toggleFolder("src/main");
+    await viewModel.refreshDirectory("src");
+    reject(new Error("old read failed"));
+    await olderChild;
+    expect(store.getState().expandedPaths.has("src/main")).toBe(true);
+    expect(store.getState().rootNodes[0].children?.[0].children).toEqual([file("src/main/New.java")]);
+  });
+
+  it("retires every older descendant when a newer ancestor succeeds", async () => {
+    const store = createFileTreeStore();
+    const port = createPort();
+    const viewModel = new FileTreeViewModel(store.getState, port);
+    const paths = ["src/a", "src/b", "src/c"];
+    store.getState().setRootNodes([folder("src", paths.map(path => folder(path)))]);
+    const reads = new Map<string, (nodes: FileNode[]) => void>();
+    vi.mocked(port.getChildren).mockImplementation(path => path === "src"
+      ? Promise.resolve(paths.map(child => folder(child, [file(`${child}/New.java`)])))
+      : new Promise(resolve => reads.set(path, resolve)));
+    const pending = paths.map(path => viewModel.refreshDirectory(path));
+    await viewModel.refreshDirectory("src");
+    for (const path of paths) reads.get(path)!([file(`${path}/Old.java`)]);
+    await Promise.all(pending);
+    expect(store.getState().rootNodes[0].children).toEqual(
+      paths.map(path => folder(path, [file(`${path}/New.java`)])),
+    );
+  });
+
+  it("keeps a descendant started after the ancestor while retiring older siblings", async () => {
+    const store = createFileTreeStore();
+    const port = createPort();
+    const viewModel = new FileTreeViewModel(store.getState, port);
+    const paths = ["src/a", "src/b", "src/c"];
+    store.getState().setRootNodes([folder("src", paths.map(path => folder(path)))]);
+    const reads = new Map<string, (nodes: FileNode[]) => void>();
+    vi.mocked(port.getChildren).mockImplementation(path => new Promise(resolve => reads.set(path, resolve)));
+    const old = [viewModel.refreshDirectory("src/a"), viewModel.refreshDirectory("src/b")];
+    const parent = viewModel.refreshDirectory("src");
+    const newer = viewModel.refreshDirectory("src/c");
+    reads.get("src")!(paths.map(path => folder(path, [file(`${path}/Parent.java`)])));
+    await parent;
+    reads.get("src/a")!([file("src/a/Old.java")]);
+    reads.get("src/b")!([file("src/b/Old.java")]);
+    reads.get("src/c")!([file("src/c/New.java")]);
+    await Promise.all([...old, newer]);
+    expect(store.getState().rootNodes[0].children?.map(node => node.children)).toEqual([
+      [file("src/a/Parent.java")], [file("src/b/Parent.java")], [file("src/c/New.java")],
+    ]);
+  });
+
+  it("does not resurrect a descendant omitted by its ancestor listing", async () => {
+    const store = createFileTreeStore();
+    const port = createPort();
+    const viewModel = new FileTreeViewModel(store.getState, port);
+    store.getState().setRootNodes([folder("src", [folder("src/main")])]);
+    let parent!: (nodes: FileNode[]) => void;
+    vi.mocked(port.getChildren).mockImplementation(path => path === "src"
+      ? new Promise(resolve => { parent = resolve; }) : Promise.resolve([file("src/main/New.java")]));
+    const olderParent = viewModel.refreshDirectory("src");
+    await viewModel.refreshDirectory("src/main");
+    parent([file("src/Other.java")]);
+    await olderParent;
+    expect(store.getState().rootNodes[0].children).toEqual([file("src/Other.java")]);
+  });
+
+  it("does not treat a sibling with a common path prefix as a descendant", async () => {
+    const store = createFileTreeStore();
+    const port = createPort();
+    const viewModel = new FileTreeViewModel(store.getState, port);
+    store.getState().setRootNodes([folder("src"), folder("src2", [folder("src2/main")])]);
+    let child!: (nodes: FileNode[]) => void;
+    vi.mocked(port.getChildren).mockImplementation(path => path === "src2/main"
+      ? new Promise(resolve => { child = resolve; }) : Promise.resolve([file("src/New.java")]));
+    const other = viewModel.refreshDirectory("src2/main");
+    await viewModel.refreshDirectory("src");
+    child([file("src2/main/Current.java")]);
+    await other;
+    expect(store.getState().rootNodes[0].children).toEqual([file("src/New.java")]);
+    expect(store.getState().rootNodes[1].children?.[0].children).toEqual([file("src2/main/Current.java")]);
+  });
+
+  it("retains newer nested results through multiple overlapping ancestors", async () => {
+    const store = createFileTreeStore();
+    const port = createPort();
+    const viewModel = new FileTreeViewModel(store.getState, port);
+    store.getState().setRootNodes([folder("src", [folder("src/main", [folder("src/main/java")])])]);
+    const reads = new Map<string, (nodes: FileNode[]) => void>();
+    vi.mocked(port.getChildren).mockImplementation(path => new Promise(resolve => reads.set(path, resolve)));
+    const top = viewModel.refreshDirectory("src");
+    const middle = viewModel.refreshDirectory("src/main");
+    const leaf = viewModel.refreshDirectory("src/main/java");
+    reads.get("src/main/java")!([file("src/main/java/New.java")]);
+    await leaf;
+    reads.get("src/main")!([folder("src/main/java", [file("src/main/java/Middle.java")])]);
+    await middle;
+    reads.get("src")!([folder("src/main", [folder("src/main/java", [file("src/main/java/Old.java")])])]);
+    await top;
+    expect(store.getState().rootNodes[0].children?.[0].children?.[0].children).toEqual([file("src/main/java/New.java")]);
+  });
+  it("keeps a newer folder listing when an older root refresh completes later", async () => {
+    const store = createFileTreeStore();
+    const port = createPort();
+    const viewModel = new FileTreeViewModel(store.getState, port);
+    store.getState().setRootNodes([folder("src"), folder("docs")]);
+    let root!: (nodes: FileNode[]) => void;
+    vi.mocked(port.getRoot).mockImplementation(() => new Promise(resolve => { root = resolve; }));
+    vi.mocked(port.getChildren).mockResolvedValue([file("src/New.java")]);
+    const olderRoot = viewModel.loadRoot();
+    await viewModel.toggleFolder("src");
+    root([folder("src", [file("src/Old.java")]), folder("docs", [file("docs/New.md")])]);
+    await olderRoot;
+    expect(store.getState().rootNodes[0].children).toEqual([file("src/New.java")]);
+    expect(store.getState().rootNodes[1].children).toEqual([file("docs/New.md")]);
+    expect(store.getState().expandedPaths.has("src")).toBe(true);
+  });
+
+  it("does not apply an older folder listing after a newer root refresh", async () => {
+    const store = createFileTreeStore();
+    const port = createPort();
+    const viewModel = new FileTreeViewModel(store.getState, port);
+    store.getState().setRootNodes([folder("src")]);
+    let folderRead!: (nodes: FileNode[]) => void;
+    vi.mocked(port.getChildren).mockImplementation(() => new Promise(resolve => { folderRead = resolve; }));
+    vi.mocked(port.getRoot).mockResolvedValue([folder("src", [file("src/New.java")])]);
+    const olderFolder = viewModel.toggleFolder("src");
+    await viewModel.loadRoot();
+    folderRead([file("src/Old.java")]);
+    await olderFolder;
+    expect(store.getState().rootNodes[0].children).toEqual([file("src/New.java")]);
+    expect(store.getState().expandedPaths.has("src")).toBe(true);
+  });
+
+  it("applies a newer folder listing even if the older root finishes first", async () => {
+    const store = createFileTreeStore();
+    const port = createPort();
+    const viewModel = new FileTreeViewModel(store.getState, port);
+    store.getState().setRootNodes([folder("src")]);
+    let root!: (nodes: FileNode[]) => void;
+    let child!: (nodes: FileNode[]) => void;
+    vi.mocked(port.getRoot).mockImplementation(() => new Promise(resolve => { root = resolve; }));
+    vi.mocked(port.getChildren).mockImplementation(() => new Promise(resolve => { child = resolve; }));
+    const olderRoot = viewModel.loadRoot();
+    const newerFolder = viewModel.toggleFolder("src");
+    root([folder("src", [file("src/Old.java")])]);
+    await olderRoot;
+    child([file("src/New.java")]);
+    await newerFolder;
+    expect(store.getState().rootNodes[0].children).toEqual([file("src/New.java")]);
+  });
+
+  it("allows an older folder read to finish if the newer root refresh fails", async () => {
+    const store = createFileTreeStore();
+    const port = createPort();
+    const viewModel = new FileTreeViewModel(store.getState, port);
+    store.getState().setRootNodes([folder("src")]);
+    let child!: (nodes: FileNode[]) => void;
+    vi.mocked(port.getChildren).mockImplementation(() => new Promise(resolve => { child = resolve; }));
+    vi.mocked(port.getRoot).mockRejectedValue(new Error("unavailable"));
+    const olderFolder = viewModel.toggleFolder("src");
+    await expect(viewModel.loadRoot()).rejects.toThrow("unavailable");
+    child([file("src/Current.java")]);
+    await olderFolder;
+    expect(store.getState().rootNodes[0].children).toEqual([file("src/Current.java")]);
+    expect(store.getState().expandedPaths.has("src")).toBe(true);
+  });
+
+  it("discards a folder read when a later root supersedes the root it began under", async () => {
+    const store = createFileTreeStore();
+    const port = createPort();
+    const viewModel = new FileTreeViewModel(store.getState, port);
+    store.getState().setRootNodes([folder("src")]);
+    let firstRoot!: (nodes: FileNode[]) => void;
+    let child!: (nodes: FileNode[]) => void;
+    vi.mocked(port.getRoot).mockImplementationOnce(() => new Promise(resolve => { firstRoot = resolve; }))
+      .mockResolvedValueOnce([folder("src", [file("src/New.java")])]);
+    vi.mocked(port.getChildren).mockImplementation(() => new Promise(resolve => { child = resolve; }));
+    const olderRoot = viewModel.loadRoot();
+    const folderRead = viewModel.toggleFolder("src");
+    await viewModel.loadRoot();
+    child([file("src/Old.java")]);
+    firstRoot([folder("src", [file("src/Older.java")])]);
+    await Promise.all([olderRoot, folderRead]);
+    expect(store.getState().rootNodes[0].children).toEqual([file("src/New.java")]);
+    expect(store.getState().expandedPaths.has("src")).toBe(true);
+  });
+
+  it("rebases a newer directory refresh without resurrecting a removed root folder", async () => {
+    const store = createFileTreeStore();
+    const port = createPort();
+    const viewModel = new FileTreeViewModel(store.getState, port);
+    store.getState().setRootNodes([folder("src", [folder("src/main")]), folder("removed")]);
+    let root!: (nodes: FileNode[]) => void;
+    vi.mocked(port.getRoot).mockImplementation(() => new Promise(resolve => { root = resolve; }));
+    vi.mocked(port.getChildren).mockImplementation(async path => path === "src/main"
+      ? [file("src/main/New.java")] : [file("removed/Old.java")]);
+    const olderRoot = viewModel.loadRoot();
+    await viewModel.refreshDirectory("src/main");
+    await viewModel.refreshDirectory("removed");
+    root([folder("src", [folder("src/main", [file("src/main/Old.java")])])]);
+    await olderRoot;
+    expect(store.getState().rootNodes).toEqual([
+      folder("src", [folder("src/main", [file("src/main/New.java")])]),
+    ]);
+  });
+
+  it("does not apply an older directory refresh after a newer root result", async () => {
+    const store = createFileTreeStore();
+    const port = createPort();
+    const viewModel = new FileTreeViewModel(store.getState, port);
+    store.getState().setRootNodes([folder("src")]);
+    let child!: (nodes: FileNode[]) => void;
+    vi.mocked(port.getChildren).mockImplementation(() => new Promise(resolve => { child = resolve; }));
+    vi.mocked(port.getRoot).mockResolvedValue([folder("src", [file("src/New.java")])]);
+    const olderFolder = viewModel.refreshDirectory("src");
+    await viewModel.loadRoot();
+    child([file("src/Old.java")]);
+    await olderFolder;
+    expect(store.getState().rootNodes[0].children).toEqual([file("src/New.java")]);
+  });
+
+  it("discards an older directory error after a newer root succeeds", async () => {
+    const store = createFileTreeStore();
+    const port = createPort();
+    const viewModel = new FileTreeViewModel(store.getState, port);
+    store.getState().setRootNodes([folder("src")]);
+    let reject!: (error: Error) => void;
+    vi.mocked(port.getChildren).mockImplementation(() => new Promise((_resolve, fail) => { reject = fail; }));
+    vi.mocked(port.getRoot).mockResolvedValue([folder("src", [file("src/New.java")])]);
+    const olderFolder = viewModel.refreshDirectory("src");
+    await viewModel.loadRoot();
+    reject(new Error("old read failed"));
+    await expect(olderFolder).resolves.toBeUndefined();
+    expect(store.getState().rootNodes[0].children).toEqual([file("src/New.java")]);
+  });
+
+  it.each(["parent", "child"] as const)(
+    "rebases overlapping folder updates by request order when %s is newer",
+    async (newer) => {
+      const store = createFileTreeStore();
+      const port = createPort();
+      const viewModel = new FileTreeViewModel(store.getState, port);
+      store.getState().setRootNodes([folder("src", [folder("src/main")])]);
+      let root!: (nodes: FileNode[]) => void;
+      const reads = new Map<string, (nodes: FileNode[]) => void>();
+      vi.mocked(port.getRoot).mockImplementation(() => new Promise(resolve => { root = resolve; }));
+      vi.mocked(port.getChildren).mockImplementation(path => new Promise(resolve => { reads.set(path, resolve); }));
+      const olderRoot = viewModel.loadRoot();
+      const firstPath = newer === "parent" ? "src/main" : "src";
+      const secondPath = newer === "parent" ? "src" : "src/main";
+      const first = viewModel.refreshDirectory(firstPath);
+      const second = viewModel.refreshDirectory(secondPath);
+      reads.get(secondPath)!(secondPath === "src" ? [folder("src/main", [file("src/main/Parent.java")])] : [file("src/main/Child.java")]);
+      await second;
+      reads.get(firstPath)!(firstPath === "src" ? [folder("src/main", [file("src/main/Parent.java")])] : [file("src/main/Child.java")]);
+      await first;
+      root([folder("src", [folder("src/main", [file("src/main/Root.java")])])]);
+      await olderRoot;
+      const name = newer === "parent" ? "Parent.java" : "Child.java";
+      expect(store.getState().rootNodes[0].children?.[0].children).toEqual([file(`src/main/${name}`)]);
+    },
+  );
+
+  it("keeps a newer directory refresh over an earlier expansion result", async () => {
+    const store = createFileTreeStore();
+    const port = createPort();
+    const viewModel = new FileTreeViewModel(store.getState, port);
+    store.getState().setRootNodes([folder("src")]);
+    const reads: Array<(nodes: FileNode[]) => void> = [];
+    vi.mocked(port.getChildren).mockImplementation(() => new Promise(resolve => reads.push(resolve)));
+    const expansion = viewModel.toggleFolder("src");
+    const refresh = viewModel.refreshDirectory("src");
+    reads[1]([file("src/New.java")]);
+    await refresh;
+    reads[0]([file("src/Old.java")]);
+    await expansion;
+    expect(store.getState().rootNodes[0].children).toEqual([file("src/New.java")]);
+    expect(store.getState().expandedPaths.has("src")).toBe(true);
+  });
+
+  it("keeps a newer expansion over an earlier directory refresh", async () => {
+    const store = createFileTreeStore();
+    const port = createPort();
+    const viewModel = new FileTreeViewModel(store.getState, port);
+    store.getState().setRootNodes([folder("src")]);
+    const reads: Array<(nodes: FileNode[]) => void> = [];
+    vi.mocked(port.getChildren).mockImplementation(() => new Promise(resolve => reads.push(resolve)));
+    const refresh = viewModel.refreshDirectory("src");
+    const expansion = viewModel.toggleFolder("src");
+    reads[1]([file("src/New.java")]);
+    await expansion;
+    reads[0]([file("src/Old.java")]);
+    await refresh;
+    expect(store.getState().rootNodes[0].children).toEqual([file("src/New.java")]);
+    expect(store.getState().expandedPaths.has("src")).toBe(true);
+  });
+  it("keeps the newest root tree when concurrent listings finish out of order", async () => {
+    const store = createFileTreeStore();
+    const port = createPort();
+    const viewModel = new FileTreeViewModel(store.getState, port);
+    const reads: Array<(nodes: FileNode[]) => void> = [];
+    vi.mocked(port.getRoot).mockImplementation(() => new Promise(resolve => reads.push(resolve)));
+    const first = viewModel.loadRoot();
+    const latest = viewModel.loadRoot();
+    reads[1]([file("New.java")]);
+    await latest;
+    reads[0]([file("Old.java")]);
+    await first;
+    expect(store.getState().rootNodes).toEqual([file("New.java")]);
+    expect(store.getState().isLoading).toBe(false);
+  });
+
+  it("does not revive an older root after the latest listing fails", async () => {
+    const store = createFileTreeStore();
+    const port = createPort();
+    const viewModel = new FileTreeViewModel(store.getState, port);
+    store.getState().setRootNodes([file("Current.java")]);
+    let resolve!: (nodes: FileNode[]) => void;
+    vi.mocked(port.getRoot).mockImplementationOnce(() => new Promise(ok => { resolve = ok; }))
+      .mockRejectedValueOnce(new Error("unavailable"));
+    const old = viewModel.loadRoot();
+    await expect(viewModel.loadRoot()).rejects.toThrow("unavailable");
+    resolve([file("Old.java")]);
+    await old;
+    expect(store.getState().rootNodes).toEqual([file("Current.java")]);
+    expect(store.getState().isLoading).toBe(false);
+  });
+
+  it("discards an older root error after a newer root succeeds", async () => {
+    const store = createFileTreeStore();
+    const port = createPort();
+    const viewModel = new FileTreeViewModel(store.getState, port);
+    let reject!: (error: Error) => void;
+    vi.mocked(port.getRoot).mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail; }))
+      .mockResolvedValueOnce([file("Current.java")]);
+    const old = viewModel.loadRoot();
+    await viewModel.loadRoot();
+    reject(new Error("old read failed"));
+    await expect(old).resolves.toBeUndefined();
+    expect(store.getState().rootNodes).toEqual([file("Current.java")]);
+    expect(store.getState().isLoading).toBe(false);
+  });
+
+  it("does not start a root read after a synchronous workspace change", async () => {
+    const store = createFileTreeStore();
+    const port = createPort();
+    const viewModel = new FileTreeViewModel(store.getState, port);
+    let current = true;
+    const unsubscribe = store.subscribe(() => { current = false; });
+    await viewModel.loadRoot(() => current);
+    unsubscribe();
+    expect(port.getRoot).not.toHaveBeenCalled();
+  });
+  it.each(["success", "failure"] as const)(
+    "does not apply a late folder expansion %s to another workspace",
+    async (outcome) => {
+      const store = createFileTreeStore();
+      const port = createPort();
+      const viewModel = new FileTreeViewModel(store.getState, port);
+      store.getState().setRootNodes([folder("src")]);
+      let resolve!: (nodes: FileNode[]) => void;
+      let reject!: (error: Error) => void;
+      vi.mocked(port.getChildren).mockImplementation(() => new Promise((ok, fail) => {
+        resolve = ok;
+        reject = fail;
+      }));
+      let current = true;
+      const pending = viewModel.toggleFolder("src", () => current);
+      current = false;
+      store.getState().setRootNodes([folder("src", [file("src/New.java")])]);
+      if (outcome === "success") resolve([file("src/Old.java")]);
+      else reject(new Error("old workspace unavailable"));
+      await pending;
+      expect(store.getState().rootNodes[0].children).toEqual([file("src/New.java")]);
+      expect(store.getState().expandedPaths.has("src")).toBe(true);
+    },
+  );
+
+  it("keeps the newest folder expansion when an earlier read finishes later", async () => {
+    const store = createFileTreeStore();
+    const port = createPort();
+    const viewModel = new FileTreeViewModel(store.getState, port);
+    store.getState().setRootNodes([folder("src")]);
+    const reads: Array<(nodes: FileNode[]) => void> = [];
+    vi.mocked(port.getChildren).mockImplementation(() => new Promise((resolve) => reads.push(resolve)));
+    const first = viewModel.toggleFolder("src");
+    await viewModel.toggleFolder("src");
+    const latest = viewModel.toggleFolder("src");
+    reads[1]([file("src/New.java")]);
+    await latest;
+    reads[0]([file("src/Old.java")]);
+    await first;
+    expect(store.getState().rootNodes[0].children).toEqual([file("src/New.java")]);
+    expect(store.getState().expandedPaths.has("src")).toBe(true);
+  });
+
+  it("does not start a folder read if a synchronous subscriber changes workspace", async () => {
+    const store = createFileTreeStore();
+    const port = createPort();
+    const viewModel = new FileTreeViewModel(store.getState, port);
+    store.getState().setRootNodes([folder("src")]);
+    let current = true;
+    const unsubscribe = store.subscribe(() => { current = false; });
+    await viewModel.toggleFolder("src", () => current);
+    unsubscribe();
+    expect(port.getChildren).not.toHaveBeenCalled();
+  });
+
+  it("does not start a read for an expansion synchronously superseded by collapse", async () => {
+    const store = createFileTreeStore();
+    const port = createPort();
+    const viewModel = new FileTreeViewModel(store.getState, port);
+    store.getState().setRootNodes([folder("src")]);
+    let collapsed = false;
+    const unsubscribe = store.subscribe(() => {
+      if (!collapsed && viewModel.isExpanded("src")) {
+        collapsed = true;
+        void viewModel.toggleFolder("src");
+      }
+    });
+    await viewModel.toggleFolder("src");
+    unsubscribe();
+    expect(viewModel.isExpanded("src")).toBe(false);
+    expect(port.getChildren).not.toHaveBeenCalled();
+  });
+
+  it("keeps independent folder expansions separate and ignores an older failure", async () => {
+    const store = createFileTreeStore();
+    const port = createPort();
+    const viewModel = new FileTreeViewModel(store.getState, port);
+    store.getState().setRootNodes([folder("src"), folder("test")]);
+    const reads: Array<{ resolve: (nodes: FileNode[]) => void; reject: (error: Error) => void }> = [];
+    vi.mocked(port.getChildren).mockImplementation(() => new Promise((resolve, reject) => reads.push({ resolve, reject })));
+    const old = viewModel.toggleFolder("src");
+    await viewModel.toggleFolder("src");
+    const current = viewModel.toggleFolder("src");
+    const other = viewModel.toggleFolder("test");
+    reads[2].resolve([file("test/Other.java")]);
+    reads[1].resolve([file("src/Current.java")]);
+    await Promise.all([current, other]);
+    reads[0].reject(new Error("old read failed"));
+    await old;
+    expect(store.getState().rootNodes[0].children).toEqual([file("src/Current.java")]);
+    expect(store.getState().rootNodes[1].children).toEqual([file("test/Other.java")]);
+    expect(store.getState().expandedPaths).toEqual(new Set(["src", "test"]));
+  });
+
   it("reveals a generated source root beyond a lazy output folder without changing the selected file", async () => {
     const store = createFileTreeStore();
     const port = createPort();
