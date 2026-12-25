@@ -1,0 +1,35 @@
+= ADR 0045 — Self-Upgrade Release Manifest and AppImage Channel
+
+**Status:** Accepted.
+
+== Context
+
+Paranoid IDE already ships atomic Linux AppImage installation and replacement
+(`--install-appimage` / `--replace-appimage`), glibc ABI checking, and an
+isolated Ubuntu 24.04 build Containerfile. Connecting these to a repeatable
+self-upgrade loop across Magrathea ObjectStore, Registry, and PKI requires a
+small, verifiable release-manifest contract that fails closed on tampered or
+unsigned artifacts.
+
+== Decision
+
+1. Define a versioned `schemaVersion: 1` JSON release manifest (`channel`,
+   `version`, `filename`, `sizeBytes`, `sha256`, `glibcMax`, `artifactUrl`,
+   optional `signature`, `publishedAt`).
+2. Provide `scripts/self-upgrade/publish-release.mjs` to stage immutable
+   versioned artifacts, optionally sign the manifest via an explicit external
+   hook (Magrathea PKI), atomically switch `<out-dir>/channels/<channel>.json`
+   (matching Magrathea Registry semantics), and optionally upload to an
+   S3-compatible endpoint (Magrathea ObjectStore) when explicitly configured.
+3. Provide `scripts/self-upgrade/apply-update.mjs` defaulting to check-and-verify
+   only, enforcing exact SHA-256 verification (and optional signature
+   verification), and executing `--replace-appimage` only with `--apply`.
+
+== Consequences
+
+* Updates are reproducible, fail closed on integrity or channel mismatch, and
+  reuse the existing atomic AppImage replacement flow without inventing a
+  second updater binary.
+* Live S3 upload and PKI signature endpoints remain explicit opt-in parameters;
+  nothing simulates a remote server when offline.
+* An in-IDE UI trigger for checking/applying updates remains a follow-up slice.

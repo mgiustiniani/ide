@@ -35,4 +35,15 @@ architecture documentation.
 |Appendix F
 |link:../../runtime-reference.md[Detailed Runtime & Workflow Reference]
 |Complete behavioral contracts, guards, and edge cases preserved from the former monolithic runtime view.
+
+|Appendix G
+|link:../../runbooks/self-upgrade.md[Self-Upgrade Release Pipeline Runbook]
+|Linux AppImage channel manifest staging, optional PKI signing, S3 upload, and verified `--replace-appimage` updates.
 |===
+
+=== Legacy Navigation Stubs
+
+* link:../../IDE_EXTENSION_PLAN.md[`docs/IDE_EXTENSION_PLAN.md`]
+* link:../../INTELLIJ_ULTIMATE_ROADMAP.md[`docs/INTELLIJ_ULTIMATE_ROADMAP.md`]
+* link:../../JAVA_INTELLISENSE_PLAN.md[`docs/JAVA_INTELLISENSE_PLAN.md`]
+* link:../../XCOM2_MODDING_PLUGIN_REQUIREMENTS.md[`docs/XCOM2_MODDING_PLUGIN_REQUIREMENTS.md`]
