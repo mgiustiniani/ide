@@ -1,7 +1,6 @@
 import { openSavedBlameLocation } from "./features/git-workspace/openSavedBlameLocation";
 import type { EditorPoint } from "@ide/contracts";
 import { isNormalizedWorkspaceRelativePath } from "@ide/web-core/editor-open-coordinator";
-import { useNavigationHistoryShortcuts } from "./features/document/useNavigationHistoryShortcuts";
 import { useProblemNavigation } from "./features/document/useProblemNavigation";
 // ---------------------------------------------------------------------------
 // apps/desktop/src/App.tsx
@@ -11,45 +10,33 @@ import { useProblemNavigation } from "./features/document/useProblemNavigation";
 // ---------------------------------------------------------------------------
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { BottomPanelTab, KotlinDraftAssist, PanelLayoutActivity, PanelLayoutActivityContribution, ProblemItem } from "@ide/ui";
+import type { KotlinDraftAssist, PanelLayoutActivity, PanelLayoutActivityContribution, ProblemItem } from "@ide/ui";
 
 // ── Contracts ────────────────────────────────────────────────────────────
 import {
   nextDocumentViewMode,
-  javaContextRefactoringOffered,
   javaMoveClassTargetModuleSelectionOffered,
-  javaEditorMutationOffered,
-  javaRefactoringMutationAuthorized,
   KotlinFormatterSettingsRequiredError,
   type JavaNavigationLocation,
   type JavaNavigationRequest,
   type JavaNavigationResult,
   type JavaReferenceLocation,
-  type JavaReferencesResponse,
-  type KotlinChangeSignatureParameters, KotlinEditPreview,
+  type KotlinEditPreview,
   type KotlinDraftResult,
-  type KotlinEditMutation,
   type LanguageRange,
-  type JavaDefinitionsResponse,
-  type JavaCallHierarchyRequest,
-  type JavaCallHierarchyResponse,
   type JavaRenameDocumentEdits,
   type JavaEditorWorkspaceEdit,
-  type JavaLspRefactoringCapabilities,
   type JavaWorkspaceSymbol,
   type RefactorKitAffectedFile,
   type JavaSavedSourceRecoveryRequest,
   type RefactorKitStatus,
-  type KotlinImplementationsResult,
   type JavaCompilerDiagnostic,
-  type KotlinTypeHierarchyResult,
-  type KotlinCallHierarchyResult,
+  type JavaProjectContextAuthority,
 } from "@ide/contracts";
 
 // ── Store creation ──────────────────────────────────────────────────────
 import { createFileTreeStore } from "@ide/web-core/state";
 import { createEditorStore } from "@ide/web-core/state";
-import { createPanelStore } from "@ide/web-core/state";
 import { mapXcom2ModuleConfigurationDiagnosticPresentation } from "@ide/web-core";
 
 // ── View models ─────────────────────────────────────────────────────────
@@ -59,10 +46,10 @@ import { EditorViewModel } from "@ide/web-core/view-models";
 // ── Adapters ─────────────────────────────────────────────────────────────
 // Tauri adapter factory (desktop-only bridge to Rust commands).
 import { createTauriAdapters } from "./adapters";
-import { TauriEditorOpenRangeAdapter, applyKotlinEdit, readKotlinChangeSignatureParameters, previewKotlinAddParameter, previewKotlinRemoveParameter, previewKotlinChangeParameterType, previewKotlinChangeReturnType, previewKotlinReorderParameters, previewKotlinExtractMethod, previewKotlinExtractVariable, previewKotlinFormat, previewKotlinInlineMethod, previewKotlinInlineVariable, previewKotlinMove, previewKotlinOrganizeImports, previewKotlinRename, previewKotlinSafeDelete, rollbackKotlinEdit,
+import { TauriEditorOpenRangeAdapter,
   discoverKotlinCompiler, readKotlinCompilerSettings, readKotlinStyleRevisions, saveKotlinCompilerSettings,
   readRefactorKitRuntimePreference, saveRefactorKitRuntimePreference,
-  readKotlinDefinition, readKotlinTypeDefinition, readKotlinDraftDefinition, readKotlinDraftTypeDefinition, readKotlinDraftReferences, readKotlinDraftImplementations, readKotlinDraftTypeHierarchy, readKotlinDraftCallHierarchy, readKotlinTestSource, readKotlinDiagnostics, readKotlinDraft, readKotlinDraftDiagnostics, readKotlinImplementations, readKotlinTypeHierarchy, readKotlinCallHierarchy, readKotlinReferences, readKotlinStructure, readKotlinScriptDraftOutline, readKotlinScriptParameterHints, readKotlinDraftOutline } from "@ide/tauri-adapters";
+  readKotlinDefinition, readKotlinTypeDefinition, readKotlinDraftDefinition, readKotlinDraftTypeDefinition, readKotlinTestSource, readKotlinDiagnostics, readKotlinDraft, readKotlinDraftDiagnostics, readKotlinStructure, readKotlinScriptDraftOutline, readKotlinScriptParameterHints, readKotlinDraftOutline } from "@ide/tauri-adapters";
 import { TauriJavaExecutionAdapter } from "@ide/tauri-adapters/java-execution-tauri";
 import { TauriJavaNavigationAdapter } from "@ide/tauri-adapters/java-navigation-tauri";
 import { TauriJavaEditorDiagnosticsAdapter } from "@ide/tauri-adapters/java-editor-diagnostics-tauri";
@@ -71,13 +58,20 @@ import { TauriJavaPlatformSourceAdapter } from "@ide/tauri-adapters/java-platfor
 import { TauriJavaProjectDeclarationAdapter } from "@ide/tauri-adapters/java-project-declaration-tauri";
 import { TauriJavaProjectContextAdapter } from "@ide/tauri-adapters/java-project-context-tauri";
 import { TauriJavaEntryPointAdapter } from "@ide/tauri-adapters/java-entry-point-tauri";
+import { TauriJavaSavedSymbolsAdapter } from "@ide/tauri-adapters/java-saved-symbols-tauri";
+import { SavedJavaSymbolsDialog } from "./features/java/SavedJavaSymbolsDialog";
+import { useSavedJavaSymbolSearch } from "./features/java/useSavedJavaSymbolSearch";
 import { javaMoveClassSourceSelection } from "./features/refactorkit-java/javaMoveClassTargetModules";
 import { TauriJavaProjectPathPickerAdapter } from "@ide/tauri-adapters/java-project-path-picker-tauri";
 import { TauriJavaProjectScaffoldAdapter } from "@ide/tauri-adapters/java-project-scaffold-tauri";
 import { TauriJavaProjectTextSearchAdapter } from "@ide/tauri-adapters/java-project-text-search-tauri";
 import { useJavaNavigationController } from "./features/java/useJavaNavigationController";
-import { useJavaSignatureInspection } from "./features/java/useJavaSignatureInspection";
+import { useJavaLanguageServiceNavigation } from "./features/java/useJavaLanguageServiceNavigation";
+import { resolveJavaNavigationCapabilities } from "./features/java/javaNavigationCapabilities";
+import { javaPositionQueryFeatures, resolveJavaEditorAssistanceCapabilities } from "./features/java/javaPositionQueryCapabilities";
 import { JavaSignatureNotice } from "./features/java/JavaSignatureNotice";
+import { useJavaEditorAssistance } from "./features/java/useJavaEditorAssistance";
+import { JavaStaticCompletionNotice } from "./features/java/JavaStaticCompletionNotice";
 import { useJavaEditorDiagnosticsController } from "./features/java/useJavaEditorDiagnosticsController";
 import { readJavaNavigationSource } from "./features/java/javaNavigationSource";
 import { useJavaDependencySourceController } from "./features/java/useJavaDependencySourceController";
@@ -94,14 +88,20 @@ import {
   resolveJavaTestReportScope,
 } from "./features/java-execution/javaTestSourceNavigation";
 import { useJavaTestMethodNavigation } from "./features/java-execution/useJavaTestMethodNavigation";
-import { JavaStructurePanel } from "./features/java/JavaStructurePanel";
-import { KotlinStructurePanel } from "./features/kotlin-structure/KotlinStructurePanel";
+import { structureActivity } from "./features/document-structure/structureActivity";
+import { readWebStructureDocument } from "./features/document-structure/webStructureDocument";
+import { javaStructureView, kotlinStructureView } from "./composition/desktopJvmStructure";
+import { webStructureView } from "./composition/desktopWebStructure";
 import { KotlinWorkspaceSymbolsPanel } from "./features/kotlin-structure/KotlinWorkspaceSymbolsPanel";
 import { kotlinToolchainRecovery, type KotlinToolchainRecovery } from "./features/kotlin-structure/KotlinToolchainRecovery";
 import { discoverKotlinEntryPoints, searchKotlinWorkspaceSymbols } from "@ide/tauri-adapters";
 import type { KotlinWorkspaceSymbol } from "@ide/contracts";
-import { KotlinSearchResultLink, kotlinUsageFilters, kotlinUsageHighlights, matchesKotlinUsageFilter, withKotlinSearchExcerpts,
+import { kotlinUsageFilters, kotlinUsageHighlights, matchesKotlinUsageFilter, withKotlinSearchExcerpts,
   type KotlinSearchLocation, type KotlinSearchResults, type KotlinUsageFilter } from "./features/kotlin-structure/KotlinSearchResultLink";
+import { kotlinSearchLabels, readDraftKotlinCursorSearch, readSavedKotlinCursorSearch,
+  type KotlinSearchKind } from "./features/kotlin-structure/kotlinCursorSearch";
+import { describeKotlinDrafts } from "./features/kotlin-structure/kotlinCursorSearchPresentation";
+import { KotlinSearchPanel, type KotlinNavigationRecovery } from "./features/kotlin-structure/KotlinSearchPanel";
 import { useKotlinUsageNavigation } from "./features/kotlin-structure/useKotlinUsageNavigation";
 import { gradleKotlinProjectDefinition, gradleKotlinProjectUsages } from "./features/kotlin-structure/gradleKotlinBuildScript";
 import { matchesJvmDraftBases, matchesSavedSource } from "./features/editor/savedSource";
@@ -110,12 +110,9 @@ import { KotlinCompilerSettingsPanel } from "./features/kotlin-structure/KotlinC
 import { RefactorKitRuntimeSettings } from "./features/refactorkit/RefactorKitRuntimeSettings";
 import { kotlinBuildDraftMessage, kotlinDraftOverlayDocuments, noKotlinDraftCompanions, readWhileKotlinEditorCurrent, sameKotlinDraftCompanions, type KotlinDraftBuffer } from "./features/kotlin-structure/kotlinDraftOverlay";
 import { captureKotlinStyleInputs, kotlinStyleDraftMessage, recordKotlinStyleChanges } from "./features/kotlin-structure/kotlinStyleInputs";
-import {
-  changedSavedJvmBuildInput,
-  hasJvmBuildDrafts,
-  jvmBuildInputsChanged,
-  jvmProjectBuildInputMatcher,
-} from "./features/jvmProjectBuildInputs";
+import { isStandaloneKotlinScript, readKotlinDraftCompanions as captureKotlinCompanions,
+  readKotlinEditorDocument } from "./features/kotlin-structure/kotlinEditorDocument";
+import { useJvmBuildInputAuthority } from "./features/useJvmBuildInputAuthority";
 import { useKotlinDiagnostics } from "./features/kotlin-structure/useKotlinDiagnostics";
 import { createKotlinReadQueue } from "./features/kotlin-structure/kotlinReadQueue";
 import { GitWorkspacePanel } from "./features/git-workspace/GitWorkspacePanel";
@@ -133,7 +130,11 @@ import { useEditorCommandController } from "./features/editor/useEditorCommandCo
 import { useEditorCloseGuard } from "./features/editor/useEditorCloseGuard";
 import { useEditorDiskComparisonController } from "./features/editor/useEditorDiskComparisonController";
 import { EditorDiskComparisonDialog } from "./features/editor/EditorDiskComparisonDialog";
-import { KotlinEditDialog, type KotlinSignatureChange } from "./features/kotlin/KotlinEditDialog";
+import { KotlinEditDialog } from "./features/kotlin/KotlinEditDialog";
+import { kotlinReviewLabels } from "./features/kotlin/kotlinReviewLabels";
+import type { KotlinEditTarget } from "./features/kotlin/kotlinSavedReview";
+import { useKotlinSavedReviewController } from "./features/kotlin/useKotlinSavedReviewController";
+import { kotlinSavedReviewProvider } from "./composition/kotlinSavedReviewProvider";
 import { kotlinCheckedReturnTypeOffered, kotlinReviewOffered, kotlinReviewRuntimeIdentity } from "./features/kotlin/kotlinReviewCapabilities";
 import { kotlinSourceRootForDirectory, kotlinSourceSetKindForFile } from "./features/kotlin/kotlinSourceRootForDirectory";
 import { kotlinTestTemplateFrameworks } from "./features/kotlin/kotlinTestTemplateFrameworks";
@@ -145,6 +146,18 @@ import { EditorBackgroundDiskChanges } from "./features/editor/EditorBackgroundD
 import { useFileExplorerController } from "./features/editor/useFileExplorerController";
 import { useDocumentNavigationController } from "./features/document/useDocumentNavigationController";
 import { useDesktopShellController } from "./features/shell/useDesktopShellController";
+import { DesktopToolWindows } from "./features/shell/DesktopToolWindows";
+import { desktopBottomTools } from "./composition/desktopBottomTools";
+import {
+  DesktopWorkbenchLayout,
+  revealWorkbenchPanel,
+  useDesktopPanelControls,
+} from "./features/shell/DesktopWorkbenchLayout";
+import { KeymapSettings } from "./features/keymap/KeymapSettings";
+import { useKeymapPreference } from "./features/keymap/useKeymapPreference";
+import { useWorkbenchShortcuts } from "./features/keymap/useWorkbenchShortcuts";
+import { shortcutLabel } from "./features/keymap/workbenchKeymap";
+import { DesktopWorkbenchHeader } from "./features/shell/DesktopWorkbenchHeader";
 import {
   useSettingsController,
   useSettingsOpenCoordinator,
@@ -160,12 +173,10 @@ import {
   useJavaWorkspaceSymbolSearchShortcut,
 } from "./features/java/useJavaWorkspaceSymbolSearchShortcut";
 import { useAiAgentController } from "./features/ai-agent/useAiAgentController";
-import { AgentWorkbench } from "./features/agent-workbench/AgentWorkbench";
-import { WorkspaceTerminalHarnessLauncher } from "@ide/web-core/terminal/WorkspaceTerminalHarnessLauncher";
-import { PiWorkspaceAgentActivity } from "./features/pi-workspace-agent/PiWorkspaceAgentActivity";
+import { AgentWorkbenchFeature } from "./composition/AgentWorkbenchFeature";
+import { desktopToolActivities } from "./features/shell/desktopToolActivities";
 import { useDetachedAgentNavigation } from "./features/pi-workspace-agent/useDetachedAgentNavigation";
 import { TauriDetachedAgentNavigationAdapter } from "@ide/tauri-adapters/detached-agent-navigation-tauri";
-import { createDesktopChangesReview } from "./composition/createDesktopChangesReview";
 import {
   REFACTOR_KIT_IMPORT_UNAVAILABLE,
   useRefactorKitImportController,
@@ -175,11 +186,10 @@ import {
   useJavaRefactoringController,
 } from "./features/refactorkit-java/useJavaRefactoringController";
 import { useJavaFileActions } from "./features/refactorkit-java/useJavaFileActions";
-import { JavaRefactoringPreviewDialog } from "./features/refactorkit-java/JavaRefactoringPreviewDialog";
-import {
-  JavaLspRefactoringDialog,
-  type JavaLspRefactoringIntent,
-} from "./features/refactorkit-java/JavaLspRefactoringDialog";
+import { javaLspProjectRecoveryCommands } from "./features/refactorkit-java/javaFileActionAdmission";
+import { JavaRefactoringReview } from "./features/refactorkit-java/JavaRefactoringReview";
+import { JavaLspRefactoringDialog } from "./features/refactorkit-java/JavaLspRefactoringDialog";
+import { useJavaLspReviewController } from "./features/refactorkit-java/useJavaLspReviewController";
 import {
   applicableJavaRefactoringOperations,
   availableJavaRefactoringOperations,
@@ -194,22 +204,20 @@ import {
   type TypeScriptDiagnosticsEditorDocument,
 } from "./features/refactorkit-status/useRefactorKitDiagnosticsController";
 import { useRefactorKitSymbolNavigationController } from "./features/refactorkit-symbol-navigation/useRefactorKitSymbolNavigationController";
+import { WorkspaceSymbolSearchActivity } from "./features/refactorkit-symbol-navigation/WorkspaceSymbolSearchActivity";
+import { useSavedCSymbolQueries } from "./features/refactorkit-symbol-navigation/useSavedCSymbolQueries";
+import { captureSavedCCursor, cCursorCommands, hasUnsavedCInputs } from "./features/refactorkit-symbol-navigation/cEditorCursorNavigation";
+import { supportsSavedCCursorNavigation, supportsSavedCRenamePreview, supportsSavedCSymbolOperation } from "@ide/contracts";
+import { useSavedCRename } from "./features/refactorkit-c/useSavedCRename";
+import { CRenameReviewDialog } from "./features/refactorkit-c/CRenameReviewDialog";
 import { useJavaProjectModelController } from "./features/refactorkit-java-project-model/useJavaProjectModelController";
-import {
-  JavaProjectModelPanel,
-  type JavaProjectModelTypeOperation,
-} from "./features/refactorkit-java-project-model/JavaProjectModelPanel";
+import { JavaProjectModelPanel } from "./features/refactorkit-java-project-model/JavaProjectModelPanel";
 import type { MavenModuleRenameTransaction } from "./features/refactorkit-java-project-model/MavenModuleRenamePreview";
 import { javaPackageMoveCommandForActiveFile } from "./features/refactorkit-java-project-model/javaPackageMoveCommand";
 import { javaClassMoveCommandsForActiveFile } from "./features/refactorkit-java-project-model/javaClassMoveCommands";
-import type {
-  JavaProjectModelClass,
-  JavaProjectModelPackage,
-  JavaProjectModelSymbol,
-} from "./features/refactorkit-java-project-model/useJavaProjectModelController";
 import { projectSyncNotice, useJavaProjectContextController } from "./features/refactorkit-java-project-model/useJavaProjectContextController";
 import { javaProjectContextCommands } from "./features/refactorkit-java-project-model/javaProjectContextCommands";
-import { javaSourceRootTargetPath } from "./features/refactorkit-java-project-model/javaSourceRootTargetPath";
+import { useJavaProjectRefactoringActions } from "./features/refactorkit-java-project-model/useJavaProjectRefactoringActions";
 import {
   javaSourceRootWorkspacePath,
   javaTypeProjectContextForDirectory,
@@ -220,10 +228,13 @@ import {
   type WorkspaceControllerCollaborators,
 } from "./features/workspace/useWorkspaceController";
 import { WorkspaceFileQuickOpenDialog } from "./features/workspace/WorkspaceFileQuickOpenDialog";
+import { SearchEverywhereDialog } from "./features/workspace/SearchEverywhereDialog";
 import {
-  SearchEverywhereDialog,
+  javaSymbolSource,
+  projectTextSource,
+  workspaceFileSource,
   type SearchEverywhereTarget,
-} from "./features/workspace/SearchEverywhereDialog";
+} from "./features/workspace/workbenchSearchSources";
 import { useXcom2ModuleActivationController } from "./features/xcom2-module-activation/useXcom2ModuleActivationController";
 import { useXcom2ProjectBuildRecipeController } from "./features/xcom2-project-build-recipe/useXcom2ProjectBuildRecipeController";
 import {
@@ -236,21 +247,20 @@ import {
 } from "./features/xcom2-project-foundry/useXcom2ProjectFoundryController";
 
 // ── UI Components ────────────────────────────────────────────────────────
-import { PanelLayout } from "@ide/ui";
 import { CommandPalette, javaReviewPaletteCommands, type CommandPaletteCommand } from "@ide/ui";
 import { LeftSidebar } from "@ide/ui";
-import { BottomPanel } from "@ide/ui";
 import { FileTree } from "@ide/ui";
 import { WorkspaceExplorer } from "@ide/ui";
-import { Editor, type JavaEditorKotlinRenameActions, type JavaKotlinReviewKind } from "@ide/ui";
+import { RecentWorkspacesDialog } from "./features/workspace/RecentWorkspacesDialog";
+import { useWorkspaceEntryController } from "./features/workspace/useWorkspaceEntryController";
+import { WorkspaceWelcome } from "./features/workspace/WorkspaceWelcome";
+import { WorkspaceProjectCreation } from "./features/workspace/WorkspaceProjectCreation";
+import { RepositoryCloneDialog } from "./features/workspace/RepositoryCloneDialog";
+import { Editor, type EditorCursorCommand, type JavaEditorKotlinRenameActions, type JavaKotlinReviewKind } from "@ide/ui";
 import { DocumentPreviewPanel } from "@ide/ui";
-import { WorkspaceTerminalPanel } from "./features/terminal/WorkspaceTerminalPanel";
-import { HttpClientFeature } from "./features/http-client/HttpClientFeature";
 import { TauriHttpClientAdapter } from "@ide/tauri-adapters/http-client-tauri";
-import { DatabaseFeature, createDatabaseTransitionGuard } from "./composition/DatabaseFeature";
+import { createDatabaseTransitionGuard } from "./composition/DatabaseFeature";
 import { SettingsPanel } from "@ide/ui";
-import { Icon } from "@ide/ui";
-import { ProblemsPanel } from "@ide/ui";
 import { ExternalJavaImportPreviewDialog } from "@ide/ui";
 import { JavaIntelligencePanel } from "@ide/ui";
 import { SemanticSymbolSearchPanel } from "@ide/ui";
@@ -264,7 +274,6 @@ import { Xcom2ProjectFoundryDialog } from "@ide/ui";
 // Create singleton stores (called once at module scope).
 const fileTreeStore = createFileTreeStore();
 const editorStore = createEditorStore();
-const panelStore = createPanelStore();
 
 const NO_ACTIVITY_CONTRIBUTIONS = Object.freeze(
   [] as readonly Readonly<PanelLayoutActivityContribution>[],
@@ -306,6 +315,7 @@ const javaEditorDiagnosticsAdapter = new TauriJavaEditorDiagnosticsAdapter();
 const javaDependencySourceAdapter = new TauriJavaDependencySourceAdapter();
 const javaPlatformSourceAdapter = new TauriJavaPlatformSourceAdapter();
 const javaEntryPointAdapter = new TauriJavaEntryPointAdapter();
+const javaSavedSymbolsPort = new TauriJavaSavedSymbolsAdapter();
 const javaProjectDeclarationAdapter = new TauriJavaProjectDeclarationAdapter();
 const javaProjectContextAdapter = new TauriJavaProjectContextAdapter();
 const javaProjectPathPickerAdapter = new TauriJavaProjectPathPickerAdapter();
@@ -378,14 +388,6 @@ function useEditorState() {
   return { activeFilePath, tabs, contents, openFiles };
 }
 
-/**
- * Hook that subscribes to panel layout store state.
- */
-function usePanelState() {
-  const layout = panelStore((s) => s.layout);
-  return { layout };
-}
-
 function useTypeScriptDiagnosticsDocument(
   filePath: string | null,
   language: string,
@@ -416,36 +418,11 @@ export interface AppProps {
 
 export type { ProjectFoundryComposition } from "./features/xcom2-project-foundry/useXcom2ProjectFoundryController";
 
-const kotlinSearchLabels = {
-  usages: { panel: "Kotlin Usages", command: "Find Usages", subject: "usages" },
-  implementations: { panel: "Kotlin Implementations", command: "Find Implementations", subject: "implementations" },
-  "type-hierarchy": { panel: "Kotlin Type Hierarchy", command: "Show Type Hierarchy", subject: "the type hierarchy" },
-  "call-hierarchy": { panel: "Kotlin Call Hierarchy", command: "Show Call Hierarchy", subject: "the call hierarchy" },
-};
-type KotlinSearchKind = keyof typeof kotlinSearchLabels;
-type KotlinNavigationRecovery = KotlinToolchainRecovery | "project-sync";
 const gradleUsagesBuildInputsChanged = "Gradle build inputs changed. Evaluate Gradle before finding project usages.";
 type KotlinNavigationKind = "definition" | "typeDefinition" | KotlinSearchKind;
 
 const kotlinJavaDraftNavigationMessage = (command: string) =>
   `RefactorKit does not support ${command} for Kotlin with unsaved Java files. Save or discard the open drafts, then retry.`;
-const kotlinReviewLabels = {
-  renameSymbol: { title: "Review Kotlin Rename", action: "Kotlin rename", undo: "Undo Kotlin Rename" },
-  moveDeclaration: { title: "Review Kotlin Move", action: "Kotlin move", undo: "Undo Kotlin Move" },
-  safeDelete: { title: "Review Kotlin Safe Delete", action: "Kotlin deletion", undo: "Undo Kotlin Safe Delete" },
-  extractVariable: { title: "Review Kotlin Extract Variable", action: "Kotlin variable extraction", undo: "Undo Kotlin Extract Variable" },
-  extractMethod: { title: "Review Kotlin Extract Method", action: "Kotlin method extraction", undo: "Undo Kotlin Extract Method" },
-  inlineVariable: { title: "Review Kotlin Inline Variable", action: "Kotlin variable inlining", undo: "Undo Kotlin Inline Variable" },
-  "changeSignature.changeReturnType": { title: "Review Kotlin Return Type", action: "Kotlin return type change", undo: "Undo Kotlin Return Type Change" },
-  "changeSignature.changeParameterType": { title: "Review Kotlin Parameter Type", action: "Kotlin parameter type change", undo: "Undo Kotlin Parameter Type Change" },
-  "changeSignature.removeParameter": { title: "Review Kotlin Remove Parameter", action: "Kotlin parameter removal", undo: "Undo Kotlin Remove Parameter" },
-  "changeSignature.addParameter": { title: "Review Kotlin Add Parameter", action: "Kotlin parameter addition", undo: "Undo Kotlin Add Parameter" },
-  "changeSignature.reorderParameters": { title: "Review Kotlin Parameter Order", action: "Kotlin parameter reorder", undo: "Undo Kotlin Parameter Reorder" },
-  inlineMethod: { title: "Review Kotlin Inline Method", action: "Kotlin method inlining", undo: "Undo Kotlin Inline Method" },
-  organizeImports: { title: "Review Kotlin Imports", action: "Kotlin import organization", undo: "Undo Kotlin Import Organization" },
-  formatFile: { title: "Review Kotlin Formatting", action: "Kotlin formatting", undo: "Undo Kotlin Formatting" },
-} as const;
-
 const kotlinToolbarReviews = [
   "organizeImports",
   "formatFile",
@@ -468,17 +445,7 @@ const matchesSavedNavigationFile = (path: string, text: string) =>
 const hasKotlinProjectDraft = (prefix: string, suffix: ".kt" | ".java") =>
   editorStore.getState().tabs.some(tab =>
     tab.isDirty && tab.filePath.startsWith(prefix) && tab.filePath.endsWith(suffix));
-const kotlinScriptUsageSubjects = {
-  "same-script-kotlin-direct-calls": "direct calls",
-  "same-script-kotlin-property-accesses": "property accesses",
-  "same-script-kotlin-parameter-references": "parameter references",
-  "same-script-kotlin-type-references": "type references",
-} as const;
 type KotlinScriptNavigationKind = "definition" | "document-symbols" | KotlinSearchKind;
-type KotlinEditTarget =
-  | { operation: "renameSymbol" | "moveDeclaration" | "safeDelete" | "inlineVariable" | "inlineMethod" | "changeSignature.reorderParameters" | "changeSignature.addParameter" | "changeSignature.removeParameter" | "changeSignature.changeParameterType" | "changeSignature.changeReturnType"; position: { line: number; column: number } }
-  | { operation: "extractVariable" | "extractMethod"; range: LanguageRange }
-  | { operation: "organizeImports" | "formatFile" };
 type KotlinNavigationTarget = { kind: "document-symbols" } | { kind: "project-symbols" } | { kind: "diagnostics" } |
   { kind: "edit-review"; path: string; edit: KotlinEditTarget } |
   { kind: KotlinNavigationKind; path: string; position: { line: number; column: number } };
@@ -495,53 +462,6 @@ const kotlinScriptNavigationFeatures: Record<KotlinScriptNavigationKind, readonl
   "type-hierarchy": ["standaloneSavedTypeHierarchy", "standaloneDraftTypeHierarchy"],
   "call-hierarchy": ["standaloneSavedCallHierarchy", "standaloneDraftCallHierarchy"],
 };
-const isStandaloneKotlinScript = (path: string) => path.endsWith(".kts") && !/\.(?:gradle|main)\.kts$/u.test(path);
-const kotlinTestMainUsagesCoverage = "Includes Kotlin usages in this module’s production and test sources.";
-
-function kotlinImplementationSearchMessage(result: KotlinImplementationsResult, scope = "this Kotlin source set") {
-  const shown = result.implementations.length;
-  const noun = shown === 1 ? "implementation" : "implementations";
-  return result.scopeComplete
-    ? `${shown === 0 ? "No" : shown} direct ${noun} of ${result.rootName} in ${scope}.`
-    : `Showing ${shown} direct ${noun} of ${result.rootName}. Results are incomplete in ${scope}.`;
-}
-
-function kotlinTypeHierarchyPresentation(result: KotlinTypeHierarchyResult, scope = "this Kotlin source set") {
-  const { root, supertypes, subtypes } = result;
-  const counts = [
-    `${supertypes.length} ${supertypes.length === 1 ? "supertype" : "supertypes"}`,
-    `${subtypes.length} ${subtypes.length === 1 ? "subtype" : "subtypes"}`,
-  ].join(" and ");
-  return {
-    message: result.scopeComplete
-      ? `${root.name} has ${counts} in ${scope}.`
-      : `Showing ${counts} of ${root.name}. Results are incomplete in ${scope}.`,
-    groups: [
-      { title: "Selected type", locations: [root] },
-      { title: "Supertypes", locations: supertypes },
-      { title: "Subtypes", locations: subtypes },
-    ],
-  };
-}
-
-function kotlinCallHierarchyPresentation(result: KotlinCallHierarchyResult, scope = "this Kotlin source set") {
-  const { root, callers, callees } = result;
-  const counts = [
-    `${callers.length} ${callers.length === 1 ? "caller" : "callers"}`,
-    `${callees.length} ${callees.length === 1 ? "callee" : "callees"}`,
-  ].join(" and ");
-  return {
-    message: result.scopeComplete
-      ? `${root.name} has ${counts} in ${scope}.`
-      : `Showing ${counts} of ${root.name}. Results are incomplete in ${scope}.`,
-    groups: [
-      { title: "Selected callable", locations: [root] },
-      { title: "Callers", locations: callers },
-      { title: "Callees", locations: callees },
-    ],
-  };
-}
-
 export function App({ projectFoundry }: AppProps = {}): JSX.Element {
   // Subscribe to stores.
   const fileTreeState = useFileTreeState();
@@ -551,12 +471,17 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
       ? (state.cursorPositions?.[editorState.activeFilePath] ?? null)
       : null,
   );
-  const panelState = usePanelState();
+  const {
+    leftSidebarVisible, layoutSaveFailed, getPanelActions, rememberPanelSize, showPanel, resetPanelLayout, explorerSections,
+  } = useDesktopPanelControls();
+  const { onFilesExpandedChange: setFilesExpanded, onWorkspacesExpandedChange: setWorkspacesExpanded } = explorerSections;
   const [databaseTransitionGuard] = useState(createDatabaseTransitionGuard);
   const gitTransitionBlockReasonRef = useRef<string | null>(null);
   const onGitTransitionBlockReason = useCallback((reason: string | null) => { gitTransitionBlockReasonRef.current = reason; }, []);
   const workspaceCollaboratorsRef = useRef<WorkspaceControllerCollaborators | null>(null);
   const [activeActivity, setActiveActivity] = useState<PanelLayoutActivity>("explorer");
+  const [agentDock, setAgentDock] = useState<{ generation: number; open: boolean }>();
+  const [showCSearch, setShowCSearch] = useState(false);
   const [directoryToReveal, setDirectoryToReveal] = useState<{
     path: string; workspaceId: string; generation: number;
   } | null>(null);
@@ -569,9 +494,6 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
   const [javaProjectNavigationStatus, setJavaProjectNavigationStatus] = useState<string | null>(
     null,
   );
-  const [javaLspCapabilities, setJavaLspCapabilities] =
-    useState<JavaLspRefactoringCapabilities | null>(null);
-  const [javaLspIntent, setJavaLspIntent] = useState<JavaLspRefactoringIntent | null>(null);
   const [javaProjectWriting, setJavaProjectWriting] = useState(false);
   const [gitSourceWriting, setGitSourceWriting] = useState(false);
   const gitSourceWritingRef = useRef(false);
@@ -579,28 +501,24 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     "split" | "preview-only" | "editor-only"
   >("split");
   const javaPositionRequestSequence = useRef(0);
-  const javaDefinitionsCancellationRef = useRef<string | null>(null);
-  const javaDefinitionSourceGuard = useRef<((afterOpen: boolean) => boolean) | null>(null);
-  const javaCallHierarchyCancellationRef = useRef<string | null>(null);
   const settings = useSettingsController();
   const projectFoundryController = useXcom2ProjectFoundryController(projectFoundry);
 
   const openJavaWorkspaceSymbolSearch = useCallback(() => {
-    panelStore.getState().setVisibility("leftSidebar", true);
+    revealWorkbenchPanel("leftSidebar");
     setActiveActivity("java-intelligence");
     setJavaWorkspaceSymbolSearchFocus((request) => request + 1);
   }, []);
   const openJavaProjectTextSearch = useCallback(() => {
-    panelStore.getState().setVisibility("leftSidebar", true);
+    revealWorkbenchPanel("leftSidebar");
     setActiveActivity("java-project-model");
     setJavaProjectTextSearchFocus((request) => request + 1);
   }, []);
   const openJavaExecution = () => {
-    panelStore.getState().setVisibility("leftSidebar", true);
+    revealWorkbenchPanel("leftSidebar");
     setActiveActivity("java-execution");
   };
   const openSearchEverywhere = useCallback(() => setSearchEverywhereOpen(true), []);
-  useJavaWorkspaceSymbolSearchShortcut(openJavaWorkspaceSymbolSearch);
   useJavaProjectTextSearchShortcut(openJavaProjectTextSearch);
   const handleJavaProjectTextSearchFocusHandled = useCallback((request: number) => {
     setJavaProjectTextSearchFocus((current) => (current === request ? 0 : current));
@@ -738,6 +656,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     port: javaProjectContextAdapter,
     workspaceId: workspace.currentWorkspaceId,
     generation: workspace.generation,
+    isDiscoveringCapabilities: refactorKitStatus.isChecking,
     supportsProviderQualifiedSourceAssociation:
       refactorKitStatus.capabilities?.methods?.some(
         (method) =>
@@ -866,7 +785,8 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     kotlinResultNavigationCancellation.current?.abort();
   }, [retireKotlinDefinition]);
   const openWorkspaceQuickOpenFile = useCallback(
-    async (path: string, generation: number) => {
+    async (path: string, generation: number, signal?: AbortSignal) => {
+      if (signal?.aborted) return;
       const current = getWorkspaceContext();
       if (!current.workspaceId || current.generation !== generation || current.isSwitching) {
         throw new Error("The workspace changed before the file could be opened.");
@@ -880,7 +800,9 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
           type: "file",
         },
         true,
+        signal,
       );
+      if (signal?.aborted) return;
       if (!opened) throw new Error("The selected workspace file could not be opened.");
       const after = getWorkspaceContext();
       if (after.generation !== generation || after.workspaceId !== current.workspaceId) {
@@ -951,54 +873,11 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
 
   const javaProjectContextAvailable = javaProjectContext.context != null;
   const javaProjectContextHash = javaProjectContext.context?.contextHash;
-  const javaProjectPathRef = useRef(javaProjectContext.settings.projectPath);
-  javaProjectPathRef.current = javaProjectContext.settings.projectPath;
   const javaGradleSettings = javaProjectContext.settings.gradle;
   const applyJavaProjectLanguageSettings = javaProjectContext.applyLanguageSettings;
   const currentWorkspaceRuntimeContext = getWorkspaceContext();
   const workspaceMetadataLoading = currentWorkspaceRuntimeContext.isMetadataLoading;
   const workspaceSwitching = currentWorkspaceRuntimeContext.isSwitching;
-
-  useEffect(() => {
-    const workspaceId = workspace.currentWorkspaceId;
-    const generation = workspace.generation;
-    const sdkHome = javaProjectContext.settings.sdkHome.trim();
-    if (!workspaceId || !sdkHome || workspaceSwitching) {
-      setJavaLspCapabilities(null);
-      return;
-    }
-    let current = true;
-    setJavaLspCapabilities(null);
-    void javaLspRefactoringAdapter
-      .getCapabilities({ workspaceId, generation, sdkHome })
-      .then((capabilities) => {
-        if (current) setJavaLspCapabilities(capabilities);
-      })
-      .catch((error: unknown) => {
-        if (current) {
-          setJavaLspCapabilities({
-            available: false,
-            serverVersion: null,
-            changeVisibility: false,
-            extractParameter: false,
-            extractSuperclass: false,
-            detail: error instanceof Error ? error.message : "RefactorKit LSP is unavailable.",
-          });
-        }
-      });
-    return () => {
-      current = false;
-    };
-  }, [
-    workspace.currentWorkspaceId,
-    workspace.generation,
-    javaProjectContext.settings.sdkHome,
-    workspaceSwitching,
-  ]);
-
-  useEffect(() => {
-    setJavaLspIntent(null);
-  }, [workspace.currentWorkspaceId, workspace.generation]);
 
   useEffect(() => {
     if (!javaProjectContextAvailable || !javaGradleSettings) return;
@@ -1021,13 +900,34 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     workspaceSwitching,
   ]);
 
+  const reconcileSavedRefactoring = useCallback(
+    (changes: readonly RefactorKitAffectedFile[], isCurrent: () => boolean,
+      refreshProjectModel?: () => Promise<void>, openPathsToRefresh?: readonly string[]) =>
+      reconcileRefactoringEditor({
+        editor: editorViewModel,
+        navigation: { reconcileBufferRenames, fileClosed: desktopEditorController.fileClosed },
+        getDiskContext: () => {
+          const { workspaceId, generation, isSwitching, isMetadataLoading } = getWorkspaceContext();
+          return workspaceId && !isSwitching && !isMetadataLoading ? { workspaceId, generation } : undefined;
+        },
+        documents: javaLanguage,
+        fileTree: fileTreeViewModel,
+        refreshProjectModel,
+      }, changes, isCurrent, openPathsToRefresh),
+    [desktopEditorController.fileClosed, getWorkspaceContext, javaLanguage, reconcileBufferRenames],
+  );
   const refactorKitImport = useRefactorKitImportController({
     clipboard: clipboardAdapter,
     refactorKit: refactorKitAdapter,
     fileTree: fileTreeViewModel,
     workspaceId: workspace.currentWorkspaceId,
     getWorkspaceGeneration: workspace.getGeneration,
-    openResultFile: desktopEditorController.openFileProgrammatically,
+    openResultFile: (node, isCurrent) =>
+      desktopEditorController.openFileProgrammatically(node, false, undefined, undefined, isCurrent),
+    beginWorkspaceWrite: () => editorViewModel.beginExternalWrite(),
+    reconcileRollback: (changes, isCurrent) => reconcileSavedRefactoring(changes, isCurrent, async () => {
+      if (javaProjectModel.model) await javaProjectModel.refresh();
+    }),
   });
 
   const javaRefactoring = useJavaRefactoringController({
@@ -1054,20 +954,9 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
         isCurrent,
       ),
     onSourceChanged: () => javaProjectContext.retireContext(),
-    reconcileChanges: (changes, isCurrent) =>
-      reconcileRefactoringEditor(
-        {
-          editor: editorViewModel,
-          navigation: { reconcileBufferRenames },
-          documents: javaLanguage,
-          fileTree: fileTreeViewModel,
-          refreshProjectModel: async () => {
-            if (javaProjectModel.model) await javaProjectModel.refresh();
-          },
-        },
-        changes,
-        isCurrent,
-      ),
+    reconcileChanges: (changes, isCurrent) => reconcileSavedRefactoring(changes, isCurrent, async () => {
+      if (javaProjectModel.model) await javaProjectModel.refresh();
+    }),
   });
 
   const moveClassContextRefreshKey = useRef<string | null>(null);
@@ -1198,12 +1087,10 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
           if (!isCurrent()) return;
           javaProjectContext.requireSynchronizationAfterGit();
           javaProjectModel.resetWorkspace();
-          const warning = await reconcileRefactoringEditor({
-            editor: editorViewModel,
-            navigation: { reconcileBufferRenames },
-            documents: javaLanguage,
-            fileTree: fileTreeViewModel,
-          }, paths.map(path => ({ path, change: "edit" as const, primary: false })), isCurrent);
+          const warning = await reconcileSavedRefactoring(
+            paths.map(path => ({ path, change: "edit" as const, primary: false })),
+            isCurrent,
+          );
           // An empty editor still needs a refreshed explorer after a branch switch.
           if (paths.length === 0 && isCurrent()) await fileTreeViewModel.loadRoot(isCurrent);
           return warning;
@@ -1219,42 +1106,19 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
   const javaProjectCommandControllerRef = useRef(javaProjectContext);
   javaProjectCommandControllerRef.current = javaProjectContext;
 
-  const reviewLspRefactoring = useCallback(
-    (
-      operation: JavaLspRefactoringIntent["operation"],
-      document: { path: string; text: string; version?: number },
-      cursor?: { line: number; column: number },
-      selection?: { start: number; end: number },
-    ) => {
-      const context = getWorkspaceContext();
-      const currentEditor = editorStore.getState();
-      if (
-        context.isSwitching ||
-        !context.workspaceId ||
-        context.workspaceId !== workspace.currentWorkspaceId ||
-        context.generation !== workspace.generation ||
-        javaWritesInProgressRef.current ||
-        !javaProjectContext.settings.sdkHome.trim() ||
-        currentEditor.activeFilePath !== document.path ||
-        currentEditor.contents[document.path] !== document.text ||
-        !document.path.toLowerCase().endsWith(".java")
-      )
-        throw new Error("The Java editor action is stale or RefactorKit LSP is unavailable.");
-      setJavaLspIntent({
-        operation,
-        document,
-        ...(cursor ? { cursor } : {}),
-        ...(selection ? { selection } : {}),
-      });
-    },
-    [
-      getWorkspaceContext,
-      workspace.currentWorkspaceId,
-      workspace.generation,
-      javaProjectContext.settings.sdkHome,
-    ],
-  );
-
+  const javaLspReview = useJavaLspReviewController({
+    workspaceId: workspace.currentWorkspaceId,
+    generation: workspace.generation,
+    sdkHome: javaProjectContext.settings.sdkHome,
+    isActivatingWorkspace: workspaceSwitching || workspaceMetadataLoading,
+    getWorkspaceContext,
+    projectRef: javaProjectCommandControllerRef,
+    isWriting: javaWritesInProgressRef,
+    port: javaLspRefactoringAdapter,
+    editor: editorViewModel,
+  });
+  const javaLspCapabilities = javaLspReview.capabilities;
+  const javaLspIntent = javaLspReview.review;
   const javaFileActions = useJavaFileActions({
     workspaceId: workspace.currentWorkspaceId,
     generation: workspace.generation,
@@ -1270,7 +1134,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     subscribeEditor: editorStore.subscribe,
     editor: editorViewModel,
     refactoring: javaRefactoring,
-    reviewLsp: reviewLspRefactoring,
+    reviewLsp: javaLspReview.open,
   });
   const javaProjectContextStatus = javaProjectContext.context?.status;
   const javaProjectContextModules = javaProjectContext.context?.modules;
@@ -1329,21 +1193,15 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
   const refreshJavaProjectModel = javaProjectModel.refresh;
   const reconcileJavaProjectChanges = useCallback(
     (changes: readonly RefactorKitAffectedFile[], isCurrent: () => boolean, openPathsToRefresh?: readonly string[]) =>
-      reconcileRefactoringEditor(
-        {
-          editor: editorViewModel,
-          navigation: { reconcileBufferRenames },
-          documents: javaLanguage,
-          fileTree: fileTreeViewModel,
-          refreshProjectModel: async () => {
-            if (currentJavaProjectModel) await refreshJavaProjectModel();
-          },
-        },
+      reconcileSavedRefactoring(
         changes,
         isCurrent,
+        async () => {
+          if (currentJavaProjectModel) await refreshJavaProjectModel();
+        },
         openPathsToRefresh,
       ),
-    [currentJavaProjectModel, javaLanguage, refreshJavaProjectModel, reconcileBufferRenames],
+    [currentJavaProjectModel, reconcileSavedRefactoring, refreshJavaProjectModel],
   );
   const [mavenModuleRenameTransaction, setMavenModuleRenameTransaction] =
     useState<MavenModuleRenameTransaction | null>(null);
@@ -1429,9 +1287,6 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     generation: workspace.generation,
     ready: workspace.switchingWorkspaceId === null,
   });
-  const agentHarnessLauncher = useMemo(
-    () => new WorkspaceTerminalHarnessLauncher(terminal.controller), [terminal.controller],
-  );
   const [terminalDirectoryRequest, setTerminalDirectoryRequest] = useState<{
     cwd: string;
     workspaceId: string;
@@ -1441,6 +1296,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     fileTree: fileTreeViewModel,
     editor: desktopEditorController,
     getSelectedDirectoryPath: refactorKitImport.getSelectedDirectoryPath,
+    getWorkspaceContext,
   });
   const generatedSourceReveal = useRef({
     context: javaProjectContext.context, activity: activeActivity, document: activeFilePath, request: 0,
@@ -1479,13 +1335,15 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
       if (!isCurrent()) return;
       if (!folder) throw new Error("Generated source root is unavailable.");
       setDirectoryToReveal({ path: folder.path, workspaceId: before.workspaceId, generation: before.generation });
+      setFilesExpanded(true);
+      revealWorkbenchPanel("leftSidebar");
       setActiveActivity("explorer");
     } catch {
       if (isCurrent()) {
         setJavaProjectNavigationStatus(`Could not reveal generated source root ${path}.`);
       }
     }
-  }, [getWorkspaceContext, javaProjectContext.context]);
+  }, [getWorkspaceContext, javaProjectContext.context, setFilesExpanded]);
   const revealGeneratedJavaSourceRoot = useCallback((root: string) => {
     const context = javaProjectContext.context;
     if (!context) return;
@@ -1669,89 +1527,37 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     kotlinDraftFeatures?.kotlinTestToMainDraftGeneratedDataClassDefinition === true ||
     kotlinDraftFeatures?.kotlinTestMainKotlinDefinition === true;
   const readKotlinDraftCompanions = useCallback((
-    path: string, prefix: string, allowCompanions: boolean, suffixes: readonly string[] = [".kt"],
-  ) => {
-    const editor = editorStore.getState();
-    const others = editor.tabs.filter(tab => tab.isDirty && tab.filePath !== path &&
-      tab.filePath.startsWith(prefix) && /\.(kt|java)$/.test(tab.filePath));
-    if (others.length === 0) return noKotlinDraftCompanions;
-    if (!allowCompanions) return null;
-    const companions: KotlinDraftBuffer[] = [];
-    for (const tab of others) {
-      const otherPath = tab.filePath;
-      const lifetime = editorViewModel.bufferLifetime(otherPath);
-      const text = editor.contents[otherPath];
-      const savedBase = editor.lastSavedContents[otherPath];
-      if (tab.isNew || !suffixes.some(suffix => otherPath.endsWith(suffix)) || !lifetime ||
-          text === undefined || savedBase === undefined) return null;
-      companions.push({ path: otherPath, text, savedBase, lifetime, version: editorViewModel.bufferVersion(otherPath) + 1 });
-    }
-    return companions.sort((left, right) => left.path.localeCompare(right.path));
-  }, []);
-  const jvmBuildInputRevision = useRef(0);
+    path: string, prefix: string, allowCompanions: boolean, suffixes?: readonly string[],
+  ) => captureKotlinCompanions(editorStore.getState(), editorViewModel, path, prefix, allowCompanions, suffixes), []);
+  const { revision: jvmBuildInputRevision, hasBuildDrafts, captureProjectBuildInputs } =
+    useJvmBuildInputAuthority(editorStore, kotlinProjectPath, javaProjectContext.context);
   const kotlinStyleInputRevisions = useRef(new Map<string, number>());
-  const isJvmBuildInput = useMemo(
-    () => jvmProjectBuildInputMatcher(kotlinProjectPath, javaProjectContext.context),
-    [kotlinProjectPath, javaProjectContext.context],
-  );
-  const currentBuildInputMatcher = useRef(isJvmBuildInput);
-  currentBuildInputMatcher.current = isJvmBuildInput;
+  useLayoutEffect(() => editorStore.subscribe((state, previous) => {
+    recordKotlinStyleChanges(kotlinStyleInputRevisions.current, previous, state);
+  }), []);
   const getProjectSyncRequirement = javaProjectContext.getProjectSyncRequirement;
   const getKotlinBuildInputBlock = useCallback((path: string) => {
     if (path.endsWith(".kts")) return;
-    if (hasJvmBuildDrafts(editorStore.getState().tabs, currentBuildInputMatcher.current)) return kotlinBuildDraftMessage;
+    if (hasBuildDrafts()) return kotlinBuildDraftMessage;
     const change = projectSyncNotice(getProjectSyncRequirement());
     if (change) {
       return `${change} Synchronize the project in Java Project before using Kotlin project analysis.`;
     }
-  }, [getProjectSyncRequirement]);
-  const captureProjectBuildInputs = useCallback(() => {
-    const revision = jvmBuildInputRevision.current;
-    return () => jvmBuildInputRevision.current === revision;
-  }, []);
-  useLayoutEffect(() => {
-    return editorStore.subscribe((state, previous) => {
-      if (jvmBuildInputsChanged(previous, state, isJvmBuildInput) ||
-          changedSavedJvmBuildInput(previous, state, isJvmBuildInput)) jvmBuildInputRevision.current += 1;
-      recordKotlinStyleChanges(kotlinStyleInputRevisions.current, previous, state);
-    });
-  }, [isJvmBuildInput]);
+  }, [getProjectSyncRequirement, hasBuildDrafts]);
+  const kotlinProjectPrefix = kotlinProjectPath === "." || !kotlinProjectPath ? "" : `${kotlinProjectPath}/`;
   const readKotlinStructureDocument = useCallback((includeJava = false, gradleSyntax = false, openPath?: string) => {
     if (libraryDocument && !openPath) return null;
-    const state = editorStore.getState();
-    const path = openPath ?? state.activeFilePath;
-    if (!path || !/\.kts?$/.test(path)) return null;
-    const lifetime = editorViewModel.bufferLifetime(path);
-    const text = state.contents[path];
-    if (!lifetime || text === undefined) return null;
-    const projectPrefix = kotlinProjectPath === "." || !kotlinProjectPath ? "" : `${kotlinProjectPath}/`;
-    const activeTab = state.tabs.find(tab => tab.filePath === path);
-    if (!activeTab) return null;
-    const script = path.endsWith(".kts");
-    const standaloneScript = isStandaloneKotlinScript(path);
-    const supportedScriptDraft = standaloneScript || (gradleSyntax && path.endsWith(".gradle.kts"));
-    const buildInputBlock = getKotlinBuildInputBlock(path);
-    const otherDirty = !script && state.tabs.some(tab => tab.isDirty && tab.filePath !== path &&
-      tab.filePath.startsWith(projectPrefix) && /\.(kt|java)$/.test(tab.filePath));
-    const companions = script ? noKotlinDraftCompanions : readKotlinDraftCompanions(
-      path, projectPrefix, kotlinMultiDraftAvailable, includeJava ? [".kt", ".java"] : undefined,
-    );
-    return {
-      path, text, lifetime, version: editorViewModel.bufferVersion(path) + 1, companions,
-      savedBase: activeTab.isDirty ? state.lastSavedContents[path] : text,
-      buildInputBlock,
-      buildInputsRevision: script ? undefined : jvmBuildInputRevision.current,
-      bufferDirty: activeTab?.isDirty === true,
-      dirty: Boolean(activeTab?.isDirty || activeTab?.isNew) || otherDirty || Boolean(buildInputBlock),
-      canCheckDraft: Boolean(!buildInputBlock && activeTab && !activeTab.isNew && companions &&
-        (activeTab.isDirty || companions.length > 0) && (script ? supportedScriptDraft : path.startsWith(projectPrefix))),
-    };
-  }, [getKotlinBuildInputBlock, libraryDocument, kotlinProjectPath, kotlinMultiDraftAvailable, readKotlinDraftCompanions]);
+    return readKotlinEditorDocument(editorStore.getState(), editorViewModel, {
+      path: openPath, projectPrefix: kotlinProjectPrefix, allowCompanions: kotlinMultiDraftAvailable, includeJava,
+      gradleSyntax, buildInputsRevision: jvmBuildInputRevision.current, getBuildInputBlock: getKotlinBuildInputBlock,
+    });
+  }, [getKotlinBuildInputBlock, jvmBuildInputRevision, kotlinMultiDraftAvailable, kotlinProjectPrefix, libraryDocument]);
   const readKotlinOutlineDocument = useCallback(
     () => readKotlinStructureDocument(mixedDraftOutline),
     [readKotlinStructureDocument, mixedDraftOutline],
   );
   const kotlinDocument = readKotlinOutlineDocument();
+  const hasKotlinOutline = Boolean(kotlinDocument);
   const kotlinTemplatePath = kotlinDocument?.path;
   const kotlinTemplateBuildBlocked = Boolean(kotlinDocument?.buildInputBlock);
   const kotlinTemplateFrameworks = useMemo(() => {
@@ -1921,7 +1727,6 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
   const kotlinSearchCancellation = useRef<KotlinNavigationRequest>();
   const getKotlinProjectContextRevision = javaProjectContext.getContextRevision;
   const kotlinProjectContextRevision = getKotlinProjectContextRevision();
-  const kotlinProjectPrefix = kotlinProjectPath === "." || !kotlinProjectPath ? "" : `${kotlinProjectPath}/`;
   const kotlinDraftToolchainRevision = [
     workspace.generation,
     kotlinCompilerRevision,
@@ -1994,320 +1799,16 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
   kotlinDefinitionGradleContext.current = kotlinGradleContext;
   const currentKotlinProjectContext = useRef(javaProjectContext.context);
   currentKotlinProjectContext.current = javaProjectContext.context;
-  const kotlinEditSequence = useRef(0);
-  const [kotlinEditReview, setKotlinEditReview] = useState<{
-    id: number;
-    path: string;
-    title: string;
-    operation: KotlinEditPreview["operation"];
-    isCurrent(): boolean;
-    reportStaleBuffers(): void;
-    loadParameters?(): Promise<KotlinChangeSignatureParameters>;
-    preview(name: string, acceptExternalConsumerRisk: boolean, signature?: KotlinSignatureChange): Promise<KotlinEditPreview>;
-    apply(preview: KotlinEditPreview): Promise<void>;
-  }>();
-  useLayoutEffect(() => {
-    if (!kotlinEditReview) return;
-    const retireObsoleteReview = () => {
-      if (kotlinEditSequence.current !== kotlinEditReview.id || kotlinEditReview.isCurrent()) return;
-      kotlinEditSequence.current += 1;
-      setKotlinEditReview(current => current === kotlinEditReview ? undefined : current);
-      kotlinEditReview.reportStaleBuffers();
-    };
-    retireObsoleteReview();
-    return editorStore.subscribe(retireObsoleteReview);
-  }, [kotlinEditReview, kotlinReviewRuntime]);
-  const [kotlinEditUndo, setKotlinEditUndo] = useState<{
-    label: string;
-    isCurrent(): boolean;
-    undo(): Promise<void>;
-  }>();
-  const [kotlinEditNotice, setKotlinEditNotice] = useState<{
-    isCurrent(): boolean;
-    message: string;
-    error?: boolean;
-    pending?: true;
-  }>();
-  const writeKotlinEdit = useCallback((
-    path: string,
-    before: string,
-    isCurrent: () => boolean,
-    validate: () => void,
-    write: () => Promise<KotlinEditMutation>,
-    destination?: string,
-    affectedPaths?: readonly string[],
-  ) => kotlinReads.runMutation(async () => {
-    if (javaWritesInProgressRef.current || !isCurrent())
-      throw new Error("Finish the active source operation before changing saved Kotlin.");
-    validate();
-    const finish = beginJavaProjectWrite();
-    try {
-      const beforeWrite = new Map([[path, before]]);
-      if (affectedPaths) {
-        const contents = editorStore.getState().contents;
-        for (const affected of affectedPaths) {
-          if (affected !== path && contents[affected] !== undefined)
-            beforeWrite.set(affected, contents[affected]);
-        }
-      }
-      let result;
-      try {
-        result = await write();
-      } catch (error) {
-        if (isCurrent()) {
-          const changed = (await Promise.all([...beforeWrite].map(async ([filePath, text]) => {
-            const saved = await editorAdapter.readPreviewContent(filePath).catch(() => undefined);
-            return saved?.content === text ? undefined : {
-              path: filePath, change: "edit" as const, primary: filePath === path,
-            };
-          }))).filter(change => change !== undefined);
-          if (isCurrent() && changed.length > 0) {
-            retireJavaProjectContext();
-            if (!destination)
-              await reconcileJavaProjectChanges(changed, isCurrent);
-          }
-        }
-        throw error;
-      }
-      if (!isCurrent()) throw new Error("The workspace changed while RefactorKit was writing.");
-      if (result.path !== (destination ?? path) || (destination && !result.changedFiles?.some(change =>
-        change.change === "move" && change.previousPath === path && change.path === destination))) {
-        retireJavaProjectContext();
-        throw new Error("RefactorKit returned an unrelated Kotlin transaction. Check the saved source before retrying.");
-      }
-      retireJavaProjectContext();
-      const warning = await reconcileJavaProjectChanges(result.changedFiles ?? [{ path, change: "edit", primary: true }], isCurrent);
-      return { result, warning, messages: result.warnings.join(" ") };
-    } finally {
-      finish();
-    }
-  }, isCurrent), [beginJavaProjectWrite, kotlinReads, reconcileJavaProjectChanges, retireJavaProjectContext]);
-  const reviewKotlinEdit = useCallback((path: string, target: KotlinEditTarget) => {
-    const source = readKotlinStructureDocument();
-    const { workspaceId, generation, isSwitching, isMetadataLoading } = getWorkspaceContext();
-    const { identity: runtime, capabilities } = currentKotlinReviewRuntime.current;
-    if (!workspaceId || isSwitching || isMetadataLoading || javaWritesInProgressRef.current || source?.path !== path ||
-        !path.endsWith(".kt") || source.buildInputBlock || !runtime ||
-        !kotlinReviewOffered(capabilities?.methods, target.operation, capabilities?.languageKernel?.schema)) return;
-    const id = ++kotlinEditSequence.current;
-    const projectRevision = getKotlinProjectContextRevision();
-    const settings = kotlinDefinitionSettings.current;
-    const context = currentKotlinProjectContext.current;
-    const inWorkspace = () => {
-      const workspace = getWorkspaceContext();
-      return workspace.workspaceId === workspaceId && workspace.generation === generation &&
-        !workspace.isSwitching && !workspace.isMetadataLoading;
-    };
-    const sameBuffer = () => inWorkspace() && editorStore.getState().activeFilePath === path &&
-      editorViewModel.bufferLifetime(path) === source.lifetime;
-    const isCurrent = () => {
-      const document = readKotlinStructureDocument();
-      return kotlinEditSequence.current === id && sameBuffer() &&
-        currentKotlinReviewRuntime.current.identity === runtime &&
-        getKotlinProjectContextRevision() === projectRevision &&
-        kotlinDefinitionSettings.current === settings && currentKotlinProjectContext.current === context &&
-        document?.path === path && document.version === source.version && document.text === source.text &&
-        !document.buildInputBlock && document.buildInputsRevision === source.buildInputsRevision;
-    };
-    const requestId = `kotlin-edit-${id}`;
-    const labels = kotlinReviewLabels[target.operation];
-    const request = {
-      workspaceId, workspaceGeneration: generation, requestId, path, text: source.text,
-      projectPath: settings.projectPath, sdkHome: settings.sdkHome, mavenRepository: settings.mavenRepository,
-      activeMavenProfiles: settings.activeMavenProfiles, inactiveMavenProfiles: settings.inactiveMavenProfiles,
-    };
-    const operationContext = context?.status === "available" ? {
-      ...settings,
-      snapshotHash: context.snapshotHash,
-      contextHash: context.contextHash,
-      contextSchemaVersion: context.schemaVersion,
-      platformIdentities: context.sdk.map(sdk => sdk.identitySha256),
-    } : undefined;
-    let approval: { preview: KotlinEditPreview; verifySaved(): void } | undefined;
-    let verifyParameterBuffers: (() => void) | undefined;
-    let verifyReviewBuffers: (() => void) | undefined;
-    const savedBuffersAreCurrent = () => {
-      try {
-        verifyReviewBuffers?.();
-        return true;
-      } catch {
-        return false;
-      }
-    };
-
-    const { operation } = target;
-    const readsParameters = operation === "changeSignature.reorderParameters" ||
-      operation === "changeSignature.addParameter" || operation === "changeSignature.removeParameter" ||
-      operation === "changeSignature.changeParameterType";
-    setKotlinEditReview({
-      id, path, title: labels.title, operation: target.operation,
-      isCurrent: () => isCurrent() && savedBuffersAreCurrent(),
-      reportStaleBuffers() {
-        if (savedBuffersAreCurrent() || !sameBuffer()) return;
-        const retiredRevision = kotlinEditSequence.current;
-        setKotlinEditNotice({ isCurrent: () => kotlinEditSequence.current === retiredRevision && sameBuffer(),
-          message: "Editor buffers changed after the review started. Reopen the Kotlin review.", error: true });
-      },
-      loadParameters: readsParameters ? async () => {
-        if (!operationContext || source.dirty || !isCurrent())
-          throw new Error("Synchronize the saved Kotlin project before reading parameters.");
-        const verifySaved = editorViewModel.reviewSavedBuffers();
-        verifySaved();
-        verifyReviewBuffers = verifySaved;
-        const result = await runKotlinQuery(() => {
-          verifySaved();
-          return readKotlinChangeSignatureParameters(request, operationContext, {
-            line: target.position.line - 1, character: target.position.column - 1,
-          }, operation);
-        }, isCurrent);
-        verifySaved();
-        if (!isCurrent() || result.requestId !== requestId || result.path !== path)
-          throw new Error("The saved Kotlin parameter list is no longer current.");
-        verifyParameterBuffers = verifySaved;
-        return result;
-      } : undefined,
-      async preview(name, acceptExternalConsumerRisk, signature) {
-        approval = undefined;
-        const style = operation === "formatFile" || operation === "organizeImports"
-          ? captureKotlinStyleInputs(path, settings.projectPath, kotlinStyleInputRevisions.current, editorStore.getState)
-          : undefined;
-        const verifyStyle = () => {
-          const dirtyStyle = style?.dirtyPath();
-          if (dirtyStyle) throw new Error(kotlinStyleDraftMessage(dirtyStyle));
-          if (style && !style.isCurrent()) throw new Error("The Kotlin project style changed. Preview the edit again.");
-        };
-        verifyStyle();
-        if (source.dirty) throw new Error("Save the modified project files and reopen the Kotlin review.");
-        if (!operationContext)
-          throw new Error("Synchronize the project in Java Project and reopen the Kotlin review.");
-        const verifyBuffers = readsParameters ? verifyParameterBuffers : editorViewModel.reviewSavedBuffers();
-        if (!verifyBuffers) throw new Error("Reopen the Kotlin review to read the current parameters.");
-        const verifySaved = () => {
-          verifyStyle();
-          verifyBuffers();
-        };
-        const verifyCurrent = () => {
-          if (!isCurrent()) throw new Error("The saved source is no longer current. Reopen the Kotlin review.");
-          verifySaved();
-        };
-        verifyCurrent();
-        verifyReviewBuffers = verifySaved;
-        const prepare = (): Promise<KotlinEditPreview> => {
-          if (target.operation === "extractVariable")
-            return previewKotlinExtractVariable(request, operationContext, target.range, name);
-          if (target.operation === "extractMethod")
-            return previewKotlinExtractMethod(request, operationContext, target.range, name);
-          if ("position" in target) {
-            const position = { line: target.position.line - 1, character: target.position.column - 1 };
-            switch (target.operation) {
-              case "renameSymbol": return previewKotlinRename(request, operationContext, position, name, acceptExternalConsumerRisk);
-              case "moveDeclaration": return previewKotlinMove(request, operationContext, position, name, acceptExternalConsumerRisk);
-              case "safeDelete": return previewKotlinSafeDelete(request, operationContext, position);
-              case "inlineVariable": return previewKotlinInlineVariable(request, operationContext, position);
-              case "inlineMethod": return previewKotlinInlineMethod(request, operationContext, position);
-              case "changeSignature.reorderParameters":
-                if (!signature || !("order" in signature)) throw new Error("Choose a Kotlin parameter order before preview.");
-                return previewKotlinReorderParameters(request, operationContext, position, signature.order);
-              case "changeSignature.addParameter":
-                if (!signature || !("defaultArgument" in signature)) throw new Error("Enter an Int argument for existing calls.");
-                return previewKotlinAddParameter(request, operationContext, position, name, signature.defaultArgument);
-              case "changeSignature.removeParameter":
-                return previewKotlinRemoveParameter(request, operationContext, position, name);
-              case "changeSignature.changeReturnType":
-                return previewKotlinChangeReturnType(request, operationContext, position,
-                  signature && "returnType" in signature ? signature.returnType : "Long", acceptExternalConsumerRisk);
-              case "changeSignature.changeParameterType":
-                return previewKotlinChangeParameterType(request, operationContext, position, name);
-            }
-          }
-          return target.operation === "formatFile"
-            ? previewKotlinFormat(request, operationContext)
-            : previewKotlinOrganizeImports(request, operationContext);
-        };
-        const result = await runKotlinQuery(() => {
-          verifyCurrent();
-          return prepare();
-        }, isCurrent);
-        verifyCurrent();
-        if (result.requestId !== requestId || result.path !== path ||
-            result.operation !== target.operation ||
-            ((result.operation === "renameSymbol" || result.operation === "extractVariable" || result.operation === "extractMethod") && result.newName !== name) ||
-            (result.operation === "moveDeclaration" && result.targetPackage !== name) ||
-            (result.operation === "changeSignature.reorderParameters" && (!signature || !("order" in signature) ||
-              result.order.length !== signature.order.length ||
-              result.order.some((name, index) => name !== signature.order[index]))) ||
-            ((result.operation === "changeSignature.removeParameter" || result.operation === "changeSignature.changeParameterType") && result.parameterName !== name) ||
-            (result.operation === "changeSignature.addParameter" && (!signature || !("defaultArgument" in signature) ||
-              result.parameterName !== name || result.defaultArgument !== signature.defaultArgument)))
-          throw new Error("RefactorKit returned a preview for a different Kotlin edit.");
-        approval = { preview: result, verifySaved };
-        return result;
-      },
-      async apply(preview) {
-        if (!preview.canApply || !isCurrent() || !operationContext ||
-            approval?.preview !== preview)
-          throw new Error("Review the current saved Kotlin edit before applying it.");
-        const { verifySaved } = approval;
-        verifySaved();
-        approval = undefined;
-        const destination = preview.operation === "moveDeclaration" ? preview.destination : undefined;
-        const affectedPaths = "affectedFiles" in preview ? preview.affectedFiles : undefined;
-        const { result, warning, messages } = await writeKotlinEdit(path, source.text, inWorkspace, () => {
-          if (!isCurrent()) throw new Error("The Kotlin project context changed. Reopen the review.");
-          verifySaved();
-          verifyReviewBuffers = undefined;
-        }, () => applyKotlinEdit(request, operationContext, preview.planId), destination, affectedPaths);
-        if (!inWorkspace()) return;
-        const committedPath = destination ?? path;
-        const activeAt = (filePath: string) => {
-          const lifetime = editorViewModel.bufferLifetime(filePath);
-          return () => inWorkspace() && Boolean(lifetime) && editorStore.getState().activeFilePath === filePath &&
-            editorViewModel.bufferLifetime(filePath) === lifetime;
-        };
-        const editedPaths = !destination && affectedPaths && affectedPaths.length > 1 ? new Set(affectedPaths) : undefined;
-        const committed = editedPaths ? () => {
-          const active = editorStore.getState().activeFilePath;
-          return inWorkspace() && active !== null && editedPaths.has(active) && Boolean(editorViewModel.bufferLifetime(active));
-        } : destination ? activeAt(committedPath) : sameBuffer;
-        setKotlinEditReview(undefined);
-        setKotlinEditNotice({ isCurrent: committed, message: warning ?? (messages || `${labels.action} applied.`), error: Boolean(warning) });
-        setKotlinEditUndo({
-          label: labels.undo,
-          isCurrent: committed,
-          async undo() {
-            try {
-              if (!committed()) throw new Error("Open a file from the Kotlin edit before undoing.");
-              const verifySaved = editorViewModel.reviewSavedBuffers();
-              const document = editedPaths ? undefined : readKotlinStructureDocument();
-              if (!editedPaths && (!document || document.dirty || document.path !== committedPath))
-                throw new Error("Save modified files before undoing the Kotlin edit.");
-              const saved = document ? { filePath: document.path, content: document.text }
-                : await editorAdapter.readPreviewContent(committedPath);
-              if (saved.filePath !== committedPath) throw new Error("Could not verify the saved Kotlin edit source.");
-              const text = saved.content;
-              verifySaved();
-              if (!committed()) throw new Error("Open a file from the Kotlin edit before undoing.");
-              const { warning, messages } = await writeKotlinEdit(committedPath, text, inWorkspace,
-                () => {
-                  if (!committed()) throw new Error("Open a file from the Kotlin edit before undoing.");
-                  verifySaved();
-                },
-                () => rollbackKotlinEdit({ ...request, path: committedPath, text }, operationContext, result.transactionId),
-                destination ? path : undefined, affectedPaths);
-              if (inWorkspace()) {
-                setKotlinEditUndo(undefined);
-                setKotlinEditNotice({ isCurrent: destination ? activeAt(path) : committed,
-                  message: warning ?? [`${labels.action} undone.`, messages].filter(Boolean).join(" "), error: Boolean(warning) });
-              }
-            } catch (cause) {
-              if (inWorkspace()) setKotlinEditNotice({ isCurrent: committed, error: true,
-                message: cause instanceof Error ? cause.message : String(cause) });
-            }
-          },
-        });
-      },
-    });
-  }, [getWorkspaceContext, getKotlinProjectContextRevision, readKotlinStructureDocument, runKotlinQuery, writeKotlinEdit]);
+  const {
+    kotlinEditReview, kotlinEditUndo, kotlinEditNotice, setKotlinEditNotice,
+    reviewKotlinEdit, retireKotlinEditReview, getKotlinEditRevision,
+  } = useKotlinSavedReviewController({
+    editorStore, editorViewModel, readSavedSource: loadSavedKotlinSource,
+    kotlinReads, javaWritesInProgressRef, beginJavaProjectWrite, retireJavaProjectContext, reconcileJavaProjectChanges,
+    kotlinReviewRuntime, currentKotlinReviewRuntime, kotlinDefinitionSettings, currentKotlinProjectContext,
+    kotlinStyleInputRevisions, runKotlinQuery, getWorkspaceContext, getKotlinProjectContextRevision,
+    readKotlinStructureDocument, provider: kotlinSavedReviewProvider,
+  });
   const supportsKotlinReview = (operation: KotlinEditPreview["operation"]) =>
     kotlinReviewRuntime !== null && kotlinReviewOffered(refactorKitStatus.capabilities?.methods, operation,
       refactorKitStatus.capabilities?.languageKernel?.schema);
@@ -2538,7 +2039,8 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     } finally {
       finishEditNotice?.();
     }
-  }, [getKotlinBuildInputBlock, getWorkspaceContext, getKotlinProjectContextRevision, javaProjectContext.settings, kotlinReads, kotlinMultiDraftAvailable,
+  }, [getKotlinBuildInputBlock, getWorkspaceContext, getKotlinProjectContextRevision, javaProjectContext.settings, jvmBuildInputRevision,
+    setKotlinEditNotice, kotlinReads, kotlinMultiDraftAvailable,
     kotlinMultiDraftSignatureHelp, kotlinMultiDraftImports, kotlinImportsWithJavaDrafts, kotlinScriptAssistance,
     kotlinScriptCancellation, kotlinScriptFormattingAvailable, kotlinScriptSelectionFormatting, kotlinProjectSelectionFormatting,
     kotlinDraftOrganizeImportsAvailable, kotlinOrganizeImportsWithJavaDrafts, kotlinCancellation, kotlinProjectDraftOutlineAvailable, kotlinReferenceHighlightingAvailable,
@@ -2550,10 +2052,9 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     retireKotlinNavigation();
     kotlinSearchSequence.current += 1;
     kotlinSearchCancellation.current?.controller.abort();
-    kotlinEditSequence.current += 1;
-    setKotlinEditReview(undefined);
+    retireKotlinEditReview();
     setKotlinCompilerRevision(kotlinReads.compilerChanged());
-  }, [kotlinReads, retireKotlinNavigation]);
+  }, [kotlinReads, retireKotlinNavigation, retireKotlinEditReview]);
   const gradleDslDefinitionAvailable = refactorKitStatus.capabilities?.methods?.some(method =>
     (method.name === "project.context.aggregate" || method.name === "project.context.v7") &&
     method.requiresProject && !method.writesWorkspace &&
@@ -2685,7 +2186,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
 
     const compilerCurrent = kotlinReads.captureCompiler();
     const projectRevision = getKotlinProjectContextRevision();
-    const reviewSequence = kotlinEditSequence.current;
+    const reviewSequence = getKotlinEditRevision();
     const prefix = settings.projectPath === "." || !settings.projectPath ? "" : `${settings.projectPath}/`;
     const position = "position" in edit ? edit.position : undefined;
     if (position) editorViewModel.updateCursorPosition(path, position);
@@ -2694,7 +2195,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
       return !selection?.aborted && workspace.workspaceId === origin.workspaceId && workspace.generation === origin.generation &&
         !workspace.isSwitching && !workspace.isMetadataLoading && compilerCurrent() &&
         currentKotlinProjectContext.current === context && kotlinDefinitionSettings.current === settings &&
-        getKotlinProjectContextRevision() === projectRevision && kotlinEditSequence.current === reviewSequence;
+        getKotlinProjectContextRevision() === projectRevision && getKotlinEditRevision() === reviewSequence;
     });
     if (!current?.()) return;
     waitingKotlinNavigation.current?.settle(null);
@@ -2712,7 +2213,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
         return resume();
       });
   }, [discoveringKotlinNavigation, reviewKotlinEdit, readKotlinStructureDocument, getWorkspaceContext, kotlinReads,
-    getKotlinProjectContextRevision, captureKotlinNavigationSource, waitForKotlinNavigation]);
+    getKotlinProjectContextRevision, captureKotlinNavigationSource, waitForKotlinNavigation, getKotlinEditRevision, setKotlinEditNotice]);
   const reviewKotlinRename = useCallback((path: string, position: { line: number; column: number }) =>
     requestKotlinEditReview(path, { operation: "renameSymbol", position }), [requestKotlinEditReview]);
   const reviewKotlinExtractMethod = useCallback((path: string, range: LanguageRange, text: string, selection: AbortSignal) =>
@@ -2747,8 +2248,8 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     });
     if (!current?.()) return;
     waitingKotlinNavigation.current?.settle(null);
-    panelStore.getState().setVisibility("leftSidebar", true);
-    setActiveActivity("kotlin-structure");
+    revealWorkbenchPanel("leftSidebar");
+    setActiveActivity("structure");
     if (!wait) {
       setKotlinSymbolSearch({ current, status: supported ? undefined : "unsupported" });
       return;
@@ -2762,11 +2263,11 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     getKotlinProjectContextRevision, captureKotlinNavigationRuntime, captureKotlinNavigationSource, waitForKotlinNavigation]);
   const openKotlinSymbolSearch = useCallback(() => requestKotlinSymbolSearch(false), [requestKotlinSymbolSearch]);
   useLayoutEffect(() => {
-    if (activeActivity === "kotlin-structure") return;
+    if (activeActivity === "structure" && hasKotlinOutline) return;
     const pending = waitingKotlinNavigation.current;
     if (pending?.target.kind === "document-symbols") pending.settle(null);
     setKotlinSymbolSearch(undefined);
-  }, [activeActivity]);
+  }, [activeActivity, hasKotlinOutline]);
   const goToKotlinDefinitionFromEditor = useCallback(async (path: string, position: { line: number; column: number },
     kind: "definition" | "typeDefinition" = "definition") => {
     const typeDefinition = kind === "typeDefinition";
@@ -2838,7 +2339,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
       return;
     }
     if (gradleDsl) {
-      if (source.dirty || hasJvmBuildDrafts(editorStore.getState().tabs, currentBuildInputMatcher.current)) {
+      if (source.dirty || hasBuildDrafts()) {
         notify("Save build inputs and evaluate Gradle before opening a Gradle project reference.");
         return;
       }
@@ -3114,7 +2615,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     }
     clearNotice();
   }, [revealKotlinLocation, openKotlinLocation, openKotlinLibrarySource, cancelHistoryTravel, getWorkspaceContext, getKotlinProjectContextRevision, readKotlinStructureDocument,
-    supportsScriptNavigation, gradleDslDefinitionAvailable, captureKotlinNavigationRuntime,
+    supportsScriptNavigation, gradleDslDefinitionAvailable, captureKotlinNavigationRuntime, hasBuildDrafts, jvmBuildInputRevision,
     javaProjectContext.context, javaProjectContext.getProjectSyncRequirement,
     readKotlinDraftCompanions, kotlinDraftDependencyDefinition, kotlinDraftSavedDependencyDefinition,
     kotlinDraftSourceSetDefinition, kotlinDraftLocalJavaOverlayDefinition, kotlinSavedTypeDefinition, kotlinDraftTypeDefinition,
@@ -3166,7 +2667,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
         (script || jvmBuildInputRevision.current === source.buildInputsRevision) &&
         kotlinDefinitionSettings.current === settings && (script || kotlinDefinitionGradleContext.current === gradleContext);
     };
-    panelStore.getState().setVisibility("leftSidebar", true);
+    revealWorkbenchPanel("leftSidebar");
     setActiveActivity(`kotlin-${kind}`);
     if (waitForDiscovery) {
       editorViewModel.updateCursorPosition(path, position);
@@ -3253,7 +2754,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     }
     update(mixedDraftUsages ? "Finding JVM usages with Kotlin and Java drafts…"
       : javaDraftUsages ? "Finding JVM usages with Java drafts…"
-      : mixedStructuralDrafts ? `Finding ${kotlinSearchLabels[kind].subject} with Kotlin and Java drafts…`
+      : mixedStructuralDrafts ? `Finding ${kotlinSearchLabels[kind].subject} with ${describeKotlinDrafts(hasJavaDrafts, hasKotlinDrafts)}…`
       : draftCompanions ? `Finding ${kotlinSearchLabels[kind].subject} in Kotlin drafts…`
       : kind.endsWith("-hierarchy") ? `Finding the saved Kotlin ${kind.replace("-", " ")}…`
       : `Finding saved Kotlin ${kind}…`);
@@ -3300,117 +2801,14 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
           text: source.text, version: source.version, position: cursor,
           companions: kotlinDraftOverlayDocuments(draftCompanions),
         };
-        const result = await readCurrent(async signal => {
-          switch (draftSearch) {
-            case "implementations": return readKotlinDraftImplementations(base, draft, signal);
-            case "typeHierarchy": return readKotlinDraftTypeHierarchy(base, draft, signal);
-            case "callHierarchy": return readKotlinDraftCallHierarchy(base, draft, signal);
-            default: return readKotlinDraftReferences(base, draft, signal);
-          }
+        const outcome = await readDraftKotlinCursorSearch(draftSearch ?? "references", base, draft, readCurrent, {
+          script, scriptScope, javaDraftUsages, mixedDraftUsages, hasJavaDrafts, hasKotlinDrafts,
         });
-        if (!result || !current()) return;
-        if (result.requestId !== requestId || result.path !== path || result.version !== source.version ||
-            result.kind !== draftSearch)
-          throw new Error("RefactorKit returned an unrelated Kotlin draft search result.");
-        if (result.kind === "implementations") {
-          const message = kotlinImplementationSearchMessage(result, scriptScope);
-          update(script ? message : `${message} Includes Kotlin drafts.`, {
-            groups: [{ locations: result.implementations }], savedFiles: result.savedFiles, draftVersions: result.draftVersions,
-          });
-          return;
-        }
-        if (result.kind === "typeHierarchy" || result.kind === "callHierarchy") {
-          const { message, groups } = result.kind === "typeHierarchy"
-            ? kotlinTypeHierarchyPresentation(result, scriptScope)
-            : kotlinCallHierarchyPresentation(result, scriptScope);
-          update(script ? message : `${message} Includes Kotlin drafts.`, {
-            groups, savedFiles: result.savedFiles, draftVersions: result.draftVersions,
-          });
-          return;
-        }
-        if (result.complete !== false)
-          throw new Error("RefactorKit returned invalid Kotlin draft usage results.");
-        const shown = result.references.length;
-        const count = result.truncated ? `Showing ${shown} of ${result.total} verified usages.`
-          : `${shown} verified ${shown === 1 ? "usage" : "usages"}.`;
-        const scope = result.sourceSetKind === "test" ? "test" : "production";
-        const scriptSubject = kotlinScriptUsageSubjects[result.scriptCoverage ?? "same-script-kotlin-direct-calls"]
-          + (result.scriptIncludesCallableReferences ? " and callable references" : "");
-        const coverage = script ? `Search covers ${scriptSubject} in this Kotlin script draft.`
-          : result.testMainDeclarationAnalyzed === true ? kotlinTestMainUsagesCoverage
-          : result.sameModuleJavaMethodReferencesAnalyzed === true
-            ? result.dependentMainModuleCount === undefined
-              ? result.sourceSetKind === "test"
-                ? "Includes Java and Kotlin calls to the selected Java overload in this test source set."
-                : "Includes Java and Kotlin calls to the selected Java overload in this production module."
-              : `Includes Kotlin drafts and saved Java and Kotlin calls across ${result.dependentMainModuleCount} verified dependent modules.`
-          : result.sameModuleMixedDraftCallersAnalyzed === true
-            ? "Includes Kotlin and Java drafts in this production module."
-          : result.sameModuleJavaDraftCallersAnalyzed === true
-            ? "Includes Java drafts and saved Kotlin calls in this production module."
-            : result.sameModuleSavedJavaCallersAnalyzed === true
-            ? "Includes Kotlin drafts and saved Java calls in this production module."
-            : result.dependentMainModuleCount !== undefined
-              ? `Includes ${javaDraftUsages ? "Java and Kotlin drafts" : "Kotlin drafts"} and saved sources in ${result.dependentMainModuleCount} verified dependent modules.`
-            : result.downstreamMainAnalyzed === true
-              ? "Includes Kotlin sources in this production source set and a direct dependent module."
-              : javaDraftUsages
-                ? `Uses ${mixedDraftUsages ? "Kotlin and Java drafts" : "Java drafts"} to resolve Kotlin usages in this ${scope} source set.`
-                : `Includes Kotlin drafts in this ${scope} source set.`;
-        update(`${count} Results are partial. ${coverage}`, {
-          groups: [{ locations: result.references }], savedFiles: result.savedFiles, draftVersions: result.draftVersions,
-        });
+        if (outcome && current()) update(outcome.message, outcome.result);
         return;
       }
-      if (kind === "call-hierarchy") {
-        const result = await readCurrent(signal => readKotlinCallHierarchy(request, cursor, signal));
-        if (!result || !current()) return;
-        if (result.requestId !== requestId || result.path !== path)
-          throw new Error("RefactorKit returned an unrelated Kotlin call hierarchy.");
-        const { message, groups } = kotlinCallHierarchyPresentation(result, scriptScope);
-        update(message, { groups, savedFiles: result.savedFiles });
-      } else if (kind === "type-hierarchy") {
-        const result = await readCurrent(signal => readKotlinTypeHierarchy(request, cursor, signal));
-        if (!result || !current()) return;
-        if (result.requestId !== requestId || result.path !== path)
-          throw new Error("RefactorKit returned an unrelated Kotlin type hierarchy.");
-        const { message, groups } = kotlinTypeHierarchyPresentation(result, scriptScope);
-        update(message, { groups, savedFiles: result.savedFiles });
-      } else if (kind === "implementations") {
-        const result = await readCurrent(signal => readKotlinImplementations(request, cursor, signal));
-        if (!result || !current()) return;
-        if (result.requestId !== requestId || result.path !== path)
-          throw new Error("RefactorKit returned invalid Kotlin implementation results.");
-        update(kotlinImplementationSearchMessage(result, scriptScope), {
-          groups: [{ locations: result.implementations }], savedFiles: result.savedFiles,
-        });
-      } else {
-        const result = await readCurrent(signal => readKotlinReferences(request, cursor, signal));
-        if (!result || !current()) return;
-        if (result.requestId !== requestId || result.path !== path || result.complete !== false)
-          throw new Error("RefactorKit returned invalid Kotlin usage results.");
-        const shown = result.references.length;
-        const count = result.truncated ? `Showing ${shown} of ${result.total} verified usages.`
-          : `${shown} verified ${shown === 1 ? "usage" : "usages"}.`;
-        const scriptSubject = kotlinScriptUsageSubjects[result.scriptCoverage ?? "same-script-kotlin-direct-calls"]
-          + (result.scriptIncludesCallableReferences ? " and callable references" : "");
-        const testCoverage = script ? ` Search covers ${scriptSubject} in this Kotlin script.`
-          : result.testMainDeclarationAnalyzed === true ? ` ${kotlinTestMainUsagesCoverage}`
-          : result.sourceSetKind === "test" ? " Search covers the selected Kotlin test source set."
-          : result.sameModuleKotlinTestsAnalyzed === true ? " Includes Kotlin tests in this module."
-          : result.sameModuleKotlinTestsAnalyzed === false ? " Kotlin tests in this module could not be verified." : "";
-        const dependentCoverage = result.sameModuleJavaMethodReferencesAnalyzed === true
-          ? result.dependentMainModuleCount === undefined
-            ? result.sourceSetKind === "test"
-              ? " Includes Java and Kotlin calls to the selected Java overload in this test source set."
-              : " Includes Java and Kotlin calls to the selected Java overload in this production module."
-            : ` Includes Java and Kotlin calls to the selected Java overload across ${result.dependentMainModuleCount} verified dependent modules.`
-          : result.dependentMainModuleCount !== undefined
-          ? ` Includes production sources in ${result.dependentMainModuleCount} verified dependent modules.`
-          : result.downstreamMainAnalyzed === true
-            ? " Includes Java and Kotlin production sources in a dependent module." : "";
-        update(`${count} Results are partial.${testCoverage}${dependentCoverage}`, { groups: [{ locations: result.references }], savedFiles: result.savedFiles });
-      }
+      const outcome = await readSavedKotlinCursorSearch(kind, request, cursor, readCurrent, scriptScope, script);
+      if (outcome && current()) update(outcome.message, outcome.result);
     } catch (error) {
       if (current()) update(error instanceof Error ? error.message : `Kotlin analysis for ${kotlinSearchLabels[kind].subject} is unavailable.`,
         undefined, kotlinToolchainRecovery(error));
@@ -3419,7 +2817,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     kotlinDraftJavaStructuralNavigation,
     kotlinReferencesWithJavaDrafts, kotlinReferencesWithMixedDrafts, kotlinJavaOverlayReferences, kotlinMixedDownstreamReferences,
     kotlinDraftFeatures, kotlinCancellation, kotlinScriptCancellation,
-    getKotlinBuildInputBlock, readKotlinDraftCompanions, readKotlinStructureDocument, runKotlinQuery,
+    getKotlinBuildInputBlock, jvmBuildInputRevision, readKotlinDraftCompanions, readKotlinStructureDocument, runKotlinQuery,
     supportsScriptNavigation, captureKotlinNavigationRuntime, canWaitForKotlinNavigation, captureKotlinNavigationSource,
     waitForKotlinNavigation, kotlinProjectSearchAvailable]);
   const findKotlinUsages = useCallback(async (path: string, position: { line: number; column: number }) => {
@@ -3436,7 +2834,6 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     kotlinSearchCancellation.current = { controller: cancellation, projectRevision };
     const syncRequirement = javaProjectContext.getProjectSyncRequirement();
     const buildInputsRevision = jvmBuildInputRevision.current;
-    const hasBuildDrafts = () => hasJvmBuildDrafts(editorStore.getState().tabs, currentBuildInputMatcher.current);
     const beganWithBuildDrafts = hasBuildDrafts();
     const current = () => {
       const workspace = getWorkspaceContext();
@@ -3456,7 +2853,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     }) => setKotlinSearch({ kind: "usages", current, message, ...details,
         savedSource: { path, text: source.text, dirty: false },
         result: details?.result && withKotlinSearchExcerpts(details.result, []) });
-    panelStore.getState().setVisibility("leftSidebar", true);
+    revealWorkbenchPanel("leftSidebar");
     setActiveActivity("kotlin-usages");
     if (source.dirty || beganWithBuildDrafts) {
       update("Save build inputs and evaluate Gradle before finding Gradle project usages.");
@@ -3505,8 +2902,8 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
       if (current()) update("Gradle build inputs could not be verified. Evaluate Gradle before finding project usages.",
         { recovery: "project-sync" });
     }
-  }, [getKotlinProjectContextRevision, getWorkspaceContext, gradleDslDefinitionAvailable, javaProjectContext.context,
-    javaProjectContext.getProjectSyncRequirement, readKotlinStructureDocument, searchKotlin]);
+  }, [getKotlinProjectContextRevision, getWorkspaceContext, gradleDslDefinitionAvailable, hasBuildDrafts, javaProjectContext.context,
+    javaProjectContext.getProjectSyncRequirement, jvmBuildInputRevision, readKotlinStructureDocument, searchKotlin]);
   useEffect(() => () => {
     waitingKotlinNavigation.current?.settle(null);
     kotlinDefinitionCancellation.current?.controller.abort();
@@ -3610,7 +3007,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     kotlinResultNavigationCancellation.current?.abort();
     setUsageFilter({ sequence: kotlinSearchSequence.current, value: filter.value });
   }, [availableUsageFilters, kotlinSearch]);
-  const canStepKotlinUsages = activeActivity === "kotlin-usages" && panelState.layout.visibility.leftSidebar.visible &&
+  const canStepKotlinUsages = activeActivity === "kotlin-usages" && leftSidebarVisible &&
     !javaWritesInProgress && Boolean(kotlinUsageLocations?.length && kotlinSearch?.current());
   const { currentIndex: kotlinUsageIndex, select: selectKotlinUsage, step: stepKotlinUsage } = useKotlinUsageNavigation(
     kotlinUsageLocations, { enabled: canStepKotlinUsages, isCurrent: kotlinSearch?.current, open: openKotlinSearchResult },
@@ -3650,10 +3047,10 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
         current.generation === origin.generation && !current.isSwitching && !current.isMetadataLoading &&
         compilerCurrent() && getKotlinProjectContextRevision() === kotlinProjectContextRevision &&
         !javaWritesInProgressRef.current && !getProjectSyncRequirement() &&
-        !hasJvmBuildDrafts(editorStore.getState().tabs, currentBuildInputMatcher.current);
+        !hasBuildDrafts();
     };
   }, [getWorkspaceContext, kotlinReads, getKotlinProjectContextRevision, kotlinProjectContextRevision, getProjectSyncRequirement,
-    kotlinWorkspaceSymbolContext, kotlinSymbolBuildRevision]);
+    hasBuildDrafts, jvmBuildInputRevision, kotlinWorkspaceSymbolContext, kotlinSymbolBuildRevision]);
   const kotlinWorkspaceSymbolGuard = useCallback((signal: AbortSignal) => {
     const current = captureKotlinWorkspaceSymbolAuthority();
     return () => !signal.aborted && kotlinWorkspaceSymbolsAvailable &&
@@ -3706,7 +3103,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     if (!kotlinWorkspaceSymbolContext || (!canWaitForKotlinWorkspaceSymbols && !kotlinWorkspaceSymbolsAvailable && !resumed)) return;
     if ((canWaitForKotlinWorkspaceSymbols || resumed) && !current()) return;
     waitingKotlinNavigation.current?.settle(null);
-    panelStore.getState().setVisibility("leftSidebar", true);
+    revealWorkbenchPanel("leftSidebar");
     setActiveActivity("kotlin-project-symbols");
     if (!canWaitForKotlinWorkspaceSymbols) {
       pendingKotlinProjectSymbolDiscovery.current = undefined;
@@ -3764,18 +3161,54 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     }
   }, [refactorKitStatus.isChecking, goToKotlinDefinitionFromEditor, goToKotlinTypeDefinitionFromEditor, searchKotlin,
     requestKotlinSymbolSearch, requestKotlinWorkspaceSymbols, resumeKotlinCheck, reviewKotlinEdit]);
-  useNavigationHistoryShortcuts({
-    enabled: Boolean(workspace.currentWorkspaceId && !workspace.isLoading && !workspace.switchingWorkspaceId),
-    canGoBack: documentNavigation.canGoBack, canGoForward: documentNavigation.canGoForward,
-    goBack: documentNavigation.goBack, goForward: documentNavigation.goForward,
-  });
   const javaWorkspaceId = workspace.currentWorkspaceId;
   const javaWorkspaceGeneration = workspace.generation;
   const javaLanguageStatus = javaLanguage.status;
   const searchJavaWorkspaceSymbols = javaLanguage.searchWorkspaceSymbols;
   const navigateToDocumentLocation = documentNavigation.navigateToLocation;
+  const cCursorAvailable = supportsSavedCCursorNavigation(refactorKitStatus.capabilities);
+  const showSavedCSearch = () => {
+    setShowCSearch(true);
+    revealWorkbenchPanel("leftSidebar");
+    setActiveActivity("search");
+  };
+  const savedC = useSavedCSymbolQueries({
+    port: refactorKitAdapter,
+    capabilities: refactorKitStatus.capabilities,
+    active: showCSearch && supportsSavedCSymbolOperation(refactorKitStatus.capabilities, "search") &&
+      (cCursorAvailable || (activeActivity === "search" && leftSidebarVisible)),
+    workspaceInfo,
+    workspaceGeneration: workspace.generation,
+    getWorkspaceContext: workspace.getContext,
+    hasUnsavedInputs: () => hasUnsavedCInputs(editorStore),
+    openLocation: ({ path, start, end }, content, isCurrent) =>
+      navigateToDocumentLocation(path, { kind: "range", range: { start, end } }, isCurrent, undefined, content),
+    showCursorFeedback: showSavedCSearch,
+  });
+  const cRename = useSavedCRename({
+    port: refactorKitAdapter,
+    workspaceId: workspace.currentWorkspaceId,
+    workspaceGeneration: workspace.generation,
+    getWorkspaceContext,
+    captureApproval: savedC.captureApproval,
+    beginWorkspaceWrite: () => editorViewModel.beginExternalWrite(),
+    reconcile: (changes, isCurrent) => reconcileSavedRefactoring(changes, isCurrent),
+  });
+  const cRenameAvailable = savedC.approved && !savedC.unsaved &&
+    supportsSavedCRenamePreview(refactorKitStatus.capabilities);
+  const savedCCursorCommands = useMemo<readonly EditorCursorCommand[]>(() => [
+    ...(savedC.canNavigateAtCursor ? cCursorCommands(editorStore, savedC.submit) : []),
+    ...(cRenameAvailable ? [{
+      id: "c.rename", label: "Rename C Symbol", kind: "rename" as const,
+      run: (path: string, cursor: { line: number; column: number }) => {
+        const source = captureSavedCCursor(editorStore, path, cursor);
+        if (source) cRename.open(source);
+      },
+    }] : []),
+  ], [savedC.canNavigateAtCursor, savedC.submit, cRenameAvailable, cRename.open]);
   const navigateSearchEverywhereResult = useCallback(
-    async (path: string, target: SearchEverywhereTarget, generation: number) => {
+    async (path: string, target: SearchEverywhereTarget, generation: number, signal: AbortSignal) => {
+      if (signal.aborted) return;
       const before = getWorkspaceContext();
       if (!before.workspaceId || before.generation !== generation || before.isSwitching)
         throw new Error("The workspace changed before the result could be opened.");
@@ -3794,8 +3227,9 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
               kind: "point" as const,
               point: { lineNumber: target.line, column: target.column },
             };
-      const navigated = await navigateToDocumentLocation(path, location, canReveal);
-      if (!navigated) throw new Error("The selected result could not be opened in this workspace.");
+      const navigated = await navigateToDocumentLocation(path, location, canReveal, signal);
+      if (!navigated && !signal.aborted)
+        throw new Error("The selected result could not be opened in this workspace.");
     },
     [getWorkspaceContext, navigateToDocumentLocation],
   );
@@ -3813,32 +3247,33 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     subscribeEditor: editorStore.subscribe,
     onProjectContextRetired: javaProjectContext.retireContext,
   });
-  const javaPositionFeatures = refactorKitStatus.capabilities?.methods?.find(method =>
-    method.name === "intelligence.query" && method.requiresProject && !method.writesWorkspace,
-  )?.features;
-  const supportsJavaSignatureInspection = javaPositionFeatures?.javaImmutableEditorOverlaySignatureHelp === true;
-  const javaSignatureInspection = useJavaSignatureInspection({
-    enabled: supportsJavaSignatureInspection && !libraryDocument && activeLanguage === "java",
+  const javaNavigationMethods = refactorKitStatus.capabilities?.methods;
+  const javaPositionFeatures = javaPositionQueryFeatures(javaNavigationMethods);
+  const javaAssistanceCapabilities = useMemo(() => resolveJavaEditorAssistanceCapabilities(javaNavigationMethods), [javaNavigationMethods]);
+  const javaEditorAssistance = useJavaEditorAssistance({
+    canShowSignature: javaAssistanceCapabilities.signature && !libraryDocument && activeLanguage === "java",
+    canCompleteStaticMethod: javaAssistanceCapabilities.staticCompletion && !libraryDocument && activeLanguage === "java",
+    port: javaNavigationAdapter,
     runtimeIdentity: JSON.stringify([
       refactorKitStatus.status?.available, refactorKitStatus.status?.path, refactorKitStatus.status?.version,
       refactorKitStatus.capabilities?.provider, refactorKitStatus.capabilities?.providerVersion,
       refactorKitStatus.capabilities?.apiVersion,
     ]),
-    port: javaNavigationAdapter,
     editor: editorViewModel,
     getActivePath: () => editorStore.getState().activeFilePath,
     getWorkspace: workspace.getContext,
     getProject: () => ({ settings: javaProjectContext.settings, context: javaProjectContext.context }),
     getProjectRevision: javaProjectContext.getContextRevision,
-    projectBlock: () => {
+    projectBlock: (purpose: string) => {
       if (javaWritesInProgressRef.current) return "Wait for the workspace write to finish.";
-      if (hasJvmBuildDrafts(editorStore.getState().tabs, currentBuildInputMatcher.current))
-        return "Save build inputs and synchronize the Java project before showing the signature.";
+      if (hasBuildDrafts())
+        return `Save build inputs and synchronize the Java project before ${purpose}.`;
       return projectSyncNotice(javaProjectContext.getProjectSyncRequirement());
     },
     captureBuildInputs: captureProjectBuildInputs,
     subscribeEditor: editorStore.subscribe,
     retireContext: javaProjectContext.retireContext,
+    revealCaret: (path, point) => { documentNavigation.revealCurrentLocation(path, { kind: "point", point }); },
   });
   const javaMixedJvmDraftReferences =
     javaPositionFeatures?.javaMixedDraftJvmStaticCompanionFunctionReferences === true;
@@ -3985,192 +3420,6 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
       javaPositionNavigation.navigation?.openLocation(requestId, location),
     [javaPositionNavigation.navigation],
   );
-  const queryJavaReferencesAtCursor = useCallback(async (): Promise<JavaReferencesResponse> => {
-    const semantics = javaLanguage.javaSemantics;
-    const context = semantics?.context;
-    const path = activeFilePath;
-    const position = path ? editorViewModel.cursorPosition(path) : null;
-    const requestId = `java-lsp-references-${Date.now().toString(36)}-${++javaPositionRequestSequence.current}`;
-    if (
-      !semantics ||
-      !context ||
-      activeLanguage !== "java" ||
-      !path?.endsWith(".java") ||
-      !position ||
-      context.document.path !== path
-    ) {
-      return {
-        ok: false,
-        requestId,
-        error: {
-          kind: "unavailable",
-          summary: "Open a synchronized Java source and place the cursor on a symbol.",
-          retryable: true,
-        },
-      };
-    }
-    const request = {
-      workspaceId: context.workspaceId,
-      generation: context.generation,
-      document: { ...context.document },
-      position: { line: position.line - 1, character: position.column - 1 },
-      requestId,
-      cancellationId: `${requestId}-cancel`,
-      includeDeclaration: true,
-    };
-    return semantics.references(request);
-  }, [activeFilePath, activeLanguage, javaLanguage.javaSemantics]);
-  const queryJavaDefinitionsAtCursor = useCallback(
-    async (
-      requestedPosition?: { line: number; column: number },
-      kind: "definition" | "typeDefinition" = "definition",
-    ): Promise<JavaDefinitionsResponse> => {
-      const semantics = javaLanguage.javaSemantics;
-      const context = semantics?.context;
-      const query = kind === "typeDefinition" ? semantics?.typeDefinitions : semantics?.definitions;
-      const path = activeFilePath;
-      const cursor = requestedPosition ?? (path ? editorViewModel.cursorPosition(path) : null);
-      const requestId = `java-lsp-${kind}-${Date.now().toString(36)}-${++javaPositionRequestSequence.current}`;
-      const cancellationId = `${requestId}-cancel`;
-      const previous = javaDefinitionsCancellationRef.current;
-      javaDefinitionSourceGuard.current = null;
-      javaDefinitionsCancellationRef.current = null;
-      if (previous) void semantics?.cancel(previous);
-      if (
-        !query ||
-        !semantics ||
-        !context ||
-        activeLanguage !== "java" ||
-        !path?.endsWith(".java") ||
-        !cursor ||
-        context.document.path !== path
-      ) {
-        return {
-          ok: false,
-          requestId,
-          error: {
-            kind: "unavailable",
-            summary: "Open a synchronized Java source and place the cursor on a symbol.",
-            retryable: true,
-          },
-        };
-      }
-      const sourceWorkspace = getWorkspaceContext();
-      const sourceText = editorStore.getState().contents[path];
-      const sourceIsCurrent = (afterOpen: boolean) => {
-        const current = getWorkspaceContext();
-        const state = editorStore.getState();
-        const position = editorViewModel.cursorPosition(path);
-        return !current.isSwitching &&
-          current.workspaceId === sourceWorkspace.workspaceId &&
-          current.generation === sourceWorkspace.generation &&
-          state.contents[path] === sourceText &&
-          (afterOpen || (state.activeFilePath === path &&
-            position?.line === cursor.line && position?.column === cursor.column));
-      };
-      javaDefinitionsCancellationRef.current = cancellationId;
-      try {
-        const response = await query.call(semantics, {
-          workspaceId: context.workspaceId,
-          generation: context.generation,
-          document: { ...context.document },
-          position: { line: cursor.line - 1, character: cursor.column - 1 },
-          requestId,
-          cancellationId,
-        });
-        if (javaDefinitionsCancellationRef.current !== cancellationId || !sourceIsCurrent(false)) {
-          return {
-            ok: false,
-            requestId,
-            error: { kind: "stale-version", summary: "Java editor source or cursor changed" },
-          };
-        }
-        if (response.ok) javaDefinitionSourceGuard.current = sourceIsCurrent;
-        return response;
-      } finally {
-        if (javaDefinitionsCancellationRef.current === cancellationId)
-          javaDefinitionsCancellationRef.current = null;
-      }
-    },
-    [activeFilePath, activeLanguage, getWorkspaceContext, javaLanguage.javaSemantics],
-  );
-  const queryJavaPanelDefinitions = useCallback(
-    (kind?: "definition" | "typeDefinition") => queryJavaDefinitionsAtCursor(undefined, kind),
-    [queryJavaDefinitionsAtCursor],
-  );
-  const cancelJavaDefinitions = useCallback(() => {
-    const cancellationId = javaDefinitionsCancellationRef.current;
-    javaDefinitionSourceGuard.current = null;
-    javaDefinitionsCancellationRef.current = null;
-    if (cancellationId) void javaLanguage.javaSemantics?.cancel(cancellationId);
-  }, [javaLanguage.javaSemantics]);
-  const queryJavaCallHierarchyAtCursor = useCallback(
-    async (
-      direction: JavaCallHierarchyRequest["direction"],
-    ): Promise<JavaCallHierarchyResponse> => {
-      const semantics = javaLanguage.javaSemantics;
-      const context = semantics?.context;
-      const path = activeFilePath;
-      const cursor = path ? editorViewModel.cursorPosition(path) : null;
-      const requestId = `java-lsp-call-hierarchy-${Date.now().toString(36)}-${++javaPositionRequestSequence.current}`;
-      const cancellationId = `${requestId}-cancel`;
-      const previous = javaCallHierarchyCancellationRef.current;
-      javaCallHierarchyCancellationRef.current = null;
-      if (previous) void semantics?.cancel(previous);
-      if (
-        !semantics?.callHierarchy ||
-        !context ||
-        activeLanguage !== "java" ||
-        !path?.endsWith(".java") ||
-        !cursor ||
-        context.document.path !== path
-      ) {
-        return {
-          ok: false,
-          requestId,
-          error: {
-            kind: "unavailable",
-            summary: "Open a synchronized Java source and place the cursor on a method.",
-            retryable: true,
-          },
-        };
-      }
-      const cursorPosition = { line: cursor.line - 1, character: cursor.column - 1 };
-      const request: JavaCallHierarchyRequest = {
-        workspaceId: context.workspaceId,
-        generation: context.generation,
-        document: { ...context.document },
-        position: cursorPosition,
-        requestId,
-        cancellationId,
-        direction,
-      };
-      javaCallHierarchyCancellationRef.current = cancellationId;
-      const response = await semantics.callHierarchy(request);
-      if (javaCallHierarchyCancellationRef.current === cancellationId)
-        javaCallHierarchyCancellationRef.current = null;
-      const currentCursor = editorViewModel.cursorPosition(path);
-      if (
-        activeFilePath !== path ||
-        activeLanguage !== "java" ||
-        currentCursor?.line !== cursor.line ||
-        currentCursor?.column !== cursor.column
-      ) {
-        return {
-          ok: false,
-          requestId,
-          error: { kind: "stale-version", summary: "Java editor cursor changed" },
-        };
-      }
-      return response;
-    },
-    [activeFilePath, activeLanguage, javaLanguage.javaSemantics],
-  );
-  const cancelJavaCallHierarchy = useCallback(() => {
-    const cancellationId = javaCallHierarchyCancellationRef.current;
-    javaCallHierarchyCancellationRef.current = null;
-    if (cancellationId) void javaLanguage.javaSemantics?.cancel(cancellationId);
-  }, [javaLanguage.javaSemantics]);
   const openJavaReferencesFromEditor = useCallback(
     (filePath: string, position: { line: number; column: number }) => {
       const currentWorkspace = workspaceStateRef.current;
@@ -4184,7 +3433,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
       )
         return;
       editorViewModel.updateCursorPosition(filePath, position);
-      panelStore.getState().setVisibility("leftSidebar", true);
+      revealWorkbenchPanel("leftSidebar");
       setActiveActivity("java-intelligence");
       setJavaReferencesQueryFocus((request) => request + 1);
     },
@@ -4215,14 +3464,16 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     },
     [getWorkspaceContext, javaWorkspaceGeneration, javaWorkspaceId, navigateToDocumentLocation],
   );
-  const navigateJavaDefinition = useCallback(
-    async (location: JavaReferenceLocation) => {
-      const sourceIsCurrent = javaDefinitionSourceGuard.current;
-      if (!sourceIsCurrent?.(false)) return false;
-      return navigateJavaReference(location, sourceIsCurrent);
-    },
-    [navigateJavaReference],
-  );
+  const {
+    definitions: queryJavaDefinitionsAtCursor, panelDefinitions: queryJavaPanelDefinitions,
+    references: queryJavaReferencesAtCursor, callHierarchy: queryJavaCallHierarchyAtCursor,
+    cancelDefinitions: cancelJavaDefinitions, cancelReferences: cancelJavaReferences,
+    cancelCallHierarchy: cancelJavaCallHierarchy, navigateDefinition: navigateJavaDefinition,
+    navigateReference: navigateJdtReference, navigateCallHierarchy: navigateJdtCallHierarchy,
+  } = useJavaLanguageServiceNavigation({
+    semantics: javaLanguage.javaSemantics, getWorkspaceContext, getEditorState: editorStore.getState,
+    navigate: navigateJavaReference,
+  });
   const goToJavaDefinitionFromEditor = useCallback(
     async (filePath: string, position: { line: number; column: number }) => {
       if (filePath !== activeFilePath || activeLanguage !== "java") return;
@@ -4732,396 +3983,24 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
           dirty: state.tabs.find((tab) => tab.filePath === filePath)?.isDirty ?? false,
         }));
     },
-    navigateToPoint: (filePath, point) =>
-      documentNavigation.navigateToLocation(filePath, { kind: "point", point }),
+    navigateToPoint: (filePath, point, isCurrent) =>
+      navigateToDocumentLocation(filePath, { kind: "point", point }, isCurrent),
   });
-  const canReviewJavaProjectType = useCallback(
-    (operation: JavaProjectModelTypeOperation, type: JavaProjectModelClass): boolean => {
-      const projectPath = javaProjectContext.settings.projectPath;
-      return Boolean(
-        javaProjectContext.settings.sdkHome.trim() &&
-        javaProjectContext.context?.status === "available" &&
-        javaProjectContext.context.semanticAnalysis?.availability !== "unqualified" &&
-        projectPath &&
-        type.path.startsWith(`${projectPath}/`) &&
-        javaContextRefactoringOffered(refactorKitStatus.capabilities, operation, "preview"),
-      );
-    },
-    [
-      javaProjectContext.context,
-      javaProjectContext.settings.projectPath,
-      javaProjectContext.settings.sdkHome,
-      refactorKitStatus.capabilities,
-    ],
-  );
-  const canReviewJavaProjectField = useCallback(
-    (field: JavaProjectModelSymbol): boolean => {
-      const projectPath = javaProjectContext.settings.projectPath
-        .replace(/\\/g, "/")
-        .replace(/^\.\//, "")
-        .replace(/\/$/, "");
-      const path = field.path.replace(/\\/g, "/");
-      return Boolean(
-        field.kind.toUpperCase() === "FIELD" &&
-        field.qualifiedName.trim() &&
-        javaProjectContext.settings.sdkHome.trim() &&
-        javaProjectContext.context?.status === "available" &&
-        javaProjectContext.context.semanticAnalysis?.availability !== "unqualified" &&
-        projectPath &&
-        path.startsWith(`${projectPath}/`) &&
-        javaContextRefactoringOffered(
-          refactorKitStatus.capabilities,
-          "encapsulate-field",
-          "preview",
-        ),
-      );
-    },
-    [
-      javaProjectContext.context,
-      javaProjectContext.settings.projectPath,
-      javaProjectContext.settings.sdkHome,
-      refactorKitStatus.capabilities,
-    ],
-  );
-  const javaProjectPackageAnchor = useCallback(
-    (pkg: JavaProjectModelPackage): string | null => {
-      const projectPath = javaProjectContext.settings.projectPath
-        .replace(/\\/g, "/")
-        .replace(/^\.\//, "")
-        .replace(/\/$/, "");
-      if (!projectPath) return null;
-      return (
-        pkg.sourcePaths.find((sourcePath) => {
-          const normalizedPath = sourcePath.replace(/\\/g, "/").replace(/^\.\//, "");
-          return normalizedPath.startsWith(`${projectPath}/`);
-        }) ?? null
-      );
-    },
-    [javaProjectContext.settings.projectPath],
-  );
-  const canReviewJavaProjectPackage = useCallback(
-    (pkg: JavaProjectModelPackage): boolean => {
-      return Boolean(
-        javaProjectContext.settings.sdkHome.trim() &&
-        javaProjectContext.context?.status === "available" &&
-        javaProjectContext.context.semanticAnalysis?.availability !== "unqualified" &&
-        javaProjectPackageAnchor(pkg) &&
-        javaContextRefactoringOffered(refactorKitStatus.capabilities, "move-package", "preview"),
-      );
-    },
-    [
-      javaProjectContext.context,
-      javaProjectContext.settings.sdkHome,
-      refactorKitStatus.capabilities,
-      javaProjectPackageAnchor,
-    ],
-  );
   const openJavaRefactoring = javaRefactoring.open;
-  const canReviewJavaSourceRootMove = useCallback(
-    (sourceRoot: string): boolean => {
-      const projectPath = javaProjectContext.settings.projectPath
-        .replace(/\\/g, "/")
-        .replace(/^\.\//, "")
-        .replace(/\/$/, "");
-      const safeRelative = (value: string, allowEmpty = false) =>
-        (allowEmpty && value === "") ||
-        (value.length > 0 &&
-          value === value.trim() &&
-          !value.includes("\\") &&
-          !value.includes(":") &&
-          !value.includes("\0") &&
-          !value.startsWith("/") &&
-          !/^[A-Za-z]:/.test(value) &&
-          value.split("/").every((part) => part && part !== "." && part !== ".."));
-      return Boolean(
-        javaProjectContext.settings.sdkHome.trim() &&
-        javaProjectContext.context?.status === "available" &&
-        javaProjectContext.context.semanticAnalysis?.availability !== "unqualified" &&
-        safeRelative(projectPath, true) &&
-        safeRelative(sourceRoot) &&
-        javaContextRefactoringOffered(
-          refactorKitStatus.capabilities,
-          "move-source-root",
-          "preview",
-        ),
-      );
-    },
-    [
-      javaProjectContext.context,
-      javaProjectContext.settings.projectPath,
-      javaProjectContext.settings.sdkHome,
-      refactorKitStatus.capabilities,
-    ],
-  );
-  const selectJavaProjectLocation = refactorKitSymbolNavigation.selectJavaReference;
-  const openJavaProjectPackageRefactoring = useCallback(
-    (pkg: JavaProjectModelPackage): void => {
-      const currentWorkspace = getWorkspaceContext();
-      if (
-        javaWritesInProgressRef.current ||
-        currentWorkspace.isSwitching ||
-        currentWorkspace.isMetadataLoading ||
-        !currentWorkspace.workspaceId ||
-        !canReviewJavaProjectPackage(pkg)
-      )
-        return;
-      const packageAnchor = javaProjectPackageAnchor(pkg);
-      if (!packageAnchor) return;
-
-      const projectPath = javaProjectContext.settings.projectPath
-        .replace(/\\/g, "/")
-        .replace(/^\.\//, "")
-        .replace(/\/$/, "");
-      const dirtyProjectJavaFile = editorStore
-        .getState()
-        .tabs.find(
-          (tab) =>
-            tab.isDirty &&
-            tab.filePath.endsWith(".java") &&
-            (!projectPath || tab.filePath.startsWith(`${projectPath}/`)),
-        );
-      if (dirtyProjectJavaFile) {
-        setJavaProjectNavigationStatus(
-          `Save ${dirtyProjectJavaFile.filePath} before reviewing a package move from the saved project model.`,
-        );
-        return;
-      }
-
-      openJavaRefactoring(
-        "move-package",
-        { kind: "package", path: packageAnchor, identity: pkg.name },
-        undefined,
-        { operation: "move-package", fromPackage: pkg.name, toPackage: "" },
-      );
-      setJavaProjectNavigationStatus(null);
-    },
-    [
-      canReviewJavaProjectPackage,
-      javaProjectContext.settings.projectPath,
-      javaProjectPackageAnchor,
-      openJavaRefactoring,
-      getWorkspaceContext,
-    ],
-  );
-  const javaProjectContextSchemaVersion = javaProjectContext.context?.schemaVersion;
-  const openJavaProjectSourceRootMove = useCallback(
-    (sourceRoot: string): void => {
-      const initialWorkspace = getWorkspaceContext();
-      if (
-        javaWritesInProgressRef.current ||
-        initialWorkspace.isSwitching ||
-        initialWorkspace.isMetadataLoading ||
-        !initialWorkspace.workspaceId ||
-        !canReviewJavaSourceRootMove(sourceRoot)
-      ) {
-        return;
-      }
-      const projectPath = javaProjectContext.settings.projectPath
-        .replace(/\\/g, "/")
-        .replace(/^\.\//, "")
-        .replace(/\/$/, "");
-      if (!javaProjectContextSchemaVersion) {
-        setJavaProjectNavigationStatus("Synchronize the Java project before moving a source root.");
-        return;
-      }
-      const targetPath = javaSourceRootTargetPath(
-        projectPath,
-        sourceRoot,
-        javaProjectContextSchemaVersion,
-      );
-      const dirtyProjectJavaFile = editorStore
-        .getState()
-        .tabs.find(
-          (tab) =>
-            tab.isDirty &&
-            tab.filePath.endsWith(".java") &&
-            (!projectPath || tab.filePath.startsWith(`${projectPath}/`)),
-        );
-      if (dirtyProjectJavaFile) {
-        setJavaProjectNavigationStatus(
-          `Save ${dirtyProjectJavaFile.filePath} before reviewing a source-root move from the saved project model.`,
-        );
-        return;
-      }
-      openJavaRefactoring(
-        "move-source-root",
-        { kind: "source-root", path: targetPath, identity: targetPath },
-        undefined,
-        { operation: "move-source-root", to: "" },
-      );
-    },
-    [
-      canReviewJavaSourceRootMove,
-      getWorkspaceContext,
-      javaProjectContextSchemaVersion,
-      javaProjectContext.settings.projectPath,
-      openJavaRefactoring,
-    ],
-  );
-  const openJavaProjectTypeRefactoring = useCallback(
-    async (operation: "move-class" | "safe-delete", type: JavaProjectModelClass): Promise<void> => {
-      const initialWorkspace = workspace.getContext();
-      if (
-        javaWritesInProgressRef.current ||
-        initialWorkspace.isSwitching ||
-        initialWorkspace.isMetadataLoading ||
-        !initialWorkspace.workspaceId ||
-        !canReviewJavaProjectType(operation, type)
-      ) {
-        return;
-      }
-
-      const projectPath = javaProjectContext.settings.projectPath;
-      const dirtyProjectJavaFile = editorStore
-        .getState()
-        .tabs.find(
-          (tab) =>
-            tab.isDirty &&
-            tab.filePath.endsWith(".java") &&
-            (!projectPath || tab.filePath.startsWith(`${projectPath}/`)),
-        );
-      if (dirtyProjectJavaFile) {
-        setJavaProjectNavigationStatus(
-          `Save ${dirtyProjectJavaFile.filePath} before reviewing a move or deletion from the saved project model.`,
-        );
-        return;
-      }
-
-      setJavaProjectNavigationStatus(`Opening ${type.path}:${type.line}…`);
-      try {
-        const opened = await selectJavaProjectLocation({
-          filePath: type.path,
-          point: { lineNumber: type.line, column: 1 },
-        });
-        const currentWorkspace = workspace.getContext();
-        if (
-          !opened ||
-          currentWorkspace.isSwitching ||
-          currentWorkspace.isMetadataLoading ||
-          currentWorkspace.workspaceId !== initialWorkspace.workspaceId ||
-          currentWorkspace.generation !== initialWorkspace.generation
-        ) {
-          setJavaProjectNavigationStatus(
-            `Could not open Java source at ${type.path}:${type.line}.`,
-          );
-          return;
-        }
-
-        const newlyDirtyProjectJavaFile = editorStore
-          .getState()
-          .tabs.find(
-            (tab) =>
-              tab.isDirty &&
-              tab.filePath.endsWith(".java") &&
-              (!projectPath || tab.filePath.startsWith(`${projectPath}/`)),
-          );
-        if (newlyDirtyProjectJavaFile || javaWritesInProgressRef.current) {
-          setJavaProjectNavigationStatus(
-            newlyDirtyProjectJavaFile
-              ? `Save ${newlyDirtyProjectJavaFile.filePath} before reviewing a move or deletion from the saved project model.`
-              : "Wait for the current Java write to finish before reviewing another operation.",
-          );
-          return;
-        }
-
-        openJavaRefactoring(operation, {
-          kind: "class",
-          path: type.path,
-          identity: type.qualifiedName,
-        });
-        setJavaProjectNavigationStatus(null);
-      } catch {
-        setJavaProjectNavigationStatus(`Could not open Java source at ${type.path}:${type.line}.`);
-      }
-    },
-    [
-      openJavaRefactoring,
-      selectJavaProjectLocation,
-      canReviewJavaProjectType,
-      javaProjectContext.settings.projectPath,
-      workspace,
-    ],
-  );
-  const openJavaProjectFieldEncapsulation = useCallback(
-    async (field: JavaProjectModelSymbol): Promise<void> => {
-      const initialWorkspace = workspace.getContext();
-      if (
-        javaWritesInProgressRef.current ||
-        initialWorkspace.isSwitching ||
-        initialWorkspace.isMetadataLoading ||
-        !initialWorkspace.workspaceId ||
-        !canReviewJavaProjectField(field)
-      )
-        return;
-
-      const projectPath = javaProjectContext.settings.projectPath
-        .replace(/\\/g, "/")
-        .replace(/^\.\//, "")
-        .replace(/\/$/, "");
-      const dirtyProjectJavaFile = () =>
-        editorStore
-          .getState()
-          .tabs.find(
-            (tab) =>
-              tab.isDirty &&
-              tab.filePath.endsWith(".java") &&
-              (!projectPath || tab.filePath.startsWith(`${projectPath}/`)),
-          );
-      const dirtyFile = dirtyProjectJavaFile();
-      if (dirtyFile) {
-        setJavaProjectNavigationStatus(
-          `Save ${dirtyFile.filePath} before reviewing field encapsulation from the saved project model.`,
-        );
-        return;
-      }
-
-      setJavaProjectNavigationStatus(`Opening ${field.path}:${field.line}…`);
-      try {
-        const opened = await selectJavaProjectLocation({
-          filePath: field.path,
-          point: { lineNumber: field.line, column: 1 },
-        });
-        const currentWorkspace = workspace.getContext();
-        if (
-          !opened ||
-          currentWorkspace.isSwitching ||
-          currentWorkspace.isMetadataLoading ||
-          currentWorkspace.workspaceId !== initialWorkspace.workspaceId ||
-          currentWorkspace.generation !== initialWorkspace.generation
-        ) {
-          setJavaProjectNavigationStatus(
-            `Could not open Java field at ${field.path}:${field.line}.`,
-          );
-          return;
-        }
-        const newlyDirtyFile = dirtyProjectJavaFile();
-        if (newlyDirtyFile || javaWritesInProgressRef.current) {
-          setJavaProjectNavigationStatus(
-            newlyDirtyFile
-              ? `Save ${newlyDirtyFile.filePath} before reviewing field encapsulation.`
-              : "Wait for the current Java write to finish before reviewing another operation.",
-          );
-          return;
-        }
-
-        openJavaRefactoring("encapsulate-field", {
-          kind: "member",
-          path: field.path,
-          identity: field.qualifiedName,
-        });
-        setJavaProjectNavigationStatus(null);
-      } catch {
-        setJavaProjectNavigationStatus(`Could not open Java field at ${field.path}:${field.line}.`);
-      }
-    },
-    [
-      canReviewJavaProjectField,
-      javaProjectContext.settings.projectPath,
-      openJavaRefactoring,
-      selectJavaProjectLocation,
-      workspace,
-    ],
-  );
+  const javaProjectRefactoring = useJavaProjectRefactoringActions({
+    workspaceId: workspace.currentWorkspaceId,
+    generation: workspace.generation,
+    getWorkspaceContext,
+    project: javaProjectContext,
+    capabilities: refactorKitStatus.capabilities,
+    model: currentJavaProjectModel,
+    refactoring: javaRefactoring,
+    isWriting: () => javaWritesInProgressRef.current,
+    getTabs: () => editorStore.getState().tabs,
+    navigate: (path, point, isCurrent) =>
+      navigateToDocumentLocation(path, { kind: "point", point }, isCurrent),
+    setStatus: setJavaProjectNavigationStatus,
+  });
   const refactorKitDiagnostics = useRefactorKitDiagnosticsController({
     refactorKit: refactorKitAdapter,
     status: refactorKitStatus.status,
@@ -5211,6 +4090,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     ...editorStore.getState(), blockReason: gitTransitionBlockReasonRef.current ?? databaseTransitionGuard.reason(),
   }), [databaseTransitionGuard]);
   useEditorCloseGuard(getCloseGuardState, editorCommands.reportError);
+  const diskComparisonTrigger = useRef<HTMLButtonElement>(null);
   const diskComparison = useEditorDiskComparisonController({
     editor: editorViewModel,
     synchronizeDocument: javaLanguage.synchronizeEditorDocument,
@@ -5254,6 +4134,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     port: javaExecutionAdapter,
     workspaceId: workspaceInfo?.id ?? null,
     generation: workspace.generation,
+    getWorkspaceGeneration: workspace.getGeneration,
     enabled: activeActivity === "java-execution" || commandPaletteOpen,
     prepare: () => editorCommands.saveAll({ deferJavaLanguageServiceSync: true }),
     getSourceBreakpoints: sourceBreakpoints.getInitial,
@@ -5578,7 +4459,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     workspace.generation,
   ]);
   const visibleKotlinUsages = activeActivity === "kotlin-usages" &&
-    panelState.layout.visibility.leftSidebar.visible && kotlinSearch?.kind === "usages" &&
+    leftSidebarVisible && kotlinSearch?.kind === "usages" &&
     !libraryDocument && !javaWritesInProgress && activeFilePath === editorFilePath &&
     !(externalDisk.issue?.filePath === editorFilePath && externalDisk.issue.status !== "unchanged") &&
     kotlinSearch.current() ? kotlinSearch : undefined;
@@ -5594,13 +4475,56 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
         ? editorViewModel.bufferVersion(editorFilePath) + 1 : undefined,
     }, captured);
   }, [activeContent, editorFilePath, editorState.tabs, editorViewModel, filteredUsageResult, visibleKotlinUsages]);
+  const toolWorkspace = { workspaceId: workspace.currentWorkspaceId, generation: workspace.generation };
+  const diagnosticUnavailableMessage = [
+    javaCompilerDiagnostics.buildInputNotice?.message ?? unsynchronizedBuildNotice ??
+      kotlinDiagnostics.unavailableReason ??
+      (activeLanguage === "java" ? javaLanguage.diagnosticUnavailableMessage : undefined),
+    buildReport?.compilerDiagnostics?.truncated
+      ? "Java Run omitted some compiler locations because the build report reached its collection limit."
+      : undefined,
+  ].filter(Boolean).join(" ") || undefined;
+  const waitingForJavaDiagnostics = activeLanguage === "java" && readyActiveDocument &&
+    javaLanguage.capabilities.diagnostics && !javaActiveDiagnosticDocument;
+  const bottomTools = desktopBottomTools({
+    terminal: {
+      controller: terminal.controller,
+      state: terminal.state,
+      directoryRequest: terminalDirectoryRequest?.workspaceId === toolWorkspace.workspaceId &&
+        terminalDirectoryRequest.generation === toolWorkspace.generation ? terminalDirectoryRequest : undefined,
+    },
+    http: {
+      ...toolWorkspace,
+      port: httpClientAdapter,
+      activeDocument: !libraryDocument && activeFilePath && /\.(http|rest)$/iu.test(activeFilePath)
+        ? { path: activeFilePath, text: activeContent } : null,
+      getActiveDocument: () => {
+        const current = editorStore.getState();
+        const path = current.activeFilePath;
+        return path && /\.(http|rest)$/iu.test(path) ? { path, text: current.contents[path] ?? "" } : null;
+      },
+    },
+    database: {
+      ...toolWorkspace,
+      authorityRevision: workspace.workspaceInfo?.id === toolWorkspace.workspaceId ? workspace.workspaceInfo.authorityRevision : undefined,
+      jdkHome: javaProjectContext.settings.sdkHome,
+      workspaceSwitching,
+      guard: databaseTransitionGuard,
+    },
+    problems: {
+      projectContextAvailable: hasJavaContext,
+      items: problemItems,
+      notice: diagnosticUnavailableMessage,
+      pendingMessage: waitingForJavaDiagnostics ? "Waiting for JDT LS diagnostics for this file." : undefined,
+      emptyMessage: activeLanguage === "java" && javaCompilerDiagnostics.message && !javaCompilerDiagnostics.result
+        ? javaCompilerDiagnostics.message
+        : "No problems have been reported.",
+      onNavigateProblem: item => { void problemNavigation.navigate(item); },
+    },
+  });
   const shell = useDesktopShellController({
-    getPanelActions: panelStore.getState,
-    loadAiAgentCommands,
-    hasJavaContext,
-    hasDiagnosticNotice: Boolean(kotlinDiagnostics.unavailableReason || javaCompilerDiagnostics.buildInputNotice ||
-      buildReport?.compilerDiagnostics?.truncated),
-    problemItems,
+    getPanelActions,
+    availableToolIds: bottomTools.filter(({ tab }) => !tab.disabled).map(({ tab }) => tab.id),
   });
   const { activateBottomTab } = shell;
   const handleOpenSettings = useSettingsOpenCoordinator({
@@ -5610,6 +4534,50 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     loadWorkspaceMetadata,
     refreshJavaLanguage: javaLanguage.refresh,
     refreshRefactorKitStatus: refactorKitStatus.refresh,
+  });
+  const keymap = useKeymapPreference();
+  const workbenchReady = Boolean(workspaceInfo && !isWorkspaceLoading && !switchingWorkspaceId);
+  const activeAgentDock = agentDock?.generation === workspace.generation && workspaceInfo ? agentDock : undefined;
+  const agentDockOpen = activeAgentDock?.open === true;
+  const workspaceEntry = useWorkspaceEntryController(workspace, workspaceAdapter.repositoryClone, () => {
+    setWorkspacesExpanded(true);
+    revealWorkbenchPanel("leftSidebar");
+    setActiveActivity("explorer");
+  });
+  const openGoToFile = () => {
+    if (workbenchReady) setWorkspaceFileQuickOpen(true);
+  };
+  const showFiles = () => {
+    setFilesExpanded(true);
+    showPanel("leftSidebar");
+    setActiveActivity("explorer");
+  };
+  useWorkbenchShortcuts({
+    preference: keymap.preference,
+    targets: {
+      "workbench.commands": {
+        run: () => setCommandPaletteOpen(!commandPaletteOpen),
+        dialog: "[data-command-palette]",
+      },
+      "workbench.settings": { run: handleOpenSettings },
+      ...(workbenchReady ? {
+        "workspace.go-to-file": {
+          run: () => setWorkspaceFileQuickOpen(!workspaceFileQuickOpen),
+          dialog: "[data-workspace-file-quick-open]",
+        },
+        "workbench.search-everywhere": {
+          run: () => setSearchEverywhereOpen(!searchEverywhereOpen),
+          dialog: "[data-search-everywhere]",
+        },
+        "workbench.show-files": { run: showFiles },
+        "workbench.navigate-back": { run: () => {
+          if (documentNavigation.canGoBack) void documentNavigation.goBack();
+        } },
+        "workbench.navigate-forward": { run: () => {
+          if (documentNavigation.canGoForward) void documentNavigation.goForward();
+        } },
+      } : {}),
+    },
   });
 
   const [focusKotlinFormatter, setFocusKotlinFormatter] = useState(false);
@@ -5624,13 +4592,61 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     handleOpenSettings();
   }, [settings.requestSection, handleOpenSettings]);
   const openJavaProject = useCallback(() => {
-    panelStore.getState().setVisibility("leftSidebar", true);
+    revealWorkbenchPanel("leftSidebar");
     setActiveActivity("java-project-model");
   }, [setActiveActivity]);
+  const adoptCreatedJavaProject = useCallback(async (path: string, authority: JavaProjectContextAuthority) => {
+    const current = () => {
+      const active = getWorkspaceContext();
+      return active.workspaceId === authority.workspaceId && active.generation === authority.generation &&
+        !active.isSwitching && !active.isMetadataLoading;
+    };
+    if (!current()) throw new Error("The workspace changed before the new project could be selected.");
+    javaProjectTextSearch.clear();
+    const settings = { ...javaProjectContext.settings, projectPath: path };
+    javaProjectContext.setSettings(settings);
+    await fileTreeViewModel.loadRoot(current);
+    if (!current()) return;
+    openJavaProject();
+    await javaProjectContext.synchronize({ ...authority, settings });
+  }, [getWorkspaceContext, javaProjectContext, javaProjectTextSearch, openJavaProject]);
   const recoverKotlinSymbolSearch = useCallback((target: "compiler" | "jdk") => {
     if (target === "compiler") openKotlinCompilerSettings();
     else openJavaProject();
   }, [openKotlinCompilerSettings, openJavaProject]);
+  const savedJavaSymbols = useSavedJavaSymbolSearch({
+    capabilities: refactorKitStatus.capabilities,
+    context: javaProjectContext.context,
+    settings: javaProjectContext.settings,
+    workspaceId: workspace.currentWorkspaceId,
+    generation: workspace.generation,
+    ready: workbenchReady,
+    buildRevision: jvmBuildInputRevision.current,
+    getWorkspace: getWorkspaceContext,
+    inputsCurrent: () => !hasBuildDrafts() && !getProjectSyncRequirement() && !javaWritesInProgressRef.current,
+    readSaved: path => editorAdapter.readPreviewContent(path),
+    bufferMatches: (path, savedText) => {
+      const editor = editorStore.getState();
+      const tab = editor.tabs.find(item => item.filePath === path);
+      return !tab || (!tab.isDirty && editor.contents[path] === savedText);
+    },
+    navigate: (path, range, current, signal, savedText) => documentNavigation.navigateToLocation(
+      path, { kind: "range", range, select: true }, current, signal, savedText,
+    ),
+    port: javaSavedSymbolsPort,
+  });
+  const openPreferredJavaSymbolSearch = () => {
+    if (savedJavaSymbols.available) savedJavaSymbols.open();
+    else openJavaWorkspaceSymbolSearch();
+  };
+  useJavaWorkspaceSymbolSearchShortcut(openPreferredJavaSymbolSearch);
+  const javaSymbolSession = javaLanguage.capabilities.workspaceSymbols ? javaLanguageStatus?.generation ?? 0 : null;
+  const workbenchSearchSources = useMemo(() => [
+    workspaceFileSource(searchWorkspaceFiles, openWorkspaceQuickOpenFile),
+    ...(javaSymbolSession === null ? [] : [javaSymbolSource(searchJavaWorkspaceSymbols, navigateSearchEverywhereResult)]),
+    projectTextSource(searchProjectTextEverywhere, navigateSearchEverywhereResult),
+  ], [javaSymbolSession, navigateSearchEverywhereResult, openWorkspaceQuickOpenFile,
+    searchJavaWorkspaceSymbols, searchProjectTextEverywhere, searchWorkspaceFiles]);
   const searchEverywhereKotlinSymbols = useMemo(
     () => kotlinWorkspaceSymbolsAvailable && kotlinWorkspaceSymbolContext
       ? { search: queryKotlinWorkspaceSymbols, open: openKotlinWorkspaceSymbol, recover: recoverKotlinSymbolSearch }
@@ -5696,7 +4712,13 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
       shell: {
         clearClosedPreviews: documentNavigation.clearClosedPreviews,
         resetTerminal: terminal.resetWorkspace,
-        loadFileTree: () => fileTreeViewModel.loadRoot(),
+        loadFileTree: () => {
+          const origin = getWorkspaceContext();
+          return fileTreeViewModel.loadRoot(() => {
+            const current = getWorkspaceContext();
+            return current.workspaceId === origin.workspaceId && current.generation === origin.generation;
+          });
+        },
       },
     };
   });
@@ -5749,85 +4771,24 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     xcom2ProjectBuildRecipe.contribution,
   ]);
 
-  const openWorkspaceFileFromAgent = desktopEditorController.openFileProgrammatically;
-  const javaNavigationQueryCapabilities = useMemo(() => {
-    const features = javaPositionFeatures;
-    const sourceAnalysisQualified =
-      javaProjectContext.context?.semanticAnalysis?.availability !== "unqualified";
-    const common = Boolean(
-      sourceAnalysisQualified &&
-      !javaProjectContext.projectSyncRequirement &&
-      features?.snapshotBound &&
-      features.typedRefusal &&
-      features.bounded,
-    );
-    const projectPath = javaProjectContext.settings.projectPath;
-    const projectPrefix = projectPath && projectPath !== "." ? `${projectPath}/` : "";
-    const hasDirtyJavaBuffers = editorState.tabs.some(
-      (tab) =>
-        tab.isDirty &&
-        tab.filePath.endsWith(".java") &&
-        tab.filePath.startsWith(projectPrefix),
-    );
-    const hasDirtyKotlinBuffers = editorState.tabs.some(tab =>
-      tab.isDirty && tab.filePath.endsWith(".kt") && tab.filePath.startsWith(projectPrefix));
-    const hasOverlayAuthority = Boolean(
-      javaProjectContext.settings.sdkHome.trim() &&
-      javaProjectContext.context?.status === "available",
-    );
-    const supportsJavaOverlays = refactorKitStatus.capabilities?.methods?.some(method =>
-      method.name === "project.context" && method.features?.immutableJavaEditorOverlays === true);
-    const supportsDraftJvmUsages = supportsJavaOverlays && (javaMethodDraftReferences || (hasDirtyKotlinBuffers
-      ? javaMixedJvmDraftReferences || javaMixedDownstreamDraft
-      : features?.javaDraftJvmStaticCompanionFunctionReferences || features?.javaDraftDownstreamKotlinMethodReferences));
-    const admitted = (savedFeature: string, positionFeature: string, overlayFeature: string) =>
-      Boolean(
-        common &&
-        features?.[savedFeature] &&
-        features[positionFeature] &&
-        (!hasDirtyJavaBuffers || (hasOverlayAuthority && features[overlayFeature])),
-      );
-    return {
-      references: Boolean(
-        common && hasOverlayAuthority &&
-        features?.javaSavedSnapshotReferences && features.referencesAtPosition &&
-        (hasDirtyJavaBuffers || hasDirtyKotlinBuffers
-          ? supportsDraftJvmUsages
-          : features.mixedJvmSavedJvmStaticCompanionFunctionReferences ||
-            features.javaSavedLocalJavaMethodReferences),
-      ),
-      typeDefinition: admitted(
-        "javaSavedSnapshotTypeDefinition",
-        "typeDefinitionAtPosition",
-        "javaImmutableEditorOverlayTypeDefinition",
-      ),
-      typeHierarchy: admitted(
-        "javaSavedSnapshotTypeHierarchy",
-        "typeHierarchyAtPosition",
-        "javaImmutableEditorOverlayTypeHierarchy",
-      ),
-      callHierarchy: admitted(
-        "javaSavedSnapshotCallHierarchy",
-        "callHierarchyAtPosition",
-        "javaImmutableEditorOverlayCallHierarchy",
-      ),
-      implementations: admitted(
-        "javaSavedSnapshotImplementations",
-        "implementationsAtPosition",
-        "javaImmutableEditorOverlayImplementations",
-      ),
-    };
-  }, [
+  const openWorkbenchTerminal = useCallback(() => {
+    revealWorkbenchPanel("bottomPanel");
+    activateBottomTab("terminal");
+  }, [activateBottomTab]);
+  const javaNavigationQueryCapabilities = useMemo(() => resolveJavaNavigationCapabilities({
+    methods: javaNavigationMethods,
+    tabs: editorState.tabs,
+    projectPath: javaProjectContext.settings.projectPath,
+    sdkHome: javaProjectContext.settings.sdkHome,
+    context: javaProjectContext.context,
+    needsSync: Boolean(javaProjectContext.projectSyncRequirement),
+  }), [
     editorState.tabs,
-    javaMixedJvmDraftReferences,
-    javaMixedDownstreamDraft,
-    javaMethodDraftReferences,
-    javaPositionFeatures,
+    javaNavigationMethods,
     javaProjectContext.context,
     javaProjectContext.settings.projectPath,
     javaProjectContext.settings.sdkHome,
     javaProjectContext.projectSyncRequirement,
-    refactorKitStatus.capabilities,
   ]);
   const isJavaPositionAvailable = Boolean(
     activeLanguage === "java" &&
@@ -5859,6 +4820,9 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
   // References controls and the badge match javaAvailability. No evidence is
   // fabricated: available is true only when the Java navigation capability is
   // genuinely available for the authorized workspace.
+  const getWebStructureDocument = useCallback(() => libraryDocument ? null :
+    readWebStructureDocument(editorStore.getState(), editorViewModel), [libraryDocument]);
+  const webStructureDocument = getWebStructureDocument();
   const activityContributions = useMemo<
     readonly Readonly<PanelLayoutActivityContribution>[]
   >(() => {
@@ -5871,71 +4835,9 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
               available: false,
               lastError: refactorKitSymbolNavigation.javaAvailabilityReason ?? undefined,
             };
+    const structureActive = activeActivity === "structure" &&
+      !workspaceMetadataLoading && !workspaceSwitching && !workspace.isLoading;
     return Object.freeze([
-      Object.freeze({
-        id: "pi-agent",
-        label: "Agent",
-        title: "AI Workbench",
-        content: (
-          <AgentWorkbench
-            launcher={agentHarnessLauncher}
-            workspaceId={workspace.currentWorkspaceId}
-            generation={workspace.generation}
-            enabled={!workspace.isLoading && !workspaceSwitching && !workspaceMetadataLoading}
-            isWorkspaceCurrent={() => {
-              const context = getWorkspaceContext();
-              return !context.isSwitching && !context.isMetadataLoading &&
-                context.workspaceId === workspace.currentWorkspaceId && context.generation === workspace.generation;
-            }}
-            openTerminal={() => {
-              panelStore.getState().setVisibility("bottomPanel", true);
-              activateBottomTab("terminal");
-            }}
-          >
-            <PiWorkspaceAgentActivity
-              port={piWorkspaceAgentAdapter}
-              createChangesReview={createDesktopChangesReview}
-              workspace={workspaceInfo}
-              workspaceGeneration={javaWorkspaceGeneration}
-              onOpenWorkspaceFile={async (node) => {
-                await openWorkspaceFileFromAgent(node, true);
-              }}
-              onOpenRange={(path, startLine, endLine) => {
-                void (async () => {
-                  const context = getWorkspaceContext();
-                  if (context.isSwitching || context.isMetadataLoading || context.workspaceId !== workspaceInfo?.id || context.generation !== javaWorkspaceGeneration) return;
-                  const outcome = await new TauriEditorOpenRangeAdapter(workspaceInfo.rootPath).openRange({
-                    path,
-                    startLine,
-                    endLine,
-                  });
-                  if (outcome.kind === "unavailable") {
-                    console.warn("[PiWorkspaceAgent] editor_open_range unavailable", {
-                      path,
-                      startLine,
-                      endLine,
-                      reason: outcome.reason,
-                    });
-                    return;
-                  }
-                  const current = getWorkspaceContext();
-                  if (current.isSwitching || current.isMetadataLoading || current.workspaceId !== context.workspaceId || current.generation !== context.generation) return;
-                  // Native validation resolves the source; renderer navigation opens it.
-                  await documentNavigation.navigateToLocation(path, {
-                    kind: "range",
-                    range: {
-                      start: { line: startLine - 1, character: 0 },
-                      end: { line: endLine, character: 0 },
-                    },
-                  });
-                })().catch(() => {
-                  console.warn("[PiWorkspaceAgent] source range is unavailable; refresh Git Changes.");
-                });
-              }}
-            />
-          </AgentWorkbench>
-        ),
-      } satisfies PanelLayoutActivityContribution),
       ...xcom2ProjectActivityContributions,
       Object.freeze({
         id: "git-source-control",
@@ -5943,187 +4845,64 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
         title: "Local Git changes, staging, commits and history",
         content: <GitWorkspacePanel controller={gitWorkspace} />,
       } satisfies PanelLayoutActivityContribution),
-      Object.freeze({
-        id: "java-structure",
-        label: "Java Structure",
-        title: "Types, fields and methods in the current Java file",
-        content: <JavaStructurePanel
-          active={activeActivity === "java-structure" && !workspaceMetadataLoading && !workspaceSwitching && !workspace.isLoading}
-          workspaceId={workspace.currentWorkspaceId}
-          generation={workspace.generation}
-          document={readJavaStructureDocument()}
-          semantics={libraryDocument ? undefined : javaSemantics}
-          capable={javaLanguage.status?.capabilities.documentSymbols === true}
-          isCurrent={() => {
-            const context = getWorkspaceContext();
-            return context.workspaceId === workspace.currentWorkspaceId && context.generation === workspace.generation &&
-              !context.isSwitching && !context.isMetadataLoading;
-          }}
-          getCurrentDocument={readJavaStructureDocument}
-          reveal={(path, range, isCurrent) => documentNavigation.revealCurrentLocation(path, { kind: "range", range }, isCurrent)}
-        />,
-      } satisfies PanelLayoutActivityContribution),
-      ...(kotlinDocument ? [{
-        id: "kotlin-structure",
-        label: "Kotlin Structure",
-        title: "Compiler-backed declarations in the current Kotlin file",
-        content: <KotlinStructurePanel
-          key={kotlinCompilerRevision}
-          active={activeActivity === "kotlin-structure" && !workspaceMetadataLoading && !workspaceSwitching && !workspace.isLoading}
-          searchRequested={!commandPaletteOpen && kotlinSymbolSearch?.current() === true && !kotlinSymbolSearch.status}
-          searchStatus={kotlinSymbolSearch?.current() ? kotlinSymbolSearch.status : undefined}
-          onSearchReady={() => setKotlinSymbolSearch(current => current === kotlinSymbolSearch ? undefined : current)}
-          workspaceId={workspace.currentWorkspaceId}
-          workspaceGeneration={workspace.generation}
-          runtimeRevision={kotlinDocument.path.endsWith(".kts") ? scriptAssistanceRuntime.key : projectNavigationRuntime.key}
-          settings={{
+      Object.freeze(structureActivity({
+        active: structureActive,
+        languageId: kotlinDocument ? "kotlin" : webStructureDocument?.languageId ?? (libraryDocument ? "java" : activeLanguage),
+        workspaceId: workspace.currentWorkspaceId,
+        generation: workspace.generation,
+        getWorkspaceContext,
+        reveal: (path, range, current) =>
+          documentNavigation.revealCurrentLocation(path, { kind: "range", range }, current),
+      }, [
+        javaStructureView({
+          document: readJavaStructureDocument(),
+          semantics: libraryDocument ? undefined : javaSemantics,
+          capable: javaLanguage.status?.capabilities.documentSymbols === true,
+          getCurrentDocument: readJavaStructureDocument,
+        }),
+        ...(kotlinDocument ? [kotlinStructureView({
+          document: kotlinDocument,
+          searchRequested: !commandPaletteOpen && kotlinSymbolSearch?.current() === true && !kotlinSymbolSearch.status,
+          searchStatus: kotlinSymbolSearch?.current() ? kotlinSymbolSearch.status : undefined,
+          onSearchReady: () => setKotlinSymbolSearch(current => current === kotlinSymbolSearch ? undefined : current),
+          runtimeRevision: kotlinDocument.path.endsWith(".kts") ? scriptAssistanceRuntime.key : projectNavigationRuntime.key,
+          settings: {
             projectPath: javaProjectContext.settings.projectPath,
             sdkHome: javaProjectContext.settings.sdkHome,
             mavenRepository: javaProjectContext.settings.mavenRepository,
             activeMavenProfiles: javaProjectContext.settings.activeMavenProfiles,
             inactiveMavenProfiles: javaProjectContext.settings.inactiveMavenProfiles,
             gradleContext: kotlinDocument.path.endsWith(".kt") ? kotlinGradleContext : undefined,
-          }}
-          document={kotlinDocument}
-          getCurrentDocument={readKotlinOutlineDocument}
-          getProjectContextRevision={getKotlinProjectContextRevision}
-          loadSaved={loadSavedKotlinSource}
-          openCompilerSettings={openKotlinCompilerSettings}
-          openJavaProject={openJavaProject}
-          beginReveal={beginKotlinResultNavigation}
-          isWorkspaceCurrent={() => {
-            const context = getWorkspaceContext();
-            return context.workspaceId === workspace.currentWorkspaceId && context.generation === workspace.generation
-              && !context.isSwitching && !context.isMetadataLoading;
-          }}
-          read={(request, isCurrent, signal) =>
-            runKotlinQuery(() => readKotlinStructure(request, kotlinScriptCancellation ? signal : undefined), isCurrent)}
-          readProjectDraft={kotlinProjectDraftOutlineAvailable ? (request, version, companions, isCurrent, signal, savedText) =>
-            runKotlinQuery(() => readKotlinDraftOutline(
-              { ...request, text: savedText }, { text: request.text, version, companions },
-              kotlinCancellation ? signal : undefined,
-            ), isCurrent) : undefined}
-          savedScriptAvailable={kotlinScriptOutlineAvailable}
-          readScriptDraft={kotlinScriptDraftOutlineAvailable ? (request, version, isCurrent, signal, savedText) =>
-            runKotlinQuery(() => readKotlinScriptDraftOutline(
-              { ...request, text: savedText }, { text: request.text, version },
-              kotlinScriptCancellation ? signal : undefined,
-            ), isCurrent) : undefined}
-          reveal={(path, range, isCurrent) => documentNavigation.revealCurrentLocation(path, { kind: "range", range }, isCurrent)}
-        />,
-      } satisfies PanelLayoutActivityContribution] : []),
-      ...(projectSymbolDiscoveryStatus || kotlinProjectSymbolDiscovery?.status === "waiting" ||
-        (kotlinWorkspaceSymbolsAvailable && kotlinWorkspaceSymbolContext) ? [{
-        id: "kotlin-project-symbols",
-        label: "Kotlin Project Symbols",
-        title: "Search saved symbols in evaluated Kotlin source sets",
-        content: projectSymbolDiscoveryStatus || kotlinProjectSymbolDiscovery?.status === "waiting"
-          ? <section className="space-y-2 p-3 text-sm" aria-label="Kotlin Project Symbols">
-            {projectSymbolDiscoveryStatus === "waiting" && <p role="status">Waiting for RefactorKit capability discovery…</p>}
-            {projectSymbolDiscoveryStatus === "unsupported" && <p role="alert">RefactorKit does not support Kotlin project symbol search.</p>}
-          </section> : <KotlinWorkspaceSymbolsPanel
-          key={kotlinSymbolScope.key}
-          focusSearch={!commandPaletteOpen}
-          search={queryKotlinWorkspaceSymbols}
-          open={openKotlinWorkspaceSymbol}
-          recover={recoverKotlinSymbolSearch}
-        />,
-      } satisfies PanelLayoutActivityContribution] : []),
-      ...(kotlinSearch?.current() ? [{
-        id: `kotlin-${kotlinSearch.kind}`,
-        label: kotlinSearchTitle,
-        title: kotlinSearchTitle,
-        content: <section className="space-y-2 p-3 text-sm" aria-label={kotlinSearchTitle}>
-          <p role="status">{kotlinSearch.message}</p>
-          {kotlinSearch.kind === "usages" && availableUsageFilters.length > 1 && (
-            <label className="flex flex-wrap items-center gap-2">
-              Filter usages
-              <select className="rounded border border-[var(--border-default)] bg-[var(--surface-panel)] px-2 py-1"
-                value={selectedUsageFilter} onChange={event => selectUsageFilter(event.target.value)}>
-                {availableUsageFilters.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
-              </select>
-            </label>
-          )}
-          {kotlinSearch.kind === "usages" && selectedUsageFilter !== "all" && (
-            <p aria-live="polite">
-              Showing {kotlinUsageLocations?.length} of {returnedUsageCount} returned usages.
-            </p>
-          )}
-          {kotlinSearch.kind === "usages" && canStepKotlinUsages && (
-            <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Kotlin usage navigation">
-              <button type="button" className="rounded border px-2 py-1 hover:bg-[var(--highlight-bg)]"
-                aria-label="Previous Kotlin usage" aria-keyshortcuts="Shift+F4" title="Previous usage (Shift+F4)"
-                onClick={() => { void stepKotlinUsage(-1); }}>Previous</button>
-              <button type="button" className="rounded border px-2 py-1 hover:bg-[var(--highlight-bg)]"
-                aria-label="Next Kotlin usage" aria-keyshortcuts="F4" title="Next usage (F4)"
-                onClick={() => { void stepKotlinUsage(1); }}>Next</button>
-              <span aria-live="polite">
-                {kotlinUsageIndex >= 0 ? `${kotlinUsageIndex + 1} of ${kotlinUsageLocations?.length}` : ""}
-              </span>
-            </div>
-          )}
-          {(kotlinSearch.recovery === "compiler" || kotlinSearch.recovery === "both") && (
-            <button type="button" className="underline" onClick={openKotlinCompilerSettings}>Open Kotlin compiler settings</button>
-          )}
-          {(kotlinSearch.recovery === "jdk" || kotlinSearch.recovery === "both" || kotlinSearch.recovery === "project-sync") && (
-            <button type="button" className="underline" onClick={openJavaProject}>Open Java Project</button>
-          )}
-          {(kotlinSearch.kind === "usages" ? filteredUsageResult : kotlinSearch.result)?.groups
-            .filter(group => group.locations.length > 0).map(group =>
-            <div key={group.title ?? "results"} role={group.title ? "group" : undefined} aria-label={group.title}>
-              {group.title && <h3 className="font-medium">{group.title}</h3>}
-              <ul>{group.locations.map(location => {
-                const { line, character } = location.range.start;
-                return <li key={`${location.path}:${line}:${character}`}>
-                  {location.accessKind && <span className="block text-xs text-muted-foreground">
-                    {{ read: "Read", write: "Write", "read-write": "Read and write", "callable-reference": "Callable reference",
-                      "copy-argument": "Copy argument" }[location.accessKind]}
-                  </span>}
-                  <KotlinSearchResultLink location={location} current={kotlinUsageLocations?.[kotlinUsageIndex] === location}
-                    onOpen={kotlinSearch.kind === "usages" && group.title !== "Declaration" ? selectKotlinUsage : openKotlinSearchResult} />
-                  {location.callSites?.length ? <ul className="ml-3 border-l pl-2" aria-label={`Call sites for ${location.name}`}>
-                    {location.callSites.map(site => (
-                      <li key={`${site.path}:${site.range.start.line}:${site.range.start.character}`}>
-                        <KotlinSearchResultLink location={site} onOpen={openKotlinSearchResult} />
-                      </li>
-                    ))}
-                  </ul> : null}
-                </li>;
-              })}</ul>
-            </div>)}
-        </section>,
-      } satisfies PanelLayoutActivityContribution] : []),
-      Object.freeze({
-        id: "java-execution",
-        label: "Java Run",
-        title: "Java build, tests, run and debugger",
-        content: (
-          <JavaExecutionPanel
-            controller={javaExecution}
-            onOpenJavaProject={openJavaProject}
-            onOpenKotlinCompilerSettings={openKotlinCompilerSettings}
-            kotlinCompilerRevision={kotlinCompilerRevision}
-            sourceBreakpoints={sourceBreakpoints}
-            coverageSourcePaths={coverageSourcePaths}
-            onOpenCompilerSource={diagnostic => { void openCompilerLocation(diagnostic); }}
-            onOpenCoverageSource={(path, line) => {
-              const context = getWorkspaceContext();
-              const captured = javaExecution.coverageProjectContext;
-              if (!captured || context.isSwitching || context.isMetadataLoading ||
-                context.workspaceId !== captured.workspaceId || context.generation !== captured.generation ||
-                !captured.isDocumentCurrent?.(path)) return;
-              void documentNavigation.navigateToLocation(path, {
-                kind: "point",
-                point: { lineNumber: line, column: 1 },
-              });
-            }}
-            onOpenTestSource={openReportedJavaTestSource}
-          />
-        ),
-      } satisfies PanelLayoutActivityContribution),
+          },
+          getCurrentDocument: readKotlinOutlineDocument,
+          getProjectContextRevision: getKotlinProjectContextRevision,
+          loadSaved: loadSavedKotlinSource,
+          openCompilerSettings: openKotlinCompilerSettings,
+          openJavaProject,
+          beginReveal: beginKotlinResultNavigation,
+          savedScriptAvailable: kotlinScriptOutlineAvailable,
+        }, {
+          compilerRevision: kotlinCompilerRevision,
+          reads: runKotlinQuery,
+          scriptCancellation: kotlinScriptCancellation,
+          draftCancellation: kotlinCancellation,
+          projectDraft: kotlinProjectDraftOutlineAvailable,
+          scriptDraft: kotlinScriptDraftOutlineAvailable,
+        })] : []),
+        ...(webStructureDocument ? [webStructureView(
+          webStructureDocument, refactorKitStatus.capabilities, refactorKitSymbolNavigation,
+          getWebStructureDocument, (path) => editorAdapter.readPreviewContent(path), () => {
+            refactorKitSymbolNavigation.setLanguage(webStructureDocument.languageId);
+            revealWorkbenchPanel("leftSidebar");
+            setShowCSearch(false);
+            setActiveActivity("search");
+          },
+        )] : []),
+      ])),
       Object.freeze({
         id: "java-intelligence",
-        label: "Java Intelligence",
+        group: desktopToolActivities.navigation,
+        label: "Java",
         title: "Java symbol navigation",
         content: (
           <JavaIntelligencePanel
@@ -6152,7 +4931,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
             onNavigateJavaPosition={navigateJavaPosition}
             onQueryJavaReferences={queryJavaReferencesAtCursor}
             onQueryJavaDefinitions={queryJavaPanelDefinitions}
-            javaDefinitionScope={JSON.stringify([
+            javaCursorScope={JSON.stringify([
               workspace.currentWorkspaceId,
               workspace.generation,
               javaLanguage.javaSemantics?.context?.generation,
@@ -6163,8 +4942,9 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
             onNavigateJavaDefinition={navigateJavaDefinition}
             onQueryJavaCallHierarchy={queryJavaCallHierarchyAtCursor}
             onCancelJavaCallHierarchy={cancelJavaCallHierarchy}
-            onNavigateJavaReference={navigateJavaReference}
-            onNavigateJavaCallHierarchy={navigateJavaReference}
+            onCancelJavaReferences={cancelJavaReferences}
+            onNavigateJavaReference={navigateJdtReference}
+            onNavigateJavaCallHierarchy={navigateJdtCallHierarchy}
             status={javaNavigationPanelStatus}
             capabilities={refactorKitStatus.capabilities}
             isChecking={refactorKitStatus.isChecking}
@@ -6191,9 +4971,84 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
           />
         ),
       } satisfies PanelLayoutActivityContribution),
+      ...(projectSymbolDiscoveryStatus || kotlinProjectSymbolDiscovery?.status === "waiting" ||
+        (kotlinWorkspaceSymbolsAvailable && kotlinWorkspaceSymbolContext) ? [{
+        id: "kotlin-project-symbols",
+        group: desktopToolActivities.navigation,
+        label: "Kotlin Project Symbols",
+        title: "Search saved symbols in evaluated Kotlin source sets",
+        content: projectSymbolDiscoveryStatus || kotlinProjectSymbolDiscovery?.status === "waiting"
+          ? <section className="space-y-2 p-3 text-sm" aria-label="Kotlin Project Symbols">
+            {projectSymbolDiscoveryStatus === "waiting" && <p role="status">Waiting for RefactorKit capability discovery…</p>}
+            {projectSymbolDiscoveryStatus === "unsupported" && <p role="alert">RefactorKit does not support Kotlin project symbol search.</p>}
+          </section> : <KotlinWorkspaceSymbolsPanel
+          key={kotlinSymbolScope.key}
+          focusSearch={!commandPaletteOpen}
+          search={queryKotlinWorkspaceSymbols}
+          open={openKotlinWorkspaceSymbol}
+          recover={recoverKotlinSymbolSearch}
+        />,
+      } satisfies PanelLayoutActivityContribution] : []),
+      ...(kotlinSearch?.current() ? [{
+        id: `kotlin-${kotlinSearch.kind}`,
+        group: desktopToolActivities.navigation,
+        label: kotlinSearchTitle,
+        title: kotlinSearchTitle,
+        content: <KotlinSearchPanel
+          title={kotlinSearchTitle}
+          message={kotlinSearch.message}
+          result={kotlinSearch.kind === "usages" ? filteredUsageResult : kotlinSearch.result}
+          recovery={kotlinSearch.recovery}
+          usage={kotlinSearch.kind === "usages" ? {
+            filters: availableUsageFilters,
+            filter: selectedUsageFilter,
+            count: kotlinUsageLocations?.length ?? 0,
+            returnedCount: returnedUsageCount,
+            canStep: canStepKotlinUsages,
+            current: kotlinUsageLocations?.[kotlinUsageIndex],
+            currentIndex: kotlinUsageIndex,
+            selectFilter: selectUsageFilter,
+            select: selectKotlinUsage,
+            step: stepKotlinUsage,
+          } : undefined}
+          open={openKotlinSearchResult}
+          openCompilerSettings={openKotlinCompilerSettings}
+          openJavaProject={openJavaProject}
+        />,
+      } satisfies PanelLayoutActivityContribution] : []),
+      Object.freeze({
+        id: "java-execution",
+        group: desktopToolActivities.run,
+        label: "JVM execution",
+        title: "Java build, tests, run and debugger",
+        content: (
+          <JavaExecutionPanel
+            controller={javaExecution}
+            onOpenJavaProject={openJavaProject}
+            onOpenKotlinCompilerSettings={openKotlinCompilerSettings}
+            kotlinCompilerRevision={kotlinCompilerRevision}
+            sourceBreakpoints={sourceBreakpoints}
+            coverageSourcePaths={coverageSourcePaths}
+            onOpenCompilerSource={diagnostic => { void openCompilerLocation(diagnostic); }}
+            onOpenCoverageSource={(path, line) => {
+              const context = getWorkspaceContext();
+              const captured = javaExecution.coverageProjectContext;
+              if (!captured || context.isSwitching || context.isMetadataLoading ||
+                context.workspaceId !== captured.workspaceId || context.generation !== captured.generation ||
+                !captured.isDocumentCurrent?.(path)) return;
+              void documentNavigation.navigateToLocation(path, {
+                kind: "point",
+                point: { lineNumber: line, column: 1 },
+              });
+            }}
+            onOpenTestSource={openReportedJavaTestSource}
+          />
+        ),
+      } satisfies PanelLayoutActivityContribution),
       Object.freeze({
         id: "java-project-model",
-        label: "Java Project",
+        group: desktopToolActivities.project,
+        label: "JVM project model",
         title: "Java project model from the RefactorKit engine",
         content: (
           <JavaProjectModelPanel
@@ -6211,7 +5066,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                 workspaceId: javaWorkspaceId,
                 generation: javaWorkspaceGeneration,
               });
-              panelStore.getState().setVisibility("bottomPanel", true);
+              revealWorkbenchPanel("bottomPanel");
               activateBottomTab("terminal");
             } : undefined}
             refactorKitPort={refactorKitAdapter}
@@ -6268,21 +5123,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
             searchController={javaProjectTextSearch}
             searchFocusRequest={javaProjectTextSearchFocus}
             onSearchFocusRequestHandled={handleJavaProjectTextSearchFocusHandled}
-            onProjectCreated={async (path, authority) => {
-              const current = () => {
-                const active = getWorkspaceContext();
-                return active.workspaceId === authority.workspaceId &&
-                  active.generation === authority.generation &&
-                  !active.isSwitching && !active.isMetadataLoading;
-              };
-              if (!current())
-                throw new Error("The workspace changed before the new project could be selected.");
-              javaProjectTextSearch.clear();
-              const settings = { ...javaProjectContext.settings, projectPath: path };
-              javaProjectContext.setSettings(settings);
-              await fileTreeViewModel.loadRoot(current);
-              await javaProjectContext.synchronize({ ...authority, settings });
-            }}
+            onProjectCreated={adoptCreatedJavaProject}
             gradleImportEnabled={gradleImportEnabled}
             onGradleImportAuthorizationChange={(enabled) =>
               setAuthorizedGradleImportScope(enabled ? gradleImportScope : null)
@@ -6297,38 +5138,15 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
             suggestedSdkHome={
               javaExecution.capabilities?.effectiveJdkHome ?? javaExecution.capabilities?.jdkHome
             }
-            onNavigateLocation={(location) => {
-              setJavaProjectNavigationStatus(`Opening ${location.path}:${location.line}…`);
-              void refactorKitSymbolNavigation
-                .selectJavaReference({
-                  filePath: location.path,
-                  point: { lineNumber: location.line, column: location.column ?? 1 },
-                })
-                .then((opened) => {
-                  setJavaProjectNavigationStatus(
-                    opened
-                      ? null
-                      : `Could not open Java source at ${location.path}:${location.line}.`,
-                  );
-                })
-                .catch(() => {
-                  setJavaProjectNavigationStatus(
-                    `Could not open Java source at ${location.path}:${location.line}.`,
-                  );
-                });
-            }}
-            canRefactorType={canReviewJavaProjectType}
-            onRefactorType={(operation, type) => {
-              void openJavaProjectTypeRefactoring(operation, type);
-            }}
-            canEncapsulateField={canReviewJavaProjectField}
-            onEncapsulateField={(field) => {
-              void openJavaProjectFieldEncapsulation(field);
-            }}
-            canRefactorPackage={canReviewJavaProjectPackage}
-            onRefactorPackage={openJavaProjectPackageRefactoring}
-            canMoveSourceRoot={canReviewJavaSourceRootMove}
-            onMoveSourceRoot={openJavaProjectSourceRootMove}
+            onNavigateLocation={javaProjectRefactoring.navigate}
+            canRefactorType={(operation, type) => javaProjectRefactoring.canReview({ operation, type })}
+            onRefactorType={(operation, type) => { void javaProjectRefactoring.review({ operation, type }); }}
+            canEncapsulateField={(field) => javaProjectRefactoring.canReview({ operation: "encapsulate-field", field })}
+            onEncapsulateField={(field) => { void javaProjectRefactoring.review({ operation: "encapsulate-field", field }); }}
+            canRefactorPackage={(pkg) => javaProjectRefactoring.canReview({ operation: "move-package", pkg })}
+            onRefactorPackage={(pkg) => { void javaProjectRefactoring.review({ operation: "move-package", pkg }); }}
+            canMoveSourceRoot={(sourceRoot) => javaProjectRefactoring.canReview({ operation: "move-source-root", sourceRoot })}
+            onMoveSourceRoot={(sourceRoot) => { void javaProjectRefactoring.review({ operation: "move-source-root", sourceRoot }); }}
             onRevealGeneratedSourceRoot={revealGeneratedJavaSourceRoot}
             onOpenGradleBuildScript={({ path, contentSha256 }) => {
               const signal = beginKotlinResultNavigation();
@@ -6365,6 +5183,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     ]);
   }, [
     activeActivity,
+    activeLanguage,
     activeFilePath,
     workspace.currentWorkspaceId,
     workspace.generation,
@@ -6376,6 +5195,9 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     javaSemantics,
     readJavaStructureDocument,
     kotlinDocument,
+    webStructureDocument,
+    getWebStructureDocument,
+    refactorKitSymbolNavigation,
     kotlinProjectSymbolDiscovery?.status,
     projectSymbolDiscoveryStatus,
     kotlinWorkspaceSymbolsAvailable,
@@ -6414,14 +5236,14 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     selectKotlinUsage,
     stepKotlinUsage,
     openKotlinSearchResult,
-    openWorkspaceFileFromAgent,
+    openFileProgrammatically,
+    openWorkbenchTerminal,
     coverageSourcePaths,
     getWorkspaceContext,
     gradleImportEnabled,
     gradleImportScope,
     terminal.state.capabilities?.available,
     terminal.controller,
-    agentHarnessLauncher,
     activateBottomTab,
     workspaceInfo,
     javaWorkspaceId,
@@ -6454,7 +5276,9 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     cancelJavaDefinitions,
     queryJavaCallHierarchyAtCursor,
     cancelJavaCallHierarchy,
-    navigateJavaReference,
+    cancelJavaReferences,
+    navigateJdtReference,
+    navigateJdtCallHierarchy,
     openReportedJavaTestSource,
     refactorKitStatus.capabilities,
     refactorKitStatus.isChecking,
@@ -6462,21 +5286,15 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     javaProjectModel,
     javaProjectContext,
     recoverSavedJavaSources,
+    adoptCreatedJavaProject,
     javaProjectTextSearch,
     beginJavaProjectWrite,
     reconcileMavenModuleRenameChanges,
     mavenModuleRenameTransaction,
     onMavenModuleRenameSourceChanged,
-    canReviewJavaProjectType,
-    canReviewJavaProjectField,
-    canReviewJavaProjectPackage,
-    openJavaProjectPackageRefactoring,
-    canReviewJavaSourceRootMove,
-    openJavaProjectSourceRootMove,
+    javaProjectRefactoring,
     revealGeneratedJavaSourceRoot,
     openJavaRefactoring,
-    openJavaProjectTypeRefactoring,
-    openJavaProjectFieldEncapsulation,
     javaWritesInProgress,
     javaTransactionRecovery,
     javaRefactoring,
@@ -6492,63 +5310,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     }
   }, [activeActivity, xcom2ProjectActivityContributions]);
 
-  /** Bottom panel tabs configuration. */
-  const diagnosticUnavailableMessage = [
-    javaCompilerDiagnostics.buildInputNotice?.message ?? unsynchronizedBuildNotice ??
-      kotlinDiagnostics.unavailableReason ??
-      (activeLanguage === "java" ? javaLanguage.diagnosticUnavailableMessage : undefined),
-    buildReport?.compilerDiagnostics?.truncated
-      ? "Java Run omitted some compiler locations because the build report reached its collection limit."
-      : undefined,
-  ].filter(Boolean).join(" ") || undefined;
-  const bottomTabs: BottomPanelTab[] = [
-    {
-      id: "terminal",
-      label: "Terminal",
-      icon: <Icon type="terminal" size={14} />,
-      title: "Integrated terminal",
-      scope: "core",
-      isActive: shell.activeBottomTab === "terminal",
-    },
-    {
-      id: "http-client",
-      label: "HTTP Client",
-      title: "Send a bounded HTTP request and inspect its response",
-      scope: "core",
-      isActive: shell.activeBottomTab === "http-client",
-    },
-    {
-      id: "database",
-      label: "Database",
-      title: "Connect to a JDBC database, inspect schema and run SQL",
-      scope: "core",
-      isActive: shell.activeBottomTab === "database",
-    },
-    ...(shell.shouldShowProblems
-      ? [
-          {
-            id: "problems",
-            label: diagnosticUnavailableMessage ? "Problems · incomplete" : "Problems",
-            icon: <Icon type="circle-filled" size={10} />,
-            title: diagnosticUnavailableMessage ?? "Problems in the current project",
-            scope: "project" as const,
-            isActive: shell.activeBottomTab === "problems",
-            badge: {
-              count: problemItems.length,
-              severity: shell.problemSeverity,
-              ariaLabel: `${problemItems.length} ${problemItems.length === 1 ? "problem" : "problems"}`,
-            },
-          },
-        ]
-      : []),
-  ];
-  const currentWorkspaceId = workspaceInfo?.id ?? workspaceRegistry?.currentWorkspaceId ?? null;
   const displayedLanguageServiceStatus = javaLanguage.status;
-  const workspaceHeaderLabel = isWorkspaceLoading
-    ? "Workspace: loading…"
-    : workspaceInfo
-      ? `Workspace: ${workspaceInfo.name}`
-      : null;
   const executionCommands = workspaceInfo && !workspace.isLoading
     ? javaExecutionCommands(javaExecution, openJavaExecution) : [];
   useJavaExecutionShortcuts({
@@ -6565,8 +5327,16 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
       id: "workbench.settings",
       label: "Open Settings",
       category: "Workbench",
+      shortcut: shortcutLabel(keymap.preference, "workbench.settings"),
       run: handleOpenSettings,
     },
+    {
+      id: "workbench.reset-panel-layout",
+      label: "Reset Panel Layout",
+      category: "Workbench",
+      run: resetPanelLayout,
+    },
+    ...workspaceEntry.commands,
   ];
   if (canStepKotlinUsages) commandPaletteCommands.push(
     { id: "kotlin.usages.next", label: "Next Kotlin Usage", category: "Kotlin", shortcut: "F4", run: () => stepKotlinUsage(1) },
@@ -6641,11 +5411,13 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     if (available) commandPaletteCommands.push({ id, label, category: "Kotlin", run });
   }
   if (documentNavigation.canGoBack) commandPaletteCommands.push({
-    id: "workbench.navigate-back", label: "Navigate Back", category: "Workbench", shortcut: "Ctrl/Cmd+Alt+Left",
+    id: "workbench.navigate-back", label: "Navigate Back", category: "Workbench",
+    shortcut: shortcutLabel(keymap.preference, "workbench.navigate-back"),
     run: async () => { await documentNavigation.goBack(); },
   });
   if (documentNavigation.canGoForward) commandPaletteCommands.push({
-    id: "workbench.navigate-forward", label: "Navigate Forward", category: "Workbench", shortcut: "Ctrl/Cmd+Alt+Right",
+    id: "workbench.navigate-forward", label: "Navigate Forward", category: "Workbench",
+    shortcut: shortcutLabel(keymap.preference, "workbench.navigate-forward"),
     run: async () => { await documentNavigation.goForward(); },
   });
   if (problemItems.length && workspaceInfo && !workspace.isLoading) commandPaletteCommands.push(
@@ -6707,6 +5479,29 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
       });
     }
   }
+  if (savedCCursorCommands.length && activeFilePath?.endsWith(".c") && !libraryDocument && !javaWritesInProgress) {
+    const path = activeFilePath;
+    for (const command of savedCCursorCommands) {
+      commandPaletteCommands.push({
+        id: command.id, label: command.label, category: "C",
+        shortcut: command.kind === "definition" ? "F12" : command.kind === "references" ? "Shift+F12" : "F2",
+        run: () => {
+          const point = editorViewModel.cursorPosition(path);
+          if (point) return command.run(path, point);
+        },
+      });
+    }
+  }
+  if (cCursorAvailable && activeFilePath?.endsWith(".c") && !libraryDocument && !savedC.approved) {
+    commandPaletteCommands.push({
+      id: "c.configure-cursor-navigation", label: "Configure C Navigation", category: "C", run: showSavedCSearch,
+    });
+  }
+  if (cRename.canOpenUndo && !javaWritesInProgress) {
+    commandPaletteCommands.push({
+      id: "c.undo-last-rename", label: "Undo Last C Rename", category: "C", run: cRename.openUndo,
+    });
+  }
   if (canSearchKotlinDocument && workspaceInfo && !workspace.isLoading) commandPaletteCommands.push({
     id: "kotlin.document-symbols", label: "Go to Kotlin Symbol in File", category: "Kotlin",
     shortcut: "Ctrl/Cmd+Shift+O", run: openKotlinSymbolSearch,
@@ -6721,39 +5516,55 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     kotlinWorkspaceSymbolContext && workspaceInfo && !workspace.isLoading) commandPaletteCommands.push({
     id: "kotlin.project-symbols", label: "Go to Kotlin Symbol in Project", category: "Kotlin", run: openKotlinWorkspaceSymbols,
   });
+  const javaProjectCommands = workspaceInfo ? javaProjectContextCommands({
+    ...getWorkspaceContext(),
+    isWriting: javaWritesInProgress,
+    controller: javaProjectContext,
+  }, () => ({
+    ...getWorkspaceContext(),
+    isWriting: javaWritesInProgressRef.current,
+    controller: javaProjectCommandControllerRef.current,
+  }), openJavaProject) : [];
   if (workspaceInfo) {
     commandPaletteCommands.push(
       {
         id: "git.open-source-control", label: "Open Git Source Control", category: "Git",
-        run: () => { panelStore.getState().setVisibility("leftSidebar", true); setActiveActivity("git-source-control"); },
+        run: () => { revealWorkbenchPanel("leftSidebar"); setActiveActivity("git-source-control"); },
       },
       {
         id: "java.show-file-structure",
         label: "Show Java File Structure",
         category: "Java",
-        run: () => { panelStore.getState().setVisibility("leftSidebar", true); setActiveActivity("java-structure"); },
+        run: () => { revealWorkbenchPanel("leftSidebar"); setActiveActivity("structure"); },
       },
       {
         id: "workspace.go-to-file",
         label: "Go to File",
         category: "Workbench",
-        shortcut: "Ctrl/Cmd+P",
-        run: () => setWorkspaceFileQuickOpen(true),
+        shortcut: shortcutLabel(keymap.preference, "workspace.go-to-file"),
+        run: openGoToFile,
       },
       {
         id: "workbench.search-everywhere",
         label: "Search Everywhere",
         category: "Workbench",
         description: "Search commands, files, Java symbols, and project text",
-        shortcut: "Ctrl/Cmd+Shift+E",
+        shortcut: shortcutLabel(keymap.preference, "workbench.search-everywhere"),
         run: openSearchEverywhere,
+      },
+      {
+        id: "workbench.show-files",
+        label: "Show Files",
+        category: "Workbench",
+        shortcut: shortcutLabel(keymap.preference, "workbench.show-files"),
+        run: () => { if (workbenchReady) showFiles(); },
       },
       {
         id: "java.intelligence.open",
         label: "Open Java Intelligence",
         category: "Java",
         run: () => {
-          panelStore.getState().setVisibility("leftSidebar", true);
+          revealWorkbenchPanel("leftSidebar");
           setActiveActivity("java-intelligence");
         },
       },
@@ -6762,7 +5573,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
         label: "Open Java Project Model",
         category: "Java",
         run: () => {
-          panelStore.getState().setVisibility("leftSidebar", true);
+          revealWorkbenchPanel("leftSidebar");
           setActiveActivity("java-project-model");
         },
       },
@@ -6780,29 +5591,27 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
         run: openJavaProjectTextSearch,
       },
     );
-    commandPaletteCommands.push(...javaProjectContextCommands({
-      ...getWorkspaceContext(),
-      isWriting: javaWritesInProgress,
-      controller: javaProjectContext,
-    }, () => ({
-      ...getWorkspaceContext(),
-      isWriting: javaWritesInProgressRef.current,
-      controller: javaProjectCommandControllerRef.current,
-    }), () => {
-      panelStore.getState().setVisibility("leftSidebar", true);
-      setActiveActivity("java-project-model");
-    }));
+    commandPaletteCommands.push(...javaProjectCommands);
     commandPaletteCommands.push(...executionCommands);
-    if (!workspace.isLoading) commandPaletteCommands.push(...workspaceTerminalCommands(terminal.controller, () => {
-      panelStore.getState().setVisibility("bottomPanel", true);
+    if (!workspace.isLoading) commandPaletteCommands.push(...workspaceTerminalCommands(terminal.controller, (intent) => {
+      if (intent === "show") showPanel("bottomPanel");
+      else revealWorkbenchPanel("bottomPanel");
       shell.activateBottomTab("terminal");
     }));
-    if (javaLanguage.capabilities.workspaceSymbols) {
+    if (savedJavaSymbols.available || javaLanguage.capabilities.workspaceSymbols) {
       commandPaletteCommands.push({
         id: "java.workspace-symbol-search",
         label: "Go to Java Symbol",
         category: "Java",
         shortcut: "Ctrl/Cmd+T",
+        run: openPreferredJavaSymbolSearch,
+      });
+    }
+    if (savedJavaSymbols.available && javaLanguage.capabilities.workspaceSymbols) {
+      commandPaletteCommands.push({
+        id: "java.language-server-symbol-search",
+        label: "Go to Java Symbol with JDT LS",
+        category: "Java",
         run: openJavaWorkspaceSymbolSearch,
       });
     }
@@ -6877,20 +5686,28 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     });
     const currentDocument = { path: readyActiveDocument.path, text: readyActiveDocument.text };
     const hasPosition = Boolean(activeCursorPosition);
-    if (hasPosition && supportsJavaSignatureInspection) {
+    if (hasPosition && javaAssistanceCapabilities.signature) {
       commandPaletteCommands.push({
         id: "java.inspect-signature",
         label: "Show Resolved Java Signature",
         category: "Java",
-        run: () => { void javaSignatureInspection.inspect(); },
+        run: javaEditorAssistance.showSignature,
+      });
+    }
+    if (hasPosition && javaAssistanceCapabilities.staticCompletion) {
+      commandPaletteCommands.push({
+        id: "java.complete-static-method",
+        label: "Complete Java Static Method",
+        category: "Java",
+        run: javaEditorAssistance.completeStaticMethod,
       });
     }
     const packageMoveCommand = javaPackageMoveCommandForActiveFile({
       model: javaProjectModel.model,
       activeFilePath,
       projectPath: javaProjectContext.settings.projectPath,
-      canReview: canReviewJavaProjectPackage,
-      onReview: openJavaProjectPackageRefactoring,
+      canReview: (pkg) => javaProjectRefactoring.canReview({ operation: "move-package", pkg }),
+      onReview: (pkg) => { void javaProjectRefactoring.review({ operation: "move-package", pkg }); },
     });
     if (packageMoveCommand) commandPaletteCommands.push(packageMoveCommand);
     commandPaletteCommands.push(
@@ -6898,10 +5715,8 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
         model: javaProjectModel.model,
         activeFilePath,
         projectPath: javaProjectContext.settings.projectPath,
-        canReview: (type) => canReviewJavaProjectType("move-class", type),
-        onReview: (type) => {
-          void openJavaProjectTypeRefactoring("move-class", type);
-        },
+        canReview: (type) => javaProjectRefactoring.canReview({ operation: "move-class", type }),
+        onReview: (type) => { void javaProjectRefactoring.review({ operation: "move-class", type }); },
       }),
     );
     if (hasPosition) {
@@ -6935,6 +5750,10 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     commandPaletteCommands.push(...javaReviewPaletteCommands(
       javaFileActions, currentDocument, activeCursorPosition ?? undefined,
     ));
+    commandPaletteCommands.push(...javaLspProjectRecoveryCommands({
+      lspCapabilities: javaLspCapabilities,
+      projectContextAvailable: javaProjectContextStatus === "available",
+    }, javaProjectCommands.find(command => command.id === "java.project-context.synchronize")));
   }
 
   if (activeFilePath?.endsWith(".java") &&
@@ -6965,87 +5784,34 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
       className="h-full w-full flex flex-col"
       style={{ background: "var(--surface-background)" }}
     >
-      <header className="flex h-10 shrink-0 items-center justify-between border-b border-[var(--border-default)] bg-[var(--surface-header)] px-3 text-sm text-[var(--text-primary)]">
-        <div className="flex items-center gap-3">
-          <span className="font-semibold tracking-wide">IDE</span>
-          <button
-            type="button"
-            className="rounded-sm px-2 py-1 text-[var(--text-secondary)] transition-colors hover:bg-[var(--highlight-bg)] hover:text-[var(--text-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--border-focus)]"
-            title={
-              projectFoundry
-                ? undefined
-                : "Project Foundry is unavailable in this desktop composition"
-            }
-            onClick={projectFoundryController.open}
-          >
-            New XCOM 2 Project
-          </button>
-          <button
-            type="button"
-            className="rounded-sm px-2 py-1 text-[var(--text-secondary)] transition-colors hover:bg-[var(--highlight-bg)] hover:text-[var(--text-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--border-focus)]"
-            onClick={handleOpenSettings}
-          >
-            Settings
-          </button>
-          <button type="button" aria-label="Navigate Back" aria-keyshortcuts="Control+Alt+ArrowLeft Meta+Alt+ArrowLeft"
-            title="Navigate Back (Ctrl/Cmd+Alt+Left)" disabled={!documentNavigation.canGoBack}
-            className="rounded-sm px-2 py-1 disabled:opacity-40" onClick={() => void documentNavigation.goBack()}>←</button>
-          <button type="button" aria-label="Navigate Forward" aria-keyshortcuts="Control+Alt+ArrowRight Meta+Alt+ArrowRight"
-            title="Navigate Forward (Ctrl/Cmd+Alt+Right)" disabled={!documentNavigation.canGoForward}
-            className="rounded-sm px-2 py-1 disabled:opacity-40" onClick={() => void documentNavigation.goForward()}>→</button>
-          {documentNavigation.historyError ? <span role="status" className="text-xs text-[var(--text-secondary)]">{documentNavigation.historyError}</span> : null}
-          <button
-            aria-keyshortcuts="Control+Shift+E Meta+Shift+E"
-            className="rounded-sm px-2 py-1 text-[var(--text-secondary)] transition-colors hover:bg-[var(--highlight-bg)] hover:text-[var(--text-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--border-focus)] disabled:cursor-not-allowed disabled:opacity-50"
-            disabled={!workspaceInfo || isWorkspaceLoading || Boolean(switchingWorkspaceId)}
-            onClick={openSearchEverywhere}
-            title="Search commands, files, Java symbols, and project text (Ctrl/Cmd+Shift+E)"
-            type="button"
-          >
-            Search
-          </button>
-          <button
-            aria-keyshortcuts="Control+Shift+P Meta+Shift+P"
-            className="rounded-sm px-2 py-1 text-[var(--text-secondary)] transition-colors hover:bg-[var(--highlight-bg)] hover:text-[var(--text-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--border-focus)]"
-            onClick={() => setCommandPaletteOpen(true)}
-            title="Search commands (Ctrl/Cmd+Shift+P)"
-            type="button"
-          >
-            Commands
-          </button>
-          <button
-            type="button"
-            className="rounded-sm px-2 py-1 text-[var(--text-secondary)] transition-colors hover:bg-[var(--highlight-bg)] hover:text-[var(--text-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--border-focus)]"
-            disabled={!!libraryDocument}
-            onClick={() => {
-              javaRefactoring.open("rename-class", {
-                kind: "class",
-                path: editorViewModel.activeFilePath?.endsWith(".java")
-                  ? editorViewModel.activeFilePath
-                  : "",
-                identity: "",
-              });
-            }}
-          >
-            Java Refactor
-          </button>
-        </div>
-        <div
-          className="flex min-w-0 items-center gap-3 text-xs text-[var(--text-muted)]"
-          aria-live="polite"
-        >
-          {workspaceHeaderLabel ? (
-            <span className="max-w-[18rem] truncate" title={workspaceInfo?.rootPath}>
-              {workspaceHeaderLabel}
-            </span>
-          ) : null}
-        </div>
-      </header>
+      <DesktopWorkbenchHeader
+        workspace={workspaceInfo}
+        loading={isWorkspaceLoading}
+        ready={workbenchReady}
+        keymap={keymap.preference}
+        folderSupported={Boolean(workspace.openFolder)}
+        openWorkspaces={workspaceEntry.openWorkspaces}
+        openFolder={workspaceEntry.actions.openFolder}
+        xcomAvailable={Boolean(projectFoundry)}
+        openXcom={projectFoundryController.open}
+        openSettings={handleOpenSettings}
+        openSearch={openSearchEverywhere}
+        openCommands={() => setCommandPaletteOpen(true)}
+        history={documentNavigation}
+        openJavaRefactoring={libraryDocument ? undefined : () => {
+          const path = editorViewModel.activeFilePath;
+          javaRefactoring.open("rename-class", {
+            kind: "class", path: path?.endsWith(".java") ? path : "", identity: "",
+          });
+        }}
+      />
       <div className="min-h-0 flex-1">
-        <PanelLayout
-          layout={panelState.layout}
+        <DesktopWorkbenchLayout
           statusBarRight={
             <>
+              {layoutSaveFailed && (
+                <span className="statusbar-item" role="status">Panel layout could not be saved.</span>
+              )}
               {kotlinEditPending && <span className="statusbar-item" role="status">{kotlinEditPending}</span>}
               {javaProjectNavigationStatus ? (
                 <span
@@ -7082,8 +5848,40 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
           activityContributions={activityContributions}
           activeActivity={activeActivity}
           onActivityChange={setActiveActivity}
+          rightSidebarAriaLabel="Agent tool window"
+          rightSidebarOpen={agentDockOpen}
+          rightSidebarToggle={{
+            label: "Agent",
+            title: "AI Workbench",
+            disabled: !agentDockOpen && !workbenchReady,
+            onToggle: () => setAgentDock({ generation: workspace.generation, open: !agentDockOpen }),
+          }}
+          rightSidebarContent={activeAgentDock ? (
+            <AgentWorkbenchFeature
+              dockOpen={agentDockOpen}
+              terminal={terminal.controller}
+              pi={piWorkspaceAgentAdapter}
+              workspace={workspaceInfo}
+              scope={{
+                workspaceId: workspace.currentWorkspaceId,
+                generation: workspace.generation,
+                isSwitching: workspaceSwitching,
+                isMetadataLoading: workspace.isLoading || workspaceMetadataLoading,
+              }}
+              getWorkspaceContext={getWorkspaceContext}
+              openTerminal={openWorkbenchTerminal}
+              openFile={openFileProgrammatically}
+              navigate={documentNavigation.navigateToLocation}
+            />
+          ) : null}
           searchActivityContent={
-            <SemanticSymbolSearchPanel
+            <WorkspaceSymbolSearchActivity
+              state={savedC}
+              showC={showCSearch}
+              setShowC={setShowCSearch}
+              capabilities={refactorKitStatus.capabilities}
+            >
+              <SemanticSymbolSearchPanel
               language={refactorKitSymbolNavigation.language}
               query={refactorKitSymbolNavigation.query}
               toolchainPaths={refactorKitSymbolNavigation.toolchainPaths}
@@ -7106,21 +5904,24 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
               onCancel={refactorKitSymbolNavigation.cancel}
               onStop={refactorKitSymbolNavigation.stop}
               onResultSelect={refactorKitSymbolNavigation.selectResult}
-            />
+              />
+            </WorkspaceSymbolSearchActivity>
           }
           onResizeLeft={shell.resizeLeft}
+          onResizeRight={shell.resizeRight}
           onResizeBottom={shell.resizeBottom}
+          onResizeCommit={rememberPanelSize}
           onToggleLeftSidebar={shell.toggleLeftSidebar}
           onToggleBottomPanel={shell.toggleBottomPanel}
           leftSidebar={
             <LeftSidebar
               title="Files"
-              isVisible={panelState.layout.visibility.leftSidebar.visible}
-              onToggle={shell.toggleLeftSidebar}
+              isVisible={leftSidebarVisible}
+              {...explorerSections}
               workspaceContent={
                 <WorkspaceExplorer
                   registry={workspaceRegistry}
-                  currentWorkspaceId={currentWorkspaceId}
+                  currentWorkspaceId={workspaceEntry.activeId}
                   currentWorkspace={workspaceInfo}
                   onSwitchWorkspace={(workspaceId) => {
                     void handleSwitchWorkspace(workspaceId).catch(() => undefined);
@@ -7207,14 +6008,40 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
           }
           mainContent={
             <div className="h-full min-h-0 flex flex-col">
-              {refactorKitImport.successMessage ? (
+              {refactorKitImport.successMessage || refactorKitImport.canReviewUndo || refactorKitImport.undoUncertain || refactorKitImport.applyUncertain ? (
                 <div
                   role="status"
                   aria-label="Java import status"
                   aria-live="polite"
-                  className="border-b border-green-500/40 bg-green-950/40 px-3 py-2 text-sm text-green-100"
+                  className={refactorKitImport.undoUncertain || refactorKitImport.applyUncertain
+                    ? "border-b border-amber-500/40 bg-amber-950/40 px-3 py-2 text-sm text-amber-100"
+                    : "border-b border-green-500/40 bg-green-950/40 px-3 py-2 text-sm text-green-100"}
                 >
-                  {refactorKitImport.successMessage}
+                  {refactorKitImport.applyUncertain ? (
+                    <span>The import outcome could not be confirmed. Refresh the workspace and compare open buffers with disk.</span>
+                  ) : null}
+                  {refactorKitImport.undoUncertain ? (
+                    <span>An import undo could not be confirmed. Refresh the workspace and compare open buffers with disk.</span>
+                  ) : null}
+                  {!refactorKitImport.applyUncertain && !refactorKitImport.undoUncertain
+                    ? refactorKitImport.undoInProgress ? "Undoing Java import…" : refactorKitImport.successMessage
+                    : null}
+                  {refactorKitImport.canReviewUndo && !refactorKitImport.dialog ? (
+                    <button type="button" className="ml-3 underline" disabled={refactorKitImport.undoInProgress}
+                      onClick={refactorKitImport.reviewUndo}>
+                      Review Undo Import
+                    </button>
+                  ) : null}
+                  {refactorKitImport.undoUncertain ? (
+                    <button type="button" className="ml-3 underline" onClick={refactorKitImport.dismissUndoWarning}>
+                      Dismiss Undo warning
+                    </button>
+                  ) : null}
+                  {refactorKitImport.applyUncertain ? (
+                    <button type="button" className="ml-3 underline" onClick={refactorKitImport.dismissApplyWarning}>
+                      Dismiss Apply warning
+                    </button>
+                  ) : null}
                 </div>
               ) : null}
               {editorDiagnostic ? (
@@ -7243,6 +6070,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                   </button>
                   <button
                     type="button"
+                    ref={diskComparisonTrigger}
                     className="document-split-pane__toggle"
                     disabled={
                       !!libraryDocument || !editorState.activeFilePath || diskComparison.busy
@@ -7336,6 +6164,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                     key={`${workspaceInfo?.id}-${workspace.generation}`}
                     controller={editorRecovery}
                     activeFilePath={libraryDocument ? null : editorState.activeFilePath}
+                    editorError={editorCommands.error}
                     onClose={() => setShowRecovery(false)}
                   />
                 )}
@@ -7343,13 +6172,15 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                   <EditorDiskComparisonDialog
                     comparison={diskComparison.comparison}
                     busy={diskComparison.busy}
+                    error={editorCommands.error}
+                    returnFocusRef={diskComparisonTrigger}
                     onCancel={diskComparison.cancel}
                     onUseDiskVersion={() => {
                       void diskComparison.useDiskVersion();
                     }}
                   />
                 )}
-                {editorCommands.error && (
+                {editorCommands.error && !diskComparison.comparison && !(showRecovery && editorRecovery.review) && (
                   <p role="alert" className="px-2 text-sm text-red-500">
                     {editorCommands.error}
                   </p>
@@ -7419,8 +6250,20 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                     )}
                   </div>
                 )}
-                {!libraryDocument && activeLanguage === "java" && javaSignatureInspection.notice && (
-                  <JavaSignatureNotice notice={javaSignatureInspection.notice} dismiss={javaSignatureInspection.dismiss} />
+                {!libraryDocument && activeLanguage === "java" && javaEditorAssistance.signatureNotice && (
+                  <JavaSignatureNotice
+                    notice={javaEditorAssistance.signatureNotice}
+                    dismiss={javaEditorAssistance.dismissSignature}
+                    openJavaProject={javaEditorAssistance.signatureNeedsJavaProject ? openJavaProject : undefined}
+                  />
+                )}
+                {!libraryDocument && activeLanguage === "java" && javaEditorAssistance.completionNotice && (
+                  <JavaStaticCompletionNotice
+                    notice={javaEditorAssistance.completionNotice}
+                    dismiss={javaEditorAssistance.dismissCompletion}
+                    select={javaEditorAssistance.acceptCompletion}
+                    openJavaProject={javaEditorAssistance.completionNeedsJavaProject ? openJavaProject : undefined}
+                  />
                 )}
                 {!libraryDocument && javaCompilerDiagnostics.automatic && (
                   <p role="status" aria-label="Automatic Java compiler checks" className="px-3 py-2 text-xs text-[var(--text-secondary)]">
@@ -7566,6 +6409,8 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                         }
                         onGoToKotlinDefinition={kotlinNavigation.definition}
                         onGoToKotlinTypeDefinition={kotlinNavigation.typeDefinition}
+                        cursorNavigationCommands={savedCCursorCommands.length && activeFilePath?.endsWith(".c") &&
+                          !libraryDocument && !javaWritesInProgress ? savedCCursorCommands : undefined}
                         onShowKotlinCallHierarchy={kotlinNavigation.calls}
                         onShowKotlinTypeHierarchy={kotlinNavigation.types}
                         onFindKotlinImplementations={kotlinNavigation.implementations}
@@ -7636,6 +6481,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                             ? {
                                 ...javaEditorNavigation,
                                 typeDefinitionAvailable: javaNavigationQueryCapabilities.typeDefinition,
+                                implementationsAvailable: javaNavigationQueryCapabilities.implementations,
                               }
                             : undefined
                         }
@@ -7734,9 +6580,17 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                             : undefined
                         }
                         javaCoverage={activeJavaCoverage}
-                        onCreateNewFile={fileExplorer.createFile}
-                        createFileTargetLabel={
-                          refactorKitImport.selectedDirectoryPath ?? "Workspace root"
+                        emptyContent={
+                          <WorkspaceWelcome workspace={workbenchReady ? workspaceInfo : null}
+                            recent={workbenchReady ? workspaceEntry.recent : []}
+                            transitioning={isWorkspaceLoading || Boolean(switchingWorkspaceId)}
+                            choosingFolder={workspace.isChoosingFolder}
+                            actions={workspaceEntry.actions}
+                            openRecent={workspaceEntry.openRecentFromWelcome}
+                            showRecent={workspaceEntry.openRecent}
+                            goToFile={workbenchReady ? openGoToFile : undefined}
+                            createFile={workbenchReady ? fileExplorer.createFile : undefined}
+                            fileLocation={refactorKitImport.selectedDirectoryPath ?? "Workspace root"} />
                         }
                       />
                     </div>
@@ -7757,59 +6611,15 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
               </section>
             </div>
           }
-          bottomContent={
-            <BottomPanel tabs={bottomTabs} onTabActivate={shell.activateBottomTab}>
-              {shell.activeBottomTab === "terminal" ? (
-                <WorkspaceTerminalPanel
-                  controller={terminal.controller}
-                  state={terminal.state}
-                  directoryRequest={
-                    terminalDirectoryRequest?.workspaceId === workspace.currentWorkspaceId &&
-                    terminalDirectoryRequest.generation === workspace.generation
-                      ? terminalDirectoryRequest
-                      : undefined
-                  }
-                />
-              ) : shell.activeBottomTab === "http-client" ? (
-                <HttpClientFeature
-                  port={httpClientAdapter}
-                  activeDocument={!libraryDocument && activeFilePath && /\.(http|rest)$/iu.test(activeFilePath)
-                    ? { path: activeFilePath, text: activeContent } : null}
-                  getActiveDocument={() => {
-                    const current = editorStore.getState();
-                    const path = current.activeFilePath;
-                    return path && /\.(http|rest)$/iu.test(path)
-                      ? { path, text: current.contents[path] ?? "" } : null;
-                  }}
-                  workspaceId={javaWorkspaceId}
-                  generation={javaWorkspaceGeneration}
-                />
-              ) : shell.activeBottomTab !== "database" ? (
-                <ProblemsPanel
-                  items={problemItems}
-                  notice={diagnosticUnavailableMessage}
-                  emptyMessage={activeLanguage === "java" && javaCompilerDiagnostics.message && !javaCompilerDiagnostics.result
-                    ? javaCompilerDiagnostics.message : "No problems detected in this project."}
-                  onNavigateProblem={item => { void problemNavigation.navigate(item); }}
-                />
-              ) : null}
-              <div className={shell.activeBottomTab === "database" ? "contents" : "hidden"}>
-                <DatabaseFeature
-                  workspaceId={javaWorkspaceId}
-                  generation={javaWorkspaceGeneration}
-                  jdkHome={javaProjectContext.settings.sdkHome}
-                  workspaceSwitching={workspaceSwitching}
-                  guard={databaseTransitionGuard}
-                />
-              </div>
-            </BottomPanel>
-          }
+          bottomContent={visible => (
+            <DesktopToolWindows tools={bottomTools} activeId={shell.activeBottomTab}
+              activate={shell.activateBottomTab} visible={visible} />
+          )}
         />
       </div>
       <CommandPalette
         commands={commandPaletteCommands}
         onClose={() => setCommandPaletteOpen(false)}
-        onOpen={() => setCommandPaletteOpen(true)}
         open={commandPaletteOpen}
       />
       {kotlinEditReview?.isCurrent() && (
@@ -7839,16 +6649,35 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
           openCompilerSettings={openKotlinCompilerSettings}
           openFormatterSettings={openKotlinFormatterSettings}
           openJavaProject={openJavaProject}
-          onClose={() => {
-            kotlinEditSequence.current += 1;
-            setKotlinEditReview(undefined);
-          }}
+          onClose={retireKotlinEditReview}
         />
       )}
+      {(workspaceEntry.dialog?.view === "workspaces" || workspaceEntry.dialog?.view === "recent") && (
+        <RecentWorkspacesDialog
+          workspaces={workspaceEntry.recent}
+          workspaceName={workspaceInfo?.name}
+          actions={workspaceEntry.dialog.view === "workspaces" ? workspaceEntry.actions : undefined}
+          onSwitch={workspaceEntry.switchRecent}
+          onClose={workspaceEntry.close}
+        />
+      )}
+      {workspaceEntry.dialog?.view === "new-project" && workspaceInfo && (
+        <WorkspaceProjectCreation workspaceId={workspaceInfo.id} generation={workspaceEntry.dialog.generation}
+          workspaceName={workspaceInfo.name}
+          javaScaffold={javaProjectScaffoldAdapter} getWorkspaceContext={getWorkspaceContext}
+          adoptJavaProject={adoptCreatedJavaProject}
+          canStartJava={!javaProjectContext.isBusy && !javaWritesInProgress && !javaProjectTextSearch.isBusy}
+          openXcom={projectFoundry ? projectFoundryController.open : undefined}
+          close={workspaceEntry.close} />
+      )}
+      {workspaceEntry.dialog?.view === "clone" && workspaceAdapter.repositoryClone &&
+        workspaceAdapter.folders && workspace.openFolderSelection && (
+        <RepositoryCloneDialog port={workspaceAdapter.repositoryClone} discard={workspaceAdapter.folders.discard}
+          activate={workspace.openFolderSelection} close={workspaceEntry.close} />
+      )}
       <WorkspaceFileQuickOpenDialog
-        enabled={Boolean(workspaceInfo && !isWorkspaceLoading && !switchingWorkspaceId)}
+        enabled={workbenchReady}
         onClose={() => setWorkspaceFileQuickOpen(false)}
-        onOpen={() => setWorkspaceFileQuickOpen(true)}
         onOpenFile={openWorkspaceQuickOpenFile}
         open={workspaceFileQuickOpen}
         search={searchWorkspaceFiles}
@@ -7856,19 +6685,18 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
       />
       <SearchEverywhereDialog
         commands={commandPaletteCommands}
-        enabled={Boolean(workspaceInfo && !isWorkspaceLoading && !switchingWorkspaceId)}
-        javaSymbolSearchAvailable={Boolean(javaLanguage.capabilities.workspaceSymbols)}
+        enabled={workbenchReady}
         kotlinSymbols={searchEverywhereKotlinSymbols}
+        onSearchSavedJavaSymbols={savedJavaSymbols.available ? savedJavaSymbols.open : undefined}
         onClose={() => setSearchEverywhereOpen(false)}
-        onNavigate={navigateSearchEverywhereResult}
-        onOpen={openSearchEverywhere}
-        onOpenFile={openWorkspaceQuickOpenFile}
         open={searchEverywhereOpen}
-        searchFiles={searchWorkspaceFiles}
-        searchJavaSymbols={searchJavaWorkspaceSymbols}
-        searchProjectText={searchProjectTextEverywhere}
+        sources={workbenchSearchSources}
         workspaceGeneration={workspace.generation}
       />
+      {savedJavaSymbols.dialog && (
+        <SavedJavaSymbolsDialog {...savedJavaSymbols.dialog} generation={workspace.generation}
+          search={savedJavaSymbols.search} openSymbol={savedJavaSymbols.openSymbol} onClose={savedJavaSymbols.close} />
+      )}
       {projectFoundryController.isOpen ? (
         <Xcom2ProjectFoundryDialog
           sourceRepository={projectFoundryController.sourceRepository}
@@ -7893,7 +6721,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
           result={refactorKitImport.dialog.result}
           unavailableReason={
             refactorKitImport.dialog.status === "unavailable"
-              ? REFACTOR_KIT_IMPORT_UNAVAILABLE
+              ? refactorKitImport.dialog.message ?? REFACTOR_KIT_IMPORT_UNAVAILABLE
               : undefined
           }
           errorMessage={refactorKitImport.dialog.message}
@@ -7901,95 +6729,35 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
           onApply={(plan) => {
             void refactorKitImport.applyDisplayedPlan(plan);
           }}
+          onRollback={() => {
+            void refactorKitImport.rollbackDisplayedTransaction();
+          }}
         />
       ) : null}
-      {javaRefactoring.dialog ? (
-        <JavaRefactoringPreviewDialog
-          dialog={javaRefactoring.dialog}
-          capabilities={refactorKitStatus.capabilities}
-          projectContext={javaProjectContext.context}
-          projectPath={javaProjectContext.settings.projectPath}
-          searchJavaTypes={javaLanguage.searchWorkspaceSymbols}
-          searchCleanupFiles={searchWorkspaceFiles}
-          workspaceGeneration={workspace.generation}
-          availableOperations={javaRefactoringAvailabilityForDialog.preview}
-          applicableOperations={javaRefactoringAvailabilityForDialog.apply}
-          applyAuthorityAvailable={Boolean(
-            javaRefactoring.dialog.plan?.editorPreview
-              ? javaRefactoring.dialog.plan.editorPreview.mutationMode === "durable-editor-owned" &&
-                  javaEditorMutationOffered(
-                    refactorKitStatus.capabilities,
-                    javaRefactoring.dialog.operation,
-                  )
-              : javaRefactoring.dialog.selection?.projectContext
-                ? javaContextRefactoringOffered(
-                    refactorKitStatus.capabilities,
-                    javaRefactoring.dialog.operation,
-                    "apply",
-                  )
-                : refactorKitStatus.capabilities?.generalRefactoring?.supported &&
-                  refactorKitStatus.capabilities.generalRefactoring.apply &&
-                  refactorKitStatus.capabilities.generalRefactoring.operations.includes(
-                    javaRefactoring.dialog.operation,
-                  ) &&
-                  javaRefactoringMutationAuthorized(
-                    refactorKitStatus.capabilities,
-                    javaRefactoring.dialog.operation,
-                  ),
-          )}
-          rollbackAdvertised={Boolean(
-            javaRefactoring.dialog.selection?.projectContext
-              ? javaContextRefactoringOffered(
-                  refactorKitStatus.capabilities,
-                  javaRefactoring.dialog.operation,
-                  "rollback",
-                ) && javaRefactoring.dialog.result?.appliedSnapshotHash
-              : refactorKitStatus.capabilities?.generalRefactoring?.rollback,
-          )}
-          onSetOperation={javaRefactoring.setOperation}
-          onSetTarget={javaRefactoring.setTarget}
-          onSetChangeIntent={javaRefactoring.setChangeIntent}
-          onPreview={() => {
-            void javaRefactoring.preview();
-          }}
-          onOpenReference={(plan, location) => {
-            void javaRefactoring.openPreviewReference(plan, location, (reference, isCurrent) =>
-              navigateJavaReference(reference, isCurrent, true),
-            );
-          }}
-          onApply={(plan) => {
-            void javaRefactoring.applyDisplayedPlan(plan);
-          }}
-          onRollback={(result) => {
-            void javaRefactoring.rollback(result);
-          }}
-          onUndoEditor={() => {
-            void javaRefactoring.undoEditorTransaction();
-          }}
-          onRecoverEditor={() => {
-            void javaRefactoring.recoverEditorTransaction();
-          }}
-          onDiscard={javaRefactoring.discardDisplayedPlan}
-          onCancel={javaRefactoring.cancel}
-        />
-      ) : null}
+      <JavaRefactoringReview
+        controller={javaRefactoring}
+        capabilities={refactorKitStatus.capabilities}
+        projectContext={javaProjectContext.context}
+        projectPath={javaProjectContext.settings.projectPath}
+        searchJavaTypes={javaLanguage.searchWorkspaceSymbols}
+        searchCleanupFiles={searchWorkspaceFiles}
+        workspaceGeneration={workspace.generation}
+        availableOperations={javaRefactoringAvailabilityForDialog.preview}
+        applicableOperations={javaRefactoringAvailabilityForDialog.apply}
+        navigateReference={(reference, isCurrent) => navigateJavaReference(reference, isCurrent, true)}
+      />
+      <CRenameReviewDialog controller={cRename} />
       {javaLspIntent ? (
         <JavaLspRefactoringDialog
-          intent={javaLspIntent}
-          authority={{
-            workspaceId: workspace.currentWorkspaceId ?? javaFileActions?.context.workspaceId ?? "",
-            generation: workspace.generation,
-            projectPath: javaProjectContext.settings.projectPath,
-            sdkHome: javaProjectContext.settings.sdkHome,
-          }}
+          key={javaLspIntent.id}
+          intent={javaLspIntent.intent}
+          authority={javaLspIntent.authority}
           port={javaLspRefactoringAdapter}
           editor={editorViewModel}
-          getContext={() => ({
-            ...workspace.getContext(),
-            projectPath: javaProjectPathRef.current,
-          })}
-          onCancel={() => setJavaLspIntent(null)}
-          onApplied={() => setJavaLspIntent(null)}
+          verifyTarget={javaLspIntent.verifyTarget}
+          getContext={javaLspReview.getContext}
+          onCancel={() => javaLspReview.close(javaLspIntent.id)}
+          onApplied={() => javaLspReview.close(javaLspIntent.id)}
         />
       ) : null}
       {javaTransactionRecovery.state && (
@@ -8021,6 +6789,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
           save={saveKotlinCompilerSettings} onChanged={onKotlinCompilerChanged} />
         </>}
         aiAgentSettings={aiAgentSettings}
+        keymapSettings={<KeymapSettings {...keymap} />}
         aiAgentStatus={aiAgentStatus}
         workspaceInfo={workspaceInfo}
         workspaceEditorPreferences={workspaceEditorPreferences.preferences}

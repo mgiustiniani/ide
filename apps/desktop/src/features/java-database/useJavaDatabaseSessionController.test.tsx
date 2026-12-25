@@ -47,6 +47,9 @@ function harness() {
         rollback: "rolled-back",
         "auto-commit": "auto-commit-enabled",
         status: "status",
+        savepoint: "savepoint-created",
+        "rollback-to": "savepoint-rolled-back",
+        release: "savepoint-released",
       } as const;
       return { ...request, session: { ...session }, outcome: outcomes[request.action] };
     }),
@@ -343,10 +346,87 @@ it("targets the original connection request when stopping startup and never adop
   });
   expect(hook.result.current.connection).toBeNull();
   expect(hook.result.current.error).toContain("database outcome is not confirmed");
-  expect(port.closeSession).toHaveBeenLastCalledWith(
-    expect.objectContaining({ allowRollback: false }),
-  );
+  expect(port.closeSession).not.toHaveBeenCalled();
 });
+
+it.each(["success", "error"])(
+  "keeps an unconfirmed startup Stop retryable after a late connection %s",
+  async (lateResult) => {
+    const { hook, port, guard, connect } = harness();
+    type Connection = Awaited<ReturnType<NonNullable<JavaDatabasePort["connectSession"]>>>;
+    let resolveOpening!: (value: Connection) => void;
+    let rejectOpening!: (error: Error) => void;
+    vi.mocked(port.connectSession!).mockImplementationOnce(
+      () => new Promise<Connection>((resolve, reject) => {
+        resolveOpening = resolve;
+        rejectOpening = reject;
+      }),
+    );
+    port.cancelSession = vi.fn<NonNullable<JavaDatabasePort["cancelSession"]>>(async (request) => ({
+      ...request,
+      stopped: true,
+      outcome: "unknown",
+    }));
+    vi.mocked(port.cancelSession).mockRejectedValueOnce(new Error("IPC disconnected"));
+
+    let started!: Promise<void>;
+    act(() => {
+      started = hook.result.current.connect({
+        driverJarPath: "driver.jar",
+        jdbcUrl: "jdbc:h2:mem:test",
+        username: "sa",
+        password: "secret",
+      });
+    });
+    const original = vi.mocked(port.connectSession!).mock.calls[0][0];
+    await act(() => hook.result.current.cancel());
+    expect(hook.result.current.error).toContain("Stop was not confirmed");
+    expect(hook.result.current.canCancel).toBe(true);
+    expect(guard).toHaveBeenLastCalledWith(expect.stringContaining("Wait for"));
+
+    await act(async () => {
+      if (lateResult === "error") rejectOpening(new Error("Connection reply lost"));
+      else
+        resolveOpening({
+          ...original,
+          productName: "H2",
+          productVersion: "2.4.240",
+          tables: [],
+          truncated: false,
+          elapsedMs: 1,
+          session: {
+            sessionId: "a".repeat(32),
+            autoCommit: true,
+            supportsTransactions: true,
+            ddlCausesCommit: true,
+            statementsSinceBoundary: 0,
+          },
+        });
+      await started;
+    });
+    expect(hook.result.current.connection).toBeNull();
+    expect(hook.result.current.busy).toBe("startup-cleanup");
+    expect(hook.result.current.preserveQueryDraft).toBe(true);
+    expect(hook.result.current.preserveConnectionDraft).toBe(true);
+    expect(port.closeSession).not.toHaveBeenCalled();
+    await connect();
+    expect(port.connectSession).toHaveBeenCalledOnce();
+    expect(guard).toHaveBeenLastCalledWith(expect.stringContaining("Wait for"));
+
+    await act(() => hook.result.current.cancel());
+    const [first, retry] = vi.mocked(port.cancelSession).mock.calls.map(([request]) => request);
+    expect(first.connectionRequestId).toBe(original.requestId);
+    expect(retry).toEqual({ ...first, requestId: expect.any(String) });
+    expect(retry.requestId).not.toBe(first.requestId);
+    expect(hook.result.current.busy).toBeNull();
+    expect(hook.result.current.preserveConnectionDraft).toBe(false);
+    expect(hook.result.current.error).toContain("database outcome is not confirmed");
+    expect(guard).toHaveBeenLastCalledWith(null);
+    await connect();
+    expect(port.connectSession).toHaveBeenCalledTimes(2);
+    expect(hook.result.current.connection).not.toBeNull();
+  },
+);
 
 it("never presents a prior workspace's schema or results in a new workspace render", async () => {
   const f = harness();

@@ -15,7 +15,7 @@ interface Props {
 }
 const identity = (request: HttpSavedRequest) => JSON.stringify([request.collection, request.name]);
 const inputClass =
-  "rounded border border-[var(--border-default)] bg-[var(--surface-primary)] px-2 py-1 text-xs";
+  "ide-field px-2 py-1 text-xs";
 const buttonClass =
   "rounded border border-[var(--border-default)] px-2 py-1 text-xs disabled:opacity-50";
 
@@ -258,7 +258,7 @@ export function HttpCollectionsPanel({
           <p
             role="alert"
             aria-label="HTTP collections error"
-            className="text-xs text-[var(--text-danger)]"
+            className="text-xs text-[var(--danger-text)]"
           >
             {error ?? collections.error}
           </p>

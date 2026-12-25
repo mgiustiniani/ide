@@ -1,7 +1,6 @@
-//! Generation-bound RefactorKit 0.7.0-SNAPSHOT saved-snapshot semantic navigation.
-//!
-//! This boundary deliberately uses only the immutable v0.7.0-SNAPSHOT daemon protocol. It never
-//! invokes the legacy CLI, discovers a TypeScript toolchain, or promotes structural results.
+//! Generation-bound RefactorKit semantic sessions for saved navigation and document reads.
+
+pub(super) mod document_symbols;
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -12,6 +11,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
+use crate::commands::workspace_registry::current_workspace_binding;
+#[cfg(test)]
 use crate::commands::workspace_registry::workspace_id_for_path;
 
 use super::capability_policy::{
@@ -216,6 +217,7 @@ pub(super) struct SemanticAuthority {
     snapshot_identity: String,
     pub(super) semantic_lease: String,
     pub(super) start_snapshot_hash: String,
+    document_symbol_generation: Option<u64>,
     pub(super) provider_version: String,
     pub(super) backend: String,
     pub(super) toolchain: AuthorizedToolchain,
@@ -345,6 +347,7 @@ pub fn start(
             snapshot_identity: snapshot_identity.clone(),
             semantic_lease: upstream.semantic_lease.clone(),
             start_snapshot_hash: upstream.snapshot_hash.clone(),
+            document_symbol_generation: upstream.index_generation,
             provider_version: request.provider_version.clone(),
             backend: request.backend.clone(),
             toolchain: toolchain.clone(),
@@ -663,8 +666,12 @@ fn call_active(
         .as_mut()
         .ok_or_else(|| SavedSnapshotSemanticError::request(code, stage))
         .and_then(|session| {
-            session_call_detailed(session, method, params, REQUEST_TIMEOUT)
-                .map_err(|error| SavedSnapshotSemanticError::transport(code, stage, error))
+            session_call_detailed(session, method, params, REQUEST_TIMEOUT).map_err(|error| {
+                if stage == "document-symbols" && error.kind == SessionCallErrorKind::RequestTooLarge {
+                    return SavedSnapshotSemanticError::request("REFACTORKIT_DOCUMENT_SYMBOLS_TOO_LARGE", stage);
+                }
+                SavedSnapshotSemanticError::transport(code, stage, error)
+            })
         });
     let ended = result.as_ref().is_err_and(|error| {
         error.rpc_code.is_none()
@@ -680,7 +687,7 @@ fn call_active(
     }) {
         reset(manager, false);
     }
-    if ended && matches!(stage, "symbol-search" | "symbol-definition") {
+    if ended && matches!(stage, "symbol-search" | "symbol-definition" | "document-symbols") {
         return Err(SavedSnapshotSemanticError::session_ended(stage));
     }
     result
@@ -790,7 +797,8 @@ fn authorize_start_workspace(
         })?;
     if requested != root
         || Path::new(&request.workspace_root) != root
-        || workspace_id_for_path(&root) != request.workspace_id
+        || !current_workspace_binding(&root)
+            .is_ok_and(|binding| binding.workspace_id == request.workspace_id)
     {
         return Err(SavedSnapshotSemanticError::request(
             "REFACTORKIT_SEMANTIC_SESSION_START_REQUEST_REJECTED",
@@ -808,7 +816,8 @@ fn authorize_current_workspace(
         SavedSnapshotSemanticError::request("REFACTORKIT_WORKSPACE_AUTHORITY_STALE", stage)
     })?;
     if current != authority.workspace_root
-        || workspace_id_for_path(&current) != authority.workspace_id
+        || !current_workspace_binding(&current)
+            .is_ok_and(|binding| binding.workspace_id == authority.workspace_id)
         || current.to_str() != Some(authority.workspace_root_text.as_str())
     {
         return Err(SavedSnapshotSemanticError::request(
@@ -1201,6 +1210,7 @@ struct UpstreamStart {
     completeness: String,
     semantic_lease: String,
     snapshot_hash: String,
+    index_generation: Option<u64>,
     server_name: Option<String>,
     server_version: Option<String>,
     capabilities_sha256: String,
@@ -1299,6 +1309,9 @@ fn normalize_semantic_start(
         completeness: completeness.unwrap().to_string(),
         semantic_lease: semantic_lease.unwrap().to_string(),
         snapshot_hash: snapshot_hash.unwrap().to_string(),
+        index_generation: object.get("index")
+            .filter(|index| index["status"] == "ready" && index["truncated"] == false)
+            .and_then(|index| index["generation"].as_u64()).filter(|generation| *generation > 0),
         server_name: metadata("serverName").unwrap(),
         server_version: metadata("serverVersion").unwrap(),
         capabilities_sha256: capabilities_sha256.unwrap(),
@@ -2010,6 +2023,49 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
+    fn saved_semantic_authority_uses_registered_identity_and_detects_registry_change() {
+        let root = canonical_workspace().unwrap();
+        let home = temp_root("semantic-registered-identity");
+        let registry = home.join("workspaces.json");
+        let id = "persistent-semantic-workspace";
+        fs::write(&registry, json!({
+            "version": 1, "currentWorkspaceId": id,
+            "workspaces": [{"id": id, "name": "Workspace", "rootPath": root}]
+        }).to_string()).unwrap();
+        let previous_home = env::var_os("IDE_HOME");
+        env::set_var("IDE_HOME", &home);
+        let mut request = start_request();
+        request.workspace_root = root.to_string_lossy().into_owned();
+        request.workspace_id = id.into();
+        let accepted = authorize_start_workspace(&request);
+        request.workspace_id = workspace_id_for_path(&root);
+        let foreign = authorize_start_workspace(&request);
+        let authority = SemanticAuthority {
+            language_id: "typescript".into(), workspace_root: root.clone(),
+            workspace_root_text: root.to_string_lossy().into_owned(), workspace_id: id.into(),
+            workspace_generation: 1, session_id: "session".into(), snapshot_identity: "snapshot".into(),
+            semantic_lease: "lease".into(), start_snapshot_hash: "hash".into(),
+            document_symbol_generation: None,
+            provider_version: PROVIDER_VERSION.into(), backend: BACKEND.into(),
+            toolchain: AuthorizedToolchain { node_executable: "node".into(),
+                language_server_package_root: "server".into(), type_script_package_root: "ts".into() },
+            semantic_completeness: "full-typescript".into(),
+        };
+        let current = authorize_current_workspace(&authority, "test");
+        fs::remove_file(registry).unwrap();
+        let stale = authorize_current_workspace(&authority, "test");
+        match previous_home {
+            Some(value) => env::set_var("IDE_HOME", value),
+            None => env::remove_var("IDE_HOME"),
+        }
+        fs::remove_dir_all(home).unwrap();
+        assert!(accepted.is_ok());
+        assert!(foreign.is_err());
+        assert!(current.is_ok());
+        assert!(stale.is_err());
+    }
+
+    #[test]
     fn stale_snapshot_refusal_is_bounded_and_requires_the_exact_provider_evidence() {
         let error = |rpc_code, refusal: &str| SessionCallError {
             kind: SessionCallErrorKind::Rejected,
@@ -2401,10 +2457,17 @@ for line in sys.stdin:
         let before = tree_fingerprint(&workspace);
         let previous_home = env::var_os("IDE_HOME");
         let previous_daemon = env::var_os("IDE_REFACTORKIT_DAEMON");
-        env::set_var("IDE_HOME", root.join("ide-home"));
+        let home = root.join("ide-home");
+        fs::create_dir_all(&home).unwrap();
+        let workspace_id = "persistent-typescript-workspace";
+        fs::write(home.join("workspaces.json"), json!({
+            "version": 1, "currentWorkspaceId": workspace_id,
+            "workspaces": [{"id": workspace_id, "name": "Workspace", "rootPath": workspace}]
+        }).to_string()).unwrap();
+        env::set_var("IDE_HOME", home);
         env::set_var("IDE_REFACTORKIT_DAEMON", daemon);
         crate::workspace::set_workspace_root_override(workspace.clone()).unwrap();
-        let workspace_id = workspace_id_for_path(&workspace);
+        let workspace_id = workspace_id.to_string();
         let state = SavedSnapshotSemanticState::default();
         let mut previous_session = None;
         for (iteration, (language, name, extensions, completeness, file)) in [
@@ -3533,6 +3596,7 @@ for line in sys.stdin:
         let snapshot_identity = format!("sha256:{digest}");
         let upstream = UpstreamStart {
             completeness: "full-typescript".into(),
+            index_generation: Some(1),
             semantic_lease: "semantic-00000000-0000-4000-8000-000000000001".into(),
             snapshot_hash: digest.clone(),
             server_name: Some("typescript-language-server".into()),
@@ -3863,6 +3927,14 @@ for line in sys.stdin:
         )
         .unwrap();
         crate::workspace::set_workspace_root_override(root.clone()).unwrap();
+        let registry_home = temp_root("packaged-v070-registry");
+        let previous_home = env::var_os("IDE_HOME");
+        let registered_id = workspace_id_for_path(&root);
+        fs::write(registry_home.join("workspaces.json"), json!({
+            "version": 1, "currentWorkspaceId": registered_id,
+            "workspaces": [{"id": registered_id, "name": "Workspace", "rootPath": root}]
+        }).to_string()).unwrap();
+        env::set_var("IDE_HOME", &registry_home);
         let node_audit =
             create_node_audit_controls(&real_node, &language_server, &typescript, &root);
         let node = node_audit.wrapper.clone();
@@ -4320,10 +4392,15 @@ for line in sys.stdin:
             Some(value) => env::set_var("JAVA_HOME", value),
             None => env::remove_var("JAVA_HOME"),
         }
+        match previous_home {
+            Some(value) => env::set_var("IDE_HOME", value),
+            None => env::remove_var("IDE_HOME"),
+        }
         assert!(
             node_audit.root.is_dir(),
             "process trace controls must remain durable"
         );
         fs::remove_dir_all(root).unwrap();
+        fs::remove_dir_all(registry_home).unwrap();
     }
 }

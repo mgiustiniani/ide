@@ -1,4 +1,7 @@
 import type { FileNode } from "@ide/contracts";
+import { createFileTreeStore } from "@ide/web-core/state/file-tree-store";
+import { FileTreeViewModel } from "@ide/web-core/view-models/file-tree-view-model";
+import type { FileTreePort } from "@ide/web-core/ports/file-tree-port";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useFileExplorerController } from "./useFileExplorerController";
@@ -18,8 +21,9 @@ const file: FileNode = {
 
 function createHarness(selectedDirectoryPath: string | null = null) {
   let selectedPath = selectedDirectoryPath;
+  let context = { workspaceId: "workspace-a" as string | null, generation: 1, isSwitching: false, isMetadataLoading: false };
   const fileTree = {
-    toggleFolder: vi.fn(async () => undefined),
+    toggleFolder: vi.fn(async (_path: string, _isCurrent: () => boolean) => undefined),
   };
   const editor = {
     createFile: vi.fn(async (parentPath: string, name: string) =>
@@ -27,8 +31,9 @@ function createHarness(selectedDirectoryPath: string | null = null) {
     ),
   };
   const getSelectedDirectoryPath = vi.fn(() => selectedPath);
+  const getWorkspaceContext = () => ({ ...context });
   const hook = renderHook(() =>
-    useFileExplorerController({ fileTree, editor, getSelectedDirectoryPath }),
+    useFileExplorerController({ fileTree, editor, getSelectedDirectoryPath, getWorkspaceContext }),
   );
 
   return {
@@ -39,6 +44,7 @@ function createHarness(selectedDirectoryPath: string | null = null) {
     setSelectedPath(path: string | null) {
       selectedPath = path;
     },
+    setContext(next: typeof context) { context = next; },
   };
 }
 
@@ -54,8 +60,62 @@ describe("useFileExplorerController", () => {
     await act(() => harness.hook.result.current.toggleFolder(file));
 
     expect(harness.fileTree.toggleFolder).toHaveBeenCalledOnce();
-    expect(harness.fileTree.toggleFolder).toHaveBeenCalledWith("src");
+    expect(harness.fileTree.toggleFolder).toHaveBeenCalledWith("src", expect.any(Function));
+    expect(harness.fileTree.toggleFolder.mock.calls[0][1]()).toBe(true);
   });
+
+  it("retires an old folder action and its pending read across workspace reactivation", async () => {
+    const harness = createHarness();
+    const oldAction = harness.hook.result.current.toggleFolder;
+    await act(() => oldAction(folder));
+    const oldReadIsCurrent = harness.fileTree.toggleFolder.mock.calls[0][1];
+    harness.setContext({ workspaceId: "workspace-b", generation: 2, isSwitching: false, isMetadataLoading: false });
+    expect(oldReadIsCurrent()).toBe(false);
+    await act(() => oldAction(folder));
+    harness.setContext({ workspaceId: "workspace-a", generation: 3, isSwitching: false, isMetadataLoading: false });
+    expect(oldReadIsCurrent()).toBe(false);
+    await act(() => oldAction(folder));
+    expect(harness.fileTree.toggleFolder).toHaveBeenCalledTimes(1);
+    harness.hook.rerender();
+    await act(() => harness.hook.result.current.toggleFolder(folder));
+    expect(harness.fileTree.toggleFolder).toHaveBeenCalledTimes(2);
+    expect(harness.fileTree.toggleFolder.mock.calls[1][1]()).toBe(true);
+  });
+
+  it.each(["success", "failure"] as const)(
+    "preserves the current tree when an earlier workspace folder read ends in %s",
+    async (outcome) => {
+      const store = createFileTreeStore();
+      store.getState().setRootNodes([folder]);
+      let resolve!: (nodes: FileNode[]) => void;
+      let reject!: (error: Error) => void;
+      const port: FileTreePort = {
+        getRoot: async () => [],
+        getChildren: () => new Promise((ok, fail) => { resolve = ok; reject = fail; }),
+        createFile: async () => [], createFolder: async () => [],
+        delete: async () => [], rename: async () => [], onFileSelect: () => () => undefined,
+      };
+      const fileTree = new FileTreeViewModel(store.getState, port);
+      let context = { workspaceId: "workspace-a", generation: 1, isSwitching: false, isMetadataLoading: false };
+      const hook = renderHook(() => useFileExplorerController({
+        fileTree, editor: { createFile: async () => "" }, getSelectedDirectoryPath: () => "",
+        getWorkspaceContext: () => ({ ...context }),
+      }));
+      let pending!: Promise<void>;
+      act(() => { pending = hook.result.current.toggleFolder(folder); });
+      context = { ...context, workspaceId: "workspace-b", generation: 2 };
+      context = { ...context, workspaceId: "workspace-a", generation: 3 };
+      const currentFile = { ...file, id: "src/current.ts", name: "current.ts", path: "src/current.ts" };
+      store.getState().setRootNodes([{ ...folder, children: [currentFile] }]);
+      await act(async () => {
+        if (outcome === "success") resolve([file]);
+        else reject(new Error("old workspace unavailable"));
+        await pending;
+      });
+      expect(store.getState().rootNodes[0].children).toEqual([currentFile]);
+      expect(store.getState().expandedPaths.has("src")).toBe(true);
+    },
+  );
 
   it("propagates folder toggle errors to the caller", async () => {
     const harness = createHarness();

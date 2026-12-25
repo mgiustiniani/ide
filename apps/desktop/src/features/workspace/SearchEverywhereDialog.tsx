@@ -6,53 +6,12 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
-import type {
-  JavaProjectTextSearchMatch,
-  JavaWorkspaceSymbol,
-  JavaWorkspaceSymbolsResponse,
-  KotlinWorkspaceSymbol,
-  KotlinWorkspaceSymbolResult,
-  LanguageRange,
-  WorkspaceFileSearchResult,
-} from "@ide/contracts";
+import type { KotlinWorkspaceSymbol, KotlinWorkspaceSymbolResult } from "@ide/contracts";
 import type { CommandPaletteCommand } from "@ide/ui";
 import { KotlinToolchainRecoveryActions } from "../kotlin-structure/KotlinToolchainRecovery";
-import type { JavaProjectTextSearchSnapshot } from "../refactorkit-java-project-model/useJavaProjectTextSearchController";
-
-type SearchTarget =
-  | { readonly kind: "range"; readonly range: LanguageRange }
-  | { readonly kind: "point"; readonly line: number; readonly column: number };
-
-export type SearchEverywhereTarget = SearchTarget;
-
-type SearchEntry = {
-  readonly id: string;
-  readonly category: "Command" | "File" | "Java symbol" | "Kotlin symbol" | "Project text";
-  readonly label: string;
-  readonly detail: string;
-  readonly run: () => void | Promise<void>;
-};
-
-interface SearchState {
-  files: WorkspaceFileSearchResult | null;
-  symbols: JavaWorkspaceSymbolsResponse | null;
-  text: JavaProjectTextSearchSnapshot | null;
-  errors: { source: string; message: string }[];
-  loading: boolean;
-  query: string | null;
-  workspaceGeneration: number | null;
-}
-
-const emptyState: SearchState = {
-  files: null,
-  symbols: null,
-  text: null,
-  errors: [],
-  loading: false,
-  query: null,
-  workspaceGeneration: null,
-};
-const RESULT_LIMIT_PER_SOURCE = 50;
+import { resultLimitPerSource, searchOrder, type WorkbenchSearchEntry, type WorkbenchSearchSource } from "./workbenchSearchSources";
+import { useAutomaticSearchResults } from "./useAutomaticSearchResults";
+import { useSearchResultAction } from "./useSearchResultAction";
 
 interface KotlinSymbolSource {
   search(query: string, signal: AbortSignal): Promise<KotlinWorkspaceSymbolResult | null>;
@@ -69,38 +28,14 @@ interface KotlinSymbolSearch {
   error?: Error;
 }
 
-function isTextEntryTarget(target: HTMLElement | null): boolean {
-  return Boolean(
-    target?.closest("input, textarea, select, [contenteditable='true'], [role='textbox']"),
-  );
-}
-
 export interface SearchEverywhereDialogProps {
   readonly enabled: boolean;
   readonly open: boolean;
   readonly workspaceGeneration: number;
   readonly commands: readonly CommandPaletteCommand[];
-  readonly javaSymbolSearchAvailable: boolean;
+  readonly sources: readonly WorkbenchSearchSource[];
   readonly kotlinSymbols?: KotlinSymbolSource;
-  readonly searchFiles: (
-    query: string,
-    workspaceGeneration: number,
-  ) => Promise<WorkspaceFileSearchResult>;
-  readonly searchJavaSymbols: (
-    query: string,
-    signal?: AbortSignal,
-  ) => Promise<JavaWorkspaceSymbolsResponse>;
-  readonly searchProjectText: (
-    query: string,
-    workspaceGeneration: number,
-  ) => Promise<JavaProjectTextSearchSnapshot | null>;
-  readonly onOpenFile: (path: string, workspaceGeneration: number) => Promise<void>;
-  readonly onNavigate: (
-    path: string,
-    target: SearchTarget,
-    workspaceGeneration: number,
-  ) => Promise<void>;
-  readonly onOpen: () => void;
+  readonly onSearchSavedJavaSymbols?: (query: string) => void;
   readonly onClose: () => void;
 }
 
@@ -109,217 +44,39 @@ export function SearchEverywhereDialog({
   open,
   workspaceGeneration,
   commands,
-  javaSymbolSearchAvailable,
+  sources,
   kotlinSymbols,
-  searchFiles,
-  searchJavaSymbols,
-  searchProjectText,
-  onOpenFile,
-  onNavigate,
-  onOpen,
+  onSearchSavedJavaSymbols,
   onClose,
 }: SearchEverywhereDialogProps): JSX.Element | null {
   const inputRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLElement>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
-  const requestSequenceRef = useRef(0);
-  const callbacksRef = useRef({
-    enabled,
-    open,
-    workspaceGeneration,
-    searchFiles,
-    searchJavaSymbols,
-    searchProjectText,
-    onOpenFile,
-    onNavigate,
-    onOpen,
-    onClose,
-  });
   const [query, setQuery] = useState("");
-  const [result, setResult] = useState<SearchState>(emptyState);
   const [selectedEntryId, setSelectedEntryId] = useState<string>();
-  const [runningEntry, setRunningEntry] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [kotlinSearch, setKotlinSearch] = useState<KotlinSymbolSearch>();
   const kotlinCancellation = useRef<AbortController>();
-  callbacksRef.current = {
-    enabled,
-    open,
-    workspaceGeneration,
-    searchFiles,
-    searchJavaSymbols,
-    searchProjectText,
-    onOpenFile,
-    onNavigate,
-    onOpen,
-    onClose,
-  };
+  const activation = useSearchResultAction(enabled && open, workspaceGeneration, sources, onClose);
+  const automatic = useAutomaticSearchResults(query, workspaceGeneration, enabled && open, sources);
 
   useEffect(() => {
-    if (open && !enabled) callbacksRef.current.onClose();
-  }, [enabled, open]);
+    if (open && !enabled) onClose();
+  }, [enabled, open, onClose]);
 
   useLayoutEffect(() => () => kotlinCancellation.current?.abort(),
     [enabled, open, kotlinSymbols, workspaceGeneration]);
 
   useEffect(() => {
-    const handleShortcut = (event: globalThis.KeyboardEvent) => {
-      if (
-        event.defaultPrevented ||
-        event.repeat ||
-        event.altKey ||
-        !event.shiftKey ||
-        (!event.ctrlKey && !event.metaKey) ||
-        event.key.toLocaleLowerCase() !== "e" ||
-        !callbacksRef.current.enabled
-      )
-        return;
-
-      const target = event.target instanceof HTMLElement ? event.target : null;
-      const inSearchEverywhere = Boolean(target?.closest("[data-search-everywhere]"));
-      const inEditor = Boolean(target?.closest(".monaco-editor"));
-      if (isTextEntryTarget(target) && !inSearchEverywhere && !inEditor) return;
-
-      event.preventDefault();
-      if (callbacksRef.current.open) callbacksRef.current.onClose();
-      else callbacksRef.current.onOpen();
-    };
-    window.addEventListener("keydown", handleShortcut, true);
-    return () => window.removeEventListener("keydown", handleShortcut, true);
-  }, []);
-
-  useEffect(() => {
     if (!open || !enabled) return;
-    previousFocusRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setQuery("");
-    setResult(emptyState);
     setSelectedEntryId(undefined);
-    setRunningEntry(null);
-    setError(null);
-    requestAnimationFrame(() => inputRef.current?.focus());
-    return () => previousFocusRef.current?.focus();
+    const frame = requestAnimationFrame(() => inputRef.current?.focus());
+    return () => {
+      cancelAnimationFrame(frame);
+      previousFocus?.focus();
+    };
   }, [enabled, open]);
 
-  useEffect(() => {
-    const normalizedQuery = query.trim();
-    const request = ++requestSequenceRef.current;
-    if (!open || !enabled || normalizedQuery.length === 0) {
-      setResult(emptyState);
-      return;
-    }
-
-    let active = true;
-    const javaSymbolSearchAbort = new AbortController();
-    setResult({ ...emptyState, loading: true, query: normalizedQuery, workspaceGeneration });
-    setError(null);
-    const timeout = window.setTimeout(() => {
-      const services = callbacksRef.current;
-      const searches: Promise<Partial<SearchState>>[] = [
-        Promise.resolve()
-          .then(() => services.searchFiles(normalizedQuery, workspaceGeneration))
-          .then(
-            (files) => ({ files }),
-            (failure: unknown) => ({
-              errors: [
-                {
-                  source: "Files",
-                  message: failure instanceof Error ? failure.message : "File search failed.",
-                },
-              ],
-            }),
-          ),
-        Promise.resolve()
-          .then(() => services.searchProjectText(normalizedQuery, workspaceGeneration))
-          .then(
-            (text) =>
-              text
-                ? text.error
-                  ? { text, errors: [{ source: "Project text", message: text.error }] }
-                  : { text }
-                : {
-                    errors: [
-                      { source: "Project text", message: "The search result became stale." },
-                    ],
-                  },
-            (failure: unknown) => ({
-              errors: [
-                {
-                  source: "Project text",
-                  message:
-                    failure instanceof Error ? failure.message : "Project text search failed.",
-                },
-              ],
-            }),
-          ),
-      ];
-      if (javaSymbolSearchAvailable) {
-        searches.push(
-          Promise.resolve()
-            .then(() =>
-              javaSymbolSearchAbort.signal.aborted
-                ? null
-                : services.searchJavaSymbols(normalizedQuery, javaSymbolSearchAbort.signal),
-            )
-            .then(
-              (symbols) =>
-                !symbols
-                  ? {}
-                  : symbols.ok
-                    ? { symbols }
-                    : {
-                        symbols,
-                        errors: [
-                          {
-                            source: "Java symbols",
-                            message: symbols.error.summary ?? "Java symbol search failed.",
-                          },
-                        ],
-                      },
-              (failure: unknown) =>
-                javaSymbolSearchAbort.signal.aborted
-                  ? {}
-                  : {
-                      errors: [
-                        {
-                          source: "Java symbols",
-                          message:
-                            failure instanceof Error
-                              ? failure.message
-                              : "Java symbol search failed.",
-                        },
-                      ],
-                    },
-            ),
-        );
-      }
-      void Promise.all(searches).then((responses) => {
-        if (!active || request !== requestSequenceRef.current || !callbacksRef.current.open) return;
-        const latest = callbacksRef.current;
-        if (latest.workspaceGeneration !== workspaceGeneration || !latest.enabled) return;
-        setResult({
-          files: responses.find((response) => response.files)?.files ?? null,
-          symbols: responses.find((response) => response.symbols)?.symbols ?? null,
-          text: responses.find((response) => response.text)?.text ?? null,
-          errors: responses.flatMap((response) => response.errors ?? []),
-          loading: false,
-          query: normalizedQuery,
-          workspaceGeneration,
-        });
-      });
-    }, 120);
-
-    return () => {
-      active = false;
-      window.clearTimeout(timeout);
-      javaSymbolSearchAbort.abort();
-    };
-  }, [enabled, javaSymbolSearchAvailable, open, query, workspaceGeneration]);
-
-  const currentResult =
-    result.query === query.trim() && result.workspaceGeneration === workspaceGeneration
-      ? result
-      : emptyState;
   const currentKotlin = kotlinSearch && kotlinSearch.source === kotlinSymbols && kotlinSearch.query === query.trim() &&
     kotlinSearch.generation === workspaceGeneration && !kotlinSearch.cancellation.signal.aborted
     ? kotlinSearch : undefined;
@@ -344,125 +101,46 @@ export function SearchEverywhereDialog({
       }
     }
   };
-  const entries = useMemo(() => {
+  const matchingCommands = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();
     if (!needle) return [];
-    const matches = commands
-      .filter((command) => command.id !== "workbench.search-everywhere")
-      .filter((command) =>
-        [command.label, command.category, command.description, command.shortcut]
-          .filter(Boolean)
-          .join(" ")
-          .toLocaleLowerCase()
-          .includes(needle),
-      )
-      .slice(0, RESULT_LIMIT_PER_SOURCE)
-      .map<SearchEntry>((command) => ({
-        id: `command:${command.id}`,
-        category: "Command",
-        label: command.label,
-        detail: [command.category, command.description, command.shortcut]
-          .filter(Boolean)
-          .join(" · "),
-        run: command.run,
-      }));
-    const files = (currentResult.files?.files ?? [])
-      .slice(0, RESULT_LIMIT_PER_SOURCE)
-      .map<SearchEntry>((file) => ({
-        id: `file:${file.path}`,
-        category: "File",
-        label: file.name,
-        detail: file.path,
-        run: () => callbacksRef.current.onOpenFile(file.path, workspaceGeneration),
-      }));
-    const symbols = (currentResult.symbols?.ok ? currentResult.symbols.result.symbols : [])
-      .slice(0, RESULT_LIMIT_PER_SOURCE)
-      .map<SearchEntry>((symbol: JavaWorkspaceSymbol) => ({
-        id: JSON.stringify(["java", symbol.path, symbol.range.start, symbol.range.end, symbol.name]),
-        category: "Java symbol",
-        label: symbol.name,
-        detail: [symbol.containerName, symbol.path, `line ${symbol.range.start.line + 1}`]
-          .filter(Boolean)
-          .join(" · "),
-        run: () =>
-          callbacksRef.current.onNavigate(
-            symbol.path,
-            { kind: "range", range: symbol.range },
-            workspaceGeneration,
-          ),
-      }));
-    const textMatches = (currentResult.text?.matches ?? [])
-      .slice(0, RESULT_LIMIT_PER_SOURCE)
-      .map<SearchEntry>((match: JavaProjectTextSearchMatch) => ({
-        id: `text:${match.path}:${match.line}:${match.column}`,
-        category: "Project text",
-        label: match.snippet,
-        detail: `${match.path} · line ${match.line}`,
-        run: () =>
-          callbacksRef.current.onNavigate(
-            match.path,
-            { kind: "point", line: match.line, column: match.column },
-            workspaceGeneration,
-          ),
-      }));
-    const kotlinMatches = currentKotlin?.result ? currentKotlin.result.symbols
-      .slice(0, RESULT_LIMIT_PER_SOURCE)
-      .map<SearchEntry>((symbol) => ({
-        id: JSON.stringify(["kotlin", symbol.id, symbol.location.path, symbol.location.range.start]),
-        category: "Kotlin symbol",
-        label: symbol.name,
-        detail: `${symbol.sourceSet.moduleId} · ${symbol.sourceSet.sourceSetKind.toUpperCase()} · ${symbol.location.path} · line ${symbol.location.range.start.line + 1}`,
-        run: () => currentKotlin.source.open(symbol, currentKotlin.cancellation.signal),
-      })) : [];
-    return [...matches, ...files, ...symbols, ...kotlinMatches, ...textMatches];
-  }, [commands, currentResult, currentKotlin, query, workspaceGeneration]);
+    return commands.filter(command => command.id !== "workbench.search-everywhere" &&
+      [command.label, command.category, command.description, command.shortcut]
+        .filter(Boolean).join(" ").toLocaleLowerCase().includes(needle));
+  }, [commands, query]);
+  const commandEntries = matchingCommands.slice(0, resultLimitPerSource).map<WorkbenchSearchEntry>(command => ({
+    id: `command:${command.id}`,
+    category: "Command",
+    label: command.label,
+    detail: [command.category, command.description, command.shortcut].filter(Boolean).join(" · "),
+    run: command.run,
+  }));
+  const kotlinEntries = currentKotlin?.result?.symbols.slice(0, resultLimitPerSource)
+    .map<WorkbenchSearchEntry>(symbol => ({
+      id: JSON.stringify(["kotlin", symbol.id, symbol.location.path, symbol.location.range.start]),
+      category: "Kotlin symbol",
+      label: symbol.name,
+      detail: `${symbol.sourceSet.moduleId} · ${symbol.sourceSet.sourceSetKind.toUpperCase()} · ${symbol.location.path} · line ${symbol.location.range.start.line + 1}`,
+      run: () => currentKotlin.source.open(symbol, currentKotlin.cancellation.signal),
+      isCurrent: () => !currentKotlin.cancellation.signal.aborted,
+    })) ?? [];
+  const entries = [
+    { order: searchOrder.commands, entries: commandEntries },
+    ...automatic.responses.map(({ source, result }) => ({
+      order: source.order, entries: result.entries.slice(0, resultLimitPerSource),
+    })),
+    { order: searchOrder.symbols, entries: kotlinEntries },
+  ].sort((a, b) => a.order - b.order).flatMap(group => group.entries);
   const firstEntryId = entries[0]?.id;
   useLayoutEffect(() => {
     if (selectedEntryId === undefined && firstEntryId !== undefined) setSelectedEntryId(firstEntryId);
   }, [firstEntryId, selectedEntryId]);
   const selectedIndex = entries.findIndex(entry => entry.id === selectedEntryId);
-  const normalizedQuery = query.trim().toLocaleLowerCase();
-  const matchingCommandCount = normalizedQuery
-    ? commands.filter(
-        (command) =>
-          command.id !== "workbench.search-everywhere" &&
-          [command.label, command.category, command.description, command.shortcut]
-            .filter(Boolean)
-            .join(" ")
-            .toLocaleLowerCase()
-            .includes(normalizedQuery),
-      ).length
-    : 0;
-  const sourceResultLimitReached =
-    matchingCommandCount > RESULT_LIMIT_PER_SOURCE ||
-    (currentResult.files?.files.length ?? 0) > RESULT_LIMIT_PER_SOURCE ||
-    (currentResult.symbols?.ok
-      ? currentResult.symbols.result.symbols.length > RESULT_LIMIT_PER_SOURCE
-      : false) ||
-    (currentResult.text?.matches.length ?? 0) > RESULT_LIMIT_PER_SOURCE ||
-    (currentKotlin?.result?.symbols.length ?? 0) > RESULT_LIMIT_PER_SOURCE;
+  const sourceResultLimitReached = matchingCommands.length > resultLimitPerSource ||
+    automatic.responses.some(({ result }) => result.entries.length > resultLimitPerSource) ||
+    (currentKotlin?.result?.symbols.length ?? 0) > resultLimitPerSource;
 
   if (!open || !enabled) return null;
-
-  const execute = async (entry: SearchEntry) => {
-    if (runningEntry) return;
-    const signal = entry.category === "Kotlin symbol" ? currentKotlin?.cancellation.signal : undefined;
-    setRunningEntry(entry.id);
-    setError(null);
-    try {
-      await entry.run();
-      if (signal?.aborted) {
-        setRunningEntry((running) => running === entry.id ? null : running);
-        return;
-      }
-      callbacksRef.current.onClose();
-    } catch (failure) {
-      if (!signal?.aborted) {
-        setError(failure instanceof Error ? failure.message : "The search result could not be opened.");
-      }
-      setRunningEntry((running) => running === entry.id ? null : running);
-    }
-  };
 
   const handleInputKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.key === "ArrowDown" && entries.length > 0) {
@@ -474,17 +152,17 @@ export function SearchEverywhereDialog({
     } else if (event.key === "Enter") {
       event.preventDefault();
       const selected = entries[selectedIndex];
-      if (selected) void execute(selected);
+      if (selected) void activation.run(selected.run, selected.isCurrent);
     } else if (event.key === "Escape") {
       event.preventDefault();
-      callbacksRef.current.onClose();
+      activation.close();
     }
   };
 
   const handleDialogKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
     if (event.key === "Escape") {
       event.preventDefault();
-      callbacksRef.current.onClose();
+      activation.close();
       return;
     }
     if (event.key !== "Tab") return;
@@ -508,7 +186,7 @@ export function SearchEverywhereDialog({
       className="fixed inset-0 z-[95] flex items-start justify-center bg-black/55 px-4 pt-[12vh]"
       data-search-everywhere
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) callbacksRef.current.onClose();
+        if (event.target === event.currentTarget) activation.close();
       }}
     >
       <section
@@ -534,21 +212,28 @@ export function SearchEverywhereDialog({
             setKotlinSearch(undefined);
             setQuery(event.currentTarget.value);
             setSelectedEntryId(undefined);
-            setResult(emptyState);
-            setError(null);
+            activation.clearError();
           }}
           onKeyDown={handleInputKeyDown}
           placeholder={kotlinSymbols ? "Search commands, files, symbols, and project text…" :
             "Search commands, files, Java symbols, and project text…"}
           ref={inputRef}
-          readOnly={runningEntry !== null}
+          readOnly={activation.pending}
           role="combobox"
           value={query}
         />
+        {onSearchSavedJavaSymbols && query.trim() && (
+          <div className="border-b border-[var(--border-default)] px-3 py-2 text-xs">
+            <button type="button" className="rounded border px-2 py-1" disabled={activation.pending}
+              onClick={() => { activation.close(); onSearchSavedJavaSymbols(query.trim()); }}>
+              Search Saved Java Symbols
+            </button>
+          </div>
+        )}
         {kotlinSymbols && query.trim() ? (
           <div className="flex items-center gap-3 border-b border-[var(--border-default)] px-3 py-2 text-xs">
             <button type="button" className="rounded border px-2 py-1 disabled:opacity-50"
-              disabled={Boolean(kotlinLoading) || runningEntry !== null} onClick={() => void searchKotlin()}>
+              disabled={Boolean(kotlinLoading) || activation.pending} onClick={() => void searchKotlin()}>
               Search Kotlin Symbols
             </button>
             {kotlinLoading && <>
@@ -571,10 +256,10 @@ export function SearchEverywhereDialog({
               aria-selected={index === selectedIndex}
               aria-label={`${entry.category}: ${entry.label}${entry.detail ? `, ${entry.detail}` : ""}`}
               className={`flex w-full items-center justify-between gap-3 rounded px-3 py-2 text-left text-sm ${index === selectedIndex ? "bg-[var(--highlight-bg)] text-[var(--text-primary)]" : "text-[var(--text-secondary)] hover:bg-[var(--highlight-bg)] hover:text-[var(--text-primary)]"}`}
-              disabled={runningEntry !== null}
+              disabled={activation.pending}
               id={`search-everywhere-option-${index}`}
               key={entry.id}
-              onClick={() => void execute(entry)}
+              onClick={() => void activation.run(entry.run, entry.isCurrent)}
               onMouseEnter={() => setSelectedEntryId(entry.id)}
               role="option"
               type="button"
@@ -586,16 +271,16 @@ export function SearchEverywhereDialog({
               </span>
             </button>
           ))}
-          {currentResult.loading ? (
+          {automatic.loading ? (
             <p className="px-3 py-5 text-center text-sm text-[var(--text-muted)]" role="status">
               Searching available commands, files, and project indexes…
             </p>
           ) : null}
           {query.trim() &&
-          !currentResult.loading &&
+          !automatic.loading &&
           !kotlinLoading &&
           entries.length === 0 &&
-          currentResult.errors.length === 0 ? (
+          !automatic.responses.some(({ result }) => result.error) ? (
             <p className="px-3 py-5 text-center text-sm text-[var(--text-muted)]">
               {kotlinSymbols && !currentKotlin?.result
                 ? "No results from the automatic search."
@@ -610,22 +295,11 @@ export function SearchEverywhereDialog({
             </p>
           ) : null}
         </div>
-        {currentResult.files?.partial || currentResult.files?.truncated ? (
-          <p className="border-t border-[var(--border-default)] px-3 py-2 text-xs text-[var(--text-muted)]">
-            File search was partial or reached its workspace limit; narrow the query for more
-            results.
+        {automatic.responses.map(({ source, result }) => result.notice && (
+          <p key={source.name} className="border-t border-[var(--border-default)] px-3 py-2 text-xs text-[var(--text-muted)]">
+            {result.notice} Narrow the query for more results.
           </p>
-        ) : null}
-        {currentResult.symbols?.ok && currentResult.symbols.result.isTruncated ? (
-          <p className="border-t border-[var(--border-default)] px-3 py-2 text-xs text-[var(--text-muted)]">
-            Java symbol search reached its result limit; narrow the query for more results.
-          </p>
-        ) : null}
-        {currentResult.text?.truncated ? (
-          <p className="border-t border-[var(--border-default)] px-3 py-2 text-xs text-[var(--text-muted)]">
-            Project text search reached its result limit; narrow the query for more results.
-          </p>
-        ) : null}
+        ))}
         {currentKotlin?.result && (!currentKotlin.result.complete || !currentKotlin.result.symbols.length) ? (
           <p role="status" className="border-t border-[var(--border-default)] px-3 py-2 text-xs text-[var(--text-muted)]">
             {currentKotlin.result.symbols.length === 0 && "No saved Kotlin declarations matched. "}
@@ -640,7 +314,7 @@ export function SearchEverywhereDialog({
           <div className="space-y-2 border-t border-[var(--border-default)] px-3 py-2 text-xs text-[var(--text-muted)]">
             <p role="status">{currentKotlin.error.message}</p>
             <KotlinToolchainRecoveryActions error={currentKotlin.error} open={target => {
-              callbacksRef.current.onClose();
+              activation.close();
               currentKotlin.source.recover(target);
             }} />
           </div>
@@ -650,21 +324,21 @@ export function SearchEverywhereDialog({
             Some sources returned more than 50 results. Narrow the query to see other matches.
           </p>
         ) : null}
-        {currentResult.errors.map(({ source, message }) => (
+        {automatic.responses.map(({ source, result }) => result.error && (
           <p
             className="border-t border-[var(--border-default)] px-3 py-2 text-xs text-[var(--text-muted)]"
-            key={source}
+            key={source.name}
             role="status"
           >
-            {source} search unavailable: {message}
+            {source.name} search unavailable: {result.error}
           </p>
         ))}
-        {error ? (
+        {activation.error ? (
           <p
             className="border-t border-[var(--border-default)] px-3 py-2 text-sm text-rose-300"
             role="alert"
           >
-            {error}
+            {activation.error}
           </p>
         ) : null}
         <p className="border-t border-[var(--border-default)] px-3 py-2 text-xs text-[var(--text-muted)]">

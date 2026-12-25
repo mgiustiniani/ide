@@ -1,8 +1,9 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { UnifiedDiffView } from "@ide/ui";
 import type { KotlinChangeSignatureParameters, KotlinEditPreview } from "@ide/contracts";
 import { KotlinCompilerSettingsRequiredError, KotlinFormatterSettingsRequiredError, KotlinProjectJdkRequiredError } from "@ide/contracts";
 
-export type KotlinSignatureChange = { order: string[] } | { defaultArgument: number } | { returnType: "Int" | "Long" };
+import type { KotlinSignatureChange } from "./kotlinSavedReview";
 
 function parameterLabel(parameter: KotlinChangeSignatureParameters["parameters"][number]) {
   const defaultValue = parameter.defaultExpression ?? parameter.defaultValue;
@@ -283,9 +284,11 @@ export function KotlinEditDialog({ path, title, operation, publicJvmRename, publ
                 {result.warnings.map((warning, index) => <li key={index}>{warning}</li>)}
               </ul>
             )}
-            <pre className="mt-1 max-h-[45vh] overflow-auto rounded border border-[var(--border-default)] p-2 text-xs" tabIndex={0}>
-              {result.diff}
-            </pre>
+            <UnifiedDiffView
+              label="Kotlin unified diff"
+              text={result.diff}
+              className="mt-1 max-h-[45vh] rounded border border-[var(--border-default)] p-2 text-xs"
+            />
           </section>
         )}
         <div className="mt-4 flex justify-end gap-2">

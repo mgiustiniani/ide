@@ -108,3 +108,18 @@ it("reports unavailable quoting on older hosts rather than inventing identifier 
   expect(screen.queryByRole("button", { name: /Insert table/ })).toBeNull();
   expect(f.props.onExecute).not.toHaveBeenCalled();
 });
+
+it("dismisses the schema dialog when the retained database tool is hidden", () => {
+  const f = fixture();
+  const view = render(<JavaDatabasePanel {...f.props} visible />);
+  const input = screen.getByLabelText<HTMLTextAreaElement>("SQL statement");
+  fireEvent.change(input, { target: { value: "SELECT * FROM " } });
+  fireEvent.click(screen.getByRole("button", { name: "Schema suggestions" }));
+  expect(screen.getByRole("dialog", { name: "SQL schema suggestions" })).toBeDefined();
+  view.rerender(<JavaDatabasePanel {...f.props} visible={false} />);
+  expect(screen.queryByRole("dialog", { name: "SQL schema suggestions" })).toBeNull();
+  view.rerender(<JavaDatabasePanel {...f.props} visible />);
+  expect(screen.queryByRole("dialog", { name: "SQL schema suggestions" })).toBeNull();
+  expect(input.value).toBe("SELECT * FROM ");
+  expect(f.props.onExecute).not.toHaveBeenCalled();
+});

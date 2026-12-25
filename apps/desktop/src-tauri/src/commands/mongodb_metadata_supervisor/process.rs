@@ -1,6 +1,10 @@
-use super::{registry::Permit, Failure};
+use super::{registry::Permit, Failure, MongoReadResult};
+use crate::mongodb_metadata_request::WorkerRequest;
+use crate::mongodb_read_result::{
+    MongoReadScope, MAX_LOOKUP_OUTPUT_BYTES, MAX_SAMPLE_OUTPUT_BYTES,
+};
 use std::{
-    io::{self, Read, Write},
+    io::{self, Read},
     os::{fd::AsRawFd, unix::process::CommandExt},
     path::Path,
     process::{Child, Command, Stdio},
@@ -13,13 +17,13 @@ const OUTPUT_LIMIT: usize = 70 * 1024;
 const ERROR_LIMIT: usize = 4096;
 const REAP_WAIT: Duration = Duration::from_secs(1);
 
-pub(super) fn list(
+pub(super) fn read(
     worker: &Path,
-    port: u16,
+    request: &WorkerRequest,
     timeout: Duration,
     cancel: Arc<AtomicBool>,
     permit: Permit<'_>,
-) -> Result<Vec<String>, Failure> {
+) -> Result<MongoReadResult, Failure> {
     if permit.cancelled(&cancel) {
         return Err(Failure::Cancelled);
     }
@@ -48,7 +52,7 @@ pub(super) fn list(
         .spawn()
         .map_err(|_| Failure::Process)?;
     let mut worker = OwnedWorker::new(child, permit);
-    let result = worker.exchange(port, deadline, &cancel);
+    let result = worker.exchange(request, deadline, &cancel);
     if !worker.retire() {
         return Err(Failure::CleanupPending);
     }
@@ -73,13 +77,13 @@ impl<'a> OwnedWorker<'a> {
 
     fn exchange(
         &mut self,
-        port: u16,
+        request: &WorkerRequest,
         deadline: Instant,
         cancel: &AtomicBool,
-    ) -> Result<Vec<String>, Failure> {
+    ) -> Result<MongoReadResult, Failure> {
         let permit = &self.permit;
         let child = self.child.as_mut().ok_or(Failure::Process)?;
-        exchange(child, port, deadline, &|| permit.cancelled(cancel))
+        exchange(child, request, deadline, &|| permit.cancelled(cancel))
     }
 
     fn retire(&mut self) -> bool {
@@ -102,23 +106,26 @@ impl Drop for OwnedWorker<'_> {
 
 fn exchange(
     child: &mut Child,
-    port: u16,
+    request: &WorkerRequest,
     deadline: Instant,
     cancelled: &impl Fn() -> bool,
-) -> Result<Vec<String>, Failure> {
+) -> Result<MongoReadResult, Failure> {
     if cancelled() {
         return Err(Failure::Cancelled);
     }
-    let mut input = child.stdin.take().ok_or(Failure::Process)?;
-    write!(input, "{{\"action\":\"listDatabases\",\"port\":{port}}}")
-        .map_err(|_| Failure::Process)?;
-    drop(input);
+    let input = child.stdin.take().ok_or(Failure::Process)?;
+    serde_json::to_writer(input, request).map_err(|_| Failure::Process)?;
     let mut stdout = child.stdout.take().ok_or(Failure::Process)?;
     let mut stderr = child.stderr.take().ok_or(Failure::Process)?;
     nonblocking(&stdout)?;
     nonblocking(&stderr)?;
     let mut output = Vec::new();
     let mut errors = Vec::new();
+    let output_limit = match request.scope() {
+        MongoReadScope::Sample | MongoReadScope::Indexes => MAX_SAMPLE_OUTPUT_BYTES,
+        MongoReadScope::Document(_) => MAX_LOOKUP_OUTPUT_BYTES,
+        MongoReadScope::Names => OUTPUT_LIMIT,
+    };
     loop {
         if cancelled() {
             return Err(Failure::Cancelled);
@@ -126,13 +133,13 @@ fn exchange(
         if Instant::now() >= deadline {
             return Err(Failure::Timeout);
         }
-        drain(&mut stdout, &mut output, OUTPUT_LIMIT)?;
+        drain(&mut stdout, &mut output, output_limit)?;
         drain(&mut stderr, &mut errors, ERROR_LIMIT)?;
         if let Some(status) = child.try_wait().map_err(|_| Failure::Process)? {
             if !status.success() {
                 return Err(Failure::Process);
             }
-            let out_done = drain(&mut stdout, &mut output, OUTPUT_LIMIT)?;
+            let out_done = drain(&mut stdout, &mut output, output_limit)?;
             let err_done = drain(&mut stderr, &mut errors, ERROR_LIMIT)?;
             if !out_done || !err_done {
                 return Err(Failure::Output);
@@ -140,9 +147,10 @@ fn exchange(
             if cancelled() {
                 return Err(Failure::Cancelled);
             }
-            let names =
-                serde_json::from_slice::<Vec<String>>(&output).map_err(|_| Failure::Output)?;
-            return crate::mongodb_metadata_names::validate(names).map_err(|_| Failure::Output);
+            return serde_json::from_slice::<MongoReadResult>(&output)
+                .map_err(|_| Failure::Output)?
+                .validate(request.scope())
+                .map_err(|_| Failure::Output);
         }
         thread::sleep(Duration::from_millis(5));
     }

@@ -12,7 +12,7 @@ mongodb-metadata = ["dep:mongodb", "dep:tokio"]
 
 [[bin]]
 name = "ide-mongodb-metadata-worker"
-path = "src/bin/mongodb_metadata_worker.rs"
+path = "src/mongodb_metadata_worker/main.rs"
 required-features = ["mongodb-metadata"]
 
 [lib]

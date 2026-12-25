@@ -17,11 +17,12 @@ use crate::workspace::workspace_root;
 use super::application::{lock, validate_refactoring_target, RefactorKitDaemonState};
 use super::capability_policy::{
     batch_formatter_profile_offered, evidence_blocks_managed_mutation, move_class_target_module_selection_offered,
+    ordered_cleanup_offered, ordered_cleanup_formatter_profile_offered,
     normalize_java_context_refactoring, normalize_language_kernel,
-    safe_delete_reference_analysis_offered,
 };
 use super::contract::{validate_id, JavaCleanupOperation, RefactorKitChangeIntent, RefactoringOperation, MAX_SOURCE_BYTES, PROTOCOL_FAILED};
 use super::java_project_context::{attach_maven_runtime, validate_operation_settings};
+use super::java_safe_delete;
 use super::path_policy::{require_generation, safe_path};
 use super::real_engine::{
     EngineApplyRequest, EngineDiscardRequest, EnginePreviewRequest, EngineRollbackRequest,
@@ -146,42 +147,10 @@ fn normalize_safe_delete_reference_analysis(
     else {
         return Ok(None);
     };
-    let input_count = &analysis["inputCount"];
-    let verified_bytes = &analysis["verifiedBytes"];
-    let input_count_valid =
-        input_count.is_null() || input_count.as_u64().is_some_and(|value| value <= 8_192);
-    let verified_bytes_valid = verified_bytes.is_null()
-        || verified_bytes
-            .as_u64()
-            .is_some_and(|value| value <= 32 * 1024 * 1024);
-    let status = analysis["status"].as_str();
-    if analysis["schemaVersion"] != "java-safe-delete-reference-analysis-v1"
-        || analysis["operation"] != "safeDelete"
-        || analysis["scope"] != "workspace-text-v1"
-        || !matches!(status, Some("complete" | "incomplete"))
-        || !input_count_valid
-        || !verified_bytes_valid
-        || (status == Some("complete") && (input_count.is_null() || verified_bytes.is_null()))
-        || analysis["snapshotHash"] != context.snapshot_hash
-        || !analysis["snapshotHash"].as_str().is_some_and(hash)
-        || analysis["managedApplyAuthority"] != "none"
-        || analysis["completeProject"] != false
-        || analysis["referenceClosure"] != "incomplete"
-    {
+    if !hash(&context.snapshot_hash) {
         return Err(PROTOCOL_FAILED.into());
     }
-    Ok(Some(json!({
-        "schemaVersion":"java-safe-delete-reference-analysis-v1",
-        "operation":"safeDelete",
-        "scope":"workspace-text-v1",
-        "status":status,
-        "inputCount":input_count,
-        "verifiedBytes":verified_bytes,
-        "snapshotHash":context.snapshot_hash,
-        "managedApplyAuthority":"none",
-        "completeProject":false,
-        "referenceClosure":"incomplete"
-    })))
+    java_safe_delete::normalize_analysis(analysis, &context.snapshot_hash).map(Some)
 }
 
 fn normalize_typed_reference_analysis(
@@ -336,7 +305,7 @@ fn validate_safe_delete_reference_analysis_advertisement(
     operation: &str,
 ) -> Result<(), String> {
     if operation == "safeDelete"
-        && safe_delete_reference_analysis_offered(capabilities)
+        && java_safe_delete::reference_analysis_authority(&capabilities["javaContextRefactoring"]).is_some()
         && raw.get("referenceAnalysis").is_none_or(Value::is_null)
     {
         return Err(PROTOCOL_FAILED.into());
@@ -384,6 +353,7 @@ fn operation(operation: RefactoringOperation) -> Result<&'static str, String> {
         RefactoringOperation::BatchCleanup => Ok("batchCleanup"),
         RefactoringOperation::FormatFile => Ok("formatFile"),
         RefactoringOperation::OrganizeImports => Ok("organizeImports"),
+        RefactoringOperation::CleanupFile => Ok("cleanupFile"),
         RefactoringOperation::RenameLocalVariable => {
             Err("RefactorKit does not advertise SDK-bound local-variable rename.".into())
         }
@@ -395,14 +365,37 @@ fn rpc(session: &mut Session, method: &str, params: Value) -> Result<Value, Stri
 }
 fn rpc_error_message(method: &str, error: &SessionCallError) -> String {
     if error.kind == SessionCallErrorKind::Rejected {
-        let reason = if method == "refactor.preview"
-            && error.rpc_code == Some(-32001)
-            && error.rpc_refusal_code.as_deref()
-                == Some("java.changeSignature.removedArgumentMayHaveEffects")
-        {
-            Some(PARAMETER_REMOVAL_EFFECTS_MESSAGE)
-        } else {
-            error.rpc_message.as_deref()
+        let reason = match (
+            method,
+            error.rpc_code,
+            error.rpc_refusal_code.as_deref(),
+            error.rpc_message.as_deref(),
+        ) {
+            (
+                "refactor.preview",
+                Some(-32001),
+                Some("java.changeSignature.removedArgumentMayHaveEffects"),
+                _,
+            ) => Some(PARAMETER_REMOVAL_EFFECTS_MESSAGE),
+            (
+                "refactor.preview",
+                Some(-32001),
+                Some("java.moveClass.invalidTargetPackage" | "java.movePackage.invalidPackageName"),
+                None,
+            ) => Some("Invalid Java package name for the selected project"),
+            (
+                "refactor.preview",
+                Some(-32001),
+                Some("java.movePackage.targetTypeConflict"),
+                None,
+            ) => Some("A Java type with the same qualified name already exists in the destination package"),
+            (
+                "refactor.preview",
+                Some(-32001),
+                Some("java.movePackage.jpmsCompilerRegression"),
+                None,
+            ) => Some("Moving this package would introduce compiler errors in the named module"),
+            (_, _, _, reason) => reason,
         };
         rpc_rejection_message(method, error.rpc_code, reason)
     } else {
@@ -415,11 +408,25 @@ fn preserve_gradle_context_after_preview_refusal(
 ) -> bool {
     error.kind == SessionCallErrorKind::Rejected
         && error.rpc_code == Some(-32001)
-        && !error.rpc_message.as_deref().is_some_and(is_stale_project_snapshot_reason)
+        && !error
+            .rpc_message
+            .as_deref()
+            .is_some_and(is_stale_project_snapshot_reason)
         && matches!(
             (operation, error.rpc_refusal_code.as_deref()),
-            (RefactoringOperation::MoveClass, Some("java.moveClass.gradleCompilerOutputsMissing"))
-                | (RefactoringOperation::ExtractDelegate, Some("java.extractDelegate.dependencyUnsupported"))
+            (
+                RefactoringOperation::MoveClass,
+                Some("java.moveClass.gradleCompilerOutputsMissing")
+            ) | (
+                RefactoringOperation::MoveClass,
+                Some("java.moveClass.invalidTargetPackage")
+            ) | (
+                RefactoringOperation::MovePackage,
+                Some("java.movePackage.invalidPackageName" | "java.movePackage.targetTypeConflict")
+            ) | (
+                RefactoringOperation::ExtractDelegate,
+                Some("java.extractDelegate.dependencyUnsupported")
+            )
         )
 }
 fn rpc_rejection_message(method: &str, rpc_code: Option<i64>, reason: Option<&str>) -> String {
@@ -497,9 +504,12 @@ fn validate(
     )
 }
 fn offered(capabilities: &Value, operation: &str, feature: &str) -> bool {
+    if operation == "cleanupFile" && !ordered_cleanup_offered(capabilities) {
+        return false;
+    }
     if feature == "apply"
         && operation == "safeDelete"
-        && capabilities["safeDeleteReferenceAnalysis"] != "complete-project"
+        && !java_safe_delete::apply_advertised(capabilities)
     {
         return false;
     }
@@ -598,14 +608,17 @@ fn operation_has_managed_authority(capabilities: &Value, operation: &str) -> boo
         })
 }
 fn enforce_apply_advertisement(result: &mut Value, capabilities: &Value, operation: &str) {
-    if result["applyEligibility"]["eligible"] != true || offered(capabilities, operation, "apply") {
+    if result["applyEligibility"]["eligible"] != true {
+        return;
+    }
+    let safe_delete_analysis_missing = operation == "safeDelete"
+        && !java_safe_delete::apply_matches_analysis(capabilities, &result["referenceAnalysis"]);
+    if !safe_delete_analysis_missing && offered(capabilities, operation, "apply") {
         return;
     }
     result["applyEligibility"]["eligible"] = json!(false);
     if let Some(blockers) = result["applyEligibility"]["blockers"].as_array_mut() {
-        let blocker = if operation == "safeDelete"
-            && capabilities["safeDeleteReferenceAnalysis"] != "complete-project"
-        {
+        let blocker = if safe_delete_analysis_missing {
             "Safe Delete requires complete-project reference analysis before Apply."
         } else {
             "RefactorKit does not advertise stable managed Apply authority for this Java operation."
@@ -635,7 +648,7 @@ fn formats_java_files(
     operation: RefactoringOperation,
     intent: Option<&RefactorKitChangeIntent>,
 ) -> bool {
-    operation == RefactoringOperation::FormatFile
+    matches!(operation, RefactoringOperation::FormatFile | RefactoringOperation::CleanupFile)
         || (operation == RefactoringOperation::BatchCleanup
             && intent.is_some_and(|intent| {
                 intent.operation == operation
@@ -647,15 +660,17 @@ fn formats_java_files(
             }))
 }
 
-fn authorize_batch_formatter_profile(
+fn authorize_cleanup_formatter_profile(
     capabilities: &Value,
     operation: RefactoringOperation,
     selected: bool,
 ) -> Result<(), String> {
-    if selected
-        && operation == RefactoringOperation::BatchCleanup
-        && !batch_formatter_profile_offered(capabilities)
-    {
+    let supported = match operation {
+        RefactoringOperation::BatchCleanup => batch_formatter_profile_offered(capabilities),
+        RefactoringOperation::CleanupFile => ordered_cleanup_formatter_profile_offered(capabilities),
+        _ => true,
+    };
+    if selected && !supported {
         return Err(
             "RefactorKit does not advertise Java Cleanup with an Eclipse formatter profile.".into(),
         );
@@ -1261,12 +1276,17 @@ fn preview_params_with_workspace_root_and_target(
     }
     let file_operation = matches!(
         request.operation,
-        RefactoringOperation::FormatFile | RefactoringOperation::OrganizeImports
+        RefactoringOperation::FormatFile | RefactoringOperation::OrganizeImports | RefactoringOperation::CleanupFile
     );
     if file_operation
         && (request.target.kind != "file" || request.target.identity != request.target.path)
     {
         return Err("Java formatting and imports require an exact saved file target.".into());
+    }
+    if request.operation == RefactoringOperation::CleanupFile
+        && (!path.ends_with(".java") || request.target.selection.is_some() || request.change_intent.is_some())
+    {
+        return Err("Java file cleanup requires an exact saved Java file target without a selection or change intent.".into());
     }
     if request.formatter_profile.is_some() && !formats_java_files(request.operation, request.change_intent.as_ref())
     {
@@ -1825,7 +1845,7 @@ fn preview_params_with_workspace_root_and_target(
         RefactoringOperation::BatchCleanup => {
             arguments["actions"] = json!(batch_cleanup_actions(request, project)?);
         }
-        RefactoringOperation::FormatFile | RefactoringOperation::OrganizeImports => {
+        RefactoringOperation::FormatFile | RefactoringOperation::OrganizeImports | RefactoringOperation::CleanupFile => {
             arguments["file"] = json!(path)
         }
         RefactoringOperation::SafeDelete | RefactoringOperation::EncapsulateField => {}
@@ -1863,7 +1883,7 @@ fn preview_params_with_workspace_root_and_target(
     let mut params = json!({"operation": provider_operation,
         "languageId": "java", "arguments": arguments, "expectedSnapshotHash": context.snapshot_hash,
         "javaContext": java_context_authority(context, sdk)});
-    if !matches!(request.operation, RefactoringOperation::CreateGradleModule | RefactoringOperation::RenameGradleModule | RefactoringOperation::BatchCleanup) {
+    if !matches!(request.operation, RefactoringOperation::CreateGradleModule | RefactoringOperation::RenameGradleModule | RefactoringOperation::BatchCleanup | RefactoringOperation::CleanupFile) {
         params["symbol"] = json!(symbol);
     }
     if let Some(profile) = request.formatter_profile.as_ref() {
@@ -2164,14 +2184,14 @@ fn normalize_preview_with_selection(
         }
         files.push(file);
     }
-    for path in items(raw, "affectedFiles")? {
+    let reported = items(raw, "affectedFiles")?.iter().map(|path| {
         workspace_path(
             path.as_str().ok_or(PROTOCOL_FAILED)?,
             context,
             project,
             root,
-        )?;
-    }
+        )
+    }).collect::<Result<Vec<_>, _>>()?;
     if matches!(
         request.operation,
         RefactoringOperation::FormatFile | RefactoringOperation::OrganizeImports
@@ -2184,14 +2204,22 @@ fn normalize_preview_with_selection(
                 .into(),
         );
     }
+    if request.operation == RefactoringOperation::CleanupFile {
+        let target = request.target.path.as_str();
+        let valid_scope = match files.as_slice() {
+            [] => reported.is_empty(),
+            [file] => file["change"] == "edit" && file["path"] == target && reported == [target],
+            _ => false,
+        };
+        if risk != "low" || !valid_scope {
+            return Err("Java file cleanup must propose a low-risk edit confined to the requested file.".into());
+        }
+    }
     if request.operation == RefactoringOperation::BatchCleanup {
         batch_cleanup_actions(request, project)?;
         let selected: std::collections::HashSet<_> = request.change_intent.as_ref().unwrap()
             .actions.as_ref().unwrap().iter().map(|action| action.path.as_str()).collect();
         let changed: std::collections::HashSet<_> = files.iter().filter_map(|file| file["path"].as_str()).collect();
-        let reported = items(raw, "affectedFiles")?.iter().map(|value| {
-            workspace_path(value.as_str().ok_or(PROTOCOL_FAILED)?, context, project, root)
-        }).collect::<Result<std::collections::HashSet<_>, _>>()?;
         let reported_paths: std::collections::HashSet<_> = reported.iter().map(String::as_str).collect();
         if risk != "low" || files.iter().any(|file| file["change"] != "edit") ||
             selected != changed || selected != reported_paths {
@@ -2204,6 +2232,16 @@ fn normalize_preview_with_selection(
     let evidence = text(raw, "evidence", 128)?;
     let evidence_blocks_apply = evidence_blocks_managed_mutation(&evidence);
     let reference_analysis = normalize_reference_analysis(raw, request, context, project, root)?;
+    if reference_analysis.as_ref().is_some_and(java_safe_delete::has_maven_reactor_authority) {
+        let target = request.target.path.as_str();
+        let exact_deletion = matches!(files.as_slice(), [file] if file["change"] == "delete" && file["path"] == target)
+            && reported == [target];
+        if evidence != "JDT_BINDING" || request.target.kind != "class" || !exact_deletion
+            || context.gradle.is_some() || !project.join("pom.xml").is_file()
+        {
+            return Err(PROTOCOL_FAILED.into());
+        }
+    }
     let provider_write_eligibility = raw
         .get("managedWriteEligibility")
         .map(|value| value.as_str().ok_or(PROTOCOL_FAILED))
@@ -2236,6 +2274,17 @@ fn normalize_preview_with_selection(
     }
     if !has_changes {
         blockers.push("The plan contains no source changes.");
+    }
+    let preview_diagnostics = diagnostics(raw, "diagnosticsAfterPreview", context, project, root)?;
+    if request.operation == RefactoringOperation::MovePackage
+        && preview_diagnostics.iter().any(|diagnostic| {
+            diagnostic["severity"] == "error"
+                && diagnostic["path"]
+                    .as_str()
+                    .is_some_and(|path| path.rsplit('/').next() == Some("module-info.java"))
+        })
+    {
+        blockers.push("The package move reports an error in a Java module descriptor. Resolve it before applying this change.");
     }
     let eligible = blockers.is_empty();
     if has_changes && diff.trim().is_empty() {
@@ -2276,7 +2325,7 @@ fn normalize_preview_with_selection(
         "risks": [], "evidence": [{"kind": evidence, "summary": evidence}], "affectedFiles": files,
         "renderedDiff": diff, "diffTruncated": truncated, "diffTruncationReasons": truncation_reasons,
         "structuredDiff": [], "warnings": strings(raw, "warnings")?,
-        "diagnosticsAfterPreview": diagnostics(raw, "diagnosticsAfterPreview", context, project, root)?,
+        "diagnosticsAfterPreview": preview_diagnostics,
         "conflicts": [], "refusalReasons": [], "applyEligibility": {"eligible": eligible, "blockers": blockers},
         "staleness": {"stale": false, "reasons": []}, "grantsApplyAuthority": false,
         "authority": {"workspaceId": request.authority.workspace_id, "workspaceGeneration": request.authority.workspace_generation},
@@ -2371,7 +2420,7 @@ pub(super) fn preview_at(
     }
     let active = manager.java_refactoring.as_mut().unwrap();
     let operation_name = request.operation.as_str();
-    authorize_batch_formatter_profile(&active.capabilities, request.operation, request.formatter_profile.is_some())?;
+    authorize_cleanup_formatter_profile(&active.capabilities, request.operation, request.formatter_profile.is_some())?;
     if !offered(
         &active.capabilities,
         operation(request.operation)?,
@@ -2566,7 +2615,7 @@ pub(super) fn preview_in_gradle_session_at(
                 return Err("Explicitly synchronize the Gradle project before refactoring.".into());
             }
             let provider_operation = operation(request.operation)?;
-            authorize_batch_formatter_profile(&project_active.capabilities, request.operation, request.formatter_profile.is_some())?;
+            authorize_cleanup_formatter_profile(&project_active.capabilities, request.operation, request.formatter_profile.is_some())?;
             if !offered(&project_active.capabilities, provider_operation, "preview") {
                 return Err(
                     "RefactorKit does not advertise this SDK-bound Java refactoring operation."
@@ -2822,16 +2871,9 @@ fn apply_reviewed_plan(
                     .remove("appliedSnapshotHash");
             }
         }
-        Err(error)
-            if error.kind == SessionCallErrorKind::Rejected
-                && matches!(
-                    error.rpc_code,
-                    Some(-32001 | -32002 | -32008 | -32009 | -32012 | -32013 | -32014 | -32015)
-                ) =>
-        {
-            result["outcome"] = json!("refused");
+        Err(error) => {
+            result["outcome"] = json!(sdk_apply_rejection_outcome(&error));
         }
-        Err(_) => {}
     }
     let transaction = (result["outcome"] == "applied").then(|| Transaction {
         binding: binding.clone(),
@@ -2845,6 +2887,18 @@ fn apply_reviewed_plan(
         project_session_id,
     });
     (result, transaction)
+}
+
+fn sdk_apply_rejection_outcome(error: &SessionCallError) -> &'static str {
+    match (error.kind, error.rpc_code, error.rpc_refusal_code.as_deref()) {
+        (SessionCallErrorKind::Rejected, Some(-32008), Some("java.context.snapshotStale")) => "stale",
+        (
+            SessionCallErrorKind::Rejected,
+            Some(-32001 | -32002 | -32008 | -32009 | -32012 | -32013 | -32014 | -32015),
+            _,
+        ) => "refused",
+        _ => "indeterminate",
+    }
 }
 
 pub(super) fn apply_at(
@@ -2890,7 +2944,7 @@ pub(super) fn apply_at(
         &request,
         retained.formatter_profile_sha256.as_deref(),
     )?;
-    authorize_batch_formatter_profile(&active.capabilities, request.operation, formatter_profile_sha256.is_some())?;
+    authorize_cleanup_formatter_profile(&active.capabilities, request.operation, formatter_profile_sha256.is_some())?;
     if !retained.eligible
         || retained.guard != requested_guard
         || active.binding != binding
@@ -2907,115 +2961,23 @@ pub(super) fn apply_at(
     let reviewed_files = retained.files.clone();
     let selection_hash = retained.selection_hash.clone();
     active.plans.remove(&request.plan_id);
-    let mut apply_params = json!({"planId": request.plan_id,
-        "expectedSnapshotHash": context.snapshot_hash, "javaContext": java_context_authority(context, &sdk)});
-    if let Some(hash) = formatter_profile_sha256.as_ref() {
-        apply_params["formatterProfileSha256"] = json!(hash);
-    }
-    let response = session_call_detailed(
+    let (result, transaction) = apply_reviewed_plan(
+        &request,
+        &binding,
+        root,
+        &project,
+        &sdk,
+        &reviewed_files,
+        &active.capabilities,
         &mut active.session,
-        "refactor.apply",
-        apply_params,
-        REQUEST_TIMEOUT,
+        None,
+        selection_hash.as_deref(),
+        formatter_profile_sha256.as_deref(),
     );
-    let mut result = json!({"planId": request.plan_id, "operation": request.operation, "outcome": "indeterminate", "changedFiles": [],
-        "primaryFile": null, "diagnostics": [], "provider": "refactorkit", "providerVersion": active.capabilities["version"]});
-    match response {
-        Ok(raw) => {
-            let normalized = (|| {
-                validate_applied_selection(&raw, selection_hash.as_deref())?;
-                if raw["status"] != "applied"
-                    || raw["planId"] != request.plan_id
-                    || raw["appliedContextHash"] != context.context_hash
-                    || !current_workspace_binding_is_current(&binding)
-                {
-                    return Err(PROTOCOL_FAILED.to_string());
-                }
-                let mut files = Vec::new();
-                for change in items(&raw, "changedFiles")? {
-                    let mut change = change.clone();
-                    change["path"] = json!(workspace_path(
-                        text(&change, "path", 4096)?,
-                        context,
-                        &project,
-                        &root
-                    )?);
-                    if let Some(previous) = change["previousPath"].as_str() {
-                        change["previousPath"] =
-                            json!(workspace_path(previous, context, &project, &root)?);
-                    }
-                    if change["change"] == "modify" {
-                        change["change"] = json!("edit");
-                    }
-                    files.push(change);
-                }
-                let files = super::contract::normalize_files(Some(&json!(files)), &root)?;
-                let effects = |files: &[Value]| {
-                    let mut effects = files
-                        .iter()
-                        .map(|v| format!("{}:{}:{}", v["change"], v["path"], v["previousPath"]))
-                        .collect::<Vec<_>>();
-                    effects.sort();
-                    effects
-                };
-                if effects(&files) != effects(&reviewed_files) {
-                    return Err(PROTOCOL_FAILED.into());
-                }
-                let transaction = text(&raw, "transactionId", 256)?;
-                validate_id(transaction)?;
-                let applied_snapshot = text(&raw, "snapshotHash", 64)?;
-                if !hash(applied_snapshot) {
-                    return Err(PROTOCOL_FAILED.into());
-                }
-                result["outcome"] = json!("applied");
-                result["changedFiles"] = json!(files);
-                result["diagnostics"] =
-                    json!(diagnostics(&raw, "diagnostics", context, &project, &root)?);
-                result["transactionId"] = json!(transaction);
-                result["appliedContextHash"] = json!(context.context_hash);
-                result["appliedSnapshotHash"] = json!(applied_snapshot);
-                if let Some(primary) = raw["primaryFile"].as_str() {
-                    result["primaryFile"] =
-                        json!(workspace_path(primary, context, &project, &root)?);
-                }
-                Ok::<(), String>(())
-            })();
-            if normalized.is_err() {
-                result["outcome"] = json!("indeterminate");
-                result["changedFiles"] = json!([]);
-                result.as_object_mut().unwrap().remove("transactionId");
-                result.as_object_mut().unwrap().remove("appliedContextHash");
-                result
-                    .as_object_mut()
-                    .unwrap()
-                    .remove("appliedSnapshotHash");
-            }
-        }
-        Err(error)
-            if error.kind == SessionCallErrorKind::Rejected
-                && matches!(
-                    error.rpc_code,
-                    Some(-32001 | -32002 | -32008 | -32009 | -32012 | -32013 | -32014 | -32015)
-                ) =>
-        {
-            result["outcome"] = json!("refused");
-        }
-        Err(_) => {}
-    }
-    if result["outcome"] == "applied" {
+    if let Some(transaction) = transaction {
         manager.java_transactions.insert(
             result["transactionId"].as_str().unwrap().into(),
-            Transaction {
-                binding,
-                generation: request.authority.workspace_generation,
-                operation: request.operation,
-                context: context.clone(),
-                project,
-                sdk,
-                committed_snapshot: result["appliedSnapshotHash"].as_str().unwrap().into(),
-                rollback_files: inverse_files(&reviewed_files),
-                project_session_id: None,
-            },
+            transaction,
         );
     }
     manager.java_refactoring.take();
@@ -3092,7 +3054,7 @@ pub(super) fn apply_in_gradle_session_at(
                 &request,
                 retained.formatter_profile_sha256.as_deref(),
             )?;
-            authorize_batch_formatter_profile(&project_active.capabilities, request.operation, formatter_profile_sha256.is_some())?;
+            authorize_cleanup_formatter_profile(&project_active.capabilities, request.operation, formatter_profile_sha256.is_some())?;
             let session_id = project_active.session_id;
             if !retained.eligible
                 || retained.guard != requested_guard

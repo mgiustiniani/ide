@@ -1,4 +1,4 @@
-import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { startTransition, useState } from "react";
 import { flushSync } from "react-dom";
 import { describe, expect, it, vi } from "vitest";
@@ -8,6 +8,7 @@ import type {
   JavaProjectContextRequest,
   JavaProjectLanguageSettingsResult,
   JavaProjectContextResult,
+  JavaProjectDependencyCyclesResult,
   RefactorKitCapabilities,
 } from "@ide/contracts";
 import { javaProjectContextResponse } from "../../../../../tests/story/fixtures/java-project-context-response";
@@ -67,6 +68,33 @@ function setup(
   };
 }
 describe("Java project synchronization", () => {
+  it("waits for capability discovery before admitting explicit Gradle evaluation", async () => {
+    const port: JavaProjectContextPort = {
+      query: vi.fn(async request => javaProjectContextResponse(request)),
+      stop: vi.fn(async () => {}),
+    };
+    const workspace = { workspaceId: "one", generation: 1, isSwitching: false, isMetadataLoading: false };
+    const hook = renderHook(({ checking }) => useJavaProjectContextController({
+      port, workspaceId: workspace.workspaceId, generation: workspace.generation,
+      getWorkspaceContext: () => workspace,
+      isDiscoveringCapabilities: checking,
+      supportsAggregateGradleCompositeIdentity: !checking,
+    }), { initialProps: { checking: true } });
+    act(() => hook.result.current.setSettings({
+      ...hook.result.current.settings, sdkHome: "/sdk",
+      gradle: { executable: "/gradle", userHome: "/cache", projectProperties: {} },
+    }));
+    await act(() => hook.result.current.evaluateGradle());
+    expect(port.query).not.toHaveBeenCalled();
+
+    hook.rerender({ checking: false });
+    expect(port.query).not.toHaveBeenCalled();
+    await act(() => hook.result.current.evaluateGradle());
+    expect(port.query).toHaveBeenCalledWith(expect.objectContaining({
+      evaluateGradle: true, aggregateGradleCompositeContext: true,
+    }));
+  });
+
   it("keeps context acquisition out of an active Git source write", async () => {
     let writing = true;
     const h = setup(false, false, false, undefined, undefined, undefined, () => writing);
@@ -248,6 +276,53 @@ describe("Java project synchronization", () => {
     expect(third.isCurrent()).toBe(false);
   });
 
+  it("queries only the published model and ignores cycle results from a retired workspace", async () => {
+    const { hook, port, switchWorkspace } = setup(true);
+    vi.mocked(port.query).mockImplementation(async request => {
+      const response = javaProjectContextResponse(request);
+      response.context.schemaVersion = "java-project-context-v3";
+      return response;
+    });
+    let publish!: () => void;
+    port.inspectDependencyCycles = vi.fn(request => new Promise<JavaProjectDependencyCyclesResult>(resolve => {
+      publish = () => resolve({
+        workspaceId: request.workspaceId,
+        generation: request.generation,
+        requestId: request.requestId,
+        providerId: request.providerId,
+        projectPath: request.projectContext.projectPath,
+        snapshotHash: request.projectContext.snapshotHash,
+        contextHash: request.projectContext.contextHash,
+        contextSchemaVersion: "java-project-context-v3",
+        schemaVersion: 1,
+        dependencyScope: "main-compile",
+        status: "ready",
+        cyclicModuleGroups: [],
+      });
+    }));
+    hook.rerender();
+    await expect(hook.result.current.inspectDependencyCycles!("maven-effective-v1")).resolves.toBeNull();
+    expect(port.inspectDependencyCycles).not.toHaveBeenCalled();
+    await act(() => hook.result.current.synchronize());
+    const context = hook.result.current.context;
+    expect(context?.schemaVersion).toBe("java-project-context-v3");
+    const queryCount = vi.mocked(port.query).mock.calls.length;
+    const current = hook.result.current.inspectDependencyCycles!("maven-effective-v1");
+    publish();
+    await expect(current).resolves.toMatchObject({ status: "ready", cyclicModuleGroups: [] });
+    const retired = hook.result.current.inspectDependencyCycles!("maven-effective-v1");
+    expect(port.inspectDependencyCycles).toHaveBeenLastCalledWith(expect.objectContaining({
+      workspaceId: "one",
+      generation: 1,
+      providerId: "maven-effective-v1",
+      projectContext: expect.objectContaining({ snapshotHash: context?.snapshotHash, contextHash: context?.contextHash }),
+    }));
+    expect(port.query).toHaveBeenCalledTimes(queryCount);
+    act(() => switchWorkspace());
+    publish();
+    await expect(retired).resolves.toBeNull();
+  });
+
   it("rejects source-navigation settings changes and a canceled acquisition", async () => {
     const { hook, port } = setup(true);
     const expected = { ...hook.result.current.settings, sdkHome: "/other-jdk" };
@@ -295,6 +370,53 @@ describe("Java project synchronization", () => {
     expect(screen.getByText(/Module coordinates:/).textContent).toContain(
       "org.example:service:2.4.1",
     );
+  });
+
+  it("navigates recorded module relationships within the selected provider without querying it again", async () => {
+    const { hook, port } = setup();
+    vi.mocked(port.query).mockImplementation(async request => {
+      const response = javaProjectContextResponse(request);
+      const [starter] = response.context.modules;
+      const main = starter.sourceSets.find(set => set.kind === "main")!;
+      const test = { ...main, id: "test", kind: "test" as const };
+      response.context.modules = [
+        { ...starter, id: "app", name: "App", root: "app", sourceSets: [test, main] },
+        { ...starter, id: "api", name: "API", root: "reactor/api", sourceSets: [main] },
+        { ...starter, providerId: "gradle-effective-v1", id: "api", name: "Other API",
+          root: "foreign/api", sourceSets: [main] },
+        { ...starter, providerId: "gradle-effective-v1", id: "foreign", name: "Foreign",
+          root: "foreign", sourceSets: [main] },
+      ];
+      test.moduleDependencies = [
+        { moduleId: "api", scope: "test" }, { moduleId: "foreign", scope: "compile" },
+      ];
+      return response;
+    });
+    await act(() => hook.result.current.synchronize());
+    const context = hook.result.current.context;
+    const panel = render(<JavaProjectContextPanel controller={hook.result.current} />);
+    const picker = screen.getByRole<HTMLSelectElement>("combobox", { name: "Module and source set" });
+    fireEvent.change(picker, { target: { value: JSON.stringify(["maven-effective-v1", "app", "test"]) } });
+    const disclosure = screen.getByText("Module relationships").closest("details")!;
+    disclosure.open = true;
+    fireEvent(disclosure, new Event("toggle"));
+    const dependencies = within(screen.getByRole("region", { name: "Dependencies of this source set" }));
+    expect(dependencies.getByText("foreign · compile")).toBeTruthy();
+    expect(dependencies.queryByRole("button", { name: /Foreign/u })).toBeNull();
+    fireEvent.click(dependencies.getByRole("button", { name: "Inspect API [reactor/api] · main" }));
+    expect(picker.value).toBe(JSON.stringify(["maven-effective-v1", "api", "main"]));
+    expect(document.activeElement).toBe(picker);
+    const dependents = within(screen.getByRole("region", { name: "Source sets that depend on this module" }));
+    const returnToTest = dependents.getByRole("button", { name: "Inspect App [app] · test" });
+    const previousRev = hook.result.current.getContextRevision();
+    act(() => hook.result.current.retireContext());
+    expect(hook.result.current.getContextRevision()).not.toBe(previousRev);
+    fireEvent.click(returnToTest);
+    expect(picker.value).toBe(JSON.stringify(["maven-effective-v1", "api", "main"]));
+    panel.rerender(<JavaProjectContextPanel controller={hook.result.current} />);
+    expect(screen.queryByText("Module relationships")).toBeNull();
+    expect(port.query).toHaveBeenCalledOnce();
+    expect(context?.selectedSource).toBeNull();
   });
 
   it("opens only the evaluated build script of the selected Gradle module", async () => {

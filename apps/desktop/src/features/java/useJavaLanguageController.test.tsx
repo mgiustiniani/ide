@@ -1065,6 +1065,91 @@ describe("useJavaLanguageController", () => {
     expect(controller.result.current.diagnosticUnavailableMessage).toBeUndefined();
   });
 
+  it("retries missing initial diagnostics once and keeps silence distinct from a clean report", async () => {
+    vi.useFakeTimers();
+    const harness = createHarness();
+    const path = "src/Main.java";
+    harness.setReady(path, "class Main {}");
+    const controller = renderController(harness);
+    await attachAndLoad(controller);
+    await act(() => controller.result.current.activate(path, harness.editor.contents[path]));
+
+    const document = { workspaceId: workspace.id, path, uri: "file:///workspace/one/src/Main.java", version: 1 };
+    expect(harness.documentSync.revalidate).toHaveBeenCalledExactlyOnceWith({ document });
+    await act(() => vi.advanceTimersByTimeAsync(4_000));
+    expect(harness.documentSync.revalidate).toHaveBeenCalledTimes(2);
+    expect(harness.documentSync.revalidate).toHaveBeenLastCalledWith({ document });
+    expect(harness.documentSync.didSave).not.toHaveBeenCalled();
+
+    await act(() => vi.advanceTimersByTimeAsync(4_000));
+    expect(controller.result.current.diagnosticUnavailableMessage).toMatch(/has not reported diagnostics/u);
+    await act(() => vi.advanceTimersByTimeAsync(20_000));
+    expect(harness.documentSync.revalidate).toHaveBeenCalledTimes(2);
+
+    act(() => harness.emit({
+      type: "diagnostics", workspaceId: workspace.id, generation: 3, provider: "jdt-ls",
+      document, diagnostics: [],
+    }));
+    expect(controller.result.current.diagnosticUnavailableMessage).toBeUndefined();
+    expect(controller.result.current.activeDiagnosticDocument).toEqual(document);
+  });
+
+  it("retires an initial diagnostics retry on a draft edit or a same-path reopen", async () => {
+    vi.useFakeTimers();
+    const harness = createHarness();
+    const path = "src/Main.java";
+    harness.setReady(path, "class Main {}");
+    const controller = renderController(harness);
+    await attachAndLoad(controller);
+    await act(() => controller.result.current.activate(path, harness.editor.contents[path]));
+
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    act(() => {
+      harness.setReady(path, "class Main { int draft; }");
+      controller.result.current.queueChange(path, harness.editor.contents[path]);
+    });
+    await act(() => controller.result.current.flush(path));
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(vi.mocked(harness.documentSync.revalidate!).mock.calls.map(([request]) => request.document.version)).toEqual([1, 2]);
+
+    await act(() => controller.result.current.closeDocument(path));
+    await act(() => controller.result.current.activate(path, harness.editor.contents[path]));
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    await act(() => controller.result.current.closeDocument(path));
+    await act(() => controller.result.current.activate(path, harness.editor.contents[path]));
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(harness.documentSync.revalidate).toHaveBeenCalledTimes(4);
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    expect(harness.documentSync.revalidate).toHaveBeenCalledTimes(5);
+  });
+
+  it("counts an empty or refused initial report as a response and avoids a retry", async () => {
+    vi.useFakeTimers();
+    const harness = createHarness();
+    const path = "src/Main.java";
+    const source = "class Main {}";
+    harness.setReady(path, source);
+    const controller = renderController(harness);
+    await attachAndLoad(controller);
+    const report: LanguageServiceEvent = {
+      type: "diagnostics", workspaceId: workspace.id, generation: 3, provider: "jdt-ls",
+      document: { workspaceId: workspace.id, path, uri: "file:///workspace/one/src/Main.java", version: 1 },
+      diagnostics: [],
+    };
+
+    await act(() => controller.result.current.activate(path, source));
+    act(() => harness.emit(report));
+    await act(() => vi.advanceTimersByTimeAsync(8_000));
+    expect(harness.documentSync.revalidate).toHaveBeenCalledTimes(1);
+
+    await act(() => controller.result.current.closeDocument(path));
+    await act(() => controller.result.current.activate(path, source));
+    act(() => harness.emit({ ...report, unavailableReason: "Java 27 requires a compatible JDT compiler." }));
+    await act(() => vi.advanceTimersByTimeAsync(8_000));
+    expect(harness.documentSync.revalidate).toHaveBeenCalledTimes(2);
+    expect(controller.result.current.diagnosticUnavailableMessage).toBe("Java 27 requires a compatible JDT compiler.");
+  });
+
   it("notifies saved configuration without saving Java drafts and reports notification failure accurately", async () => {
     const harness = createHarness();
     harness.setReady("src/Main.java", "class Main { int draft; }");

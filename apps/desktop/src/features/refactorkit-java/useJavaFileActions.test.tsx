@@ -4,7 +4,43 @@ import type { RefactorKitCapabilities } from "@ide/contracts";
 import { EditorViewModel } from "@ide/web-core";
 import { createEditorStore } from "@ide/web-core/state";
 import type { EditorPort } from "@ide/web-core/ports";
+import { javaLspProjectRecoveryCommands, offeredJavaFileActions } from "./javaFileActionAdmission";
 import { useJavaFileActions } from "./useJavaFileActions";
+
+it("offers explicit synchronization for an advertised field review until fresh context is available", () => {
+  const synchronize = {
+    id: "java.project-context.synchronize",
+    label: "Synchronize Java Project",
+    description: "Preserves unsaved edits.",
+    run: vi.fn(),
+  };
+  const stale = {
+    capabilities: null,
+    sdkSelected: true,
+    projectContextAvailable: false,
+    lspCapabilities: {
+      available: true, serverVersion: "0.8.0", changeVisibility: true,
+      encapsulateField: true, changeType: false, extractParameter: false,
+      extractSuperclass: false, detail: null,
+    },
+  };
+  expect(offeredJavaFileActions(stale)).toEqual(["lsp-change-visibility"]);
+  const recovery = javaLspProjectRecoveryCommands(stale, synchronize);
+  expect(recovery).toHaveLength(1);
+  expect(recovery[0]).toMatchObject({
+    label: "Synchronize Java Project for Field Encapsulation",
+    description: "Review Java Field Encapsulation in Editor. Preserves unsaved edits.",
+  });
+  expect(synchronize.run).not.toHaveBeenCalled();
+  recovery[0].run();
+  expect(synchronize.run).toHaveBeenCalledOnce();
+  expect(javaLspProjectRecoveryCommands(stale, undefined)).toEqual([]);
+  expect(javaLspProjectRecoveryCommands({ ...stale, lspCapabilities: null }, synchronize)).toEqual([]);
+
+  const fresh = { ...stale, projectContextAvailable: true };
+  expect(javaLspProjectRecoveryCommands(fresh, synchronize)).toEqual([]);
+  expect(offeredJavaFileActions(fresh)).toContain("lsp-encapsulate-field");
+});
 
 async function harness(initialContent = "class Sample {}") {
   const store = createEditorStore();
@@ -225,6 +261,30 @@ it("keeps a pending rename current for an unchanged caret and releases its obser
   act(() => h.store.getState().setCursorPosition(h.file, { line: 1, column: 7 }));
   await act(async () => { release(); await request; });
   expect(released).toHaveBeenCalledOnce();
+});
+
+it("retires a pending unified rename even when the project context is restored", async () => {
+  const h = await harness();
+  h.dependencies.sdkSelected = true;
+  h.dependencies.projectContextAvailable = true;
+  h.dependencies.capabilities = unifiedRenameCapabilities();
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  h.dependencies.refactoring.openRenameAtCursor.mockImplementation(async (_document, _cursor, isCurrent) => {
+    await pending;
+    if (!isCurrent()) throw new Error("The Java rename context changed.");
+  });
+  const hook = renderHook(() => useJavaFileActions({ ...h.dependencies }));
+  const document = { path: h.file, text: h.store.getState().contents[h.file] };
+  const request = Promise.resolve(hook.result.current!.review("rename-symbol", document, { line: 1, column: 7 }));
+  h.dependencies.projectContextAvailable = false;
+  hook.rerender();
+  expect(hook.result.current?.operations ?? []).not.toContain("rename-symbol");
+  h.dependencies.projectContextAvailable = true;
+  hook.rerender();
+  expect(hook.result.current?.operations).toContain("rename-symbol");
+  release();
+  await expect(request).rejects.toThrow("The Java rename context changed.");
 });
 
 describe("Java saved-file review controller", () => {

@@ -8,9 +8,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use tauri::Manager;
 
 use crate::app_config::now_rfc3339;
-use crate::commands::workspace_registry::workspace_id_for_path;
+use crate::commands::workspace_registry::{
+    active_workspace_generation, current_workspace_binding, with_root_activation,
+    workspace_id_for_path,
+};
 use crate::workspace::workspace_root;
 
 const GAME_APP_ID: u32 = 268_500;
@@ -130,7 +134,7 @@ pub struct SetupMonitorEvent {
 
 #[derive(Default)]
 struct MonitorInner {
-    workspace_id: Option<String>,
+    workspace: Option<MonitorWorkspace>,
     generation: u64,
     sequence: u64,
     snapshot: Option<SetupMonitorSnapshot>,
@@ -138,8 +142,28 @@ struct MonitorInner {
     events: VecDeque<SetupMonitorEvent>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct MonitorWorkspace {
+    id: String,
+    root: PathBuf,
+    activation_generation: u64,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum SetupWorkspaceAuthority {
+    Desktop,
+    Standalone,
+}
+
 #[derive(Default)]
 pub struct Xcom2SetupMonitorState(Mutex<MonitorInner>);
+
+#[cfg(test)]
+impl Xcom2SetupMonitorState {
+    pub(super) fn hold_for_test(&self) -> impl Drop + '_ {
+        self.0.lock().unwrap()
+    }
+}
 
 #[derive(Debug, Clone)]
 pub(crate) struct SetupTransactionGate {
@@ -236,13 +260,15 @@ fn inspect_native_install(
     Err(format!("Steam AppID {app_id} manifest was not found"))
 }
 
-pub(crate) fn setup_transaction_gate(
+// The caller holds the root activation lock through the transaction operation.
+pub(super) fn setup_transaction_gate_locked(
     state: &Xcom2SetupMonitorState,
+    authority: SetupWorkspaceAuthority,
 ) -> Result<SetupTransactionGate, String> {
     // A transaction check must refresh the read-only evidence rather than trust a
     // cached monitor sample. Native discovery then adds exact build, manifest,
     // install-root, and completion evidence for the audit and approval digest.
-    let snapshot = update_snapshot(state, "transaction-check", true)?;
+    let snapshot = update_snapshot_locked(state, "transaction-check", true, authority)?;
     let products = discover_native_setup_products()?;
     Ok(SetupTransactionGate {
         workspace_id: snapshot.workspace_id,
@@ -254,32 +280,55 @@ pub(crate) fn setup_transaction_gate(
 }
 
 #[tauri::command]
-pub fn get_xcom2_setup_monitor_snapshot(
-    state: tauri::State<'_, Xcom2SetupMonitorState>,
+pub async fn get_xcom2_setup_monitor_snapshot<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
 ) -> Result<SetupMonitorSnapshot, String> {
-    update_snapshot(&state, "initial", false)
+    super::blocking::run(move || {
+        update_snapshot(&app.state::<Xcom2SetupMonitorState>(), "initial", false)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn refresh_xcom2_setup_monitor_snapshot(
-    state: tauri::State<'_, Xcom2SetupMonitorState>,
+pub async fn refresh_xcom2_setup_monitor_snapshot<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
 ) -> Result<SetupMonitorSnapshot, String> {
-    update_snapshot(&state, "refresh", true)
+    super::blocking::run(move || {
+        update_snapshot(&app.state::<Xcom2SetupMonitorState>(), "refresh", true)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn poll_xcom2_setup_monitor_events(
+pub async fn poll_xcom2_setup_monitor_events<R: tauri::Runtime>(
     after_sequence: u64,
     limit: usize,
-    state: tauri::State<'_, Xcom2SetupMonitorState>,
+    app: tauri::AppHandle<R>,
 ) -> Result<Vec<SetupMonitorEvent>, String> {
-    let workspace_id = workspace_id_for_path(&workspace_root()?);
-    let mut inner = state
-        .0
-        .lock()
-        .map_err(|_| "XCOM 2 monitor state is poisoned")?;
-    synchronize_workspace(&mut inner, &workspace_id);
-    Ok(poll_events(&inner, after_sequence, limit))
+    super::blocking::run(move || {
+        poll_current_workspace_events(
+            &app.state::<Xcom2SetupMonitorState>(),
+            after_sequence,
+            limit,
+        )
+    })
+    .await
+}
+
+fn poll_current_workspace_events(
+    state: &Xcom2SetupMonitorState,
+    after_sequence: u64,
+    limit: usize,
+) -> Result<Vec<SetupMonitorEvent>, String> {
+    with_root_activation(|| {
+        let workspace = current_monitor_workspace(SetupWorkspaceAuthority::Desktop)?;
+        let mut inner = state
+            .0
+            .lock()
+            .map_err(|_| "XCOM 2 monitor state is poisoned")?;
+        synchronize_workspace(&mut inner, &workspace);
+        Ok(poll_events(&inner, after_sequence, limit))
+    })
 }
 
 fn update_snapshot(
@@ -287,14 +336,50 @@ fn update_snapshot(
     cause: &'static str,
     force_refresh: bool,
 ) -> Result<SetupMonitorSnapshot, String> {
+    with_root_activation(|| {
+        update_snapshot_locked(
+            state,
+            cause,
+            force_refresh,
+            SetupWorkspaceAuthority::Desktop,
+        )
+    })
+}
+
+fn current_monitor_workspace(
+    authority: SetupWorkspaceAuthority,
+) -> Result<MonitorWorkspace, String> {
     let root = workspace_root()?;
-    let workspace_id = workspace_id_for_path(&root);
+    match authority {
+        SetupWorkspaceAuthority::Desktop => {
+            let binding = current_workspace_binding(&root)?;
+            Ok(MonitorWorkspace {
+                id: binding.workspace_id,
+                root: binding.canonical_root,
+                activation_generation: active_workspace_generation(),
+            })
+        }
+        SetupWorkspaceAuthority::Standalone => Ok(MonitorWorkspace {
+            id: workspace_id_for_path(&root),
+            root,
+            activation_generation: 0,
+        }),
+    }
+}
+
+fn update_snapshot_locked(
+    state: &Xcom2SetupMonitorState,
+    cause: &'static str,
+    force_refresh: bool,
+    authority: SetupWorkspaceAuthority,
+) -> Result<SetupMonitorSnapshot, String> {
+    let workspace = current_monitor_workspace(authority)?;
     let mut inner = state
         .0
         .lock()
         .map_err(|_| "XCOM 2 monitor state is poisoned")?;
 
-    synchronize_workspace(&mut inner, &workspace_id);
+    synchronize_workspace(&mut inner, &workspace);
     if !force_refresh {
         if let Some(snapshot) = &inner.snapshot {
             return Ok(snapshot.clone());
@@ -302,7 +387,7 @@ fn update_snapshot(
     }
 
     let (snapshot, had_error) =
-        build_snapshot(workspace_id, inner.generation, discover_steamapps_roots());
+        build_snapshot(workspace.id, inner.generation, discover_steamapps_roots());
     let material = material_key(&snapshot)?;
     let changed = inner.material.as_deref() != Some(&material);
     if changed || had_error || inner.snapshot.is_none() {
@@ -323,9 +408,9 @@ fn update_snapshot(
     Ok(snapshot)
 }
 
-fn synchronize_workspace(inner: &mut MonitorInner, workspace_id: &str) {
-    if inner.workspace_id.as_deref() != Some(workspace_id) {
-        inner.workspace_id = Some(workspace_id.to_string());
+fn synchronize_workspace(inner: &mut MonitorInner, workspace: &MonitorWorkspace) {
+    if inner.workspace.as_ref() != Some(workspace) {
+        inner.workspace = Some(workspace.clone());
         inner.generation = inner.generation.saturating_add(1).max(1);
         inner.snapshot = None;
         inner.material = None;
@@ -1022,6 +1107,67 @@ mod tests {
     }
 
     #[test]
+    fn monitor_uses_the_registered_workspace_identity_and_rejects_missing_authority() {
+        let sandbox = temp_dir();
+        let workspace = sandbox.join("workspace");
+        let home = sandbox.join("home");
+        let ide_home = sandbox.join("ide-home");
+        fs::create_dir_all(workspace.join(".ide")).unwrap();
+        fs::create_dir_all(&home).unwrap();
+        fs::write(
+            workspace.join(".ide/workspace.json"),
+            serde_json::json!({
+                "id": "persistent-xcom-workspace", "path": workspace, "name": "Workspace",
+                "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let registry = ide_home.join("workspaces.json");
+        crate::commands::workspace_registry::ensure_workspace_at(&workspace, &registry).unwrap();
+        let previous_home = env::var_os("HOME");
+        let previous_ide_home = env::var_os("IDE_HOME");
+        let previous_root = env::var_os(crate::workspace::WORKSPACE_ROOT_ENV);
+        env::set_var("HOME", &home);
+        env::set_var("IDE_HOME", &ide_home);
+        env::set_var(crate::workspace::WORKSPACE_ROOT_ENV, &workspace);
+        let state = Xcom2SetupMonitorState::default();
+        let snapshot = update_snapshot(&state, "initial", false);
+        fs::remove_file(registry).unwrap();
+        let stale = update_snapshot(&state, "refresh", true);
+        let standalone = with_root_activation(|| {
+            update_snapshot_locked(
+                &Xcom2SetupMonitorState::default(),
+                "initial",
+                false,
+                SetupWorkspaceAuthority::Standalone,
+            )
+        });
+        let standalone_id = workspace_id_for_path(&workspace);
+        let cli_prepare =
+            crate::commands::xcom2_setup_transaction::Xcom2SetupOperationalService::default()
+                .prepare();
+        for (name, value) in [
+            ("HOME", previous_home),
+            ("IDE_HOME", previous_ide_home),
+            (crate::workspace::WORKSPACE_ROOT_ENV, previous_root),
+        ] {
+            match value {
+                Some(value) => env::set_var(name, value),
+                None => env::remove_var(name),
+            }
+        }
+        fs::remove_dir_all(sandbox).unwrap();
+        assert_eq!(snapshot.unwrap().workspace_id, "persistent-xcom-workspace");
+        assert!(
+            stale.is_err(),
+            "missing registry must not authorize monitor refresh"
+        );
+        assert_eq!(standalone.unwrap().workspace_id, standalone_id);
+        assert!(cli_prepare.unwrap_err().contains("Steam AppID"));
+    }
+
+    #[test]
     fn parser_scopes_counters_to_app_state_direct_children() {
         let parsed = parse_vdf(&manifest(GAME_APP_ID, r#""BytesDownloaded" "12" "Nested" { "BytesDownloaded" "999" } "BytesToDownload" "100""#)).unwrap();
         let state = object_named(&parsed, "AppState").unwrap();
@@ -1234,7 +1380,12 @@ mod tests {
     #[test]
     fn workspace_switch_advances_generation_and_drops_stale_state() {
         let mut inner = MonitorInner::default();
-        synchronize_workspace(&mut inner, "workspace-a");
+        let workspace_a = MonitorWorkspace {
+            id: "workspace-a".into(),
+            root: PathBuf::from("/workspace/a"),
+            activation_generation: 1,
+        };
+        synchronize_workspace(&mut inner, &workspace_a);
         let first_generation = inner.generation;
         let (snapshot, _) =
             build_snapshot("workspace-a".to_string(), first_generation, Ok(Vec::new()));
@@ -1246,11 +1397,34 @@ mod tests {
             snapshot,
         });
 
-        synchronize_workspace(&mut inner, "workspace-b");
+        let workspace_b = MonitorWorkspace {
+            id: "workspace-b".into(),
+            root: PathBuf::from("/workspace/b"),
+            activation_generation: 2,
+        };
+        synchronize_workspace(&mut inner, &workspace_b);
 
         assert!(inner.generation > first_generation);
         assert!(inner.snapshot.is_none());
         assert!(inner.events.is_empty());
+    }
+
+    #[test]
+    fn reactivation_invalidates_cached_monitor_evidence_even_if_workspace_id_is_reused() {
+        let mut inner = MonitorInner::default();
+        let mut workspace = MonitorWorkspace {
+            id: "workspace-a".into(),
+            root: PathBuf::from("/workspace/a"),
+            activation_generation: 1,
+        };
+        synchronize_workspace(&mut inner, &workspace);
+        let initial_generation = inner.generation;
+        inner.snapshot =
+            Some(build_snapshot(workspace.id.clone(), initial_generation, Ok(Vec::new())).0);
+        workspace.activation_generation = 3;
+        synchronize_workspace(&mut inner, &workspace);
+        assert!(inner.generation > initial_generation);
+        assert!(inner.snapshot.is_none());
     }
 
     #[test]
@@ -1321,6 +1495,53 @@ mod tests {
         );
         assert!(second.can_plan_setup);
         assert!(!second.can_apply_setup);
+    }
+
+    #[test]
+    #[ignore = "read-only live Steam monitor with an isolated registered workspace"]
+    fn live_monitor_uses_persistent_workspace_identity() {
+        let sandbox = temp_dir();
+        let workspace = sandbox.join("workspace");
+        let ide_home = sandbox.join("ide-home");
+        fs::create_dir_all(workspace.join(".ide")).unwrap();
+        fs::write(
+            workspace.join(".ide/workspace.json"),
+            serde_json::json!({
+                "id": "persistent-live-xcom-workspace", "path": workspace, "name": "Workspace",
+                "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        crate::commands::workspace_registry::ensure_workspace_at(
+            &workspace,
+            &ide_home.join("workspaces.json"),
+        )
+        .unwrap();
+        let previous_ide_home = env::var_os("IDE_HOME");
+        let previous_root = env::var_os(crate::workspace::WORKSPACE_ROOT_ENV);
+        env::set_var("IDE_HOME", &ide_home);
+        env::set_var(crate::workspace::WORKSPACE_ROOT_ENV, &workspace);
+        let result = update_snapshot(&Xcom2SetupMonitorState::default(), "initial", false);
+        match previous_ide_home {
+            Some(value) => env::set_var("IDE_HOME", value),
+            None => env::remove_var("IDE_HOME"),
+        }
+        match previous_root {
+            Some(value) => env::set_var(crate::workspace::WORKSPACE_ROOT_ENV, value),
+            None => env::remove_var(crate::workspace::WORKSPACE_ROOT_ENV),
+        }
+        fs::remove_dir_all(sandbox).unwrap();
+        let snapshot = result.unwrap();
+        assert_eq!(snapshot.workspace_id, "persistent-live-xcom-workspace");
+        assert!(
+            snapshot
+                .products
+                .iter()
+                .any(|product| product.manifest_provenance.is_some()),
+            "live Steam did not supply a monitored manifest"
+        );
+        assert!(!snapshot.can_apply_setup);
     }
 
     #[cfg(unix)]

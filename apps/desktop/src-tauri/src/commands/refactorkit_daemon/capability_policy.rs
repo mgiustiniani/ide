@@ -1,32 +1,25 @@
 //! Capability DTOs and strict provider-neutral language-kernel policy.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 
 use serde::Serialize;
 use serde_json::{Map, Value};
 
 use super::contract::PROTOCOL_FAILED;
+use super::method_catalog::{
+    diagnostics_v2_is_advertised, normalize_method_capabilities, MethodCapability,
+    DIAGNOSTICS_V2_METHOD,
+};
 
 pub(super) const API_VERSION: &str = "0.2";
 pub(super) const UNAVAILABLE: &str = "RefactorKit managed external Java import is unavailable. Update the installed RefactorKit daemon.";
+pub(super) const IMPORT_COMMENTS_UNVERIFIED: &str = "Apply is unavailable because RefactorKit does not guarantee preservation of leading source comments and type documentation.";
 pub(super) const LANGUAGE_KERNEL_UNAVAILABLE: &str =
     "RefactorKit language-kernel capability metadata is unavailable.";
 const UPDATE_GUIDANCE: &str =
     "Update RefactorKit to 0.5.0-SNAPSHOT or newer with managed daemon API 0.2 support.";
 const MAX_ITEMS: usize = 512;
-const MAX_METHOD_STRING_BYTES: usize = 256;
-const DIAGNOSTICS_V2_METHOD: &str = "diagnostics.v2";
-const DIAGNOSTICS_V2_STABILITY: &str = "additive-api-0.2";
-const DIAGNOSTICS_V2_FEATURES: [&str; 8] = [
-    "requestCorrelation",
-    "semanticLease",
-    "savedDiskAuthority",
-    "immutableEditorOverlay",
-    "exactUtf16Ranges",
-    "structuredReadiness",
-    "compilerAttestation",
-    "boundedResponse",
-];
+const MAX_OPERATION_NAME_BYTES: usize = 256;
 pub(super) const MAX_LANGUAGE_ADAPTERS: usize = 64;
 pub(super) const MAX_LANGUAGE_EXTENSIONS: usize = 64;
 pub(super) const MAX_LANGUAGE_CAPABILITIES: usize = 512;
@@ -206,17 +199,6 @@ pub(super) struct LanguageOperationCapability {
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct MethodCapability {
-    pub(super) name: String,
-    pub(super) stability: String,
-    pub(super) requires_project: bool,
-    pub(super) writes_workspace: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) features: Option<BTreeMap<String, bool>>,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
 pub(super) struct SafetyCapabilities {
     pub(super) preview_before_apply: bool,
     pub(super) snapshot_validation: bool,
@@ -252,35 +234,8 @@ pub(super) fn normalize_server_capabilities(
         .and_then(Value::as_array)
         .filter(|methods| methods.len() <= MAX_ITEMS)
         .ok_or_else(|| UNAVAILABLE.to_string())?;
-    for required in ["refactor.apply", "refactor.discard", "patch.rollback"] {
-        if !methods
-            .iter()
-            .any(|method| method.get("name").and_then(Value::as_str) == Some(required))
-        {
-            return Err(UNAVAILABLE.to_string());
-        }
-    }
     let normalized_methods = normalize_method_capabilities(methods)?;
-    let import = methods
-        .iter()
-        .find(|method| {
-            method.get("name").and_then(Value::as_str) == Some("java.importExternalClass")
-        })
-        .ok_or_else(|| UNAVAILABLE.to_string())?;
-    let import_stability = protocol_enum(
-        import.get("stability").and_then(Value::as_str),
-        &["experimental", "preview", "stable"],
-    )
-    .map_err(|_| UNAVAILABLE.to_string())?;
-    let features = import
-        .get("features")
-        .and_then(Value::as_object)
-        .ok_or_else(|| UNAVAILABLE.to_string())?;
-    for feature in ["targetDirectory", "preview", "apply", "discard", "rollback"] {
-        if features.get(feature).and_then(Value::as_bool) != Some(true) {
-            return Err(UNAVAILABLE.to_string());
-        }
-    }
+    let import = normalize_external_import(methods);
     let provider_version = object
         .get("version")
         .and_then(Value::as_str)
@@ -305,16 +260,7 @@ pub(super) fn normalize_server_capabilities(
 
     let normalized = ManagedCapabilityMetadata {
         provider_version,
-        java_import_external_class: ExternalImportCapability {
-            supported: true,
-            target_directory: true,
-            preview: true,
-            apply: true,
-            rollback: true,
-            stability: import_stability,
-            reason: None,
-            update_guidance: None,
-        },
+        java_import_external_class: import,
         general_refactoring,
         java_context_refactoring: normalize_java_context_refactoring(
             object.get("javaContextRefactoring"),
@@ -334,135 +280,86 @@ pub(super) fn normalize_server_capabilities(
     Ok(normalized)
 }
 
-fn normalize_method_capabilities(
-    methods: &[Value],
-) -> Result<Option<Vec<MethodCapability>>, String> {
-    let mut names = HashSet::with_capacity(methods.len());
-    let mut has_diagnostics_v2 = false;
-    for method in methods {
-        let object = method
-            .as_object()
-            .ok_or_else(|| PROTOCOL_FAILED.to_string())?;
-        let name = bounded_method_string(object.get("name"))?;
-        if !names.insert(name.clone()) {
-            return Err(PROTOCOL_FAILED.to_string());
-        }
-        has_diagnostics_v2 |= name == DIAGNOSTICS_V2_METHOD;
-    }
-
-    // RefactorKit 0.6.2 and older providers predate the complete public method DTO. Their
-    // operation list remains useful for the legacy import gate but must not be re-advertised as
-    // richer metadata that the provider never supplied.
-    if !has_diagnostics_v2 {
-        return Ok(None);
-    }
-
-    methods
-        .iter()
-        .map(normalize_method_capability)
-        .collect::<Result<Vec<_>, _>>()
-        .map(Some)
-}
-
-fn normalize_method_capability(value: &Value) -> Result<MethodCapability, String> {
-    let object = value
-        .as_object()
-        .ok_or_else(|| PROTOCOL_FAILED.to_string())?;
-    if object.len() < 4
-        || object.len() > 5
-        || object.keys().any(|key| {
-            !matches!(
-                key.as_str(),
-                "name" | "stability" | "requiresProject" | "writesWorkspace" | "features"
-            )
-        })
-    {
-        return Err(PROTOCOL_FAILED.to_string());
-    }
-    let name = bounded_method_string(object.get("name"))?;
-    let stability = bounded_method_string(object.get("stability"))?;
-    let requires_project = required_bool(object, "requiresProject")?;
-    let writes_workspace = required_bool(object, "writesWorkspace")?;
-    let features = match object.get("features") {
-        None => None,
-        Some(value) => Some(normalize_method_features(value)?),
+fn normalize_external_import(methods: &[Value]) -> ExternalImportCapability {
+    let has_method = |name| {
+        methods
+            .iter()
+            .any(|method| method.get("name").and_then(Value::as_str) == Some(name))
     };
-
-    if name == DIAGNOSTICS_V2_METHOD
-        && (stability != DIAGNOSTICS_V2_STABILITY
-            || !requires_project
-            || writes_workspace
-            || !diagnostics_v2_features_are_exact(features.as_ref()))
-    {
-        return Err(PROTOCOL_FAILED.to_string());
-    }
-
-    Ok(MethodCapability {
-        name,
-        stability,
-        requires_project,
-        writes_workspace,
-        features,
-    })
-}
-
-fn normalize_method_features(value: &Value) -> Result<BTreeMap<String, bool>, String> {
-    let object = value
-        .as_object()
-        .filter(|features| !features.is_empty() && features.len() <= MAX_ITEMS)
-        .ok_or_else(|| PROTOCOL_FAILED.to_string())?;
-    object
+    let complete = methods
         .iter()
-        .map(|(name, value)| {
-            if name.trim() != name
-                || name.is_empty()
-                || name.len() > MAX_METHOD_STRING_BYTES
-                || name.chars().any(char::is_control)
-            {
-                return Err(PROTOCOL_FAILED.to_string());
-            }
-            value
-                .as_bool()
-                .map(|enabled| (name.clone(), enabled))
-                .ok_or_else(|| PROTOCOL_FAILED.to_string())
+        .find(|method| {
+            method.get("name").and_then(Value::as_str) == Some("java.importExternalClass")
         })
-        .collect()
-}
-
-fn bounded_method_string(value: Option<&Value>) -> Result<String, String> {
-    value
-        .and_then(Value::as_str)
-        .filter(|value| {
-            value.trim() == *value
-                && !value.is_empty()
-                && value.len() <= MAX_METHOD_STRING_BYTES
-                && !value.chars().any(char::is_control)
-        })
-        .map(ToString::to_string)
-        .ok_or_else(|| PROTOCOL_FAILED.to_string())
-}
-
-fn diagnostics_v2_features_are_exact(features: Option<&BTreeMap<String, bool>>) -> bool {
-    features.is_some_and(|features| {
-        features.len() == DIAGNOSTICS_V2_FEATURES.len()
-            && DIAGNOSTICS_V2_FEATURES
+        .and_then(|method| {
+            let stability = protocol_enum(
+                method.get("stability").and_then(Value::as_str),
+                &["experimental", "preview", "stable"],
+            )
+            .ok()?;
+            let features = method.get("features").and_then(Value::as_object)?;
+            ["targetDirectory", "preview", "discard"]
                 .iter()
-                .all(|feature| features.get(*feature) == Some(&true))
-    })
+                .all(|feature| features.get(*feature).and_then(Value::as_bool) == Some(true))
+                .then_some((stability, features))
+        });
+    let Some((stability, features)) = complete.filter(|_| has_method("refactor.discard")) else {
+        return unavailable_external_import();
+    };
+    let rollback = features.get("rollback").and_then(Value::as_bool) == Some(true)
+        && has_method("patch.rollback");
+    let managed_apply = features.get("apply").and_then(Value::as_bool) == Some(true)
+        && has_method("refactor.apply")
+        && rollback;
+    let comments_proven = features
+        .get("preservesLeadingSourceComments")
+        .and_then(Value::as_bool)
+        == Some(true);
+    let apply = managed_apply && comments_proven;
+    ExternalImportCapability {
+        supported: true,
+        target_directory: true,
+        preview: true,
+        apply,
+        rollback,
+        stability,
+        reason: (!apply).then(|| {
+            if managed_apply {
+                IMPORT_COMMENTS_UNVERIFIED
+            } else {
+                UNAVAILABLE
+            }
+            .to_string()
+        }),
+        update_guidance: (!apply).then(|| {
+            if managed_apply {
+                "Update RefactorKit to a runtime that preserves source comments during import."
+            } else {
+                UPDATE_GUIDANCE
+            }
+            .to_string()
+        }),
+    }
+}
+
+fn unavailable_external_import() -> ExternalImportCapability {
+    ExternalImportCapability {
+        supported: false,
+        target_directory: false,
+        preview: false,
+        apply: false,
+        rollback: false,
+        stability: "experimental",
+        reason: Some(UNAVAILABLE.to_string()),
+        update_guidance: Some(UPDATE_GUIDANCE.to_string()),
+    }
 }
 
 pub(super) fn diagnostics_v2_is_authorized(capabilities: &ManagedCapabilityMetadata) -> bool {
-    let method_authorized = capabilities.methods.as_ref().is_some_and(|methods| {
-        let matches: Vec<_> = methods
-            .iter()
-            .filter(|method| method.name == DIAGNOSTICS_V2_METHOD)
-            .collect();
-        matches.len() == 1
-            && matches[0].stability == DIAGNOSTICS_V2_STABILITY
-            && matches[0].requires_project
-            && !matches[0].writes_workspace
-            && diagnostics_v2_features_are_exact(matches[0].features.as_ref())
-    });
+    let method_authorized = capabilities
+        .methods
+        .as_deref()
+        .is_some_and(diagnostics_v2_is_advertised);
     if !capabilities.language_kernel.available || capabilities.language_kernel.reason.is_some() {
         return false;
     }
@@ -844,7 +741,7 @@ pub(super) fn normalize_general_refactoring(
             .as_str()
             .filter(|name| {
                 !name.is_empty()
-                    && name.len() <= MAX_METHOD_STRING_BYTES
+                    && name.len() <= MAX_OPERATION_NAME_BYTES
                     && !name.chars().any(char::is_control)
             })
             .ok_or_else(|| UNAVAILABLE.to_string())?;
@@ -1120,41 +1017,39 @@ pub(super) fn move_class_target_module_selection_offered(capabilities: &Value) -
         && selection["requiresUniqueNonGeneratedRoot"] == true
 }
 
-fn batch_formatter_profile_advertised(java_context: &Value) -> bool {
-    let Some(rows) = java_context["operationCapabilities"]
+pub(super) fn unique_operation_capability<'a>(java_context: &'a Value, operation: &str) -> Option<&'a Value> {
+    let rows = java_context["operationCapabilities"]
         .as_array()
-        .filter(|rows| rows.len() <= 64)
-    else {
-        return false;
-    };
-    let mut matching = rows.iter().filter(|row| row["operation"] == "batchCleanup");
-    matches!((matching.next(), matching.next()), (Some(row), None) if row["features"]["formatterProfile"] == true)
+        .filter(|rows| rows.len() <= 64)?;
+    let mut matching = rows.iter().filter(|row| row["operation"] == operation);
+    let row = matching.next()?;
+    matching.next().is_none().then_some(row)
+}
+
+fn batch_formatter_profile_advertised(java_context: &Value) -> bool {
+    unique_operation_capability(java_context, "batchCleanup")
+        .is_some_and(|row| row["features"]["formatterProfile"] == true)
+}
+
+fn ordered_cleanup_capability(java_context: &Value) -> Option<&Value> {
+    unique_operation_capability(java_context, "cleanupFile").filter(|row| {
+        row["stability"] == "stable"
+            && row["mutationAuthority"] == "managed-stable"
+            && row["evidence"] == "structural-parse"
+    })
+}
+
+pub(super) fn ordered_cleanup_offered(capabilities: &Value) -> bool {
+    ordered_cleanup_capability(&capabilities["javaContextRefactoring"]).is_some()
+}
+
+pub(super) fn ordered_cleanup_formatter_profile_offered(capabilities: &Value) -> bool {
+    ordered_cleanup_capability(&capabilities["javaContextRefactoring"])
+        .is_some_and(|row| row["features"]["formatterProfile"] == true)
 }
 
 pub(super) fn batch_formatter_profile_offered(capabilities: &Value) -> bool {
     batch_formatter_profile_advertised(&capabilities["javaContextRefactoring"])
-}
-
-pub(super) fn safe_delete_reference_analysis_offered(capabilities: &Value) -> bool {
-    let Some(operation_capabilities) =
-        capabilities["javaContextRefactoring"]["operationCapabilities"].as_array()
-    else {
-        return false;
-    };
-    let matches = operation_capabilities
-        .iter()
-        .filter(|capability| capability["operation"] == "safeDelete")
-        .collect::<Vec<_>>();
-    if matches.len() != 1 {
-        return false;
-    }
-    let analysis = &matches[0]["referenceAnalysis"];
-    analysis["schemaVersion"] == "java-safe-delete-reference-analysis-v1"
-        && analysis["scope"] == "workspace-text-v1"
-        && analysis["resultField"] == "referenceAnalysis"
-        && analysis["statusValues"] == serde_json::json!(["complete", "incomplete"])
-        && analysis["managedApplyAuthority"] == "none"
-        && analysis["completeProject"] == false
 }
 
 pub(super) fn normalize_operation_capabilities(value: Option<&Value>) -> Option<Value> {
@@ -1174,7 +1069,7 @@ pub(super) fn normalize_operation_capabilities(value: Option<&Value>) -> Option<
             }
         }));
     }
-    if safe_delete_reference_analysis_offered(&capabilities) {
+    if let Some(authority) = super::java_safe_delete::reference_analysis_authority(value) {
         normalized.push(serde_json::json!({
             "operation": "safeDelete",
             "referenceAnalysis": {
@@ -1182,7 +1077,7 @@ pub(super) fn normalize_operation_capabilities(value: Option<&Value>) -> Option<
                 "scope": "workspace-text-v1",
                 "resultField": "referenceAnalysis",
                 "statusValues": ["complete", "incomplete"],
-                "managedApplyAuthority": "none",
+                "managedApplyAuthority": authority,
                 "completeProject": false
             }
         }));
@@ -1205,6 +1100,18 @@ pub(super) fn normalize_operation_capabilities(value: Option<&Value>) -> Option<
             "operation": "batchCleanup",
             "features": {"formatterProfile": true}
         }));
+    }
+    if let Some(row) = ordered_cleanup_capability(value) {
+        let mut operation = serde_json::json!({
+            "operation": "cleanupFile",
+            "stability": "stable",
+            "mutationAuthority": "managed-stable",
+            "evidence": "structural-parse"
+        });
+        if row["features"]["formatterProfile"] == true {
+            operation["features"] = serde_json::json!({"formatterProfile": true});
+        }
+        normalized.push(operation);
     }
     (!normalized.is_empty()).then(|| serde_json::Value::Array(normalized))
 }
@@ -1262,16 +1169,7 @@ pub(super) fn unavailable_capabilities() -> RefactorKitCapabilities {
         api_version: "unknown".to_string(),
         provider: "refactorkit",
         provider_version: None,
-        java_import_external_class: ExternalImportCapability {
-            supported: false,
-            target_directory: false,
-            preview: false,
-            apply: false,
-            rollback: false,
-            stability: "experimental",
-            reason: Some(UNAVAILABLE.to_string()),
-            update_guidance: Some(UPDATE_GUIDANCE.to_string()),
-        },
+        java_import_external_class: unavailable_external_import(),
         general_refactoring: unavailable_general_refactoring(),
         java_context_refactoring: None,
         methods: None,

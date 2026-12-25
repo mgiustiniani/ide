@@ -13,6 +13,7 @@ import type {
   RefactoringTarget,
 } from "@ide/contracts";
 import { javaMoveClassTargetModuleSelectionOffered } from "@ide/contracts";
+import { RefactorKitPatchDiff } from "@ide/ui";
 import { useEffect, useId, useRef, useState } from "react";
 import type { JavaRefactoringDialogState } from "./useJavaRefactoringController";
 import {
@@ -155,6 +156,7 @@ function intentFields(operation: RefactoringOperation): { key: IntentField; labe
     case "encapsulate-field":
     case "format-file":
     case "organize-imports":
+    case "cleanup-file":
     case "batch-cleanup":
       return [];
   }
@@ -291,6 +293,7 @@ function updateIntent(
     case "make-public":
     case "format-file":
     case "organize-imports":
+    case "cleanup-file":
       return undefined;
   }
 }
@@ -620,7 +623,9 @@ export function JavaRefactoringPreviewDialog({
               ? plan?.editorPreview?.mutationMode === "durable-editor-owned"
                 ? "Apply transforms the open drafts without saving their content. File renames move the original saved bytes. Undo restores the original drafts."
                 : "Review the proposed changes to your drafts. Applying this preview is unavailable."
-              : "Enter the requested change, review the preview, then apply the reviewed plan."}
+              : dialog.operation === "cleanup-file"
+                ? "Review import organization followed by formatting on this saved file. Apply commits both changes together."
+                : "Enter the requested change, review the preview, then apply the reviewed plan."}
             {!dialog.selection?.editorOverlay &&
               (dialog.operation === "rename-class" || dialog.operation === "rename-member") &&
               " Unsaved Java renames use the editor cursor target."}
@@ -1121,7 +1126,7 @@ export function JavaRefactoringPreviewDialog({
           {status === "preview" && !applyAuthorityAvailable && (
             <Notice tone="warning">
               {dialog.operation === "safe-delete"
-                ? "Apply is unavailable until RefactorKit advertises complete project-wide reference analysis, including build and resource files."
+                ? "Safe Delete needs complete project-wide reference analysis, including build and resource files, for the current reviewed snapshot."
                 : "Apply is unavailable because the current operation or plan lacks managed mutation authority or has provider-reported blockers."}
             </Notice>
           )}
@@ -1231,8 +1236,9 @@ export function JavaRefactoringPreviewDialog({
                   <p className="text-xs">{referenceAnalysisSummary}</p>
                   {plan.referenceAnalysis.schemaVersion === "java-safe-delete-reference-analysis-v1" ? (
                     <p className="text-xs">
-                      Scope: captured workspace text files. This does not establish complete project
-                      reference closure. Apply authority: none.
+                      {plan.referenceAnalysis.managedApplyAuthority === "snapshot-bound"
+                        ? "Reference analysis is complete for the saved Maven reactor. Apply is bound to this review. External consumers remain outside the analysis."
+                        : "Scope: captured workspace text files. This does not establish complete project reference closure. Apply authority: none."}
                     </p>
                   ) : (
                     <>
@@ -1318,30 +1324,15 @@ export function JavaRefactoringPreviewDialog({
               </Section>
 
               <Section title="Diff">
-                <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded bg-[var(--surface-background)] p-3 text-xs">
-                  {plan.renderedDiff || "No rendered diff returned"}
-                </pre>
-                {plan.structuredDiff.map((diff) => (
-                  <div key={`${diff.change}-${diff.path}`} className="space-y-1">
-                    <p className="text-xs font-medium">
-                      {diff.change.toUpperCase()} <code>{diff.path}</code>
-                    </p>
-                    {diff.hunks.map((hunk, index) => (
-                      <pre
-                        key={`${index}-${hunk.oldStart}-${hunk.newStart}`}
-                        className="max-h-48 overflow-auto whitespace-pre-wrap rounded bg-[var(--surface-background)] p-2 text-xs"
-                      >{`@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@\n${hunk.lines.join("\n")}`}</pre>
-                    ))}
-                  </div>
-                ))}
+                <RefactorKitPatchDiff renderedDiff={plan.renderedDiff} structuredDiff={plan.structuredDiff} />
               </Section>
 
               <Section title="Risks">
                 <TextList items={plan.risks} empty="No explicit risks returned" />
               </Section>
-              {(otherWarnings.length > 0 || referenceWarnings.length === 0 || dialog.operation === "format-file" || plan.formatterProfileName) && (
+              {(otherWarnings.length > 0 || referenceWarnings.length === 0 || dialog.operation === "format-file" || dialog.operation === "cleanup-file" || plan.formatterProfileName) && (
                 <Section title="Warnings">
-                  {(dialog.operation === "format-file" || plan.formatterProfileName) && (
+                  {(dialog.operation === "format-file" || dialog.operation === "cleanup-file" || plan.formatterProfileName) && (
                     <p
                       role="note"
                       className="mb-2 rounded border border-[var(--border-default)] bg-[var(--surface-background)] p-2 text-xs"

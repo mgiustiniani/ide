@@ -1,5 +1,5 @@
 import { JavaProjectDeclarationDialog } from "./JavaProjectDeclarationDialog";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type {
   JavaMavenTestJvmContext,
   JavaProjectAnnotationProcessors,
@@ -13,13 +13,20 @@ import type {
 } from "@ide/contracts";
 import type { JavaProjectLayout } from "@ide/contracts";
 import type { GradleKotlinBuildScript, JavaProjectContextAuthority, RefactorKitCapabilities } from "@ide/contracts";
-import { gradleModuleRenameUpdatesLiteralDependencies, javaContextRefactoringOffered } from "@ide/contracts";
+import {
+  gradleModuleRenameUpdatesLiteralDependencies, javaContextRefactoringOffered,
+  javaProjectDependencyCyclesCancellable, javaProjectDependencyCyclesOffered,
+  supportsDependencyCycleContext,
+} from "@ide/contracts";
 import type { JavaProjectPathPickerPort, JavaProjectScaffoldPort } from "@ide/web-core";
 import type { RefactorKitPort } from "@ide/web-core/ports";
 import { JavaProjectTextSearchPanel } from "@ide/ui";
 import type { JavaProjectContextController } from "./useJavaProjectContextController";
 import type { JavaProjectTextSearchController } from "./useJavaProjectTextSearchController";
 import { JavaProjectScaffoldDialog } from "./JavaProjectScaffoldDialog";
+import { JavaProjectDependencyCycles } from "./JavaProjectDependencyCycles";
+import { JavaProjectModuleRelationships } from "./JavaProjectModuleRelationships";
+import { javaProjectSourceSetKey, type JavaProjectSourceSetChoice } from "./javaProjectModuleRelationships";
 import { MavenModuleRenamePreview, type MavenModuleRenameTransactionState } from "./MavenModuleRenamePreview";
 
 const MAVEN_PROJECT_ROOT_PARENT = "__maven_project_root_parent__";
@@ -522,6 +529,7 @@ export function JavaProjectContextPanel({
   const gradleSettings = useRef<HTMLDetailsElement>(null);
   const projectJdkHome = useRef<HTMLInputElement>(null);
   const gradleUserHome = useRef<HTMLInputElement>(null);
+  const sourceSetPicker = useRef<HTMLSelectElement>(null);
   const [isPickingPath, setIsPickingPath] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchCaseSensitive, setSearchCaseSensitive] = useState(false);
@@ -547,14 +555,10 @@ export function JavaProjectContextPanel({
     setSearchQuery("");
     setSearchCaseSensitive(false);
   }, [clearSearch, generation, settings.projectPath, workspaceId]);
-  const choices =
-    context?.modules.flatMap((module) =>
-      module.sourceSets.map((set) => ({
-        key: JSON.stringify([module.providerId, module.id, set.id]),
-        module,
-        set,
-      })),
-    ) ?? [];
+  const modules = context?.modules;
+  const choices = useMemo(() => modules?.flatMap(module =>
+    module.sourceSets.map(set => ({ key: javaProjectSourceSetKey(module, set), module, set })),
+  ) ?? [], [modules]);
   const choice =
     choices.find((item) => item.key === selected) ??
     choices.find(
@@ -566,6 +570,26 @@ export function JavaProjectContextPanel({
     ) ??
     choices[0];
   const gradleBuildScript = choice?.module.gradleKotlinBuildScript;
+  const inspectionProvider = choice?.module.providerId;
+  const contextRevision = controller.getContextRevision();
+  const effectiveRelationships = context?.status === "available" &&
+    !controller.projectSyncRequirement &&
+    context.providers.some(provider => provider.providerId === inspectionProvider && provider.status === "available");
+  const selectRelatedSourceSet = ({ key, module, set }: JavaProjectSourceSetChoice) => {
+    if (!effectiveRelationships || isBusy || isWriting ||
+      controller.getContextRevision() !== contextRevision || controller.getProjectSyncRequirement() ||
+      !choices.some(candidate => candidate.module === module && candidate.set === set)) return;
+    setSelected(key);
+    sourceSetPicker.current?.focus();
+  };
+  const inspectDependencyCycles = controller.inspectDependencyCycles;
+  const cancelDependencyCycles = javaProjectDependencyCyclesCancellable(refactorKitCapabilities);
+  const showDependencyCycles = context?.status === "available" &&
+    !controller.projectSyncRequirement &&
+    inspectionProvider !== undefined &&
+    supportsDependencyCycleContext(context.schemaVersion, inspectionProvider) &&
+    context.providers.some(provider => provider.providerId === inspectionProvider && provider.status === "available") &&
+    javaProjectDependencyCyclesOffered(refactorKitCapabilities);
   const supportsProviderQualifiedSourceSelection =
     refactorKitCapabilities?.methods?.some(
       (method) =>
@@ -1275,7 +1299,8 @@ export function JavaProjectContextPanel({
           type="button"
           className="mt-2 rounded bg-[var(--highlight-bg)] px-3 py-1 disabled:opacity-50"
           disabled={
-            isBusy || isWriting || !settings.sdkHome.trim() || !settings.gradle?.executable.trim()
+            isBusy || isWriting || controller.isDiscoveringCapabilities ||
+              !settings.sdkHome.trim() || !settings.gradle?.executable.trim()
           }
           onClick={() => {
             void controller.evaluateGradle();
@@ -1283,6 +1308,9 @@ export function JavaProjectContextPanel({
         >
           Evaluate Gradle project
         </button>
+        {controller.isDiscoveringCapabilities && <p role="status" className="mt-1 text-[var(--text-secondary)]">
+          Checking RefactorKit project capabilities…
+        </p>}
         {onOpenGradleTerminal && settings.gradle?.executable.trim() ? (
           <button
             type="button"
@@ -1416,6 +1444,7 @@ export function JavaProjectContextPanel({
           <label className="mt-3 block">
             Module and source set
             <select
+              ref={sourceSetPicker}
               aria-label="Module and source set"
               className={field}
               value={choice?.key ?? ""}
@@ -1435,6 +1464,16 @@ export function JavaProjectContextPanel({
               ))}
             </select>
           </label>
+          {showDependencyCycles && inspectDependencyCycles && inspectionProvider && (
+            <JavaProjectDependencyCycles
+              key={JSON.stringify([workspaceId, generation, context.contextHash,
+                controller.getContextRevision(), inspectionProvider, cancelDependencyCycles])}
+              providerId={inspectionProvider}
+              disabled={isBusy || isWriting}
+              cancellable={cancelDependencyCycles}
+              inspect={inspectDependencyCycles}
+            />
+          )}
           {choice ? (
             <div className="mt-3">
               {choice.module.buildRoot !== undefined && choice.module.projectPath !== undefined ? (
@@ -1592,18 +1631,16 @@ export function JavaProjectContextPanel({
                     : undefined
                 }
               />
-              {choice.set.moduleDependencies.length ? (
-                <details className="mt-3">
-                  <summary>Module dependencies</summary>
-                  <ul>
-                    {choice.set.moduleDependencies.map((edge) => (
-                      <li key={`${edge.moduleId}:${edge.scope}`}>
-                        {edge.moduleId} · {edge.scope}
-                      </li>
-                    ))}
-                  </ul>
-                </details>
-              ) : null}
+              {(effectiveRelationships || choice.set.moduleDependencies.length > 0) && (
+                <JavaProjectModuleRelationships
+                  key={JSON.stringify([workspaceId, generation, contextRevision, inspectionProvider])}
+                  modules={context.modules}
+                  selected={choice}
+                  effective={effectiveRelationships}
+                  disabled={isBusy || isWriting}
+                  selectSourceSet={selectRelatedSourceSet}
+                />
+              )}
               <details className="mt-3">
                 <summary>Inspect source ownership</summary>
                 <label className="mt-2 block">

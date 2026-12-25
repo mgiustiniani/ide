@@ -150,6 +150,7 @@ pub enum RefactoringOperation {
     SafeDelete,
     FormatFile,
     OrganizeImports,
+    CleanupFile,
     BatchCleanup,
 }
 
@@ -192,6 +193,7 @@ impl RefactoringOperation {
             RefactoringOperation::SafeDelete => "safe-delete",
             RefactoringOperation::FormatFile => "format-file",
             RefactoringOperation::OrganizeImports => "organize-imports",
+            RefactoringOperation::CleanupFile => "cleanup-file",
             RefactoringOperation::BatchCleanup => "batch-cleanup",
         }
     }
@@ -205,6 +207,7 @@ pub(super) fn refactor_operation_requires_intent(operation: RefactoringOperation
         RefactoringOperation::SafeDelete
             | RefactoringOperation::FormatFile
             | RefactoringOperation::OrganizeImports
+            | RefactoringOperation::CleanupFile
             | RefactoringOperation::MakeStatic
             | RefactoringOperation::MakePublic
             | RefactoringOperation::InlineVariable
@@ -602,6 +605,7 @@ impl RefactorKitChangeIntent {
                 }
                 Ok(())
             }
+            RefactoringOperation::CleanupFile => Err("Java file cleanup does not accept a change intent.".into()),
             RefactoringOperation::SafeDelete
             | RefactoringOperation::FormatFile
             | RefactoringOperation::OrganizeImports
@@ -690,7 +694,7 @@ fn require_extract_method_name(value: &Option<String>) -> Result<(), String> {
 }
 
 /// An exact semantic Java target bound by the IDE for a refactoring request.
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RefactoringTarget {
     pub(super) kind: String,
@@ -701,7 +705,7 @@ pub struct RefactoringTarget {
 }
 
 /// Selection in UTF-16 offsets when a request is selection-bound.
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RefactoringSelection {
     pub(super) start: u64,
@@ -781,8 +785,12 @@ pub(super) fn normalize_plan(
     let warnings = string_array(object.get("warnings"))?;
     let diagnostics = normalize_diagnostics(object.get("diagnosticsAfterPreview"), root)?;
     let provenance = record_field(object, "provenance")?;
+    // Older daemons serialize an explicitly null clipboard URL as the literal
+    // string "null". No other URL is compatible with this clipboard request.
     if provenance.get("sourceKind").and_then(Value::as_str) != Some("clipboard")
         || provenance.get("licensePolicy").and_then(Value::as_str) != Some("warn")
+        || (!matches!(provenance.get("sourceUrl"), None | Some(Value::Null))
+            && provenance.get("sourceUrl").and_then(Value::as_str) != Some("null"))
     {
         return Err(PROTOCOL_FAILED.to_string());
     }
@@ -1117,7 +1125,7 @@ pub(super) fn normalize_diagnostics(
         let severity = enum_string(object, "severity", &["error", "warning", "information", "hint"])?;
         let mut result = json!({"severity": severity, "message": bounded_string(object, "message", MAX_TEXT_BYTES)?});
         if let Some(path) = nullable_safe_path(object.get("path"), root)? { result["path"] = Value::String(path); }
-        for field in ["line", "column"] { if let Some(value) = object.get(field) { result[field] = json!(value.as_u64().filter(|v| *v > 0).ok_or_else(|| PROTOCOL_FAILED.to_string())?); } }
+        for field in ["line", "column"] { if let Some(value) = object.get(field).filter(|value| !value.is_null()) { result[field] = json!(value.as_u64().filter(|v| *v > 0).ok_or_else(|| PROTOCOL_FAILED.to_string())?); } }
         if let Some(code) = optional_bounded_string(object.get("code"), 256)? { result["code"] = Value::String(code); }
         Ok(result)
     }).collect()

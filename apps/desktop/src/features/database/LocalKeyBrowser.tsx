@@ -1,7 +1,9 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { LocalKeyBrowserController } from "@ide/web-core/database/LocalKeyBrowserController";
 import type { KeyValueDatabasePort } from "@ide/web-core/ports";
-import { isKeyValueScanPattern, type KeyValueInspection } from "@ide/contracts";
+import { isKeyValueScanPattern } from "@ide/contracts";
+import { KeyValueDetails } from "./KeyValueDetails";
+import { displayBytes } from "./keyValueBytes";
 
 interface Props {
   port: KeyValueDatabasePort;
@@ -10,28 +12,7 @@ interface Props {
   workspaceSwitching: boolean;
 }
 const buttonClass = "rounded border border-[var(--border-default)] px-3 py-1 text-sm disabled:cursor-not-allowed disabled:opacity-50";
-const inputClass = "rounded border border-[var(--border-default)] bg-[var(--surface-primary)] px-2 py-1 text-sm text-[var(--text-primary)]";
-
-function displayBytes(encoded: string, empty: string): { text: string; kind: "empty" | "text" | "binary" } {
-  const raw = atob(encoded);
-  if (!raw) return { text: empty, kind: "empty" };
-  const bytes = Uint8Array.from(raw, (character) => character.charCodeAt(0));
-  try {
-    const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-    if (!/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(text)) return { text, kind: "text" };
-  } catch { /* Binary keys are displayed without decoding. */ }
-  return { text: `hex: ${[...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`, kind: "binary" };
-}
-
-function hexBytes(encoded: string): string {
-  return [...atob(encoded)].map((byte) => byte.charCodeAt(0).toString(16).padStart(2, "0")).join("") || "(empty)";
-}
-
-function expiry(value: KeyValueInspection["expiry"]): string {
-  if (value.state === "missing") return "Key did not exist when expiry was read.";
-  if (value.state === "persistent") return "No expiration when expiry was read.";
-  return `${value.milliseconds} ms remaining when expiry was read.`;
-}
+const inputClass = "ide-field px-2 py-1 text-sm";
 
 /** Explicit local, read-only key browsing; no generic query or database mutation. */
 export function LocalKeyBrowser(props: Props): JSX.Element {
@@ -85,7 +66,7 @@ export function LocalKeyBrowser(props: Props): JSX.Element {
     {active && view.hasPage ? <>
       <p>Showing keys for pattern <code>{view.appliedPattern || "(empty pattern)"}</code>.</p>
       <p>{view.done ? "Scan complete." : "More pages may be available."} Keys can repeat and the keyspace can change during a scan.</p>
-      <p>Select a key to inspect its type, expiry and string value.</p>
+      <p>Select a key to inspect its type, expiry and available contents.</p>
       {view.keysBase64.length ? <ul aria-label="Key page" className="space-y-1">{view.keysBase64.map((key, index) => {
         const displayed = displayBytes(key, "(empty key)");
         const description = displayed.kind === "empty" ? "Empty key" : displayed.kind === "binary" ? "Binary key" : "Text key";
@@ -95,15 +76,6 @@ export function LocalKeyBrowser(props: Props): JSX.Element {
           {displayed.text}</button> <span id={descriptionId} className="font-sans text-xs text-[var(--text-secondary)]">{description}</span></li>;
       })}</ul> : <p>No keys in this page.</p>}
     </> : null}
-    {active && view.inspection ? <section aria-label="Key details" className="rounded border border-[var(--border-default)] p-2">
-      <h4 className="font-semibold">Key details</h4>
-      <p className="break-all font-mono">Key bytes (hex): {hexBytes(view.inspection.keyBase64)}</p>
-      <p>Type when read: {view.inspection.keyType}</p>
-      <p>{expiry(view.inspection.expiry)}</p>
-      {view.inspection.valueStatus === "available" && view.inspection.valueBase64 !== null
-        ? <><p>String value</p><pre className="whitespace-pre-wrap break-all">{displayBytes(view.inspection.valueBase64, "(empty value)").text}</pre></>
-        : <p>{view.inspection.valueStatus === "missing" ? "Key was missing when read." : "Value inspection is available for strings only."}</p>}
-      <p>Type, expiry and value are read separately and can change between requests.</p>
-    </section> : null}
+    {active && view.inspection ? <KeyValueDetails observation={view.inspection} /> : null}
   </section>;
 }

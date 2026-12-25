@@ -97,6 +97,7 @@ function targetForOperation(operation: RefactoringOperation): RefactoringTarget 
       return target({ kind: "source-root", identity: "src/main/java" });
     case "format-file":
     case "batch-cleanup":
+    case "cleanup-file":
     case "organize-imports":
       return target({ kind: "file", identity: "src/main/java/example/A.java" });
     case "extract-constant":
@@ -1060,6 +1061,116 @@ describe("useJavaRefactoringController", () => {
     expect(harness.applyRefactoring).not.toHaveBeenCalled();
   });
 
+  it("discards a displayed plan at the provider that created it when the port is replaced", async () => {
+    const original = createHarness();
+    const replacement = createHarness();
+    const controller = renderController(original);
+    const plan = await previewReady(controller);
+
+    original.refactorKit = replacement.refactorKit;
+    controller.rerender();
+    await act(() => controller.result.current.applyDisplayedPlan(plan));
+
+    expect(replacement.applyRefactoring).not.toHaveBeenCalled();
+    expect(original.applyRefactoring).not.toHaveBeenCalled();
+    expect(replacement.discardRefactoring).not.toHaveBeenCalled();
+    expect(original.discardRefactoring).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      planId: plan.planId,
+      requestId: plan.requestId,
+    }));
+    expect(controller.result.current.dialog).toBeNull();
+  });
+
+  it("retires an unsubmitted review before invoking a replacement provider", async () => {
+    const original = createHarness();
+    const replacement = createHarness();
+    const controller = renderController(original);
+    openIdle(controller);
+
+    original.refactorKit = replacement.refactorKit;
+    controller.rerender();
+    await act(() => controller.result.current.preview());
+
+    expect(original.previewRefactoring).not.toHaveBeenCalled();
+    expect(replacement.previewRefactoring).not.toHaveBeenCalled();
+    expect(controller.result.current.dialog).toBeNull();
+    await previewReady(controller);
+    expect(replacement.previewRefactoring).toHaveBeenCalledOnce();
+  });
+
+  it("discards a late preview from a retired provider without reopening its review", async () => {
+    const original = createHarness();
+    const replacement = createHarness();
+    const pending = deferred<RefactorPreviewResult>();
+    original.previewRefactoring.mockReturnValueOnce(pending.promise);
+    const controller = renderController(original);
+    openIdle(controller);
+    let preview!: Promise<void>;
+    act(() => { preview = controller.result.current.preview(); });
+    const request = original.previewRefactoring.mock.calls[0][0];
+
+    original.refactorKit = replacement.refactorKit;
+    controller.rerender();
+    await act(async () => {
+      pending.resolve(previewFor(request));
+      await preview;
+    });
+
+    expect(controller.result.current.dialog).toBeNull();
+    expect(original.discardRefactoring).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      planId: `plan-${request.requestId}`,
+      requestId: request.requestId,
+    }));
+    expect(replacement.discardRefactoring).not.toHaveBeenCalled();
+  });
+
+  it("does not give a replacement provider an applied transaction to roll back", async () => {
+    const original = createHarness();
+    const replacement = createHarness();
+    const controller = renderController(original);
+    const plan = await previewReady(controller);
+    await act(() => controller.result.current.applyDisplayedPlan(plan));
+    const result = controller.result.current.dialog!.result!;
+
+    original.refactorKit = replacement.refactorKit;
+    controller.rerender();
+    await act(() => controller.result.current.rollback(result));
+
+    expect(original.rollbackRefactoring).not.toHaveBeenCalled();
+    expect(replacement.rollbackRefactoring).not.toHaveBeenCalled();
+    expect(original.discardRefactoring).not.toHaveBeenCalled();
+    expect(controller.result.current.dialog).toBeNull();
+    expect(controller.result.current.canReopenApplied).toBe(false);
+  });
+
+  it("leaves a submitted Apply with its original provider and reconciles its confirmed write", async () => {
+    const original = createHarness();
+    const replacement = createHarness();
+    const pending = deferred<RefactorApplyResult>();
+    original.applyRefactoring.mockReturnValueOnce(pending.promise);
+    const reconcile = vi.fn(async () => undefined);
+    const controller = renderController(original, "workspace-one", undefined, capabilities, undefined, reconcile);
+    const plan = await previewReady(controller);
+    let applying!: Promise<void>;
+    act(() => { applying = controller.result.current.applyDisplayedPlan(plan); });
+
+    original.refactorKit = replacement.refactorKit;
+    controller.rerender();
+    expect(controller.result.current.isWriting).toBe(true);
+    await act(async () => {
+      pending.resolve(applyResultFor(plan));
+      await applying;
+    });
+
+    expect(controller.result.current.isWriting).toBe(false);
+    expect(controller.result.current.dialog).toBeNull();
+    expect(controller.result.current.successMessage).toBeNull();
+    expect(reconcile).toHaveBeenCalledExactlyOnceWith(plan.affectedFiles, expect.any(Function));
+    expect(original.discardRefactoring).not.toHaveBeenCalled();
+    expect(replacement.discardRefactoring).not.toHaveBeenCalled();
+    expect(replacement.applyRefactoring).not.toHaveBeenCalled();
+  });
+
   it("rejects and discards a preview plan not correlated to the exact request", async () => {
     const harness = createHarness();
     harness.previewRefactoring.mockImplementationOnce(async (request) =>
@@ -1122,8 +1233,18 @@ describe("useJavaRefactoringController", () => {
   it("ignores a late apply after cancel and discards no applied result", async () => {
     const harness = createHarness();
     const backendApply = deferred<RefactorApplyResult>();
+    const onSourceChanged = vi.fn();
+    const reconcileChanges = vi.fn(async () => undefined);
     harness.applyRefactoring.mockImplementationOnce(() => backendApply.promise);
-    const controller = renderController(harness);
+    const controller = renderHook(() =>
+      useJavaRefactoringController({
+        refactorKit: harness.refactorKit,
+        capabilities: harness.capabilities,
+        workspaceId: "workspace-one",
+        onSourceChanged,
+        reconcileChanges,
+      }),
+    );
     const displayedPlan = await previewReady(controller);
 
     let applying!: Promise<void>;
@@ -1139,6 +1260,9 @@ describe("useJavaRefactoringController", () => {
 
     expect(controller.result.current.dialog).toBeNull();
     expect(controller.result.current.successMessage).toBeNull();
+    expect(reconcileChanges).toHaveBeenCalledOnce();
+    expect(onSourceChanged).toHaveBeenCalledOnce();
+    expect(harness.discardRefactoring).not.toHaveBeenCalled();
   });
 
   it("resets the workspace, advances the local generation, and suppresses stale completion", async () => {
@@ -1392,6 +1516,81 @@ describe("saved Java project context in refactoring", () => {
     return sdkHarness(caps);
   }
 
+  it.each(["exact", "stale snapshot", "different file"] as const)(
+    "checks conditional Safe Delete before sending Apply (%s)", async (variant) => {
+      const caps = structuredClone(sdkCapabilities);
+      delete caps.safeDeleteReferenceAnalysis;
+      caps.javaContextRefactoring!.operations.push("safeDelete");
+      caps.javaContextRefactoring!.operationCapabilities = [{
+        operation: "safeDelete",
+        referenceAnalysis: {
+          schemaVersion: "java-safe-delete-reference-analysis-v1", scope: "workspace-text-v1",
+          resultField: "referenceAnalysis", statusValues: ["complete", "incomplete"],
+          managedApplyAuthority: "conditional-snapshot-bound", completeProject: false,
+        },
+      }];
+      if (!caps.languageKernel?.available) throw new Error("Missing Java kernel fixture");
+      caps.languageKernel.schema.adapters[0].capabilities.push(
+        javaOperation("safeDelete", "stable", "managed-stable"),
+      );
+      const fixture = sdkHarness(caps);
+      fixture.harness.previewRefactoring.mockImplementationOnce(async (request) => {
+        const context = request.projectContext!;
+        return previewFor(request, {
+          projectContext: {
+            projectPath: context.projectPath, contextHash: context.contextHash,
+            contextSchemaVersion: "java-project-context-v1", platformIdentities: context.platformIdentities,
+          },
+          diffTruncated: false,
+          diffTruncationReasons: [],
+          evidence: [{ kind: "JDT_BINDING", summary: "Resolved Java type" }],
+          affectedFiles: [{ change: "delete", primary: false,
+            path: variant === "different file" ? "Other.java" : request.target.path }],
+          referenceAnalysis: {
+            schemaVersion: "java-safe-delete-reference-analysis-v1", operation: "safeDelete",
+            scope: "workspace-text-v1", status: "complete", inputCount: 3, verifiedBytes: 120,
+            snapshotHash: variant === "stale snapshot" ? "f".repeat(64) : context.snapshotHash,
+            managedApplyAuthority: "snapshot-bound", completeProject: true,
+            referenceClosure: "maven-reactor-complete",
+          },
+        });
+      });
+      const controller = fixture.render();
+      const plan = await previewReady(controller, "safe-delete");
+      await act(() => controller.result.current.applyDisplayedPlan(plan));
+      expect(fixture.harness.applyRefactoring).toHaveBeenCalledTimes(variant === "exact" ? 1 : 0);
+    },
+  );
+
+  it.each([false, true])("retires the stale Apply context without affecting a newer synchronization (%s)", async (newerContext) => {
+    const fixture = sdkFormatterHarness();
+    const onProjectContextStale = vi.fn();
+    const onSourceChanged = vi.fn();
+    const pending = deferred<RefactorApplyResult>();
+    fixture.harness.applyRefactoring.mockImplementationOnce(() => pending.promise);
+    const controller = fixture.render({ onProjectContextStale, onSourceChanged });
+    act(() => controller.result.current.open("format-file", targetForOperation("format-file")));
+    await act(() => controller.result.current.preview());
+    const plan = controller.result.current.dialog!.plan!;
+    let outcome!: Promise<void>;
+    act(() => { outcome = controller.result.current.applyDisplayedPlan(plan); });
+    if (newerContext) {
+      fixture.selected = { ...fixture.selected, context: { ...fixture.context!, contextHash: "9".repeat(64) } };
+      controller.rerender();
+    }
+    await act(async () => {
+      pending.resolve(applyResultFor(plan, {
+        outcome: "stale", transactionId: undefined, changedFiles: [], primaryFile: null,
+      }));
+      await outcome;
+    });
+    expect(onProjectContextStale).toHaveBeenCalledTimes(newerContext ? 0 : 1);
+    expect(onSourceChanged).not.toHaveBeenCalled();
+    expect(controller.result.current.dialog).toMatchObject({
+      status: "refused", message: JAVA_REFACTORING_STALE_CONTEXT,
+    });
+  });
+
   it("binds formatting preview and Apply to the selected workspace formatter profile", async () => {
     const fixture = sdkFormatterHarness();
     const profile: JavaFormatterProfile = {
@@ -1556,6 +1755,40 @@ describe("saved Java project context in refactoring", () => {
     };
     return { ...fixture, intent, path };
   }
+
+  it("uses the ordered cleanup capability only with saved buffers and exact formatter support", async () => {
+    const caps = structuredClone(sdkCapabilities);
+    caps.javaContextRefactoring!.operations = ["cleanupFile"];
+    caps.javaContextRefactoring!.operationCapabilities = [{
+      operation: "cleanupFile", stability: "stable", mutationAuthority: "managed-stable",
+      evidence: "structural-parse", features: { formatterProfile: true },
+    }];
+    const fixture = sdkHarness(caps);
+    const source = targetForOperation("cleanup-file");
+    const formatterProfile = { path: "config/team.xml", profileName: "Team" };
+    const capture = vi.fn(() => ({
+      documents: [{ path: source.path, text: "class A {}", version: 1, isDirty: true }],
+      verify: vi.fn(),
+    }));
+    const controller = fixture.render({
+      captureEditorBuffers: capture,
+      getJavaFormatterProfile: () => formatterProfile,
+    });
+    act(() => controller.result.current.open("cleanup-file", source));
+    await act(() => controller.result.current.preview());
+    expect(controller.result.current.dialog?.message).toContain("Save or discard open changes");
+    expect(fixture.harness.previewRefactoring).not.toHaveBeenCalled();
+
+    capture.mockImplementation(() => ({
+      documents: [{ path: source.path, text: "class A {}", version: 2, isDirty: false }],
+      verify: vi.fn(),
+    }));
+    await act(() => controller.result.current.preview());
+    expect(fixture.harness.previewRefactoring).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      operation: "cleanup-file", target: source, formatterProfile, projectContext: expect.any(Object),
+    }));
+    expect(fixture.harness.previewRefactoring.mock.calls[0][0].editorOverlay).toBeUndefined();
+  });
 
   it("captures a saved batch and isolates its nested selection from callers and the port", async () => {
     const fixture = batchHarness();
@@ -3268,6 +3501,95 @@ describe("saved Java project context in refactoring", () => {
     expect(release).toHaveBeenCalledOnce();
     expect(controller.result.current.dialog?.status).toBe("applied");
   });
+
+  it.each(["applied", "indeterminate", "lost response"] as const)(
+    "leaves a reactivated workspace context alone after an old Apply returns %s",
+    async (outcome) => {
+      const fixture = sdkHarness();
+      const pending = deferred<RefactorApplyResult>();
+      const release = vi.fn();
+      const reconcileChanges = vi.fn(async () => undefined);
+      const onSourceChanged = vi.fn();
+      let generation = 1;
+      fixture.harness.applyRefactoring.mockReturnValue(pending.promise);
+      const controller = fixture.render({
+        getWorkspaceGeneration: () => generation,
+        beginWorkspaceWrite: () => release,
+        reconcileChanges,
+        onSourceChanged,
+      });
+      const plan = await previewReady(controller);
+      let applying!: Promise<void>;
+      act(() => {
+        applying = controller.result.current.applyDisplayedPlan(plan);
+      });
+
+      act(() => {
+        generation += 1;
+        controller.result.current.resetWorkspace();
+        generation += 1;
+        controller.result.current.resetWorkspace();
+      });
+      expect(release).not.toHaveBeenCalled();
+
+      await act(async () => {
+        if (outcome === "lost response") {
+          pending.reject(new Error("RefactorKit closed the transport before replying."));
+        } else {
+          pending.resolve(applyResultFor(plan, {
+            outcome,
+            appliedContextHash: fixture.context.contextHash,
+          }));
+        }
+        await applying;
+      });
+
+      expect(onSourceChanged).not.toHaveBeenCalled();
+      expect(reconcileChanges).not.toHaveBeenCalled();
+      expect(release).toHaveBeenCalledOnce();
+      expect(controller.result.current.isWriting).toBe(false);
+      expect(controller.result.current.dialog).toBeNull();
+    },
+  );
+
+  it("rechecks the workspace after asynchronous saved-file reconciliation", async () => {
+    const fixture = sdkHarness();
+    const reconciliation = deferred<undefined>();
+    const release = vi.fn();
+    const onSourceChanged = vi.fn();
+    const reconcileChanges = vi.fn(() => reconciliation.promise);
+    let generation = 1;
+    const controller = fixture.render({
+      getWorkspaceGeneration: () => generation,
+      beginWorkspaceWrite: () => release,
+      onSourceChanged,
+      reconcileChanges,
+    });
+    const plan = await previewReady(controller);
+    fixture.harness.applyRefactoring.mockResolvedValueOnce(
+      applyResultFor(plan, { appliedContextHash: fixture.context.contextHash }),
+    );
+    let applying!: Promise<void>;
+    act(() => {
+      applying = controller.result.current.applyDisplayedPlan(plan);
+    });
+    await waitFor(() => expect(reconcileChanges).toHaveBeenCalledOnce());
+
+    act(() => {
+      generation += 1;
+      controller.result.current.resetWorkspace();
+    });
+    expect(release).not.toHaveBeenCalled();
+    await act(async () => {
+      reconciliation.resolve(undefined);
+      await applying;
+    });
+
+    expect(onSourceChanged).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalledOnce();
+    expect(controller.result.current.dialog).toBeNull();
+  });
+
   it("reviews immutable draft companions without saving and refuses saved-source Apply", async () => {
     const caps = structuredClone(sdkCapabilities);
     caps.javaContextRefactoring!.editorSelectionSchemaVersion = "java-editor-mutation-selection-v1";

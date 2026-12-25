@@ -1,12 +1,12 @@
 import { afterEach, expect, it, vi } from "vitest";
-import type { WorkspaceTerminalSnapshot } from "@ide/contracts";
+import type { WorkspaceTerminalHarness, WorkspaceTerminalSnapshot } from "@ide/contracts";
 import type { WorkspaceTerminalPort } from "@ide/web-core/ports";
 import { WorkspaceTerminalController } from "@ide/web-core/terminal/WorkspaceTerminalController";
 import { workspaceTerminalCommands } from "./workspaceTerminalCommands";
 
 const controllers: WorkspaceTerminalController[] = [];
 afterEach(() => { for (const controller of controllers.splice(0)) controller.dispose(); });
-async function setup(harnesses: { id: string; label: string }[] = [], defaultShell: string | null = "/bin/bash") {
+async function setup(harnesses: WorkspaceTerminalHarness[] = [], defaultShell: string | null = "/bin/bash") {
   let sequence = 0;
   const snapshot = (request: { workspaceId: string; generation: number; clientId: string; sessionId?: string }): WorkspaceTerminalSnapshot => ({
     ...request, sessionId: request.sessionId ?? `pty-${++sequence}`, state: "running", pid: 42,
@@ -15,7 +15,7 @@ async function setup(harnesses: { id: string; label: string }[] = [], defaultShe
   });
   const port: WorkspaceTerminalPort = {
     capabilities: vi.fn(async context => ({ ...context, available: true, defaultShell, reason: null, harnesses })),
-    start: vi.fn(async request => snapshot(request)),
+    start: vi.fn(async (request) => ({ ...snapshot(request), harness: request.harness })),
     read: vi.fn(async request => snapshot(request)),
     write: vi.fn(), resize: vi.fn(),
     stop: vi.fn(async request => ({ ...snapshot(request), state: "stopped" as const, exitCode: 0 })),
@@ -35,6 +35,7 @@ it("opens the terminal without granting trust or starting a shell", async () => 
   expect(h.commands().map(c => c.id)).toEqual(["terminal.open"]);
   await h.run("terminal.open");
   expect(h.open).toHaveBeenCalledOnce();
+  expect(h.open).toHaveBeenCalledWith("show");
   expect(h.port.start).not.toHaveBeenCalled();
   expect(h.controller.getState().trusted).toBe(false);
 });
@@ -42,7 +43,8 @@ it("starts the default shell at the root and stops/closes the selected real cont
   const h = await setup();
   h.controller.trust(true);
   await h.run("terminal.new");
-  expect(h.port.start).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: "one", generation: 1, cwd: ".", shell: undefined, trusted: true }));
+  expect(h.open).toHaveBeenCalledWith();
+  expect(h.port.start).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: "one", generation: 1, cwd: ".", shell: undefined, trusted: true }), expect.any(AbortSignal));
   h.controller.trust(false);
   await h.run("terminal.stop");
   expect(h.port.stop).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "pty-1" }));
@@ -95,7 +97,7 @@ it("opens only a discovered harness under current workspace trust", async () => 
   await h.run("terminal.harness.codex");
   expect(h.port.start).toHaveBeenCalledWith(expect.objectContaining({
     workspaceId: "one", generation: 1, cwd: ".", harness: "codex", trusted: true,
-  }));
+  }), expect.any(AbortSignal));
   expect(h.port.start).toHaveBeenCalledOnce();
 });
 
@@ -104,5 +106,23 @@ it("offers a discovered harness without inventing a default shell", async () => 
   h.controller.trust(true);
   expect(h.commands().some(command => command.id === "terminal.new")).toBe(false);
   await h.run("terminal.harness.codex");
-  expect(h.port.start).toHaveBeenCalledWith(expect.objectContaining({ harness: "codex" }));
+  expect(h.port.start).toHaveBeenCalledWith(expect.objectContaining({ harness: "codex" }), expect.any(AbortSignal));
+});
+
+it("offers installed Pi in Commands while leaving model configuration in the Workbench", async () => {
+  const h = await setup([
+    { id: "pi", label: "Pi" },
+    { id: "pi-local-model", label: "Pi with a local model", configuration: "local-model" },
+  ]);
+  expect(h.commands().map(({ id }) => id)).toEqual(["terminal.open"]);
+  h.controller.trust(true);
+  expect(h.commands().find(({ id }) => id === "terminal.harness.pi")?.label).toBe("Start Pi in Workspace Terminal");
+  expect(h.commands().some(({ id }) => id === "terminal.harness.pi-local-model")).toBe(false);
+  await h.run("terminal.harness.pi");
+  expect(h.controller.getState().sessions[0].snapshot.harness).toBe("pi");
+  expect(h.port.start).toHaveBeenCalledWith(
+    expect.objectContaining({ harness: "pi", trusted: true }),
+    expect.any(AbortSignal),
+  );
+  expect(vi.mocked(h.port.start).mock.calls[0][0].localModel).toBeUndefined();
 });

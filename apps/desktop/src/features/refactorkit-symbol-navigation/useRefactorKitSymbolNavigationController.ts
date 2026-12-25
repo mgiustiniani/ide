@@ -10,10 +10,7 @@ import {
   normalizeSavedSnapshotSymbolSearchResult,
   isSemanticSnapshotStale,
   isSemanticSessionEnded,
-  type EditorPoint,
   type RefactorKitCapabilities,
-  type RefactorKitCommandResult,
-  type RefactorKitLocation,
   type RefactorKitStatus,
   type RelevantTypeScriptJavaScriptBuffer,
   type SavedSnapshotDefinitionResult,
@@ -36,6 +33,11 @@ import type {
 } from "@ide/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { sameSemanticSession } from "./semanticSessionIdentity";
+import { isNavigationWorkspaceCurrent, type SymbolNavigationWorkspace } from "./symbolNavigationWorkspace";
+import { useJavaSymbolNavigation, type JavaSymbolNavigation } from "./useJavaSymbolNavigation";
+
+export type { SemanticNavigationWorkspaceContext } from "./symbolNavigationWorkspace";
+export type { JavaNavigationAvailability, JavaNavigationOperation, JavaSymbolLocation } from "./useJavaSymbolNavigation";
 
 const MAX_VISIBLE_RESULTS = 100;
 const MAX_SAFE_MESSAGE_LENGTH = 180;
@@ -45,34 +47,8 @@ const STALE_SNAPSHOT = "The semantic session is no longer current. Run the searc
 const SESSION_ENDED = "The semantic session ended. Run the search again.";
 const UNAUTHORIZED_REASON = "Authorize a desktop workspace before using semantic search.";
 const CAPABILITY_REASON = "Accepted experimental language-server evidence is unavailable.";
-const JAVA_DEFINITION_ERROR = "The Java definition could not be resolved.";
-const JAVA_REFERENCES_ERROR = "The Java references could not be resolved.";
-const JAVA_DEFINITION_OPEN_ERROR =
-  "The resolved Java definition could not be opened in the editor.";
-const JAVA_REFERENCE_OPEN_ERROR = "The selected Java reference could not be opened in the editor.";
-const JAVA_UNAVAILABLE_REASON =
-  "Java symbol navigation is unavailable: the provider does not advertise the Java definition/references capability.";
-const JAVA_SOURCE_ANALYSIS_UNAVAILABLE_REASON =
-  "Java symbol navigation is unavailable because source analysis is not qualified for this project context.";
-
-export interface SemanticNavigationWorkspaceContext {
-  generation: number;
-  workspaceId: string | null;
-  isSwitching: boolean;
-  isMetadataLoading: boolean;
-}
-
 export interface SemanticNavigationEditorBuffer extends RelevantTypeScriptJavaScriptBuffer {
   languageId?: TypeScriptJavaScriptLanguageId;
-}
-
-export type JavaNavigationAvailability = "available" | "unavailable" | "error";
-export type JavaNavigationOperation = "definition" | "references";
-
-/** A resolved Java location presented for navigation. */
-export interface JavaSymbolLocation {
-  readonly filePath: string;
-  readonly point: Readonly<EditorPoint>;
 }
 
 export interface RefactorKitSymbolNavigationWorkspaceCollaborator {
@@ -80,20 +56,16 @@ export interface RefactorKitSymbolNavigationWorkspaceCollaborator {
   resetWorkspace(nextWorkspaceGeneration: number): Promise<void>;
 }
 
-export interface UseRefactorKitSymbolNavigationControllerDependencies {
+export interface UseRefactorKitSymbolNavigationControllerDependencies extends SymbolNavigationWorkspace {
   refactorKit: RefactorKitPort;
   status: RefactorKitStatus | null;
   capabilities: RefactorKitCapabilities | null;
   javaSourceAnalysisAvailable?: boolean;
   isCheckingCapabilities: boolean;
-  workspaceInfo: WorkspaceInfo | null;
-  workspaceGeneration: number;
-  getWorkspaceContext(): SemanticNavigationWorkspaceContext;
   getRelevantBuffers(): readonly SemanticNavigationEditorBuffer[];
-  navigateToPoint(filePath: string, point: EditorPoint): Promise<boolean>;
 }
 
-export interface RefactorKitSymbolNavigationController {
+export interface RefactorKitSymbolNavigationController extends JavaSymbolNavigation {
   language: TypeScriptJavaScriptLanguageId;
   query: string;
   toolchainPaths: SemanticSearchToolchainPaths;
@@ -106,6 +78,7 @@ export interface RefactorKitSymbolNavigationController {
   resultLimit: number;
   isBusy: boolean;
   canSubmit: boolean;
+  canStartSession: boolean;
   error: string | null;
   refusal: string | null;
   hasActiveSession: boolean;
@@ -118,25 +91,20 @@ export interface RefactorKitSymbolNavigationController {
   setToolchainPath(field: SemanticSearchToolchainPathField, value: string): void;
   setApprovedForSession(approved: boolean): void;
   submit(): Promise<void>;
+  startSession(): Promise<void>;
   selectResult(result: SemanticSymbolSearchResult): Promise<void>;
   cancel(): void;
   stop(): Promise<void>;
-  /** Java symbol navigation surface (desktop composition). */
-  javaSymbol: string;
-  javaAvailability: JavaNavigationAvailability;
-  javaAvailabilityReason: string | null;
-  javaError: string | null;
-  javaResult: RefactorKitCommandResult | null;
-  javaLatestOperation: JavaNavigationOperation | null;
-  isJavaBusy: boolean;
-  setJavaSymbol(symbol: string): void;
-  resolveJavaDefinition(symbol: string): Promise<void>;
-  resolveJavaReferences(symbol: string): Promise<void>;
-  selectJavaReference(location: JavaSymbolLocation): Promise<boolean>;
   workspaceCollaborator: RefactorKitSymbolNavigationWorkspaceCollaborator;
 }
 
 type SessionOperation = () => Promise<void>;
+
+interface SavedDefinitionOpening {
+  readonly root: string;
+  readonly target: string;
+  addedDestination: boolean;
+}
 
 function boundedMessage(message: string): string {
   return message.slice(0, MAX_SAFE_MESSAGE_LENGTH);
@@ -188,29 +156,6 @@ function refusalMessage(reason: string): string {
   }
 }
 
-function javaNavigationAdvertised(
-  capabilities: RefactorKitCapabilities | null,
-  operation: JavaNavigationOperation,
-): boolean {
-  if (!capabilities) return false;
-  const engine = capabilities as RefactorKitCapabilities & {
-    operationalSurface?: readonly string[];
-    javaNavigation?: { readonly supported: boolean; readonly operations: readonly string[] };
-  };
-  const navigation = engine.javaNavigation;
-  if (navigation) {
-    return navigation.supported && navigation.operations.includes(operation);
-  }
-  return (engine.operationalSurface ?? []).includes(operation);
-}
-
-function javaLocationFrom(location: RefactorKitLocation): JavaSymbolLocation {
-  return {
-    filePath: location.path,
-    point: { lineNumber: location.line, column: location.column ?? 1 },
-  };
-}
-
 function extensionOf(path: string): string | null {
   const leaf = path.replaceAll("\\", "/").split("/").pop() ?? "";
   const separator = leaf.lastIndexOf(".");
@@ -240,6 +185,24 @@ function isAbsolutePath(path: string): boolean {
 function absoluteBufferPath(workspaceRoot: string, path: string): string {
   if (isAbsolutePath(path)) return path;
   return `${workspaceRoot.replace(/[\\/]+$/u, "")}/${path}`;
+}
+
+function onlyAddedSavedDefinition(
+  opening: SavedDefinitionOpening,
+  previous: readonly SemanticNavigationEditorBuffer[],
+  current: readonly SemanticNavigationEditorBuffer[],
+): boolean {
+  if (opening.addedDestination || current.length !== previous.length + 1) return false;
+  const isDestination = ({ path }: SemanticNavigationEditorBuffer) =>
+    absoluteBufferPath(opening.root, path) === opening.target;
+  if (previous.some(isDestination)) return false;
+  const added = current.find(isDestination);
+  if (!added || added.savedState !== "saved" || added.dirty) return false;
+  const remaining = current.filter((buffer) => buffer !== added);
+  return previous.every(({ path, savedState, dirty }, index) => {
+    const next = remaining[index];
+    return next?.path === path && next.savedState === savedState && next.dirty === dirty;
+  });
 }
 
 function safeBuffers(
@@ -413,12 +376,14 @@ export function useRefactorKitSymbolNavigationController(
 ): RefactorKitSymbolNavigationController {
   const dependenciesRef = useRef(dependencies);
   dependenciesRef.current = dependencies;
+  const { navigation: javaNavigation, reset: resetJavaNavigation } = useJavaSymbolNavigation(dependencies);
   const mountedRef = useRef(true);
   const requestRef = useRef(0);
   const operationQueueRef = useRef<Promise<void>>(Promise.resolve());
   const activeSessionRef = useRef<Readonly<SavedSnapshotSemanticSessionStartResult> | null>(null);
   const busySessionRef = useRef<Readonly<SavedSnapshotSemanticSessionStartResult> | null>(null);
   const currentSearchRef = useRef<Readonly<SavedSnapshotSymbolSearchResult> | null>(null);
+  const definitionOpening = useRef<SavedDefinitionOpening | null>(null);
 
   const [language, setLanguageState] = useState<TypeScriptJavaScriptLanguageId>("typescript");
   const [query, setQueryState] = useState("");
@@ -435,14 +400,6 @@ export function useRefactorKitSymbolNavigationController(
   const [hasActiveSession, setHasActiveSession] = useState(false);
   const [acceptedSession, setAcceptedSession] =
     useState<Readonly<SavedSnapshotSemanticSessionStartResult> | null>(null);
-  const [javaSymbol, setJavaSymbolState] = useState("");
-  const [javaError, setJavaError] = useState<string | null>(null);
-  const [javaResult, setJavaResult] = useState<RefactorKitCommandResult | null>(null);
-  const [javaLatestOperation, setJavaLatestOperation] = useState<JavaNavigationOperation | null>(
-    null,
-  );
-  const [isJavaBusy, setIsJavaBusy] = useState(false);
-
   const enqueue = useCallback((operation: SessionOperation): Promise<void> => {
     const queued = operationQueueRef.current.then(operation, operation);
     operationQueueRef.current = queued.then(
@@ -581,14 +538,6 @@ export function useRefactorKitSymbolNavigationController(
     [replaceConfiguration],
   );
 
-  const setJavaSymbol = useCallback((nextSymbol: string): void => {
-    requestRef.current += 1;
-    setJavaSymbolState(nextSymbol);
-    setJavaError(null);
-    setJavaResult(null);
-    setIsJavaBusy(false);
-  }, []);
-
   const isRequestCurrent = useCallback(
     (
       requestId: number,
@@ -601,10 +550,7 @@ export function useRefactorKitSymbolNavigationController(
       return (
         mountedRef.current &&
         requestRef.current === requestId &&
-        !current.isSwitching &&
-        !current.isMetadataLoading &&
-        current.workspaceId === workspaceId &&
-        current.generation === workspaceGeneration &&
+        isNavigationWorkspaceCurrent(current, workspaceId, workspaceGeneration) &&
         (!session || activeSessionRef.current?.sessionId === session.sessionId) &&
         (!snapshotIdentity ||
           activeSessionRef.current?.providerProjectSnapshotIdentity === snapshotIdentity)
@@ -664,7 +610,7 @@ export function useRefactorKitSymbolNavigationController(
     [],
   );
 
-  const submit = useCallback(async (): Promise<void> => {
+  const runSemanticSession = useCallback(async (action: "start" | "search"): Promise<void> => {
     const requestId = requestRef.current + 1;
     requestRef.current = requestId;
     busySessionRef.current = null;
@@ -776,6 +722,11 @@ export function useRefactorKitSymbolNavigationController(
       busySessionRef.current = started;
       setAcceptedSession(started);
       setHasActiveSession(true);
+      if (action === "start") {
+        busySessionRef.current = null;
+        setIsBusy(false);
+        return;
+      }
 
       const authorization = buildSearchAuthorization(
         selectedLanguage,
@@ -869,6 +820,8 @@ export function useRefactorKitSymbolNavigationController(
     retireSession,
     toolchainPaths,
   ]);
+  const submit = useCallback(() => runSemanticSession("search"), [runSemanticSession]);
+  const startSession = useCallback(() => runSemanticSession("start"), [runSemanticSession]);
 
   const selectResult = useCallback(
     async (selected: SemanticSymbolSearchResult): Promise<void> => {
@@ -951,6 +904,7 @@ export function useRefactorKitSymbolNavigationController(
         }
 
         let providerReturned = false;
+        let opening: SavedDefinitionOpening | null = null;
         try {
           const candidate = await currentDependencies.refactorKit.resolveSavedSnapshotDefinition(
             definitionDecision.request,
@@ -969,26 +923,32 @@ export function useRefactorKitSymbolNavigationController(
             }
             return;
           }
-          if (
-            !isCleanRequestCurrent(
+          const isSelectionCurrent = () =>
+            isCleanRequestCurrent(
               requestId,
               workspace.id,
               context.generation,
               session,
               session.providerProjectSnapshotIdentity,
-            ) ||
-            currentSearchRef.current !== searchResult
-          ) {
-            return;
-          }
+            ) && currentSearchRef.current === searchResult;
+          if (!isSelectionCurrent()) return;
           const point = normalizeProviderPoint(normalized.result.point);
           if (point.kind !== "ready") {
             setRefusal(boundedMessage(refusalMessage(point.reason)));
             setIsBusy(false);
             return;
           }
-          await currentDependencies.navigateToPoint(normalized.result.file, point.point);
-          if (isCleanRequestCurrent(requestId, workspace.id, context.generation, session)) {
+          opening = {
+            root: workspace.rootPath,
+            target: absoluteBufferPath(workspace.rootPath, normalized.result.file),
+            addedDestination: false,
+          };
+          definitionOpening.current = opening;
+          const opened = await currentDependencies.navigateToPoint(
+            normalized.result.file, point.point, isSelectionCurrent,
+          );
+          if (isSelectionCurrent()) {
+            if (!opened) setError(DEFINITION_ERROR);
             setIsBusy(false);
           }
         } catch (error) {
@@ -998,12 +958,21 @@ export function useRefactorKitSymbolNavigationController(
             else setError(DEFINITION_ERROR);
             setIsBusy(false);
           }
+        } finally {
+          if (opening && definitionOpening.current === opening) {
+            definitionOpening.current = null;
+            if (opening.addedDestination && currentSearchRef.current === searchResult) {
+              clearSearch();
+              void enqueue(detachActiveSession);
+            }
+          }
         }
       });
     },
     [
       approvedForSession,
       buildSearchAuthorization,
+      clearSearch,
       detachActiveSession,
       enqueue,
       isCleanRequestCurrent,
@@ -1013,199 +982,6 @@ export function useRefactorKitSymbolNavigationController(
       query,
       toolchainPaths,
     ],
-  );
-
-  const resolveJavaDefinition = useCallback(
-    async (symbol: string): Promise<void> => {
-      const requestId = requestRef.current + 1;
-      requestRef.current = requestId;
-      const selectedSymbol = symbol.trim();
-      setIsJavaBusy(true);
-      setJavaError(null);
-      setJavaResult(null);
-      setJavaLatestOperation("definition");
-
-      await enqueue(async () => {
-        const currentDependencies = dependenciesRef.current;
-        const workspace = currentDependencies.workspaceInfo;
-        const context = currentDependencies.getWorkspaceContext();
-        const capabilities = currentDependencies.capabilities;
-        if (
-          !workspace ||
-          !capabilities ||
-          context.isSwitching ||
-          context.isMetadataLoading ||
-          context.workspaceId !== workspace.id ||
-          context.generation !== currentDependencies.workspaceGeneration
-        ) {
-          if (mountedRef.current && requestRef.current === requestId) {
-            setJavaError(
-              boundedMessage(!workspace ? UNAUTHORIZED_REASON : JAVA_UNAVAILABLE_REASON),
-            );
-            setIsJavaBusy(false);
-          }
-          return;
-        }
-        if (
-          currentDependencies.javaSourceAnalysisAvailable === false ||
-          !javaNavigationAdvertised(capabilities, "definition")
-        ) {
-          if (mountedRef.current && requestRef.current === requestId) {
-            setJavaError(
-              currentDependencies.javaSourceAnalysisAvailable === false
-                ? JAVA_SOURCE_ANALYSIS_UNAVAILABLE_REASON
-                : JAVA_UNAVAILABLE_REASON,
-            );
-            setIsJavaBusy(false);
-          }
-          return;
-        }
-        try {
-          const result = await currentDependencies.refactorKit.definition(selectedSymbol);
-          if (!isRequestCurrent(requestId, workspace.id, context.generation)) return;
-          if (!result.success || result.locations.length === 0) {
-            setJavaResult(result);
-            setJavaError("The Java symbol could not be resolved.");
-            setIsJavaBusy(false);
-            return;
-          }
-          const location = javaLocationFrom(result.locations[0]!);
-          let opened: boolean;
-          try {
-            opened = await currentDependencies.navigateToPoint(location.filePath, location.point);
-          } catch {
-            if (isRequestCurrent(requestId, workspace.id, context.generation)) {
-              setJavaError(JAVA_DEFINITION_OPEN_ERROR);
-              setIsJavaBusy(false);
-            }
-            return;
-          }
-          if (isRequestCurrent(requestId, workspace.id, context.generation)) {
-            if (!opened) setJavaError(JAVA_DEFINITION_OPEN_ERROR);
-            setIsJavaBusy(false);
-          }
-        } catch {
-          if (isRequestCurrent(requestId, workspace.id, context.generation)) {
-            setJavaError(JAVA_DEFINITION_ERROR);
-            setIsJavaBusy(false);
-          }
-        }
-      });
-    },
-    [enqueue, isRequestCurrent],
-  );
-
-  const resolveJavaReferences = useCallback(
-    async (symbol: string): Promise<void> => {
-      const requestId = requestRef.current + 1;
-      requestRef.current = requestId;
-      const selectedSymbol = symbol.trim();
-      setIsJavaBusy(true);
-      setJavaError(null);
-      setJavaResult(null);
-      setJavaLatestOperation("references");
-
-      await enqueue(async () => {
-        const currentDependencies = dependenciesRef.current;
-        const workspace = currentDependencies.workspaceInfo;
-        const context = currentDependencies.getWorkspaceContext();
-        const capabilities = currentDependencies.capabilities;
-        if (
-          !workspace ||
-          !capabilities ||
-          context.isSwitching ||
-          context.isMetadataLoading ||
-          context.workspaceId !== workspace.id ||
-          context.generation !== currentDependencies.workspaceGeneration
-        ) {
-          if (mountedRef.current && requestRef.current === requestId) {
-            setJavaError(
-              boundedMessage(!workspace ? UNAUTHORIZED_REASON : JAVA_UNAVAILABLE_REASON),
-            );
-            setIsJavaBusy(false);
-          }
-          return;
-        }
-        if (
-          currentDependencies.javaSourceAnalysisAvailable === false ||
-          !javaNavigationAdvertised(capabilities, "references")
-        ) {
-          if (mountedRef.current && requestRef.current === requestId) {
-            setJavaError(
-              currentDependencies.javaSourceAnalysisAvailable === false
-                ? JAVA_SOURCE_ANALYSIS_UNAVAILABLE_REASON
-                : JAVA_UNAVAILABLE_REASON,
-            );
-            setIsJavaBusy(false);
-          }
-          return;
-        }
-        try {
-          const result = await currentDependencies.refactorKit.references(selectedSymbol);
-          if (!isRequestCurrent(requestId, workspace.id, context.generation)) return;
-          setJavaResult(result);
-          if (!result.success) {
-            setJavaError(JAVA_REFERENCES_ERROR);
-          }
-          setIsJavaBusy(false);
-        } catch {
-          if (isRequestCurrent(requestId, workspace.id, context.generation)) {
-            setJavaError(JAVA_REFERENCES_ERROR);
-            setIsJavaBusy(false);
-          }
-        }
-      });
-    },
-    [enqueue, isRequestCurrent],
-  );
-
-  const selectJavaReference = useCallback(
-    async (location: JavaSymbolLocation): Promise<boolean> => {
-      const currentDependencies = dependenciesRef.current;
-      const workspace = currentDependencies.workspaceInfo;
-      const context = currentDependencies.getWorkspaceContext();
-      if (
-        !workspace ||
-        context.isSwitching ||
-        context.isMetadataLoading ||
-        context.workspaceId !== workspace.id ||
-        context.generation !== currentDependencies.workspaceGeneration
-      ) {
-        return false;
-      }
-      try {
-        const opened = await currentDependencies.navigateToPoint(location.filePath, location.point);
-        const latestDependencies = dependenciesRef.current;
-        const latestContext = latestDependencies.getWorkspaceContext();
-        if (
-          latestDependencies.workspaceInfo?.id !== workspace.id ||
-          latestDependencies.workspaceGeneration !== context.generation ||
-          latestContext.workspaceId !== workspace.id ||
-          latestContext.generation !== context.generation ||
-          latestContext.isSwitching ||
-          latestContext.isMetadataLoading
-        ) {
-          return false;
-        }
-        if (!opened) setJavaError(JAVA_REFERENCE_OPEN_ERROR);
-        return opened;
-      } catch {
-        const latestDependencies = dependenciesRef.current;
-        const latestContext = latestDependencies.getWorkspaceContext();
-        if (
-          latestDependencies.workspaceInfo?.id === workspace.id &&
-          latestDependencies.workspaceGeneration === context.generation &&
-          latestContext.workspaceId === workspace.id &&
-          latestContext.generation === context.generation &&
-          !latestContext.isSwitching &&
-          !latestContext.isMetadataLoading
-        ) {
-          setJavaError(JAVA_REFERENCE_OPEN_ERROR);
-        }
-        return false;
-      }
-    },
-    [],
   );
 
   const resetSessionState = useCallback((): void => {
@@ -1235,10 +1011,11 @@ export function useRefactorKitSymbolNavigationController(
 
   const resetWorkspace = useCallback(
     async (_nextWorkspaceGeneration: number): Promise<void> => {
+      resetJavaNavigation();
       resetSessionState();
       await enqueue(detachActiveSession);
     },
-    [detachActiveSession, enqueue, resetSessionState],
+    [detachActiveSession, enqueue, resetJavaNavigation, resetSessionState],
   );
 
   useEffect(() => {
@@ -1259,10 +1036,16 @@ export function useRefactorKitSymbolNavigationController(
   const previousBuffersRef = useRef(buffers.map((buffer) => ({ ...buffer })));
   useEffect(() => {
     if (previousBufferAuthorityRef.current === bufferAuthority) return;
-    const retainForDiagnostics = activeSessionRef.current !== null &&
-      onlyBecameDirty(previousBuffersRef.current, buffers);
+    const previous = previousBuffersRef.current;
     previousBufferAuthorityRef.current = bufferAuthority;
     previousBuffersRef.current = buffers.map((buffer) => ({ ...buffer }));
+    const opening = definitionOpening.current;
+    if (opening && onlyAddedSavedDefinition(opening, previous, buffers)) {
+      opening.addedDestination = true;
+      return;
+    }
+    const retainForDiagnostics = activeSessionRef.current !== null &&
+      onlyBecameDirty(previous, buffers);
     requestRef.current += 1;
     setIsBusy(false);
     setError(null);
@@ -1291,31 +1074,12 @@ export function useRefactorKitSymbolNavigationController(
     : !dependencies.status?.available || !acceptedEvidence
       ? CAPABILITY_REASON
       : null;
-  const canSubmit =
+  const canStartSession =
     availability === "available" &&
     snapshotState === "saved" &&
     approvedForSession &&
-    query.trim().length > 0 &&
     !isBusy;
-  const javaCapabilityAvailable =
-    dependencies.javaSourceAnalysisAvailable !== false &&
-    javaNavigationAdvertised(dependencies.capabilities, "definition") &&
-    javaNavigationAdvertised(dependencies.capabilities, "references");
-  const javaAvailability: JavaNavigationAvailability = javaError
-    ? "error"
-    : authorized && dependencies.status?.available && javaCapabilityAvailable
-      ? "available"
-      : "unavailable";
-  const javaAvailabilityReason = javaError
-    ? null
-      : !authorized
-        ? UNAUTHORIZED_REASON
-        : dependencies.javaSourceAnalysisAvailable === false
-          ? JAVA_SOURCE_ANALYSIS_UNAVAILABLE_REASON
-        : !dependencies.status?.available || !javaCapabilityAvailable
-        ? JAVA_UNAVAILABLE_REASON
-        : null;
-
+  const canSubmit = canStartSession && query.trim().length > 0;
   const workspaceCollaborator = useMemo<RefactorKitSymbolNavigationWorkspaceCollaborator>(
     () => ({ resetWorkspace }),
     [resetWorkspace],
@@ -1335,6 +1099,7 @@ export function useRefactorKitSymbolNavigationController(
       resultLimit: MAX_VISIBLE_RESULTS,
       isBusy,
       canSubmit,
+      canStartSession,
       error,
       refusal,
       hasActiveSession,
@@ -1345,20 +1110,11 @@ export function useRefactorKitSymbolNavigationController(
       setToolchainPath,
       setApprovedForSession,
       submit,
+      startSession,
       selectResult,
       cancel,
       stop,
-      javaSymbol,
-      javaAvailability,
-      javaAvailabilityReason,
-      javaError,
-      javaResult,
-      javaLatestOperation,
-      isJavaBusy,
-      setJavaSymbol,
-      resolveJavaDefinition,
-      resolveJavaReferences,
-      selectJavaReference,
+      ...javaNavigation,
       workspaceCollaborator,
     }),
     [
@@ -1368,6 +1124,7 @@ export function useRefactorKitSymbolNavigationController(
       availability,
       availabilityReason,
       canSubmit,
+      canStartSession,
       cancel,
       error,
       evidenceState,
@@ -1385,18 +1142,9 @@ export function useRefactorKitSymbolNavigationController(
       snapshotState,
       stop,
       submit,
+      startSession,
       toolchainPaths,
-      isJavaBusy,
-      javaAvailability,
-      javaAvailabilityReason,
-      javaError,
-      javaLatestOperation,
-      javaResult,
-      javaSymbol,
-      resolveJavaDefinition,
-      resolveJavaReferences,
-      selectJavaReference,
-      setJavaSymbol,
+      javaNavigation,
       workspaceCollaborator,
     ],
   );

@@ -1,7 +1,18 @@
 pub mod app_config;
 pub mod commands;
 #[cfg(all(feature = "mongodb-metadata", target_os = "linux"))]
+mod mongodb_document_id;
+#[cfg(all(feature = "mongodb-metadata", target_os = "linux"))]
+mod mongodb_index_catalog;
+#[cfg(all(feature = "mongodb-metadata", target_os = "linux"))]
 mod mongodb_metadata_names;
+#[cfg(all(feature = "mongodb-metadata", target_os = "linux"))]
+mod mongodb_read_result;
+#[cfg(all(feature = "mongodb-metadata", target_os = "linux"))]
+#[path = "mongodb_metadata_worker/request.rs"]
+mod mongodb_metadata_request;
+#[cfg(test)]
+mod test_environment;
 pub mod workspace;
 pub mod xcom2_setup_cli;
 
@@ -17,7 +28,14 @@ pub fn run() {
     let java_project_context = commands::refactorkit_daemon::JavaProjectContextState::default();
     let java_navigation =
         commands::refactorkit_daemon::JavaNavigationState::new(&java_project_context);
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "linux")]
+    let builder = builder.manage(commands::terminal::conversation_history::HistoryState::default());
+    #[cfg(all(feature = "mongodb-metadata", target_os = "linux"))]
+    let builder = builder.manage(
+        commands::mongodb_metadata_supervisor::lifecycle::MongoMetadataLifecycle::default(),
+    );
+    let app = builder
         .plugin(tauri_plugin_dialog::init())
         .manage(commands::java_language::JavaLanguageServiceState::default())
         .manage(commands::java_execution::JavaExecutionState::new(&java_project_context))
@@ -26,13 +44,16 @@ pub fn run() {
         .manage(commands::key_value_database::KeyValueDatabaseState::default())
         .manage(commands::editor_recovery::EditorRecoveryState::default())
         .manage(commands::editor_disk::EditorDiskInspectionState::default())
+        .manage(commands::workspace_registry::folder::WorkspaceFolderSelectionState::default())
         .manage(commands::pi_workspace_agent::PiWorkspaceAgentState::default())
         .manage(commands::pi_workspace_agent::DetachedPiNavigationState::default())
         .manage(commands::refactorkit_daemon::RefactorKitDaemonState::default())
         .manage(commands::refactorkit_lsp::RefactorKitLspState::default())
         .manage(commands::refactorkit_daemon::SavedSnapshotSemanticState::default())
+        .manage(commands::refactorkit_daemon::c_symbol_query::SavedCSymbolState::default())
+        .manage(commands::refactorkit_daemon::c_symbol_query::rename::SavedCRenameState::default())
         .manage(java_navigation)
-        .manage(commands::refactorkit_daemon::JavaEntryPointState::default())
+        .manage(commands::refactorkit_daemon::JavaReadRequests::default())
         .manage(java_project_context)
         .manage(commands::xcom2_setup_monitor::Xcom2SetupMonitorState::default())
         .manage(commands::xcom2_setup_transaction::Xcom2SetupTransactionState::default())
@@ -40,9 +61,27 @@ pub fn run() {
         .manage(commands::xcom2_project_foundry::Xcom2ProjectFoundryState::default())
         .on_page_load(|webview, payload| {
             if webview.label() == "main" && payload.event() == tauri::webview::PageLoadEvent::Started {
+                webview.state::<commands::workspace_registry::folder::WorkspaceFolderSelectionState>().retire_document();
+                webview.state::<commands::refactorkit_daemon::JavaReadRequests>().retire_dependency_cycle_reads();
+                #[cfg(target_os = "linux")]
+                webview.state::<commands::terminal::conversation_history::HistoryState>().retire_document();
                 webview.state::<commands::java_language::JavaLanguageServiceState>()
                     .main_document_changed();
-                webview.state::<commands::key_value_database::KeyValueDatabaseState>().shutdown_all();
+                if let Err(error) = webview.state::<commands::key_value_database::KeyValueDatabaseState>().retire_all() {
+                    eprintln!("Key browser document retirement failed: {error}");
+                }
+                webview.state::<commands::refactorkit_daemon::c_symbol_query::SavedCSymbolState>().retire_document();
+                webview.state::<commands::refactorkit_daemon::c_symbol_query::rename::SavedCRenameState>().retire();
+                #[cfg(all(feature = "mongodb-metadata", target_os = "linux"))]
+                {
+                    let mongo = webview.state::<
+                        commands::mongodb_metadata_supervisor::lifecycle::MongoMetadataLifecycle,
+                    >();
+                    if mongo.retire().is_err() {
+                        let _ = mongo.shutdown();
+                        eprintln!("MongoDB metadata service was shut down after document retirement failed.");
+                    }
+                }
             }
             if webview.label() == "pi-agent" && payload.event() == tauri::webview::PageLoadEvent::Started {
                 commands::pi_workspace_agent::detached_navigation::retire_detached_renderer(webview.app_handle());
@@ -56,6 +95,10 @@ pub fn run() {
                 match event {
                     tauri::WindowEvent::CloseRequested { api, .. } => {
                         native_lifecycle_trace("main-window-close-requested");
+                        #[cfg(target_os = "linux")]
+                        if window.state::<commands::workspace_registry::folder::WorkspaceFolderSelectionState>().cancel_clone_before_window_close() {
+                            api.prevent_close();
+                        }
                         if commands::git_workspace::mutation_in_progress() || window.app_handle().state::<commands::java_database::session::JavaDatabaseSessionState>()
                             .transition_allowed().is_err() {
                             api.prevent_close();
@@ -63,8 +106,23 @@ pub fn run() {
                     }
                     tauri::WindowEvent::Destroyed => {
                         native_lifecycle_trace("main-window-destroyed");
+                        window.state::<commands::workspace_registry::folder::WorkspaceFolderSelectionState>().retire_document();
+                        window.state::<commands::refactorkit_daemon::JavaReadRequests>().retire_dependency_cycle_reads();
+                        #[cfg(target_os = "linux")]
+                        window.state::<commands::terminal::conversation_history::HistoryState>().retire_document();
                         window.app_handle().state::<commands::java_database::session::JavaDatabaseSessionState>().shutdown_all();
-                        window.app_handle().state::<commands::key_value_database::KeyValueDatabaseState>().shutdown_all();
+                        if let Err(error) = window.state::<commands::key_value_database::KeyValueDatabaseState>().retire_all() {
+                            eprintln!("Key browser shutdown failed: {error}");
+                        }
+                        #[cfg(all(feature = "mongodb-metadata", target_os = "linux"))]
+                        {
+                            let mongo = window.app_handle().state::<
+                                commands::mongodb_metadata_supervisor::lifecycle::MongoMetadataLifecycle,
+                            >();
+                            if mongo.shutdown().is_err() {
+                                eprintln!("MongoDB metadata service shutdown could not confirm admission state.");
+                            }
+                        }
                         window.app_handle().exit(0);
                     }
                     _ => {}
@@ -72,6 +130,16 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            #[cfg(all(feature = "mongodb-metadata", target_os = "linux"))]
+            commands::mongodb_metadata_supervisor::ipc::local_mongodb_metadata_available,
+            #[cfg(all(feature = "mongodb-metadata", target_os = "linux"))]
+            commands::mongodb_metadata_supervisor::ipc::prepare_local_mongodb_metadata,
+            #[cfg(all(feature = "mongodb-metadata", target_os = "linux"))]
+            commands::mongodb_metadata_supervisor::ipc::list_local_mongodb_metadata,
+            #[cfg(all(feature = "mongodb-metadata", target_os = "linux"))]
+            commands::mongodb_metadata_supervisor::ipc::cancel_local_mongodb_metadata,
+            #[cfg(all(feature = "mongodb-metadata", target_os = "linux"))]
+            commands::mongodb_metadata_supervisor::ipc::retry_local_mongodb_metadata_cleanup,
             commands::key_value_database::open_local_key_value_database,
             commands::key_value_database::scan_local_key_value_database,
             commands::key_value_database::inspect_local_key_value_database,
@@ -108,6 +176,7 @@ pub fn run() {
             commands::java_database::result_export::export_java_database_result,
             commands::java_database::session::connect_java_database_session,
             commands::java_database::session::inspect_java_database_session,
+            commands::java_database::session::indexes::inspect_java_database_indexes,
             commands::java_database::session::execute_java_database_session,
             commands::java_database::session::explain_java_database_session,
             commands::java_database::session::control_java_database_session,
@@ -125,6 +194,15 @@ pub fn run() {
             commands::editor_recovery::remove_editor_recovery,
             commands::editor_recovery::stop_editor_recovery,
             commands::terminal::get_workspace_terminal_capabilities,
+            commands::terminal::get_workspace_terminal_models,
+            #[cfg(target_os = "linux")]
+            commands::terminal::conversation_history::read_agent_conversation_history,
+            #[cfg(target_os = "linux")]
+            commands::terminal::conversation_history::turns::send_agent_conversation_turn,
+            #[cfg(target_os = "linux")]
+            commands::terminal::conversation_history::turns::stop_agent_conversation_turn,
+            commands::terminal::model_presets::read_local_model_presets,
+            commands::terminal::model_presets::write_local_model_presets,
             commands::terminal::start_workspace_terminal,
             commands::terminal::cancel_workspace_terminal_launch,
             commands::terminal::read_workspace_terminal,
@@ -168,6 +246,14 @@ pub fn run() {
             commands::refactorkit_daemon::shutdown_refactorkit_daemon,
             commands::refactorkit_daemon::start_refactorkit_saved_snapshot_semantic_session,
             commands::refactorkit_daemon::java_context_commands::query_refactorkit_java_navigation,
+            commands::refactorkit_daemon::c_symbol_query::approve_saved_c_symbol_session,
+            commands::refactorkit_daemon::c_symbol_query::withdraw_saved_c_symbol_session,
+            commands::refactorkit_daemon::c_symbol_query::query_saved_c_symbols,
+            commands::refactorkit_daemon::c_symbol_query::cancel_saved_c_symbol_query,
+            commands::refactorkit_daemon::c_symbol_query::rename::preview_saved_c_rename,
+            commands::refactorkit_daemon::c_symbol_query::rename::discard_saved_c_rename,
+            commands::refactorkit_daemon::c_symbol_query::rename::apply_saved_c_rename,
+            commands::refactorkit_daemon::c_symbol_query::rename::rollback_saved_c_rename,
             commands::refactorkit_daemon::java_context_commands::query_refactorkit_java_editor_diagnostics,
             commands::refactorkit_daemon::java_context_commands::cancel_refactorkit_java_navigation_query,
             commands::refactorkit_daemon::java_source_commands::lookup_java_dependency_source,
@@ -178,9 +264,11 @@ pub fn run() {
             commands::refactorkit_daemon::java_source_commands::resolve_java_platform_source_declaration,
             commands::refactorkit_daemon::java_context_commands::stop_refactorkit_java_navigation,
             commands::refactorkit_daemon::java_context_commands::query_refactorkit_java_project_context,
+            commands::refactorkit_daemon::java_context_commands::inspect_refactorkit_project_dependency_cycles,
+            commands::refactorkit_daemon::java_context_commands::cancel_refactorkit_project_dependency_cycles,
             commands::refactorkit_daemon::kotlin_structure::read_refactorkit_kotlin_structure,
-            commands::refactorkit_daemon::kotlin_structure::discover_refactorkit_kotlin_entry_points,
-            commands::refactorkit_daemon::kotlin_structure::search_refactorkit_kotlin_workspace_symbols,
+            commands::refactorkit_daemon::kotlin_structure::project_queries::entry_points::discover_refactorkit_kotlin_entry_points,
+            commands::refactorkit_daemon::kotlin_structure::project_queries::workspace_symbols::search_refactorkit_kotlin_workspace_symbols,
             commands::refactorkit_daemon::kotlin_structure::read_refactorkit_kotlin_definition,
             commands::refactorkit_daemon::kotlin_structure::read_refactorkit_kotlin_test_source,
             commands::refactorkit_daemon::kotlin_structure::preview_refactorkit_kotlin_rename,
@@ -206,13 +294,15 @@ pub fn run() {
             commands::refactorkit_daemon::kotlin_structure::read_refactorkit_kotlin_call_hierarchy,
             commands::refactorkit_daemon::kotlin_structure::read_refactorkit_kotlin_draft,
             commands::refactorkit_daemon::kotlin_structure::cancel_refactorkit_kotlin_draft,
-            commands::refactorkit_daemon::kotlin_structure::read_refactorkit_kotlin_diagnostics,
+            commands::refactorkit_daemon::kotlin_structure::diagnostics::read_refactorkit_kotlin_diagnostics,
             commands::refactorkit_daemon::kotlin_toolchain::read_kotlin_compiler_settings,
             commands::refactorkit_daemon::kotlin_toolchain::discover_kotlin_compiler,
             commands::refactorkit_daemon::kotlin_toolchain::save_kotlin_compiler_settings,
             commands::refactorkit_daemon::java_context_commands::recover_refactorkit_java_saved_sources,
             commands::refactorkit_daemon::java_context_commands::query_refactorkit_java_entry_points,
             commands::refactorkit_daemon::java_context_commands::cancel_refactorkit_java_entry_points,
+            commands::refactorkit_daemon::java_context_commands::query_refactorkit_java_saved_symbols,
+            commands::refactorkit_daemon::java_context_commands::cancel_refactorkit_java_saved_symbols,
             commands::refactorkit_daemon::java_context_commands::apply_refactorkit_java_project_language_settings,
             commands::refactorkit_daemon::java_context_commands::refactorkit_java_editor_transaction,
             commands::refactorkit_daemon::java_context_commands::stop_refactorkit_java_project_context,
@@ -221,6 +311,7 @@ pub fn run() {
             commands::refactorkit_daemon::java_context_commands::stop_refactorkit_java_project_watch,
             commands::refactorkit_daemon::stop_refactorkit_saved_snapshot_semantic_session,
             commands::refactorkit_daemon::search_refactorkit_saved_snapshot_symbols,
+            commands::refactorkit_daemon::read_refactorkit_typescript_document_symbols,
             commands::refactorkit_daemon::resolve_refactorkit_saved_snapshot_definition,
             commands::refactorkit::run_refactorkit_scan,
             commands::refactorkit::run_refactorkit_diagnostics,
@@ -288,6 +379,16 @@ pub fn run() {
             commands::workspace_registry::ensure_current_workspace,
             commands::workspace_registry::list_workspaces,
             commands::workspace_registry::switch_workspace,
+            commands::workspace_registry::folder::choose_workspace_folder,
+            commands::workspace_registry::folder::workspace_clone_available,
+            #[cfg(target_os = "linux")]
+            commands::workspace_registry::folder::clone::choose_workspace_clone_parent,
+            #[cfg(target_os = "linux")]
+            commands::workspace_registry::folder::clone::clone_workspace_repository,
+            #[cfg(target_os = "linux")]
+            commands::workspace_registry::folder::clone::cancel_workspace_clone,
+            commands::workspace_registry::folder::activate_workspace_folder,
+            commands::workspace_registry::folder::discard_workspace_folder,
             commands::xcom2_module_configuration::read_xcom2_module_configuration,
             commands::xcom2_module_evidence::scan_xcom2_module_evidence,
             commands::xcom2_native_activation::begin_xcom2_native_activation_evidence,
@@ -336,6 +437,15 @@ pub fn run() {
         }
         if matches!(event, tauri::RunEvent::Exit) {
             native_lifecycle_trace("exit-begin");
+            #[cfg(all(feature = "mongodb-metadata", target_os = "linux"))]
+            {
+                let mongo = app_handle.state::<
+                    commands::mongodb_metadata_supervisor::lifecycle::MongoMetadataLifecycle,
+                >();
+                if mongo.shutdown().is_err() {
+                    eprintln!("MongoDB metadata service shutdown could not confirm admission state.");
+                }
+            }
             app_handle.state::<commands::pi_workspace_agent::DetachedPiNavigationState>().shutdown();
             commands::refactorkit_daemon::kotlin_structure::shutdown();
             app_handle
@@ -375,6 +485,8 @@ pub fn run() {
             app_handle
                 .state::<commands::refactorkit_daemon::SavedSnapshotSemanticState>()
                 .shutdown_all();
+            app_handle.state::<commands::refactorkit_daemon::c_symbol_query::SavedCSymbolState>().shutdown();
+            app_handle.state::<commands::refactorkit_daemon::c_symbol_query::rename::SavedCRenameState>().shutdown();
             app_handle
                 .state::<commands::refactorkit_daemon::JavaNavigationState>()
                 .shutdown_all();

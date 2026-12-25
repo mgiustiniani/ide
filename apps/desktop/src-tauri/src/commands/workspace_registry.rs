@@ -8,10 +8,42 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, Runtime};
 
+pub mod folder;
+mod marker;
+
 // Root transitions remain serialized even though their filesystem/process work
 // now runs outside the native UI thread.
 static ROOT_ACTIVATION: std::sync::Mutex<()> = std::sync::Mutex::new(());
 static ACTIVE_WORKSPACE_GENERATION: AtomicU64 = AtomicU64::new(0);
+// Every attempted transition invalidates prior authority, including a failed switch.
+static WORKSPACE_AUTHORITY_REVISION: AtomicU64 = AtomicU64::new(0);
+const MAX_SAFE_AUTHORITY_REVISION: u64 = 9_007_199_254_740_991;
+
+pub(super) fn workspace_authority_revision() -> u64 {
+    WORKSPACE_AUTHORITY_REVISION.load(Ordering::Acquire)
+}
+
+fn begin_workspace_authority_transition() {
+    let _ = WORKSPACE_AUTHORITY_REVISION.fetch_update(
+        Ordering::AcqRel,
+        Ordering::Acquire,
+        |revision| Some(next_workspace_authority_revision(revision)),
+    );
+}
+
+fn next_workspace_authority_revision(revision: u64) -> u64 {
+    if revision < MAX_SAFE_AUTHORITY_REVISION {
+        revision + 1
+    } else {
+        u64::MAX
+    }
+}
+
+// The only caller is the Linux MongoDB metadata supervisor, so the helper follows its gate.
+#[cfg(all(test, feature = "mongodb-metadata", target_os = "linux"))]
+pub(super) fn begin_workspace_authority_transition_for_test() {
+    begin_workspace_authority_transition();
+}
 
 pub(super) fn active_workspace_generation() -> u64 {
     ACTIVE_WORKSPACE_GENERATION.load(Ordering::Acquire)
@@ -39,6 +71,16 @@ pub(super) fn with_root_activation<T>(
         .lock()
         .map_err(|_| "Workspace activation state is unavailable.".to_owned())?;
     work()
+}
+
+#[cfg(test)]
+pub(super) fn root_activation_is_locked() -> bool {
+    ROOT_ACTIVATION.try_lock().is_err()
+}
+
+#[cfg(test)]
+pub(super) fn advance_workspace_generation_for_test() {
+    advance_active_workspace_generation();
 }
 
 use crate::app_config::{now_rfc3339, workspace_registry_path, write_json_pretty};
@@ -72,6 +114,28 @@ pub struct WorkspaceInfo {
     pub last_opened_at: Option<String>,
 }
 
+/// Ephemeral evidence returned only by a successful native activation, never from the registry.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceActivation {
+    #[serde(flatten)]
+    workspace: WorkspaceInfo,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    authority_revision: Option<u64>,
+}
+
+fn workspace_activation_result(
+    result: Result<WorkspaceInfo, String>,
+) -> Result<WorkspaceActivation, String> {
+    let workspace = record_workspace_activation(result)?;
+    let revision = workspace_authority_revision();
+    Ok(WorkspaceActivation {
+        workspace,
+        authority_revision: (revision > 0 && revision <= MAX_SAFE_AUTHORITY_REVISION)
+            .then_some(revision),
+    })
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceRegistry {
@@ -94,15 +158,17 @@ impl Default for WorkspaceRegistry {
 #[tauri::command]
 pub async fn ensure_current_workspace<R: Runtime>(
     app: AppHandle<R>,
-) -> Result<WorkspaceInfo, String> {
+) -> Result<WorkspaceActivation, String> {
     super::blocking::run(move || {
         with_root_activation(|| {
-            close_clean_database_session(&app)?;
+            begin_workspace_authority_transition();
+            retire_saved_c_symbols(&app);
+            retire_workspace_databases(&app)?;
             let result = ensure_current_workspace_impl(
                 &app.state::<crate::commands::xcom2_native_activation::Xcom2NativeActivationState>(
                 ),
             );
-            record_workspace_activation(result)
+            workspace_activation_result(result)
         })
     })
     .await
@@ -150,67 +216,84 @@ pub fn list_workspaces() -> Result<WorkspaceRegistry, String> {
 pub async fn switch_workspace<R: Runtime>(
     workspace_id: String,
     app: AppHandle<R>,
-) -> Result<WorkspaceInfo, String> {
+) -> Result<WorkspaceActivation, String> {
     super::blocking::run(move || {
         with_root_activation(|| {
-            close_clean_database_session(&app)?;
-            let result = switch_workspace_impl(
-                workspace_id,
-                &app.state::<crate::commands::xcom2_native_activation::Xcom2NativeActivationState>(
-                ),
-                &app.state::<crate::commands::java_execution::JavaExecutionState>(),
-                &app.state::<crate::commands::terminal::WorkspaceTerminalState>(),
-                &app.state::<crate::commands::editor_recovery::EditorRecoveryState>(),
-                &app.state::<crate::commands::refactorkit_daemon::RefactorKitDaemonState>(),
-                &app.state::<crate::commands::refactorkit_daemon::SavedSnapshotSemanticState>(),
-            );
-            record_workspace_activation(result)
+            transition_workspace(&app, |registry| switch_workspace_at(&workspace_id, registry))
         })
     })
     .await
 }
 
-fn close_clean_database_session<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
-    if let Some(database) = app.try_state::<super::java_database::session::JavaDatabaseSessionState>() {
-        database.transition_allowed()?;
-        database.shutdown_all();
+fn retire_saved_c_symbols<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(state) = app.try_state::<super::refactorkit_daemon::c_symbol_query::SavedCSymbolState>() {
+        state.retire_document();
+    }
+    if let Some(state) = app.try_state::<super::refactorkit_daemon::c_symbol_query::rename::SavedCRenameState>() {
+        state.retire();
+    }
+}
+
+#[cfg(all(feature = "mongodb-metadata", target_os = "linux"))]
+fn retire_mongodb_metadata<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    if let Some(mongo) =
+        app.try_state::<super::mongodb_metadata_supervisor::lifecycle::MongoMetadataLifecycle>()
+    {
+        if mongo.retire().is_err() {
+            let _ = mongo.shutdown();
+            return Err(
+                "MongoDB metadata service could not retire its workspace authority.".into(),
+            );
+        }
     }
     Ok(())
 }
 
-fn switch_workspace_impl(
-    workspace_id: String,
-    xcom2_activation: &crate::commands::xcom2_native_activation::Xcom2NativeActivationState,
-    java_execution: &crate::commands::java_execution::JavaExecutionState,
-    terminal: &crate::commands::terminal::WorkspaceTerminalState,
-    editor_recovery: &crate::commands::editor_recovery::EditorRecoveryState,
-    refactorkit: &crate::commands::refactorkit_daemon::RefactorKitDaemonState,
-    refactorkit_semantic: &crate::commands::refactorkit_daemon::SavedSnapshotSemanticState,
-) -> Result<WorkspaceInfo, String> {
-    use crate::commands::xcom2_native_activation::ActivationRevocationCode;
+fn retire_workspace_databases<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    if let Some(database) =
+        app.try_state::<super::java_database::session::JavaDatabaseSessionState>()
+    {
+        database.transition_allowed()?;
+        database.shutdown_all();
+    }
+    if let Some(keys) = app.try_state::<super::key_value_database::KeyValueDatabaseState>() {
+        keys.retire_all()?;
+    }
+    #[cfg(all(feature = "mongodb-metadata", target_os = "linux"))]
+    retire_mongodb_metadata(app)?;
+    Ok(())
+}
 
-    // Native active-root authority is revoked before any switch validation or filesystem work.
-    xcom2_activation.revoke(ActivationRevocationCode::WorkspaceSwitchStarted);
-    let registry_path = match workspace_registry_path() {
-        Ok(path) => path,
-        Err(error) => {
-            xcom2_activation.revoke(ActivationRevocationCode::WorkspaceActivationFailed);
-            return Err(error);
-        }
+/// Replace the active workspace while holding the root activation lock.
+fn transition_workspace<R: Runtime>(
+    app: &AppHandle<R>,
+    activate: impl FnOnce(&Path) -> Result<WorkspaceInfo, String>,
+) -> Result<WorkspaceActivation, String> {
+    use super::{
+        editor_recovery::EditorRecoveryState, java_execution::JavaExecutionState,
+        refactorkit_daemon::{RefactorKitDaemonState, SavedSnapshotSemanticState},
+        terminal::WorkspaceTerminalState,
+        xcom2_native_activation::{ActivationRevocationCode, Xcom2NativeActivationState},
     };
-    // Serialize with any in-flight managed RefactorKit request before changing the global
-    // workspace root. Otherwise an apply could still target the previous root after the UI has
-    // observed the new selection. Killing an idle session when validation later fails is safe.
-    java_execution.shutdown_all();
-    terminal.shutdown_all();
-    editor_recovery.shutdown_all();
-    refactorkit.shutdown_all();
-    refactorkit_semantic.shutdown_all();
-    let result = switch_workspace_at(&workspace_id, &registry_path);
+
+    begin_workspace_authority_transition();
+    retire_saved_c_symbols(app);
+    retire_workspace_databases(app)?;
+    let xcom2_activation = app.state::<Xcom2NativeActivationState>();
+    xcom2_activation.revoke(ActivationRevocationCode::WorkspaceSwitchStarted);
+    let result = workspace_registry_path().and_then(|registry| {
+        // Retire ongoing work before publishing authorization for a different root.
+        app.state::<JavaExecutionState>().shutdown_all();
+        app.state::<WorkspaceTerminalState>().shutdown_all();
+        app.state::<EditorRecoveryState>().shutdown_all();
+        app.state::<RefactorKitDaemonState>().shutdown_all();
+        app.state::<SavedSnapshotSemanticState>().shutdown_all();
+        activate(&registry)
+    });
     if result.is_err() {
         xcom2_activation.revoke(ActivationRevocationCode::WorkspaceActivationFailed);
     }
-    result
+    workspace_activation_result(result)
 }
 
 pub(crate) fn switch_workspace_at(
@@ -297,7 +380,7 @@ pub(crate) fn ensure_workspace_at(
         created_at: created_at.clone(),
         updated_at: now.clone(),
     };
-    write_json_pretty(&marker_path, &marker)?;
+    marker::write_marker(&marker_path, &marker)?;
 
     let mut registry = read_registry_at(registry_path)?;
     upsert_workspace(&mut registry, marker_to_info(&marker));
@@ -350,6 +433,11 @@ pub(crate) fn current_workspace_binding_at(
         canonical_root,
         registry_path: registry_path.to_path_buf(),
     })
+}
+
+/// Resolve the active workspace identity from the registry used by the desktop.
+pub(crate) fn current_workspace_binding(root: &Path) -> Result<CurrentWorkspaceBinding, String> {
+    current_workspace_binding_at(root, &workspace_registry_path()?)
 }
 
 pub(crate) fn current_workspace_binding_is_current(binding: &CurrentWorkspaceBinding) -> bool {
@@ -552,7 +640,7 @@ mod tests {
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    fn temp_dir(prefix: &str) -> PathBuf {
+    pub(super) fn temp_dir(prefix: &str) -> PathBuf {
         let path = env::temp_dir().join(format!(
             "{prefix}-{}",
             SystemTime::now()
@@ -562,6 +650,47 @@ mod tests {
         ));
         fs::create_dir_all(&path).unwrap();
         path.canonicalize().unwrap()
+    }
+
+    #[test]
+    #[cfg(all(feature = "mongodb-metadata", target_os = "linux"))]
+    fn activation_retires_mongo_authority_under_the_workspace_lock() {
+        use super::super::mongodb_metadata_supervisor::{
+            lifecycle::MongoMetadataLifecycle, workspace::AccessFailure,
+        };
+        let root = temp_dir("ide-mongo-activation");
+        let workspace = root.join("workspace");
+        fs::create_dir(&workspace).unwrap();
+        let registry = root.join("registry.json");
+        fs::write(
+            &registry,
+            serde_json::to_vec(&serde_json::json!({
+                "version": 1, "currentWorkspaceId": "one",
+                "workspaces": [{"id": "one", "name": "Workspace", "rootPath": workspace}]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let app = tauri::test::mock_builder()
+            .manage(MongoMetadataLifecycle::from_executable(Some(Path::new(
+                "/opt/ide/ide",
+            ))))
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let state = app.state::<MongoMetadataLifecycle>();
+        let service = state.service().unwrap();
+        let lease = service.capture("one", 1, &workspace, &registry).unwrap();
+        with_root_activation(|| retire_mongodb_metadata(app.handle())).unwrap();
+        assert_eq!(
+            service.cancel(&lease, "00000000-0000-4000-8000-000000000001"),
+            Err(AccessFailure::Stale)
+        );
+        assert!(service.capture("one", 2, &workspace, &registry).is_ok());
+        drop(state);
+        drop(app);
+        fs::remove_file(registry).unwrap();
+        fs::remove_dir(workspace).unwrap();
+        fs::remove_dir(root).unwrap();
     }
 
     #[test]
@@ -580,6 +709,50 @@ mod tests {
             Ok(())
         })
         .unwrap();
+    }
+
+    #[test]
+    fn successful_activation_returns_ephemeral_authority_and_failed_attempt_revokes_it() {
+        with_root_activation(|| {
+            let workspace = WorkspaceInfo {
+                id: "one".into(),
+                name: "One".into(),
+                root_path: "/workspace/one".into(),
+                marker_folder: None,
+                created_at: None,
+                last_opened_at: None,
+            };
+            begin_workspace_authority_transition();
+            let activation = workspace_activation_result(Ok(workspace.clone())).unwrap();
+            let revision = activation.authority_revision.unwrap();
+            let response = serde_json::to_value(activation).unwrap();
+            assert_eq!(response["id"], "one");
+            assert_eq!(response["authorityRevision"], revision);
+            let registry = WorkspaceRegistry {
+                workspaces: vec![workspace],
+                ..Default::default()
+            };
+            let stored = serde_json::to_value(registry).unwrap();
+            assert!(stored["workspaces"][0].get("authorityRevision").is_none());
+            begin_workspace_authority_transition();
+            assert!(workspace_activation_result(Err("failed".into())).is_err());
+            assert_ne!(workspace_authority_revision(), revision);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn exhausted_workspace_authority_does_not_wrap_or_issue_another_revision() {
+        assert_eq!(
+            next_workspace_authority_revision(MAX_SAFE_AUTHORITY_REVISION - 1),
+            MAX_SAFE_AUTHORITY_REVISION
+        );
+        assert_eq!(
+            next_workspace_authority_revision(MAX_SAFE_AUTHORITY_REVISION),
+            u64::MAX
+        );
+        assert_eq!(next_workspace_authority_revision(u64::MAX), u64::MAX);
     }
 
     #[test]

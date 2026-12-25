@@ -1,4 +1,4 @@
-import type { EditorContent, RefactorKitAffectedFile } from "@ide/contracts";
+import type { EditorContent, EditorDiskInspectionContext, RefactorKitAffectedFile } from "@ide/contracts";
 import type { EditorViewModel, FileTreeViewModel } from "@ide/web-core";
 import { isNormalizedWorkspaceRelativePath } from "@ide/web-core/editor-open-coordinator";
 import type { EditorDocumentCommands } from "./useEditorCommandController";
@@ -6,13 +6,48 @@ import type { EditorDocumentCommands } from "./useEditorCommandController";
 export interface RefactoringEditorDependencies {
   navigation: {
     reconcileBufferRenames(changes: readonly { oldPath: string; path: string }[]): void;
+    fileClosed(path: string): void;
   };
-  editor: Pick<EditorViewModel, "refreshCleanBuffers" | "reconcileMovedCleanBuffer">;
+  editor: Pick<EditorViewModel, "refreshCleanBuffers" | "reconcileMovedCleanBuffer" |
+    "closeDeletedCleanBuffer" | "activeFilePath" | "tabs">;
+  getDiskContext(): EditorDiskInspectionContext | undefined;
   documents: Pick<EditorDocumentCommands, "queueChange" | "flush" | "notifySaved"> &
     Partial<Pick<EditorDocumentCommands, "closeDocument" | "activate">>;
   fileTree: Pick<FileTreeViewModel, "loadRoot" | "refreshDirectory"> &
     Partial<Pick<FileTreeViewModel, "selectedFilePath" | "selectFile">>;
   refreshProjectModel?(): Promise<void>;
+}
+
+async function closeDeletedTabs(
+  dependencies: RefactoringEditorDependencies,
+  paths: ReadonlySet<string>,
+  isCurrent: () => boolean,
+  warnings: string[],
+): Promise<void> {
+  const context = dependencies.getDiskContext();
+  for (const path of paths) {
+    if (!isCurrent()) return;
+    if (!dependencies.editor.tabs.some((tab) => tab.filePath === path)) continue;
+    try {
+      if (!context) throw new Error("Disk inspection is unavailable.");
+      const closed = await dependencies.editor.closeDeletedCleanBuffer(path, context, isCurrent);
+      if (!isCurrent()) return;
+      if (!closed) continue;
+      dependencies.navigation.fileClosed(path);
+      if (dependencies.fileTree.selectedFilePath === path)
+        dependencies.fileTree.selectFile?.(dependencies.editor.activeFilePath);
+    } catch {
+      if (!isCurrent()) return;
+      warnings.push(`The open buffer for ${path} was retained. Compare it with disk.`);
+      continue;
+    }
+    try {
+      await dependencies.documents.closeDocument?.(path);
+    } catch {
+      if (!isCurrent()) return;
+      warnings.push(`The tab for ${path} closed, but language synchronization could not be updated.`);
+    }
+  }
 }
 
 /** Read actual post-transformation files; never reconstruct source from a preview or diff. */
@@ -37,6 +72,7 @@ export async function reconcileRefactoringEditor(
   const movedFiles: EditorContent[] = [];
   const movedPaths = new Set<string>();
   const warnings: string[] = [];
+  const deletedPaths = new Set(changes.filter((change) => change.change === "delete").map(({ path }) => path));
   for (const change of changes) {
     if (change.change !== "move" || !change.previousPath || !isCurrent()) continue;
     const closeDocument = dependencies.documents.closeDocument;
@@ -85,8 +121,10 @@ export async function reconcileRefactoringEditor(
     }
   }
   if (!isCurrent()) return;
+  if (deletedPaths.size > 0) await closeDeletedTabs(dependencies, deletedPaths, isCurrent, warnings);
+  if (!isCurrent()) return;
   const { files, warnings: refreshWarnings } = await dependencies.editor.refreshCleanBuffers(
-    paths.filter((path) => !movedPaths.has(path)),
+    paths.filter((path) => !movedPaths.has(path) && !deletedPaths.has(path)),
     isCurrent,
   );
   if (!isCurrent()) return;

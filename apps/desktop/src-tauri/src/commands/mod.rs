@@ -8,19 +8,25 @@ pub mod file_tree;
 pub mod git_diff_review;
 pub mod git_workspace;
 pub mod http_client;
-pub mod java_execution;
+#[cfg(target_os = "linux")]
+mod installed_agent;
 pub mod java_database;
+pub mod java_execution;
+pub mod java_language;
+pub mod java_project_declaration;
+pub mod java_project_scaffold;
+pub mod java_project_text_search;
+mod jdk;
 pub mod key_value_database;
 #[cfg(all(feature = "mongodb-metadata", target_os = "linux"))]
 pub mod mongodb_metadata_supervisor;
-pub mod java_language;
-pub mod java_project_scaffold;
-pub mod java_project_declaration;
-pub mod java_project_text_search;
 pub mod pi_workspace_agent;
+#[cfg(target_os = "linux")]
+mod pty_io;
 pub mod refactorkit;
 pub mod refactorkit_daemon;
 pub mod refactorkit_lsp;
+mod rooted_file;
 pub mod terminal;
 pub mod workspace_registry;
 pub mod xcom2_module_configuration;

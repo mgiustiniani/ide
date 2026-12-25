@@ -1,10 +1,10 @@
 //! Explicit, bounded JDBC metadata inspection and SQL execution.
+mod jdk;
 pub mod result_export;
 pub mod session;
-mod jdk;
-use jdk::resolve_jdk_home;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
+use jdk::resolve_jdk_home;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
@@ -101,6 +101,10 @@ pub struct JavaDatabaseTable {
 pub enum EstimatedPlanDialect {
     #[serde(rename = "h2")]
     H2,
+    #[serde(rename = "sqlite")]
+    Sqlite,
+    #[serde(rename = "postgresql")]
+    Postgresql,
 }
 
 #[derive(Serialize)]
@@ -405,15 +409,6 @@ fn prepare_bridge(
 ) -> Result<TemporaryBridgeDirectory, String> {
     ensure_current(authorized)?;
     let temporary = TemporaryBridgeDirectory::create()?;
-    let source = temporary.path.join("IdeDatabaseBridge.java");
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&source)
-        .map_err(|_| "The temporary JDBC bridge could not be prepared.".to_owned())?;
-    file.write_all(include_bytes!("java_database_bridge.java"))
-        .map_err(|_| "The temporary JDBC bridge could not be prepared.".to_owned())?;
-    drop(file);
 
     let javac = authorized
         .jdk_home
@@ -425,8 +420,12 @@ fn prepare_bridge(
         .arg("-encoding")
         .arg("UTF-8")
         .arg("-d")
-        .arg(&temporary.path)
-        .arg(&source);
+        .arg(&temporary.path);
+    for (name, body) in JDBC_BRIDGE_SOURCES {
+        let source = temporary.path.join(name);
+        write_bridge_source(&source, body)?;
+        compiler.arg(source);
+    }
     restrict_process_environment(&mut compiler, authorized, &temporary.path);
     run_process_cancelable(
         compiler,
@@ -438,6 +437,34 @@ fn prepare_bridge(
     .map_err(|_| "The JDBC bridge could not be compiled with the selected JDK.".to_owned())?;
 
     Ok(temporary)
+}
+
+const JDBC_BRIDGE_SOURCES: &[(&str, &[u8])] = &[
+    (
+        "IdeDatabaseBridge.java",
+        include_bytes!("java_database_bridge.java"),
+    ),
+    (
+        "IdeSqlPlans.java",
+        include_bytes!("java_database_plans.java"),
+    ),
+    (
+        "IdePostgresqlPlan.java",
+        include_bytes!("java_database_postgresql_plan.java"),
+    ),
+    (
+        "IdeJdbcIndexes.java",
+        include_bytes!("java_database_indexes.java"),
+    ),
+];
+
+fn write_bridge_source(path: &Path, body: &[u8]) -> Result<(), String> {
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .and_then(|mut file| file.write_all(body))
+        .map_err(|_| "The temporary JDBC bridge could not be prepared.".to_owned())
 }
 
 fn run_bridge(
@@ -463,6 +490,7 @@ fn run_bridge(
         .arg("-Xmx256m")
         .arg("-XX:MaxMetaspaceSize=128m")
         .arg("-Dfile.encoding=UTF-8")
+        .arg(temporary.jvm_temp_directory())
         .arg("-cp")
         .arg(class_path)
         .arg("IdeDatabaseBridge")
@@ -732,6 +760,12 @@ struct TemporaryBridgeDirectory {
 }
 
 impl TemporaryBridgeDirectory {
+    fn jvm_temp_directory(&self) -> std::ffi::OsString {
+        let mut option = std::ffi::OsString::from("-Djava.io.tmpdir=");
+        option.push(&self.path);
+        option
+    }
+
     fn create() -> Result<Self, String> {
         let base = std::env::temp_dir();
         for _ in 0..32 {

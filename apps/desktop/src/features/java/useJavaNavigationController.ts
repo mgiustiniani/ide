@@ -198,10 +198,12 @@ export function useJavaNavigationController(dependencies: Dependencies) {
         ? latest.current.captureProjectBuildInputs?.()
         : undefined;
       const projectRevision = request.projectContext ? latest.current.getProjectContext?.()?.revision : undefined;
+      const selectedRevisionIsCurrent = () =>
+        projectRevision === undefined || latest.current.getProjectContext?.()?.revision === projectRevision;
       const analysisIsCurrent = () =>
         compilerIsCurrent?.() !== false &&
         buildInputsAreCurrent?.() !== false &&
-        (projectRevision === undefined || latest.current.getProjectContext?.()?.revision === projectRevision);
+        selectedRevisionIsCurrent();
       const identity = Symbol(request.requestId);
       retireSavedBaseAuthority(savedBaseAuthorities.current, request.requestId);
       const savedBaseController = new AbortController();
@@ -271,19 +273,17 @@ export function useJavaNavigationController(dependencies: Dependencies) {
               request.editorOverlay = {
                 documents: documents.map(({ path, text, version }) => ({ path, text, version })),
               };
-              if (request.kind === "definition" || request.kind === "references") {
-                const { lastSavedContents } = latest.current.getEditorState();
-                const bases = documents.map(({ path, text, isDirty, isNew }) => ({
-                  path, savedBase: isNew ? undefined : isDirty ? lastSavedContents[path] : text,
-                }));
-                const basesAreCurrent = () => {
-                  if (epoch !== lifecycle.current || !analysisIsCurrent() || !contextMatches(request) ||
-                      (pending.current.get(request.requestId) !== identity &&
-                        approved.current.get(request.requestId)?.analysisIsCurrent !== analysisIsCurrent)) return false;
-                  try { capture.verify(); return true; } catch { return false; }
-                };
-                verifySavedBases = () => matchesJvmDraftBases(latest.current.loadSaved, bases, basesAreCurrent, savedBaseController.signal);
-              }
+              const { lastSavedContents } = latest.current.getEditorState();
+              const bases = documents.map(({ path, text, isDirty, isNew }) => ({
+                path, savedBase: isNew ? undefined : isDirty ? lastSavedContents[path] : text,
+              }));
+              const basesAreCurrent = () => {
+                if (epoch !== lifecycle.current || !analysisIsCurrent() || !contextMatches(request) ||
+                    (pending.current.get(request.requestId) !== identity &&
+                      approved.current.get(request.requestId)?.analysisIsCurrent !== analysisIsCurrent)) return false;
+                try { capture.verify(); return true; } catch { return false; }
+              };
+              verifySavedBases = () => matchesJvmDraftBases(latest.current.loadSaved, bases, basesAreCurrent, savedBaseController.signal);
             }
             verifyBuffers = capture.verify;
           } else verifyBuffers = latest.current.editor.reviewSavedBuffers();
@@ -342,7 +342,25 @@ export function useJavaNavigationController(dependencies: Dependencies) {
             "The RefactorKit Java navigation provider is unavailable or returned invalid evidence.",
           );
         }
-        if (!current()) {
+        if (
+          result.requestId !== request.requestId ||
+          result.workspaceId !== request.workspaceId ||
+          result.generation !== request.generation ||
+          result.kind !== request.kind ||
+          result.documentPath !== request.document.path ||
+          result.documentVersion !== request.document.version
+        )
+          return refuse("RefactorKit returned a Java location for another editor request.");
+        const requestIsCurrent = current();
+        if (
+          result.status !== "ready" && result.projectContextRetired && request.projectContext &&
+          epoch === lifecycle.current && selectedRevisionIsCurrent() && contextMatches(request)
+        ) {
+          publish(result.message);
+          latest.current.onProjectContextRetired?.(result.message);
+          if (requestIsCurrent) return result;
+        }
+        if (!requestIsCurrent) {
           recordNavigationLifecycleEvidence({
             event: "request-not-current",
             atMs: Math.round(performance.now()),
@@ -353,15 +371,6 @@ export function useJavaNavigationController(dependencies: Dependencies) {
           });
           return refuse("The Java navigation request is no longer current.");
         }
-        if (
-          result.requestId !== request.requestId ||
-          result.workspaceId !== request.workspaceId ||
-          result.generation !== request.generation ||
-          result.kind !== request.kind ||
-          result.documentPath !== request.document.path ||
-          result.documentVersion !== request.document.version
-        )
-          return refuse("RefactorKit returned a Java location for another editor request.");
         if (result.status !== "ready") {
           const needsKotlinCompilerSettings = request.projectContext != null && !result.projectContextRetired &&
             (request.kind === "definition" || request.kind === "references") &&
@@ -378,8 +387,6 @@ export function useJavaNavigationController(dependencies: Dependencies) {
           if (compilerNoticeIsCurrent?.() === false)
             return refuse("Editor buffers changed during Java navigation; retry from the current cursor.");
           publish(result.message, compilerNoticeIsCurrent);
-          if (result.projectContextRetired && request.projectContext)
-            latest.current.onProjectContextRetired?.(result.message);
           return result;
         }
         if (unanalysedKotlinDrafts && result.locations.some(location => location.path.endsWith(".kt")))
@@ -463,6 +470,13 @@ export function useJavaNavigationController(dependencies: Dependencies) {
     async (requestId: string, location: JavaNavigationLocation): Promise<boolean> => {
       const review = approved.current.get(requestId);
       if (!review || !review.analysisIsCurrent() || !contextMatches(review.request)) return false;
+      const reviewIsCurrent = () => approved.current.get(requestId) === review &&
+        review.analysisIsCurrent() && contextMatches(review.request);
+      const reportFailure = (message: string) => {
+        if (messageRequest.current !== requestId || !reviewIsCurrent()) return;
+        messageAnalysisIsCurrent.current = review.analysisIsCurrent;
+        setNotice({ message, needsKotlinCompilerSettings: false });
+      };
       const target = review.result.sourceFiles.find((file) => file.path === location.path);
       if (!target) return false;
       const savedKotlinTarget = target.path.endsWith(".kt") &&
@@ -472,16 +486,12 @@ export function useJavaNavigationController(dependencies: Dependencies) {
           review.verifySavedBases?.() ?? true,
           !savedKotlinTarget || matchesSavedSource(latest.current.loadSaved, target.path, target.text),
         ]);
-        if (approved.current.get(requestId) !== review || !review.analysisIsCurrent() || !contextMatches(review.request))
-          return false;
+        if (!reviewIsCurrent()) return false;
         if (!basesMatch || !targetMatches) {
+          reportFailure(!basesMatch ? savedOverlayChanged
+            : "The saved Kotlin target changed or could not be read. Review the file on disk and resolve the location again.");
           approved.current.delete(requestId);
           retireSavedBaseAuthority(savedBaseAuthorities.current, requestId);
-          setNotice({
-            message: !basesMatch ? savedOverlayChanged
-              : "The saved Kotlin target changed or could not be read. Review the file on disk and resolve the location again.",
-            needsKotlinCompilerSettings: false,
-          });
           return false;
         }
       }
@@ -492,10 +502,7 @@ export function useJavaNavigationController(dependencies: Dependencies) {
           ? latest.current.editor.captureEditorBuffers({ allowNewBuffers: true }).verify
           : latest.current.editor.reviewSavedBuffers({ allowNewBuffers: true });
       } catch {
-        setNotice({
-          message: "Editor buffers changed after Java navigation; resolve the location again.",
-          needsKotlinCompilerSettings: false,
-        });
+        reportFailure("Editor buffers changed after Java navigation; resolve the location again.");
         return false;
       }
       const canReveal = (afterOpen: boolean) => {
@@ -505,9 +512,7 @@ export function useJavaNavigationController(dependencies: Dependencies) {
           return false;
         }
         return (
-          approved.current.get(requestId) === review &&
-          review.analysisIsCurrent() &&
-          contextMatches(review.request) &&
+          reviewIsCurrent() &&
           latest.current.editor.bufferLifetime(review.request.document.path) ===
             review.sourceLifetime &&
           latest.current.getEditorState().contents[review.request.document.path] ===
@@ -523,12 +528,8 @@ export function useJavaNavigationController(dependencies: Dependencies) {
       } catch {
         /* An opener failure cannot authorize a reveal. */
       }
-      if (!opened && approved.current.get(requestId) === review &&
-          review.analysisIsCurrent() && contextMatches(review.request))
-        setNotice({
-          message: "The navigation target changed or could not be opened. Compare open buffers with disk, then resolve the location again.",
-          needsKotlinCompilerSettings: false,
-        });
+      if (!opened)
+        reportFailure("The navigation target changed or could not be opened. Compare open buffers with disk, then resolve the location again.");
       return opened;
     },
     [contextMatches],

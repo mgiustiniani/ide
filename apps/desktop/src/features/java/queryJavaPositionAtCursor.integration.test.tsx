@@ -1,9 +1,64 @@
-import type { JavaNavigationRequest, JavaNavigationResult } from "@ide/contracts";
+import "@testing-library/jest-dom/vitest";
+import type { JavaNavigationRequest, JavaNavigationResult, RefactorKitMethodCapability } from "@ide/contracts";
 import { JavaIntelligencePanel } from "@ide/ui";
 import { createEditorStore } from "@ide/web-core/state";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
+import { resolveJavaNavigationCapabilities } from "./javaNavigationCapabilities";
 import { queryJavaPositionAtCursor } from "./queryJavaPositionAtCursor";
+
+it("keeps saved queries available but requires project and operation discovery for Java drafts", () => {
+  const query: RefactorKitMethodCapability = {
+    name: "intelligence.query", requiresProject: true, writesWorkspace: false, stability: "experimental",
+    features: {
+      snapshotBound: true, typedRefusal: true, bounded: true,
+      javaSavedSnapshotReferences: true, referencesAtPosition: true,
+      javaSavedLocalJavaMethodReferences: true, javaDraftLocalJavaOverlayReferences: true,
+      javaSavedSnapshotTypeDefinition: true, typeDefinitionAtPosition: true, javaImmutableEditorOverlayTypeDefinition: true,
+      javaSavedSnapshotTypeHierarchy: true, typeHierarchyAtPosition: true, javaImmutableEditorOverlayTypeHierarchy: true,
+      javaSavedSnapshotCallHierarchy: true, callHierarchyAtPosition: true, javaImmutableEditorOverlayCallHierarchy: true,
+      javaSavedSnapshotImplementations: true, implementationsAtPosition: true, javaImmutableEditorOverlayImplementations: true,
+    },
+  };
+  const projectContext: RefactorKitMethodCapability = {
+    name: "project.context", requiresProject: true, writesWorkspace: false, stability: "experimental",
+    features: { immutableJavaEditorOverlays: true },
+  };
+  const names = ["Implementations (RefactorKit)", "Type definition", "Supertypes", "Subtypes", "Callers", "Calls made"];
+  const onQueryJavaPosition = vi.fn(async () => null);
+  const panel = (methods: RefactorKitMethodCapability[], path: string) => <JavaIntelligencePanel
+    isJavaPositionAvailable
+    javaPositionCapabilities={resolveJavaNavigationCapabilities({
+      methods,
+      tabs: [{ filePath: path, isDirty: true }],
+      projectPath: "service",
+      sdkHome: "/jdk",
+      context: { status: "available" },
+      needsSync: false,
+    })}
+    onQueryJavaPosition={onQueryJavaPosition}
+  />;
+  const { rerender } = render(panel([query], "service-other/Peer.java"));
+  for (const name of names) expect(screen.getByRole("button", { name })).not.toBeDisabled();
+  expect(screen.getByRole("button", { name: "Find JVM usages" })).not.toBeDisabled();
+
+  rerender(panel([query], "service/Peer.java"));
+  for (const name of names) {
+    const button = screen.getByRole("button", { name });
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+  }
+  expect(screen.queryByRole("button", { name: "Find JVM usages" })).toBeNull();
+  expect(onQueryJavaPosition).not.toHaveBeenCalled();
+
+  rerender(panel([{ ...query, features: { ...query.features, javaImmutableEditorOverlayTypeDefinition: false } }, projectContext], "service/Peer.java"));
+  expect(screen.getByRole("button", { name: "Type definition" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Supertypes" })).not.toBeDisabled();
+  expect(screen.getByRole("button", { name: "Find JVM usages" })).not.toBeDisabled();
+
+  rerender(panel([query, projectContext], "service/Peer.java"));
+  for (const name of names) expect(screen.getByRole("button", { name })).not.toBeDisabled();
+});
 
 it("retires an old panel query without presenting its late result and allows a retry", async () => {
   const editor = createEditorStore();

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { WorkspaceFileSearchResult } from "@ide/contracts";
 import { WorkspaceFileQuickOpenDialog } from "./WorkspaceFileQuickOpenDialog";
@@ -21,7 +21,6 @@ describe("WorkspaceFileQuickOpenDialog", () => {
       <WorkspaceFileQuickOpenDialog
         enabled
         onClose={onClose}
-        onOpen={vi.fn()}
         onOpenFile={onOpenFile}
         open
         search={search}
@@ -43,9 +42,29 @@ describe("WorkspaceFileQuickOpenDialog", () => {
     );
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() =>
-      expect(onOpenFile).toHaveBeenCalledWith("src/test/java/example/MainTest.java", 7),
+      expect(onOpenFile).toHaveBeenCalledWith("src/test/java/example/MainTest.java", 7, expect.any(AbortSignal)),
     );
     expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("cancels the selected open when the workspace changes and leaves the new dialog open", async () => {
+    let finish!: () => void;
+    const onOpenFile = vi.fn((_path: string, _generation: number, _signal: AbortSignal) =>
+      new Promise<void>(resolve => { finish = resolve; }));
+    const props = {
+      enabled: true, onClose: vi.fn(), onOpenFile, open: true,
+      search: vi.fn(async () => result), workspaceGeneration: 7,
+    };
+    const { rerender } = render(<WorkspaceFileQuickOpenDialog {...props} />);
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "Main" } });
+    fireEvent.click(await screen.findByRole("option", { name: /Main\.java/ }));
+    expect(onOpenFile).toHaveBeenCalledOnce();
+    rerender(<WorkspaceFileQuickOpenDialog {...props} workspaceGeneration={8} />);
+    expect(onOpenFile.mock.calls[0][2].aborted).toBe(true);
+    await act(async () => finish());
+
+    expect(props.onClose).not.toHaveBeenCalled();
+    expect((await screen.findByRole("option", { name: /Main\.java/ }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("does not render results from a previous workspace generation", async () => {
@@ -60,7 +79,6 @@ describe("WorkspaceFileQuickOpenDialog", () => {
       <WorkspaceFileQuickOpenDialog
         enabled
         onClose={vi.fn()}
-        onOpen={vi.fn()}
         onOpenFile={vi.fn(async () => undefined)}
         open
         search={search}
@@ -76,7 +94,6 @@ describe("WorkspaceFileQuickOpenDialog", () => {
       <WorkspaceFileQuickOpenDialog
         enabled
         onClose={vi.fn()}
-        onOpen={vi.fn()}
         onOpenFile={vi.fn(async () => undefined)}
         open
         search={search}
@@ -86,41 +103,5 @@ describe("WorkspaceFileQuickOpenDialog", () => {
     resolveSearch(result);
 
     await waitFor(() => expect(screen.queryByRole("option", { name: /Main\.java/ })).toBeNull());
-  });
-
-  it("opens from Ctrl/Cmd+P but leaves ordinary text fields alone", () => {
-    const onOpen = vi.fn();
-    const { unmount } = render(
-      <WorkspaceFileQuickOpenDialog
-        enabled
-        onClose={vi.fn()}
-        onOpen={onOpen}
-        onOpenFile={vi.fn(async () => undefined)}
-        open={false}
-        search={vi.fn(async () => result)}
-        workspaceGeneration={7}
-      />,
-    );
-
-    fireEvent.keyDown(window, { key: "p", ctrlKey: true });
-    expect(onOpen).toHaveBeenCalledOnce();
-    unmount();
-
-    const textInput = document.createElement("input");
-    document.body.append(textInput);
-    render(
-      <WorkspaceFileQuickOpenDialog
-        enabled
-        onClose={vi.fn()}
-        onOpen={onOpen}
-        onOpenFile={vi.fn(async () => undefined)}
-        open={false}
-        search={vi.fn(async () => result)}
-        workspaceGeneration={7}
-      />,
-    );
-    fireEvent.keyDown(textInput, { key: "p", ctrlKey: true });
-    expect(onOpen).toHaveBeenCalledOnce();
-    textInput.remove();
   });
 });

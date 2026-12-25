@@ -108,3 +108,66 @@ describe("Java cleanup workspace search", () => {
     expect(screen.getByLabelText("Cleanup file 2")).toHaveValue("");
   });
 });
+
+describe("selecting a group of Java cleanup files", () => {
+  const search = vi.fn(async (query: string) => ({
+    files: [{ name: `${query}.java`, path: `project/${query}.java` }, { name: "A.java", path: "project/A.java" }],
+    partial: false,
+    truncated: false,
+  }));
+
+  it("keeps selections across searches and fills existing empty rows before appending", async () => {
+    render(<Form searchFiles={search} />);
+    fireEvent.change(screen.getByLabelText("Cleanup action 2"), { target: { value: "format-file" } });
+    const trigger = screen.getByRole("button", { name: "Find cleanup files" });
+    fireEvent.click(trigger);
+    await searchFor("B");
+    expect(screen.queryByRole("checkbox", { name: "project/A.java" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "project/B.java" }));
+    await searchFor("C");
+    fireEvent.click(screen.getByRole("checkbox", { name: "project/C.java" }));
+    expect(screen.getByLabelText("Cleanup file 2")).toHaveValue("");
+    expect(screen.getByRole("list", { name: "Selected cleanup files" })).toHaveTextContent("project/B.java");
+    fireEvent.click(screen.getByRole("button", { name: "Add selected files" }));
+    expect(screen.getByLabelText("Cleanup file 1")).toHaveValue("project/A.java");
+    expect(screen.getByLabelText("Cleanup file 2")).toHaveValue("project/B.java");
+    expect(screen.getByLabelText("Cleanup action 2")).toHaveValue("format-file");
+    expect(screen.getByLabelText("Cleanup file 3")).toHaveValue("project/C.java");
+    expect(screen.getByLabelText("Cleanup action 3")).toHaveValue("organize-imports");
+    expect(trigger).toHaveFocus();
+  });
+
+  it("leaves unconfirmed files out of the batch and retires a picker when the project changes back", async () => {
+    const { rerender } = render(<Form searchFiles={search} />);
+    fireEvent.click(screen.getByRole("button", { name: "Find cleanup files" }));
+    await searchFor("B");
+    fireEvent.click(screen.getByRole("checkbox", { name: "project/B.java" }));
+    rerender(<Form searchFiles={search} projectPath="other" />);
+    rerender(<Form searchFiles={search} projectPath="project" />);
+    expect(screen.queryByLabelText("Find Java cleanup files")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Cleanup file 2")).toHaveValue("");
+  });
+
+  it("limits the group to the space left in the batch and leaves the chosen file removable", async () => {
+    const twoFiles = vi.fn(async () => ({
+      files: [{ name: "B.java", path: "project/B.java" }, { name: "C.java", path: "project/C.java" }],
+      partial: false, truncated: false,
+    }));
+    render(<Form searchFiles={twoFiles} />);
+    for (let i = 3; i <= 16; i++) fireEvent.click(screen.getByRole("button", { name: "Add cleanup file" }));
+    for (let i = 2; i < 16; i++)
+      fireEvent.change(screen.getByLabelText(`Cleanup file ${i}`), { target: { value: `project/File${i}.java` } });
+    fireEvent.click(screen.getByRole("button", { name: "Find cleanup files" }));
+    await searchFor("File");
+    fireEvent.click(screen.getByRole("checkbox", { name: "project/B.java" }));
+    expect(screen.getByRole("checkbox", { name: "project/C.java" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Remove selected file project/B.java" }));
+    expect(screen.getByRole("checkbox", { name: "project/C.java" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: "project/C.java" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add selected files" }));
+    expect(screen.getByLabelText("Cleanup file 16")).toHaveValue("project/C.java");
+    expect(screen.queryByLabelText("Cleanup file 17")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Find cleanup files" })).toBeDisabled();
+    expect(screen.getByLabelText("Cleanup file 1")).toHaveFocus();
+  });
+});

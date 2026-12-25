@@ -1,25 +1,18 @@
 //! Read-only key browsing for a local standalone Valkey or Redis server.
+mod collections;
 mod connection;
 mod inspection;
+mod lifecycle;
 mod protocol;
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
-use connection::{Cancellation, Connection, DeadlineConnection};
+use connection::{Connection, DeadlineConnection};
+pub use lifecycle::KeyValueDatabaseState;
+use lifecycle::{authorize, current, Authority};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 use std::io::{BufReader, Write};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use tauri::{Manager, WebviewWindow};
-
-use crate::app_config::workspace_registry_path;
-use crate::commands::workspace_registry::{
-    active_workspace_generation, current_workspace_binding_at,
-    current_workspace_binding_is_current, CurrentWorkspaceBinding,
-};
-use crate::workspace::workspace_root;
-
-const MAX_SESSIONS: usize = 4;
-const MAX_IDENTITIES: usize = 4096;
 
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -90,6 +83,8 @@ pub struct InspectResult {
     expiry: KeyExpiry,
     value_base64: Option<String>,
     value_status: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    collection_sample: Option<collections::CollectionSample>,
 }
 
 #[derive(Serialize)]
@@ -98,13 +93,6 @@ enum KeyExpiry {
     Missing,
     Persistent,
     Expires { milliseconds: String },
-}
-
-#[derive(Clone)]
-struct Authority {
-    binding: CurrentWorkspaceBinding,
-    activation: u64,
-    generation: u64,
 }
 
 struct Client {
@@ -140,85 +128,6 @@ fn scan_command(cursor: u64, pattern: &str) -> Vec<u8> {
     .into_bytes()
 }
 
-#[derive(Default)]
-pub struct KeyValueDatabaseState {
-    registry: Mutex<Registry>,
-}
-
-#[derive(Default)]
-struct Registry {
-    sessions: HashMap<String, Arc<Session>>,
-    identities: HashMap<String, Identity>,
-    opening: usize,
-    revision: u64,
-}
-
-struct Identity {
-    workspace_id: String,
-    generation: u64,
-    cancelled: bool,
-    connection: Option<Cancellation>,
-}
-
-struct OpenPermit<'a> {
-    state: &'a KeyValueDatabaseState,
-    revision: u64,
-    id: String,
-}
-
-impl Drop for OpenPermit<'_> {
-    fn drop(&mut self) {
-        if let Ok(mut registry) = self.state.registry.lock() {
-            registry.opening = registry.opening.saturating_sub(1);
-            if !registry.sessions.contains_key(&self.id) {
-                let _ = retire(&mut registry, &self.id);
-            }
-        }
-    }
-}
-
-fn validate_identity(value: &str) -> bool {
-    !value.is_empty() && value.len() <= 256 && !value.chars().any(char::is_control)
-}
-
-fn valid_session_id(value: &str) -> bool {
-    value.len() == 32
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-
-fn authorize(
-    window: &WebviewWindow,
-    workspace_id: &str,
-    generation: u64,
-    request_id: &str,
-) -> Result<Authority, String> {
-    if window.label() != "main"
-        || generation == 0
-        || generation > 9_007_199_254_740_991
-        || !validate_identity(workspace_id)
-        || !validate_identity(request_id)
-    {
-        return Err("The database request does not belong to the active workspace.".into());
-    }
-    let activation = active_workspace_generation();
-    let binding = current_workspace_binding_at(&workspace_root()?, &workspace_registry_path()?)?;
-    if binding.workspace_id != workspace_id || activation != active_workspace_generation() {
-        return Err("The active workspace changed before the database operation.".into());
-    }
-    Ok(Authority {
-        binding,
-        activation,
-        generation,
-    })
-}
-
-fn current(authority: &Authority) -> bool {
-    authority.activation == active_workspace_generation()
-        && current_workspace_binding_is_current(&authority.binding)
-}
-
 #[cfg(test)]
 fn token() -> Result<String, String> {
     let mut bytes = [0u8; 16];
@@ -227,68 +136,17 @@ fn token() -> Result<String, String> {
 }
 
 impl KeyValueDatabaseState {
-    fn reserve(&self, request: &OpenRequest) -> Result<OpenPermit<'_>, String> {
-        let mut registry = self
-            .registry
-            .lock()
-            .map_err(|_| "Database sessions are unavailable.")?;
-        let stale: Vec<String> = registry
-            .sessions
-            .iter()
-            .filter(|(_, session)| !current(&session.authority))
-            .map(|(id, _)| id.clone())
-            .collect();
-        for id in stale {
-            retire(&mut registry, &id)?;
-        }
-        let unfinished: Vec<String> = registry
-            .identities
-            .iter()
-            .filter(|(_, identity)| identity.cancelled && identity.connection.is_some())
-            .map(|(id, _)| id.clone())
-            .collect();
-        for id in unfinished {
-            retire(&mut registry, &id)?;
-        }
-        if registry.sessions.len() + registry.opening >= MAX_SESSIONS {
-            return Err("Disconnect a key browser before opening another.".into());
-        }
-        if !valid_session_id(&request.session_id)
-            || registry.identities.contains_key(&request.session_id)
-        {
-            return Err("The key browser identity is unavailable.".into());
-        }
-        if registry.identities.len() >= MAX_IDENTITIES {
-            return Err("Restart the IDE before opening more key browsers.".into());
-        }
-        registry.identities.insert(
-            request.session_id.clone(),
-            Identity {
-                workspace_id: request.workspace_id.clone(),
-                generation: request.generation,
-                cancelled: false,
-                connection: None,
-            },
-        );
-        registry.opening += 1;
-        Ok(OpenPermit {
-            state: self,
-            revision: registry.revision,
-            id: request.session_id.clone(),
-        })
-    }
-
     fn open(&self, authority: Authority, request: &OpenRequest) -> Result<OpenResult, String> {
         if !request.trusted || request.port == 0 {
             return Err("Confirm the local read-only connection and enter a valid port.".into());
         }
-        let permit = self.reserve(request)?;
+        let permit = self.reserve(&authority, request)?;
         let stream = Connection::tcp(request.port)
             .map_err(|_| "Cannot connect to the local database.".to_owned())?;
         let cancellation = stream
             .cancellation()
             .map_err(|_| "Cannot manage the local database connection.".to_owned())?;
-        self.attach(&permit, &authority, &request.session_id, cancellation)?;
+        self.attach(&permit, &authority, cancellation)?;
         let mut input = BufReader::new(DeadlineConnection::new(stream));
         input
             .get_mut()
@@ -298,98 +156,20 @@ impl KeyValueDatabaseState {
         if !input.buffer().is_empty() {
             return Err("The local server returned an unexpected response.".into());
         }
-        if !current(&authority) {
-            return Err("The active workspace changed during the database operation.".into());
-        }
-        let id = request.session_id.clone();
-        let mut registry = self
-            .registry
-            .lock()
-            .map_err(|_| "Database sessions are unavailable.")?;
-        if registry.revision != permit.revision
-            || !current(&authority)
-            || registry
-                .identities
-                .get(&id)
-                .is_none_or(|identity| identity.cancelled)
-        {
-            return Err("The key browser was closed during connection.".into());
-        }
-        if registry.sessions.contains_key(&id) {
-            return Err("Cannot create a database session.".into());
-        }
-        registry.sessions.insert(
-            id.clone(),
-            Arc::new(Session {
-                authority,
-                client: Mutex::new(Client {
-                    input,
-                    cursor: 0,
-                    started: false,
-                    pattern: "*".to_owned(),
-                    keys: Vec::new(),
-                }),
-            }),
-        );
-        drop(registry);
+        let client = Client {
+            input,
+            cursor: 0,
+            started: false,
+            pattern: "*".to_owned(),
+            keys: Vec::new(),
+        };
+        self.adopt(&permit, authority, client)?;
         Ok(OpenResult {
             workspace_id: request.workspace_id.clone(),
             generation: request.generation,
             request_id: request.request_id.clone(),
-            session_id: id,
+            session_id: request.session_id.clone(),
         })
-    }
-
-    fn attach(
-        &self,
-        permit: &OpenPermit<'_>,
-        authority: &Authority,
-        id: &str,
-        connection: Cancellation,
-    ) -> Result<(), String> {
-        let mut registry = self
-            .registry
-            .lock()
-            .map_err(|_| "Database sessions are unavailable.")?;
-        if registry.revision != permit.revision || !current(authority) {
-            return Err("The key browser was closed during connection.".into());
-        }
-        let identity = registry
-            .identities
-            .get_mut(id)
-            .ok_or("The key browser was closed during connection.")?;
-        if identity.cancelled {
-            return Err("The key browser was closed during connection.".into());
-        }
-        identity.connection = Some(connection);
-        Ok(())
-    }
-
-    fn lookup(&self, request: &SessionRequest) -> Result<Arc<Session>, String> {
-        if !valid_session_id(&request.session_id) {
-            return Err("The key browser is disconnected.".into());
-        }
-        let registry = self
-            .registry
-            .lock()
-            .map_err(|_| "Database sessions are unavailable.")?;
-        let session = registry
-            .sessions
-            .get(&request.session_id)
-            .ok_or("The key browser is disconnected.")?;
-        if session.authority.binding.workspace_id != request.workspace_id
-            || session.authority.generation != request.generation
-            || !validate_identity(&request.request_id)
-        {
-            return Err("The database session is no longer current.".into());
-        }
-        let session = Arc::clone(session);
-        drop(registry);
-        if !current(&session.authority) {
-            self.retire_if_same(&request.session_id, &session)?;
-            return Err("The database session is no longer current.".into());
-        }
-        Ok(session)
     }
 
     fn scan(&self, request: ScanRequest) -> Result<ScanResult, String> {
@@ -482,6 +262,13 @@ impl KeyValueDatabaseState {
             self.retire_if_same(&request.session.session_id, &session)?;
             return Err("The database session is no longer current.".into());
         }
+        use inspection::Content;
+        let (value_status, value_base64, collection_sample) = match observation.content {
+            Content::Scalar(bytes) => ("available", Some(BASE64.encode(bytes)), None),
+            Content::Collection(sample) => ("sampled", None, Some(sample)),
+            Content::Missing => ("missing", None, None),
+            Content::Unsupported => ("unsupported", None, None),
+        };
         Ok(InspectResult {
             workspace_id: request.session.workspace_id,
             generation: request.session.generation,
@@ -496,101 +283,10 @@ impl KeyValueDatabaseState {
                     milliseconds: value.to_string(),
                 },
             },
-            value_base64: observation.value.map(|value| BASE64.encode(value)),
-            value_status: observation.value_status,
+            value_base64,
+            value_status,
+            collection_sample,
         })
-    }
-
-    fn is_same(&self, id: &str, expected: &Arc<Session>) -> bool {
-        self.registry.lock().is_ok_and(|registry| {
-            registry
-                .sessions
-                .get(id)
-                .is_some_and(|session| Arc::ptr_eq(session, expected))
-        })
-    }
-    fn remove_if_same(&self, id: &str, expected: &Arc<Session>) {
-        let _ = self.retire_if_same(id, expected);
-    }
-    fn retire_if_same(&self, id: &str, expected: &Arc<Session>) -> Result<(), String> {
-        let mut registry = self
-            .registry
-            .lock()
-            .map_err(|_| "Database sessions are unavailable.")?;
-        if registry
-            .sessions
-            .get(id)
-            .is_some_and(|session| Arc::ptr_eq(session, expected))
-        {
-            retire(&mut registry, id)?;
-        }
-        Ok(())
-    }
-    fn retire_stale_request(&self, request: &SessionRequest) -> Result<(), String> {
-        let session = {
-            let registry = self
-                .registry
-                .lock()
-                .map_err(|_| "Database sessions are unavailable.")?;
-            registry
-                .sessions
-                .get(&request.session_id)
-                .filter(|session| {
-                    session.authority.binding.workspace_id == request.workspace_id
-                        && session.authority.generation == request.generation
-                })
-                .cloned()
-        };
-        if let Some(session) = session {
-            if !current(&session.authority) {
-                self.retire_if_same(&request.session_id, &session)?;
-            }
-        }
-        Ok(())
-    }
-    fn close(&self, request: &SessionRequest) -> Result<(), String> {
-        if !valid_session_id(&request.session_id)
-            || !validate_identity(&request.workspace_id)
-            || !validate_identity(&request.request_id)
-            || request.generation == 0
-            || request.generation > 9_007_199_254_740_991
-        {
-            return Err("The key browser identity is invalid.".into());
-        }
-        let mut registry = self
-            .registry
-            .lock()
-            .map_err(|_| "Database sessions are unavailable.")?;
-        if let Some(identity) = registry.identities.get_mut(&request.session_id) {
-            if identity.workspace_id != request.workspace_id
-                || identity.generation != request.generation
-            {
-                return Err("The database session is no longer current.".into());
-            }
-        } else {
-            if registry.identities.len() >= MAX_IDENTITIES {
-                return Err("Restart the IDE before opening more key browsers.".into());
-            }
-            registry.identities.insert(
-                request.session_id.clone(),
-                Identity {
-                    workspace_id: request.workspace_id.clone(),
-                    generation: request.generation,
-                    cancelled: true,
-                    connection: None,
-                },
-            );
-        }
-        retire(&mut registry, &request.session_id)
-    }
-    pub fn shutdown_all(&self) {
-        if let Ok(mut registry) = self.registry.lock() {
-            registry.revision = registry.revision.saturating_add(1);
-            let ids: Vec<String> = registry.identities.keys().cloned().collect();
-            for id in ids {
-                let _ = retire(&mut registry, &id);
-            }
-        }
     }
 }
 
@@ -616,24 +312,6 @@ async fn authorize_session(window: &WebviewWindow, request: &SessionRequest) -> 
         }
         Err(error) => Err(error),
     }
-}
-
-fn retire(registry: &mut Registry, id: &str) -> Result<(), String> {
-    let result = if let Some(identity) = registry.identities.get_mut(id) {
-        identity.cancelled = true;
-        let result = identity
-            .connection
-            .as_ref()
-            .map_or(Ok(()), Cancellation::stop);
-        if result.is_ok() {
-            identity.connection = None;
-        }
-        result
-    } else {
-        Ok(())
-    };
-    registry.sessions.remove(id);
-    result.map_err(|_| "The key browser could not be disconnected; retry cleanup.".into())
 }
 
 #[tauri::command]

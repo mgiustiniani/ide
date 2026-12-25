@@ -71,7 +71,7 @@ export function SqlResultExportPanel(props: Props): JSX.Element {
   }
   return <section aria-label="Export SQL result" className="flex flex-col gap-2 border-t border-[var(--border-default)] p-2 text-xs">
     <p>Export the captured rows without running SQL again. Choose a new file (up to 2 MiB).</p>
-    <label>Result export format <select aria-label="Result export format" value={format} disabled={pending}
+    <label>Result export format <select className="ide-field px-2 py-1" aria-label="Result export format" value={format} disabled={pending}
       onChange={(event) => setFormat(event.target.value as JavaDatabaseResultFormat)}>
       <option value="csv">CSV</option><option value="json">JSON</option>
     </select></label>

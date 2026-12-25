@@ -8,7 +8,15 @@ use tauri::{Manager, Runtime};
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
+pub mod conversation_history;
+#[cfg(target_os = "linux")]
 mod harness;
+mod local_models;
+pub mod model_presets;
+#[cfg(target_os = "linux")]
+mod pi_profile;
+#[cfg(target_os = "linux")]
+mod session_directory;
 
 #[derive(Clone, Default)]
 pub struct WorkspaceTerminalState {
@@ -36,6 +44,8 @@ pub struct StartRequest {
     cwd: String,
     shell: Option<String>,
     harness: Option<TerminalHarness>,
+    harness_discovery_id: Option<String>,
+    local_model: Option<local_models::LocalModelProfile>,
     launch_id: Option<String>,
     recovery_id: Option<String>,
     cols: u16,
@@ -68,15 +78,49 @@ pub struct ResizeRequest {
     cols: u16,
     rows: u16,
 }
-#[derive(Clone, Copy, Deserialize, Serialize)]
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 enum TerminalHarness {
     Codex,
+    Pi,
+    PiLocalModel,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum HarnessConfiguration {
+    LocalModel,
 }
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct HarnessCapability {
     id: TerminalHarness,
     label: &'static str,
+    discovery_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    configuration: Option<HarnessConfiguration>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    conversation_history: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    conversation_follow_up: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    conversation_start: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ModelCatalogRequest {
+    context: Context,
+    port: u16,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelCatalog {
+    workspace_id: String,
+    generation: u64,
+    client_id: String,
+    port: u16,
+    models: Vec<String>,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -139,35 +183,75 @@ fn authorize<R: Runtime>(
     }
     Ok(binding)
 }
+
+#[cfg(target_os = "linux")]
+fn model_authority<R: Runtime>(
+    window: &tauri::WebviewWindow<R>,
+    context: &Context,
+) -> Result<(CurrentWorkspaceBinding, u64), String> {
+    let binding = authorize(window, context)?;
+    window.state::<WorkspaceTerminalState>().sessions.require_owner(&binding, context)?;
+    Ok((binding, super::workspace_registry::active_workspace_generation()))
+}
+
+#[cfg(target_os = "linux")]
+async fn capture_model_authority<R: Runtime>(
+    window: &tauri::WebviewWindow<R>,
+    context: &Context,
+) -> Result<(CurrentWorkspaceBinding, u64), String> {
+    let (window, context) = (window.clone(), context.clone());
+    super::blocking::run(move || with_root_activation(|| model_authority(&window, &context))).await
+}
+
+#[tauri::command]
+pub async fn get_workspace_terminal_models<R: Runtime>(
+    window: tauri::WebviewWindow<R>,
+    request: ModelCatalogRequest,
+) -> Result<ModelCatalog, String> {
+    #[cfg(target_os = "linux")]
+    {
+        let expected = capture_model_authority(&window, &request.context).await?;
+        let models = local_models::discover(request.port).await?;
+        if capture_model_authority(&window, &request.context).await? != expected {
+            return Err("The workspace changed during model discovery.".into());
+        }
+        let Context { workspace_id, generation, client_id } = request.context;
+        Ok(ModelCatalog { workspace_id, generation, client_id, port: request.port, models })
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (window, request);
+        Err("Local model terminals are unavailable on this platform.".into())
+    }
+}
 #[tauri::command]
 pub async fn get_workspace_terminal_capabilities<R: Runtime>(
     window: tauri::WebviewWindow<R>,
     request: Context,
+    refresh: Option<bool>,
 ) -> Result<Capabilities, String> {
     super::blocking::run(move || {
         with_root_activation(|| {
             let binding = authorize(&window, &request)?;
             #[cfg(target_os = "linux")]
-            window
-                .state::<WorkspaceTerminalState>()
-                .sessions
-                .claim(binding.clone(), &request)?;
-            #[cfg(not(target_os = "linux"))]
-            let _ = binding;
-            #[cfg(target_os = "linux")]
-            let process_handles = linux::process_handles_available();
-            #[cfg(target_os = "linux")]
-            let shell = if process_handles { linux::default_shell().ok() } else { None };
-            #[cfg(not(target_os = "linux"))]
-            let shell: Option<String> = None;
-            #[cfg(target_os = "linux")]
-            let harnesses = if process_handles {
-                harness::available(&binding.canonical_root)
-            } else {
-                Vec::new()
+            let (shell, harnesses) = {
+                let state = window.state::<WorkspaceTerminalState>();
+                let sessions = &state.sessions;
+                if refresh != Some(true) {
+                    sessions.claim(binding.clone(), &request)?;
+                }
+                if linux::process_handles_available() {
+                    (linux::default_shell().ok(), sessions.discover_harnesses(&binding, &request)?)
+                } else {
+                    sessions.require_owner(&binding, &request)?;
+                    (None, Vec::new())
+                }
             };
             #[cfg(not(target_os = "linux"))]
-            let harnesses = Vec::new();
+            let (shell, harnesses): (Option<String>, Vec<HarnessCapability>) = {
+                let _ = (binding, refresh);
+                (None, Vec::new())
+            };
             let available = shell.is_some() || !harnesses.is_empty();
             let reason = if !available {
                 Some(
@@ -194,14 +278,35 @@ pub async fn start_workspace_terminal<R: Runtime>(
     window: tauri::WebviewWindow<R>,
     request: StartRequest,
 ) -> Result<Snapshot, String> {
+    #[cfg(target_os = "linux")]
+    let expected = match (
+        request.harness.and_then(TerminalHarness::configuration),
+        request.local_model.as_ref(),
+    ) {
+        (Some(HarnessConfiguration::LocalModel), Some(profile)) if request.trusted && request.shell.is_none() => {
+            profile.validate()?;
+            let authority = capture_model_authority(&window, &request.context).await?;
+            if !local_models::discover(profile.port).await?.contains(&profile.model_id) {
+                return Err("The selected model is no longer available at the local endpoint.".into());
+            }
+            Some(authority)
+        }
+        (Some(HarnessConfiguration::LocalModel), _) | (_, Some(_)) =>
+            return Err("A configured agent requires a selected local model and workspace terminal trust.".into()),
+        (_, None) => None,
+    };
     super::blocking::run(move || {
         with_root_activation(|| {
             let binding = authorize(&window, &request.context)?;
             #[cfg(target_os = "linux")]
-            return window
-                .state::<WorkspaceTerminalState>()
-                .sessions
-                .start(binding, request);
+            {
+                if let Some(expected) = expected {
+                    if model_authority(&window, &request.context)? != expected {
+                        return Err("The workspace changed before starting the configured agent.".into());
+                    }
+                }
+                return window.state::<WorkspaceTerminalState>().sessions.start(binding, request);
+            }
             #[cfg(not(target_os = "linux"))]
             {
                 let _ = (binding, request);
@@ -239,19 +344,19 @@ pub async fn read_workspace_terminal<R: Runtime>(
     request: SessionRequest,
 ) -> Result<Snapshot, String> {
     super::blocking::run(move || {
-        with_root_activation(|| {
-            let binding = authorize(&window, &request.context)?;
-            #[cfg(target_os = "linux")]
-            return window
-                .state::<WorkspaceTerminalState>()
-                .sessions
-                .read(&binding, &request);
-            #[cfg(not(target_os = "linux"))]
-            {
+        #[cfg(target_os = "linux")]
+        return window.state::<WorkspaceTerminalState>().sessions.read_authorized(
+            &request,
+            || authorize(&window, &request.context),
+        );
+        #[cfg(not(target_os = "linux"))]
+        {
+            with_root_activation(|| {
+                let binding = authorize(&window, &request.context)?;
                 let _ = (binding, request);
                 Err("Interactive workspace terminals are unavailable on this platform.".into())
-            }
-        })
+            })
+        }
     })
     .await
 }

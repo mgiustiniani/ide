@@ -579,6 +579,41 @@ describe("Java navigation editor authority", () => {
     expect(h.onProjectContextRetired).toHaveBeenCalledOnce();
     expect(h.onProjectContextRetired).toHaveBeenCalledWith(message);
   });
+
+  it.each(["same session", "unavailable session", "resynchronized", "uncorrelated reply"] as const)(
+    "applies retirement from a cancelled query only to its selected session (%s)",
+    async (outcome) => {
+      const message = "The selected project session was retired; synchronize again.";
+      const context = effectiveProject();
+      let revision = 1;
+      const h = await harness(() => ({ settings: projectSettings, context, revision }));
+      let complete!: (result: JavaNavigationResult) => void;
+      vi.mocked(h.port.query).mockImplementationOnce(() =>
+        new Promise((resolve) => { complete = resolve; }),
+      );
+      let pending!: Promise<JavaNavigationResult>;
+      act(() => { pending = h.hook.result.current.navigation!.query(request); });
+      await waitFor(() => expect(h.port.query).toHaveBeenCalledOnce());
+      act(() => h.hook.result.current.navigation!.cancel(request.requestId));
+      if (outcome === "resynchronized") revision += 1;
+
+      await act(async () => {
+        complete({
+          ...javaNavigationRefusal(request, "refused", message),
+          ...(outcome === "uncorrelated reply" ? { requestId: "another-request" } : {}),
+          status: outcome === "unavailable session" ? "unavailable" : "refused",
+          message,
+          projectContextRetired: true,
+        });
+        expect(await pending).toMatchObject({ status: "refused" });
+      });
+
+      const retiresContext = outcome === "same session" || outcome === "unavailable session";
+      expect(h.onProjectContextRetired).toHaveBeenCalledTimes(retiresContext ? 1 : 0);
+      expect(h.hook.result.current.message).toBeNull();
+      expect(h.navigate).not.toHaveBeenCalled();
+    },
+  );
   it("carries a v2 project-context schema into native Java navigation", async () => {
     const selected = {
       settings: projectSettings,
@@ -690,6 +725,30 @@ describe("Java navigation editor authority", () => {
     expect(h.store.getState().contents["Helper.java"]).toBe(draft);
     expect(h.filePort.saveContent).not.toHaveBeenCalled();
   });
+
+  it.each(["typeDefinition", "typeHierarchy", "callHierarchy", "implementations"] as const)(
+    "refuses to open a %s result after the saved base of another captured draft changes",
+    async (kind) => {
+      const h = await harness(() => ({ settings: projectSettings, context: effectiveProject() }));
+      const peer = "Peer.java";
+      const saved = "class Peer {}";
+      const draft = "class Peer { Helper helper; }";
+      h.disk.set(peer, saved);
+      await h.editor.openFile(peer);
+      act(() => h.editor.updateContent(peer, draft));
+      expect(await h.query({ ...request, kind })).toMatchObject({ status: "ready" });
+      h.disk.set(peer, "class Peer { int external; }");
+
+      await act(async () => {
+        expect(await h.hook.result.current.navigation!.openLocation(request.requestId, location))
+          .toBe(false);
+      });
+      expect(h.navigate).not.toHaveBeenCalled();
+      expect(h.store.getState().contents[peer]).toBe(draft);
+      expect(h.disk.get(peer)).toBe("class Peer { int external; }");
+      expect(h.filePort.saveContent).not.toHaveBeenCalled();
+    },
+  );
 
   it("opens saved Kotlin references only while both captured Java buffers are current", async () => {
     const h = await harness(() => ({ settings: projectSettings, context: effectiveProject() }));
@@ -869,6 +928,35 @@ describe("Java navigation editor authority", () => {
     await act(async () => expect(await open()).toBe(true));
     expect(h.store.getState().activeFilePath).toBe(path);
     expect(h.revealed).toHaveBeenCalledExactlyOnceWith(destination);
+  });
+
+  it("keeps the current query notice when an earlier preview fails to open", async () => {
+    const h = await harness();
+    expect(await h.query()).toMatchObject({ status: "ready" });
+    let finishRead!: () => void;
+    const blockedRead = new Promise<void>(resolve => { finishRead = resolve; });
+    vi.mocked(h.filePort.loadContent).mockImplementationOnce(async path => {
+      await blockedRead;
+      return { filePath: path, content: "class Changed {}", language: "java" };
+    });
+    let opened!: Promise<boolean>;
+    await act(async () => {
+      opened = h.hook.result.current.navigation!.openLocation(request.requestId, location);
+    });
+    expect(h.filePort.loadContent).toHaveBeenLastCalledWith(location.path);
+
+    const next = { ...request, kind: "references" as const, requestId: "next-references" };
+    const refusal = "Save all editor buffers and wait for file operations before Java binding navigation.";
+    expect(await h.query(next)).toMatchObject({ status: "refused", message: refusal });
+    expect(h.port.query).toHaveBeenCalledOnce();
+
+    await act(async () => {
+      finishRead();
+      expect(await opened).toBe(false);
+    });
+    expect(h.hook.result.current.message).toBe(refusal);
+    expect(h.store.getState().activeFilePath).toBe("Main.java");
+    expect(h.revealed).not.toHaveBeenCalled();
   });
 
   it.each([true, false])("opens only attested Kotlin definitions while dispatching F12 (%s)", async supported => {

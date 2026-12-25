@@ -1,10 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
   JavaEffectiveProjectContext,
   JavaProjectModule,
   MavenModuleRenameDiscardRequest,
   MavenModuleRenameApplyRequest,
-  MavenModuleRenameApplyResult,
   MavenModuleRenameRollbackRequest,
   RefactorKitAffectedFile,
   MavenModuleRenamePreview,
@@ -12,14 +11,17 @@ import type {
   RefactorKitCapabilities,
 } from "@ide/contracts";
 import { mavenModuleRenameApplyOffered, mavenModuleRenamePreviewOffered } from "@ide/contracts";
+import { Button, Input, ModalDialog } from "@ide/ui";
 import type { RefactorKitPort } from "@ide/web-core/ports";
-
-interface WorkspaceContext {
-  workspaceId: string | null;
-  generation: number;
-  isSwitching: boolean;
-  isMetadataLoading: boolean;
-}
+import {
+  useMavenModuleRenameMutation,
+  type MavenModuleRenameTransactionState,
+  type MavenModuleRenameWorkspace,
+} from "./useMavenModuleRenameMutation";
+export type {
+  MavenModuleRenameTransaction,
+  MavenModuleRenameTransactionState,
+} from "./useMavenModuleRenameMutation";
 
 export interface MavenModuleRenamePreviewProps {
   context: JavaEffectiveProjectContext | null;
@@ -28,7 +30,7 @@ export interface MavenModuleRenamePreviewProps {
   isWriting: boolean;
   capabilities: RefactorKitCapabilities | null;
   port: RefactorKitPort;
-  getWorkspaceContext(): WorkspaceContext;
+  getWorkspaceContext(): MavenModuleRenameWorkspace;
   beginWorkspaceWrite(): () => void;
   reconcileChanges(
     changes: readonly RefactorKitAffectedFile[],
@@ -36,24 +38,6 @@ export interface MavenModuleRenamePreviewProps {
   ): Promise<string | undefined>;
   onSourceChanged(): void;
   transactionState: MavenModuleRenameTransactionState;
-}
-
-export interface MavenModuleRenameTransaction {
-  transactionId: string;
-  workspaceId: string;
-  workspaceGeneration: number;
-}
-
-export interface MavenModuleRenameTransactionState {
-  transaction: MavenModuleRenameTransaction | null;
-  setTransaction(transaction: MavenModuleRenameTransaction | null): void;
-}
-
-interface MavenModuleRenameNotice {
-  message: string;
-  details?: string;
-  workspaceId: string;
-  workspaceGeneration: number;
 }
 
 function mavenModules(context: JavaEffectiveProjectContext | null): JavaProjectModule[] {
@@ -105,22 +89,34 @@ export function MavenModuleRenamePreview({
   const [selectedModuleId, setSelectedModuleId] = useState("");
   const [newModuleDir, setNewModuleDir] = useState("");
   const [newArtifactId, setNewArtifactId] = useState("");
-  const [isBusy, setBusy] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [operationNotice, setOperationNotice] = useState<MavenModuleRenameNotice | null>(null);
   const [preview, setPreview] = useState<MavenModuleRenamePreview | null>(null);
+  const errorAlert = useRef<HTMLParagraphElement>(null);
+  const reviewSummary = useRef<HTMLParagraphElement>(null);
   const { transaction: retainedTransaction, setTransaction } = transactionState;
   const transaction =
     retainedTransaction?.workspaceId === workspaceId && retainedTransaction.workspaceGeneration === generation
       ? retainedTransaction
       : null;
   const sequence = useRef(0);
-  const mutationInFlight = useRef(false);
   const activeRequest = useRef<MavenModuleRenamePreviewRequest | null>(null);
   const currentPreview = useRef<MavenModuleRenamePreview | null>(null);
   const currentContext = useRef(context);
   currentContext.current = context;
   currentPreview.current = preview;
+  const mutation = useMavenModuleRenameMutation({
+    port,
+    getWorkspaceContext,
+    beginWorkspaceWrite,
+    reconcileChanges,
+    onSourceChanged,
+    retireReview,
+    setError,
+    setTransaction,
+  });
+  const isBusy = previewing || mutation.busy;
+  const operationNotice = mutation.notice;
 
   const selectedModule =
     modules.find((module) => module.id === selectedModuleId) ?? modules[0] ?? null;
@@ -151,7 +147,7 @@ export function MavenModuleRenamePreview({
     current: MavenModuleRenamePreview | null,
     request: MavenModuleRenamePreviewRequest | null,
   ) => {
-    if (!current || !request) return;
+    if (!current || !request || mutation.isApplySubmitted(request.requestId)) return;
     const discard: MavenModuleRenameDiscardRequest = {
       planId: current.planId,
       workspaceId: request.workspaceId,
@@ -169,11 +165,9 @@ export function MavenModuleRenamePreview({
 
   useEffect(() => {
     setPreview(null);
-    if (!mutationInFlight.current) {
-      setError(null);
-      setOpen(false);
-      setBusy(false);
-    }
+    setError(null);
+    setOpen(false);
+    setPreviewing(false);
     activeRequest.current = null;
     return () => {
       void discardPreview(currentPreview.current, activeRequest.current);
@@ -183,19 +177,29 @@ export function MavenModuleRenamePreview({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workspaceId, generation, context?.snapshotHash, context?.contextHash]);
 
+  useLayoutEffect(() => {
+    if (error) errorAlert.current?.focus({ preventScroll: true });
+    else if (preview) reviewSummary.current?.focus({ preventScroll: true });
+  }, [error, preview]);
+
   if (!workspaceId || (!canOfferPreview && !transaction && !error && !visibleOperationNotice))
     return null;
 
-  const close = () => {
-    const current = currentPreview.current;
-    const request = activeRequest.current;
+  function retireReview() {
     currentPreview.current = null;
     activeRequest.current = null;
     setPreview(null);
-    setError(null);
-    setOperationNotice(null);
-    setBusy(false);
     setOpen(false);
+  }
+
+  const close = () => {
+    if (mutation.isPending()) return;
+    const current = currentPreview.current;
+    const request = activeRequest.current;
+    retireReview();
+    setError(null);
+    mutation.clearNotice();
+    setPreviewing(false);
     void discardPreview(current, request);
   };
 
@@ -232,11 +236,12 @@ export function MavenModuleRenamePreview({
     currentPreview.current = null;
     activeRequest.current = request;
     setPreview(null);
-    setBusy(true);
+    setPreviewing(true);
     setError(null);
-    setOperationNotice(null);
+    mutation.clearNotice();
     await discardPreview(priorPreview, priorRequest);
     try {
+      if (!isCurrent(request) || activeRequest.current?.requestId !== request.requestId) return;
       const result = await port.previewMavenModuleRename(request);
       if (!isCurrent(request) || activeRequest.current?.requestId !== request.requestId) {
         await discardPreview(result, request);
@@ -254,166 +259,52 @@ export function MavenModuleRenamePreview({
       currentPreview.current = result;
       setPreview(result);
     } catch (cause) {
-      if (isCurrent(request))
+      if (isCurrent(request) && activeRequest.current?.requestId === request.requestId)
         setError(
           cause instanceof Error
             ? cause.message
             : "The Maven module rename preview could not be completed.",
         );
     } finally {
-      if (activeRequest.current?.requestId === request.requestId) setBusy(false);
+      if (activeRequest.current?.requestId === request.requestId) setPreviewing(false);
     }
   };
 
-  const isWorkspaceCurrent = (owner: { workspaceId: string; workspaceGeneration: number }) => {
-    const active = getWorkspaceContext();
-    return (
-      active.workspaceId === owner.workspaceId &&
-      active.generation === owner.workspaceGeneration &&
-      !active.isSwitching &&
-      !active.isMetadataLoading
-    );
-  };
-
-  const applyRename = async () => {
+  const applyRename = () => {
     const current = currentPreview.current;
     const request = activeRequest.current;
-    if (!current || !request || !canApply || current.diffTruncated) return;
+    if (!current || !request || !canApply || current.diffTruncated || transaction) return;
     if (!isCurrent(request)) {
-      setError(
-        "The synchronized Maven project changed. Discard this preview and create a new one.",
-      );
+      setError("The synchronized Maven project changed. Discard this preview and create a new one.");
       return;
     }
-    let release: (() => void) | undefined;
-    let applyStarted = false;
-    try {
-      release = beginWorkspaceWrite();
-      mutationInFlight.current = true;
-      setBusy(true);
-      setError(null);
-      setOperationNotice(null);
-      const applyRequest: MavenModuleRenameApplyRequest = {
-        planId: current.planId,
-        workspaceId: request.workspaceId,
-        workspaceGeneration: request.workspaceGeneration,
-        selectionGeneration: request.selectionGeneration,
-        requestId: request.requestId,
-        approval: {
-          approvalId: `desktop-maven-module-rename-approval-${request.requestId}`,
-          approvedPlanId: current.planId,
-          approvedAt: new Date().toISOString(),
-        },
-      };
-      applyStarted = true;
-      const result: MavenModuleRenameApplyResult = await port.applyMavenModuleRename(applyRequest);
-      if (
-        result.planId !== current.planId ||
-        !result.transactionId ||
-        !/^[a-f0-9]{64}$/u.test(result.snapshotHash)
-      )
-        throw new Error("RefactorKit returned an Apply result for another Maven module plan.");
-      if (!isWorkspaceCurrent(request))
-        throw new Error(
-          "The workspace changed after Maven module rename Apply; inspect the project.",
-        );
-      setTransaction({
-        transactionId: result.transactionId,
-        workspaceId: request.workspaceId,
-        workspaceGeneration: request.workspaceGeneration,
-      });
-      currentPreview.current = null;
-      activeRequest.current = null;
-      setPreview(null);
-      setOpen(false);
-      onSourceChanged();
-      const reconciliation = await reconcileChanges(result.changedFiles, () =>
-        isWorkspaceCurrent(request),
-      );
-      if (reconciliation && isWorkspaceCurrent(request))
-        setOperationNotice({
-          message: reconciliation,
-          workspaceId: request.workspaceId,
-          workspaceGeneration: request.workspaceGeneration,
-        });
-    } catch (cause) {
-      if (applyStarted) {
-        currentPreview.current = null;
-        activeRequest.current = null;
-        setPreview(null);
-        setOpen(false);
-        onSourceChanged();
-      }
-      const message =
-        cause instanceof Error
-          ? cause.message
-          : "The Maven module rename could not be applied. Inspect the project before retrying.";
-      if (applyStarted && isWorkspaceCurrent(request))
-        setOperationNotice({
-          message:
-            "Maven module rename Apply failed or could not be confirmed. Inspect the project before retrying.",
-          details: message,
-          workspaceId: request.workspaceId,
-          workspaceGeneration: request.workspaceGeneration,
-        });
-      else if (isWorkspaceCurrent(request)) setError(message);
-    } finally {
-      release?.();
-      mutationInFlight.current = false;
-      setBusy(false);
-    }
+    const apply: MavenModuleRenameApplyRequest = {
+      planId: current.planId,
+      workspaceId: request.workspaceId,
+      workspaceGeneration: request.workspaceGeneration,
+      selectionGeneration: request.selectionGeneration,
+      requestId: request.requestId,
+      approval: {
+        approvalId: `desktop-maven-module-rename-approval-${request.requestId}`,
+        approvedPlanId: current.planId,
+        approvedAt: new Date().toISOString(),
+      },
+    };
+    return mutation.run({ kind: "apply", request: apply });
   };
 
-  const rollbackRename = async () => {
-    const current = transaction;
-    if (!current || !isWorkspaceCurrent(current)) {
+  const rollbackRename = () => {
+    if (!transaction || !mutation.ownsWorkspace(transaction)) {
       setError("The Maven module rename transaction belongs to another workspace revision.");
       return;
     }
-    let release: (() => void) | undefined;
-    try {
-      release = beginWorkspaceWrite();
-      mutationInFlight.current = true;
-      setBusy(true);
-      setError(null);
-      setOperationNotice(null);
-      const request: MavenModuleRenameRollbackRequest = {
-        transactionId: current.transactionId,
-        workspaceId: current.workspaceId,
-        workspaceGeneration: current.workspaceGeneration,
-        requestId: requestId(++sequence.current),
-      };
-      const result = await port.rollbackMavenModuleRename(request);
-      if (result.transactionId !== current.transactionId || !result.rolledBack)
-        throw new Error("RefactorKit did not confirm rollback of this Maven module rename.");
-      if (!isWorkspaceCurrent(current))
-        throw new Error("The workspace changed during Maven module rename rollback.");
-      setTransaction(null);
-      onSourceChanged();
-      const reconciliation = await reconcileChanges(result.changedFiles, () =>
-        isWorkspaceCurrent(current),
-      );
-      if (reconciliation && isWorkspaceCurrent(current))
-        setOperationNotice({
-          message: reconciliation,
-          workspaceId: current.workspaceId,
-          workspaceGeneration: current.workspaceGeneration,
-        });
-    } catch (cause) {
-      if (isWorkspaceCurrent(current))
-        setOperationNotice({
-          message:
-            cause instanceof Error
-              ? cause.message
-              : "The Maven module rename could not be rolled back. Inspect the project before continuing.",
-          workspaceId: current.workspaceId,
-          workspaceGeneration: current.workspaceGeneration,
-        });
-    } finally {
-      release?.();
-      mutationInFlight.current = false;
-      setBusy(false);
-    }
+    const rollback: MavenModuleRenameRollbackRequest = {
+      transactionId: transaction.transactionId,
+      workspaceId: transaction.workspaceId,
+      workspaceGeneration: transaction.workspaceGeneration,
+      requestId: requestId(++sequence.current),
+    };
+    return mutation.run({ kind: "rollback", request: rollback });
   };
 
   return (
@@ -444,7 +335,7 @@ export function MavenModuleRenamePreview({
           onClick={() => {
             setOpen(true);
             setError(null);
-            setOperationNotice(null);
+            mutation.clearNotice();
           }}
         >
           Review Maven module rename
@@ -464,15 +355,21 @@ export function MavenModuleRenamePreview({
         </div>
       ) : null}
       {open ? (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Maven module rename preview"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+        <ModalDialog
+          labelledBy="maven-module-rename-title"
+          describedBy="maven-module-rename-description"
+          initialFocusSelector="select"
+          onDismiss={close}
         >
-          <section className="max-h-[85vh] w-full max-w-4xl space-y-3 overflow-auto rounded border border-[var(--border-default)] bg-[var(--surface-panel)] p-4 text-[var(--text-primary)] shadow-xl">
-            <h3 className="text-base font-semibold">Maven module rename preview</h3>
-            <p className="text-sm text-[var(--text-secondary)]">
+          <form
+            className="space-y-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!preview && !isBusy && !isWriting) void previewRename();
+            }}
+          >
+            <h3 id="maven-module-rename-title" className="text-lg font-semibold">Maven module rename preview</h3>
+            <p id="maven-module-rename-description" className="text-sm text-[var(--text-secondary)]">
               RefactorKit analyzes saved project files. This preview does not modify the workspace.
               The provider marks this operation experimental. Apply requires all editor buffers to
               be saved.
@@ -502,8 +399,8 @@ export function MavenModuleRenamePreview({
             </p>
             <label className="block text-sm">
               New module directory, relative to the selected Java project
-              <input
-                className="mt-1 w-full rounded border border-[var(--border-default)] bg-[var(--input-bg)] px-2 py-1"
+              <Input
+                className="mt-1"
                 value={newModuleDir}
                 disabled={isBusy || preview !== null}
                 placeholder="catalog-domain"
@@ -517,8 +414,8 @@ export function MavenModuleRenamePreview({
             ) : null}
             <label className="block text-sm">
               New Maven artifact ID (optional)
-              <input
-                className="mt-1 w-full rounded border border-[var(--border-default)] bg-[var(--input-bg)] px-2 py-1"
+              <Input
+                className="mt-1"
                 value={newArtifactId}
                 disabled={isBusy || preview !== null}
                 placeholder="catalog-domain"
@@ -526,13 +423,18 @@ export function MavenModuleRenamePreview({
               />
             </label>
             {error ? (
-              <p role="alert" className="text-sm text-[var(--accent-red)]">
+              <p
+                ref={errorAlert}
+                role="alert"
+                tabIndex={-1}
+                className="rounded border border-[var(--danger-text)] bg-[var(--danger-bg)] p-2 text-sm text-[var(--danger-text)]"
+              >
                 {error}
               </p>
             ) : null}
             {preview ? (
               <div className="space-y-3" aria-label="Reviewed Maven module rename plan">
-                <p className="text-sm">{preview.summary}</p>
+                <p ref={reviewSummary} tabIndex={-1} className="text-sm">{preview.summary}</p>
                 <div>
                   <h4 className="font-medium">Affected files</h4>
                   <ul className="list-disc break-all pl-5 text-xs">
@@ -549,7 +451,7 @@ export function MavenModuleRenamePreview({
                       : ""}
                   </p>
                 ) : null}
-                <pre className="max-h-80 overflow-auto rounded border border-[var(--border-default)] p-2 text-xs">
+                <pre className="max-h-80 overflow-auto rounded border border-[var(--border-default)] bg-[var(--surface-editor)] p-2 text-xs">
                   {preview.renderedDiff || "The provider returned no text diff."}
                 </pre>
                 <p className="break-all text-xs text-[var(--text-muted)]">
@@ -557,28 +459,25 @@ export function MavenModuleRenamePreview({
                 </p>
               </div>
             ) : null}
-            <div className="flex justify-end gap-2">
-              <button
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button
                 type="button"
-                className="rounded border border-[var(--border-default)] px-3 py-1"
-                disabled={isBusy}
+                variant="secondary"
+                disabled={mutation.busy}
                 onClick={close}
               >
                 Close and discard preview
-              </button>
+              </Button>
               {!preview ? (
-                <button
-                  type="button"
-                  className="rounded border border-[var(--border-default)] px-3 py-1 disabled:opacity-50"
+                <Button
+                  type="submit"
                   disabled={isBusy || isWriting || !oldModuleDir || !newModuleDir.trim()}
-                  onClick={() => void previewRename()}
                 >
-                  {isBusy ? "Previewing…" : "Preview rename"}
-                </button>
+                  {previewing ? "Previewing…" : "Preview rename"}
+                </Button>
               ) : (
-                <button
+                <Button
                   type="button"
-                  className="rounded border border-[var(--border-default)] px-3 py-1 disabled:opacity-50"
                   disabled={
                     isBusy ||
                     isWriting ||
@@ -589,11 +488,11 @@ export function MavenModuleRenamePreview({
                   onClick={() => void applyRename()}
                 >
                   {isBusy ? "Applying…" : "Apply reviewed rename"}
-                </button>
+                </Button>
               )}
             </div>
-          </section>
-        </div>
+          </form>
+        </ModalDialog>
       ) : null}
     </div>
   );

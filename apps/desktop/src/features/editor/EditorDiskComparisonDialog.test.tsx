@@ -43,30 +43,24 @@ describe("EditorDiskComparisonDialog", () => {
     expect(onCancel).toHaveBeenCalledOnce();
   });
 
-  it("keeps keyboard focus in the dialog, supports Escape and restores focus", () => {
+  it("opens a native modal on the safe action and returns focus to the supplied opener", () => {
     const trigger = document.createElement("button");
     document.body.append(trigger);
-    trigger.focus();
     const onCancel = vi.fn();
     const view = render(
       <EditorDiskComparisonDialog
         comparison={comparison}
         busy={false}
+        returnFocusRef={{ current: trigger }}
         onCancel={onCancel}
         onUseDiskVersion={vi.fn()}
       />,
     );
+    const dialog = screen.getByRole("dialog") as HTMLDialogElement;
     const keep = screen.getByRole("button", { name: "Keep editor buffer" });
-    const discard = screen.getByRole("button", {
-      name: "Discard buffer edits and use disk version",
-    });
+    expect(dialog.open).toBe(true);
     expect(document.activeElement).toBe(keep);
-    discard.focus();
-    fireEvent.keyDown(discard, { key: "Tab" });
-    expect(document.activeElement).toBe(
-      screen.getByRole("region", { name: "Current editor buffer" }).querySelector("pre"),
-    );
-    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    fireEvent(dialog, new Event("cancel", { cancelable: true }));
     expect(onCancel).toHaveBeenCalledOnce();
     view.unmount();
     expect(document.activeElement).toBe(trigger);
@@ -89,5 +83,39 @@ describe("EditorDiskComparisonDialog", () => {
       "disabled",
       false,
     );
+  });
+
+  it("wraps keyboard focus to the first pane and skips a disabled replacement", () => {
+    render(
+      <EditorDiskComparisonDialog
+        comparison={comparison}
+        busy
+        onCancel={vi.fn()}
+        onUseDiskVersion={vi.fn()}
+      />,
+    );
+    const pane = screen.getByRole("region", { name: "Current editor buffer" }).querySelector("pre")!;
+    const keep = screen.getByRole("button", { name: "Keep editor buffer" });
+    fireEvent.keyDown(keep, { key: "Tab" });
+    expect(document.activeElement).toBe(pane);
+    fireEvent.keyDown(pane, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(keep);
+  });
+
+  it("announces refused adoption inside the open review", () => {
+    const onCancel = vi.fn();
+    const error = "The buffer changed. Compare again; no edits were discarded.";
+    render(
+      <EditorDiskComparisonDialog
+        comparison={comparison}
+        busy={false}
+        error={error}
+        onCancel={onCancel}
+        onUseDiskVersion={vi.fn()}
+      />,
+    );
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByRole("alert").textContent).toBe(error);
+    expect(onCancel).not.toHaveBeenCalled();
   });
 });

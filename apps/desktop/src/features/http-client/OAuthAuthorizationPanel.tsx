@@ -31,7 +31,7 @@ const EMPTY: Draft = {
   callbackPort: "0",
 };
 const inputClass =
-  "rounded border border-[var(--border-default)] bg-[var(--surface-editor)] px-2 py-1 text-sm";
+  "ide-field px-2 py-1 text-sm";
 interface Captured {
   props: Props;
   session: OAuthAuthorizationSession;

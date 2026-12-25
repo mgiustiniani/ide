@@ -81,6 +81,7 @@ export interface WorkspaceController {
   workspaceRegistry: WorkspaceRegistry | null;
   isLoading: boolean;
   switchingWorkspaceId: string | null;
+  isChoosingFolder: boolean;
   error: string | null;
   generation: WorkspaceGeneration;
   currentWorkspaceId: string | null;
@@ -89,6 +90,8 @@ export interface WorkspaceController {
   /** Explicit user refresh of metadata, file tree, and project activation. */
   refreshWorkspace(): Promise<void>;
   switchWorkspace(workspaceId: string): Promise<void>;
+  openFolder?: () => Promise<void>;
+  openFolderSelection?: (selectionId: string) => Promise<void>;
   getGeneration(): WorkspaceGeneration;
   getContext(): WorkspaceContextSnapshot;
 }
@@ -101,6 +104,20 @@ function getErrorMessage(error: unknown): string {
 
 function getErrorType(error: unknown): string {
   return error instanceof Error ? error.name : typeof error;
+}
+
+function requireWorkspaceTransition(
+  workspace: WorkspacePort | null | undefined,
+  collaborators: WorkspaceControllerCollaborators | null,
+) {
+  if (!workspace) throw new Error("Workspace adapter unavailable");
+  if (!collaborators) throw new Error("Workspace collaborators unavailable");
+  if (collaborators.editor.hasUnsavedChanges?.()) {
+    throw new Error("Save modified files before switching workspaces.");
+  }
+  const blocked = collaborators.transitionBlockReason?.();
+  if (blocked) throw new Error(blocked);
+  return { workspace, collaborators };
 }
 
 function nextGeneration(current: WorkspaceGeneration): WorkspaceGeneration {
@@ -150,12 +167,14 @@ export function useWorkspaceController(
   const metadataLoadingRef = useRef(true);
   const loadingRef = useRef(true);
   const switchingRef = useRef(true);
+  const choosingFolderRef = useRef(false);
   const generationRef = useRef<WorkspaceGeneration>(INITIAL_WORKSPACE_GENERATION);
 
   const [workspaceInfo, setWorkspaceInfo] = useState<WorkspaceInfo | null>(null);
   const [workspaceRegistry, setWorkspaceRegistry] = useState<WorkspaceRegistry | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [switchingWorkspaceId, setSwitchingWorkspaceId] = useState<string | null>(null);
+  const [isChoosingFolder, setIsChoosingFolder] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [generation, setGeneration] = useState<WorkspaceGeneration>(INITIAL_WORKSPACE_GENERATION);
 
@@ -197,10 +216,14 @@ export function useWorkspaceController(
           workspace.id === activeWorkspace.id && workspace.rootPath === activeWorkspace.rootPath,
       );
       if (updated) {
-        workspaceInfoRef.current = updated;
-        setWorkspaceInfo(updated);
+        // Registry metadata cannot confer or replace native activation authority.
+        const refreshed = { ...updated };
+        delete refreshed.authorityRevision;
+        if (activeWorkspace?.authorityRevision !== undefined) refreshed.authorityRevision = activeWorkspace.authorityRevision;
+        workspaceInfoRef.current = refreshed;
+        setWorkspaceInfo(refreshed);
       }
-      const authorized = updated ?? activeWorkspace;
+      const authorized = workspaceInfoRef.current;
       const listed = authorized ? promoteWorkspaceRegistry(registry, authorized) : registry;
       workspaceRegistryRef.current = listed;
       setWorkspaceRegistry(listed);
@@ -440,31 +463,18 @@ export function useWorkspaceController(
     }
   }, [dependencies.collaboratorsRef, dependencies.workspace, loadFileTree, setLoading]);
 
-  const switchWorkspace = useCallback(
-    async (workspaceId: string): Promise<void> => {
-      if (!dependencies.workspace) {
-        const message = "Workspace adapter unavailable";
-        setError(message);
-        throw new Error(message);
-      }
+  const checkTransition = useCallback(() => {
+    try {
+      return requireWorkspaceTransition(dependencies.workspace, dependencies.collaboratorsRef.current);
+    } catch (reason) {
+      setError(getErrorMessage(reason));
+      throw reason;
+    }
+  }, [dependencies.workspace, dependencies.collaboratorsRef]);
 
-      const collaborators = dependencies.collaboratorsRef.current;
-      if (!collaborators) {
-        const message = "Workspace collaborators unavailable";
-        setError(message);
-        throw new Error(message);
-      }
-
-      if (collaborators.editor.hasUnsavedChanges?.()) {
-        const message = "Save modified files before switching workspaces.";
-        setError(message);
-        throw new Error(message);
-      }
-      const blocked = collaborators.transitionBlockReason?.();
-      if (blocked) {
-        setError(blocked);
-        throw new Error(blocked);
-      }
+  const transitionWorkspace = useCallback(
+    async (pendingId: string, activate: (port: WorkspacePort) => Promise<WorkspaceInfo>): Promise<void> => {
+      const { workspace, collaborators } = checkTransition();
 
       // A user transition owns all subsequent completion; older cold starts and refreshes are stale.
       initialActivationRef.current += 1;
@@ -490,7 +500,7 @@ export function useWorkspaceController(
         collaborators.refactorKitStatus.beginWorkspaceSwitch(workspaceGeneration);
       collaborators.ai.beginWorkspaceSwitch();
       setLoading(true);
-      setSwitchingWorkspaceId(workspaceId);
+      setSwitchingWorkspaceId(pendingId);
       setError(null);
 
       try {
@@ -498,7 +508,7 @@ export function useWorkspaceController(
         await Promise.all([javaDetach, semanticSymbolsReset]);
         if (generationRef.current !== workspaceGeneration) return;
 
-        const switchedWorkspace = await dependencies.workspace.switchWorkspace(workspaceId);
+        const switchedWorkspace = await activate(workspace);
         if (generationRef.current !== workspaceGeneration) return;
 
         workspaceInfoRef.current = switchedWorkspace;
@@ -545,8 +555,46 @@ export function useWorkspaceController(
         }
       }
     },
-    [dependencies.collaboratorsRef, dependencies.workspace, loadFileTree, refresh, setLoading],
+    [checkTransition, loadFileTree, refresh, setLoading],
   );
+  const switchWorkspace = useCallback(
+    (workspaceId: string) => transitionWorkspace(workspaceId, (port) => port.switchWorkspace(workspaceId)),
+    [transitionWorkspace],
+  );
+
+  const folders = dependencies.workspace?.folders;
+  const openFolderSelection = useCallback(async (selectionId: string) => {
+    if (!folders || switchingRef.current || loadingRef.current || choosingFolderRef.current)
+      throw new Error("Wait for the current workspace operation to finish.");
+    await transitionWorkspace("open-folder", () => folders.activate(selectionId));
+  }, [folders, transitionWorkspace]);
+  const openFolder = useCallback(async () => {
+    if (!folders || choosingFolderRef.current || switchingRef.current || loadingRef.current) return;
+    checkTransition();
+    const origin = generationRef.current;
+    choosingFolderRef.current = true;
+    setIsChoosingFolder(true);
+    setError(null);
+    let selection: string | null = null;
+    try {
+      selection = await folders.choose();
+      if (!selection || !mountedRef.current) return;
+      if (generationRef.current !== origin || switchingRef.current) {
+        throw new Error("The workspace changed while choosing a folder. Choose it again.");
+      }
+      const selectedFolder = selection;
+      await transitionWorkspace("open-folder", () => folders.activate(selectedFolder));
+    } catch (reason) {
+      if (mountedRef.current && generationRef.current === origin) setError(getErrorMessage(reason));
+      throw reason;
+    } finally {
+      if (selection) await folders.discard(selection).catch((reason) => {
+        console.error("[Workspace] Could not retire a folder selection", { errorType: getErrorType(reason) });
+      });
+      choosingFolderRef.current = false;
+      if (mountedRef.current) setIsChoosingFolder(false);
+    }
+  }, [checkTransition, folders, transitionWorkspace]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -561,12 +609,15 @@ export function useWorkspaceController(
     workspaceRegistry,
     isLoading,
     switchingWorkspaceId,
+    isChoosingFolder,
     error,
     generation,
     currentWorkspaceId: workspaceInfo?.id ?? workspaceRegistry?.currentWorkspaceId ?? null,
     refresh,
     refreshWorkspace,
     switchWorkspace,
+    openFolder: folders && openFolder,
+    openFolderSelection: folders && openFolderSelection,
     getGeneration,
     getContext,
   };

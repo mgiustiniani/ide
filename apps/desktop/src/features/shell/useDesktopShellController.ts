@@ -1,10 +1,8 @@
-import type { ProblemItem } from "@ide/ui";
-import { useCallback, useEffect, useMemo, useState } from "react";
-
-export type DesktopBottomTabId = "terminal" | "ai-agent" | "problems" | "http-client" | "database";
+import { useCallback, useEffect, useState } from "react";
 
 export interface DesktopPanelActions {
   setLeftSidebarWidth(width: number): void;
+  setRightSidebarWidth(width: number): void;
   setBottomPanelHeight(height: number): void;
   toggleVisibility(panel: "leftSidebar" | "bottomPanel"): void;
   setActivePanel(panel: "bottomPanel"): void;
@@ -12,45 +10,28 @@ export interface DesktopPanelActions {
 
 export interface UseDesktopShellControllerDependencies {
   getPanelActions: () => DesktopPanelActions;
-  loadAiAgentCommands: () => Promise<unknown>;
-  hasJavaContext: boolean;
-  hasDiagnosticNotice?: boolean;
-  problemItems: readonly ProblemItem[];
+  availableToolIds: readonly string[];
 }
 
-/** Owns panel layout commands and contextual bottom-tab visibility policy. */
+/** Routes panel commands and selects from the tools supplied by desktop composition. */
 export function useDesktopShellController({
   getPanelActions,
-  loadAiAgentCommands,
-  hasJavaContext,
-  hasDiagnosticNotice,
-  problemItems,
+  availableToolIds,
 }: UseDesktopShellControllerDependencies) {
-  const [activeBottomTab, setActiveBottomTab] = useState<DesktopBottomTabId>("terminal");
-  const shouldShowProblems = hasJavaContext || hasDiagnosticNotice === true || problemItems.length > 0;
-
-  const problemSeverity = useMemo<ProblemItem["severity"]>(
-    () =>
-      problemItems.some((item) => item.severity === "error")
-        ? "error"
-        : problemItems.some((item) => item.severity === "warning")
-          ? "warning"
-          : problemItems.some((item) => item.severity === "information")
-            ? "information"
-            : problemItems.some((item) => item.severity === "info")
-              ? "info"
-              : "hint",
-    [problemItems],
-  );
+  const [selectedTool, setSelectedTool] = useState<string | null>(null);
+  const activeBottomTab = selectedTool !== null && availableToolIds.includes(selectedTool)
+    ? selectedTool : availableToolIds[0] ?? null;
 
   useEffect(() => {
-    if (!shouldShowProblems && activeBottomTab === "problems") {
-      setActiveBottomTab("terminal");
-    }
-  }, [activeBottomTab, shouldShowProblems]);
+    if (selectedTool !== null && selectedTool !== activeBottomTab) setSelectedTool(null);
+  }, [activeBottomTab, selectedTool]);
 
   const resizeLeft = useCallback(
     (width: number): void => getPanelActions().setLeftSidebarWidth(width),
+    [getPanelActions],
+  );
+  const resizeRight = useCallback(
+    (width: number): void => getPanelActions().setRightSidebarWidth(width),
     [getPanelActions],
   );
   const resizeBottom = useCallback(
@@ -67,27 +48,17 @@ export function useDesktopShellController({
   );
   const activateBottomTab = useCallback(
     (tabId: string): void => {
-      if (
-        tabId !== "terminal" &&
-        tabId !== "ai-agent" &&
-        tabId !== "problems" &&
-        tabId !== "http-client" &&
-        tabId !== "database"
-      )
-        return;
-
-      setActiveBottomTab(tabId);
+      if (!availableToolIds.includes(tabId)) return;
+      setSelectedTool(tabId);
       getPanelActions().setActivePanel("bottomPanel");
-      if (tabId === "ai-agent") void loadAiAgentCommands();
     },
-    [getPanelActions, loadAiAgentCommands],
+    [availableToolIds, getPanelActions],
   );
 
   return {
     activeBottomTab,
-    shouldShowProblems,
-    problemSeverity,
     resizeLeft,
+    resizeRight,
     resizeBottom,
     toggleLeftSidebar,
     toggleBottomPanel,

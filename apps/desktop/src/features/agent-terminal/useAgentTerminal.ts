@@ -8,8 +8,10 @@ import type {
   WorkspaceInfo,
 } from "@ide/contracts";
 import type { AgentTerminalPort, AgentTerminalUnsubscribe } from "@ide/web-core/ports";
+import { AgentTerminalUnavailableError } from "@ide/contracts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AgentTerminalFeed } from "./AgentTerminalFeed";
+import { AgentTerminalInputQueue } from "./AgentTerminalInputQueue";
 import { AttachmentQueue } from "./AttachmentQueue";
 import { LatestResizeQueue } from "./LatestResizeQueue";
 
@@ -39,7 +41,7 @@ function decodeBase64(value: string): Uint8Array {
   return bytes;
 }
 
-interface TerminalResizeAuthority {
+interface TerminalAttachmentAuthority {
   readonly feed: AgentTerminalFeed;
   readonly attachmentRequestId: number;
   readonly workspaceId: string;
@@ -52,12 +54,13 @@ interface TerminalViewState<Version extends number> {
   readonly attachment: AgentTerminalAttachment<Version> | null;
   readonly isAttaching: boolean;
   readonly error: string | null;
+  readonly attachmentFailure: string | null;
 }
 
 function emptyTerminalView<Version extends number>(
   feed: AgentTerminalFeed, hasWorkspace: boolean,
 ): TerminalViewState<Version> {
-  return { feed, attachment: null, isAttaching: hasWorkspace, error: null };
+  return { feed, attachment: null, isAttaching: hasWorkspace, error: null, attachmentFailure: null };
 }
 
 function projectSessionSummary(
@@ -103,13 +106,13 @@ export function useAgentTerminal<Version extends number>({
   const viewIdRef = useRef(viewId);
   const terminalSizeRef = useRef(initialSize);
   const terminalSizeRevisionRef = useRef(0);
-  const writeQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const inputQueue = useMemo(() => new AgentTerminalInputQueue<TerminalAttachmentAuthority>(), []);
   const sessionGenerationRef = useRef(-1);
   const feedGenerationRef = useRef(-1);
   const feedSequenceRef = useRef(-1);
   const attachmentRequestRef = useRef(0);
-  const resizeAuthorityRef = useRef<TerminalResizeAuthority | null>(null);
-  const resizeQueue = useMemo(() => new LatestResizeQueue<TerminalResizeAuthority>(), []);
+  const attachmentAuthorityRef = useRef<TerminalAttachmentAuthority | null>(null);
+  const resizeQueue = useMemo(() => new LatestResizeQueue<TerminalAttachmentAuthority>(), []);
   const currentWorkspaceIdRef = useRef<string | null>(workspace?.id ?? null);
   currentWorkspaceIdRef.current = workspace?.id ?? null;
 
@@ -123,6 +126,7 @@ export function useAgentTerminal<Version extends number>({
   }, [port, terminalFeed, workspace?.id]);
 
   const hasWorkspace = Boolean(workspace);
+  const [attachmentAttempt, setAttachmentAttempt] = useState(0);
   const [viewState, setViewState] = useState<TerminalViewState<Version>>(
     () => emptyTerminalView(terminalFeed, hasWorkspace),
   );
@@ -141,26 +145,36 @@ export function useAgentTerminal<Version extends number>({
     updateView((state) => ({ ...state, isAttaching })), [updateView]);
   const setError = useCallback((error: string | null) =>
     updateView((state) => ({ ...state, error })), [updateView]);
+  const failedRequest = view.attachmentFailure ? attachmentRequestRef.current : null;
+  const retryAttachment = useCallback(() => {
+    if (failedRequest === null || !mountedRef.current || !workspace ||
+        activeFeedRef.current !== terminalFeed || attachmentRequestRef.current !== failedRequest ||
+        attachmentAuthorityRef.current !== null) return;
+    attachmentRequestRef.current += 1;
+    updateView(state => ({ ...state, isAttaching: true, error: null, attachmentFailure: null }));
+    setAttachmentAttempt(attempt => attempt + 1);
+  }, [failedRequest, terminalFeed, updateView, workspace]);
 
-  const advanceResizeAuthority = useCallback(
+  const advanceAttachmentAuthority = useCallback(
     (workspaceId: string, processGeneration: number): void => {
-      const current = resizeAuthorityRef.current;
+      const current = attachmentAuthorityRef.current;
       if (
         current &&
         current.workspaceId === workspaceId &&
         current.attachmentRequestId === attachmentRequestRef.current &&
         processGeneration > current.processGeneration
       ) {
-        resizeAuthorityRef.current = { ...current, processGeneration };
+        attachmentAuthorityRef.current = { ...current, processGeneration };
+        inputQueue.retire();
       }
     },
-    [],
+    [inputQueue],
   );
 
   const requestResize = useCallback(
-    (authority: TerminalResizeAuthority, cols: number, rows: number): void => {
+    (authority: TerminalAttachmentAuthority, cols: number, rows: number): void => {
       if (
-        !mountedRef.current || resizeAuthorityRef.current !== authority ||
+        !mountedRef.current || attachmentAuthorityRef.current !== authority ||
         activeFeedRef.current !== authority.feed ||
         attachmentRequestRef.current !== authority.attachmentRequestId ||
         currentWorkspaceIdRef.current !== authority.workspaceId
@@ -169,7 +183,7 @@ export function useAgentTerminal<Version extends number>({
       }
 
       resizeQueue.submit(authority, async () => {
-        if (!mountedRef.current || resizeAuthorityRef.current !== authority ||
+        if (!mountedRef.current || attachmentAuthorityRef.current !== authority ||
           activeFeedRef.current !== authority.feed ||
           attachmentRequestRef.current !== authority.attachmentRequestId ||
           currentWorkspaceIdRef.current !== authority.workspaceId) return;
@@ -178,7 +192,7 @@ export function useAgentTerminal<Version extends number>({
             processGeneration: authority.processGeneration, attachmentGeneration: authority.attachmentGeneration });
         } catch (resizeFailure) {
           if (
-            mountedRef.current && resizeAuthorityRef.current === authority &&
+            mountedRef.current && attachmentAuthorityRef.current === authority &&
             activeFeedRef.current === authority.feed &&
             attachmentRequestRef.current === authority.attachmentRequestId &&
             currentWorkspaceIdRef.current === authority.workspaceId
@@ -197,8 +211,8 @@ export function useAgentTerminal<Version extends number>({
       if (
         !mountedRef.current || activeFeedRef.current !== terminalFeed ||
         currentWorkspaceIdRef.current !== next.session.workspaceId ||
-        (resizeAuthorityRef.current !== null &&
-          resizeAuthorityRef.current.attachmentGeneration !== next.attachmentGeneration) ||
+        (attachmentAuthorityRef.current !== null &&
+          attachmentAuthorityRef.current.attachmentGeneration !== next.attachmentGeneration) ||
         generation < sessionGenerationRef.current ||
         generation < feedGenerationRef.current ||
         (generation === feedGenerationRef.current &&
@@ -208,7 +222,7 @@ export function useAgentTerminal<Version extends number>({
       }
 
       const projected = projectRetainedSessionSummaries(next);
-      advanceResizeAuthority(projected.session.workspaceId, generation);
+      advanceAttachmentAuthority(projected.session.workspaceId, generation);
       sessionGenerationRef.current = generation;
       feedGenerationRef.current = generation;
       feedSequenceRef.current = projected.transcriptSequence;
@@ -220,7 +234,7 @@ export function useAgentTerminal<Version extends number>({
         data: decodeBase64(projected.transcriptBase64),
       });
     },
-    [advanceResizeAuthority, setAttachment, terminalFeed],
+    [advanceAttachmentAuthority, setAttachment, terminalFeed],
   );
 
   const refresh = useCallback(async (): Promise<void> => {
@@ -233,10 +247,9 @@ export function useAgentTerminal<Version extends number>({
   useEffect(() => {
     const requestId = attachmentRequestRef.current + 1;
     attachmentRequestRef.current = requestId;
-    resizeAuthorityRef.current = null;
-    setAttachment(null);
-    setError(null);
-    setIsAttaching(Boolean(workspace));
+    attachmentAuthorityRef.current = null;
+    inputQueue.retire();
+    updateView(() => emptyTerminalView(terminalFeed, Boolean(workspace)));
     if (!workspace) return undefined;
 
     let disposed = false;
@@ -302,7 +315,7 @@ export function useAgentTerminal<Version extends number>({
               return;
             }
 
-            advanceResizeAuthority(event.session.workspaceId, eventGeneration);
+            advanceAttachmentAuthority(event.session.workspaceId, eventGeneration);
             sessionGenerationRef.current = eventGeneration;
             setAttachment((current) => {
               if (
@@ -357,7 +370,7 @@ export function useAgentTerminal<Version extends number>({
 
         applyAttachment(next);
         if (next.session.workspaceId === workspace.id) {
-          resizeAuthorityRef.current = {
+          attachmentAuthorityRef.current = {
             feed: terminalFeed,
             attachmentRequestId: requestId,
             workspaceId: workspace.id,
@@ -384,7 +397,7 @@ export function useAgentTerminal<Version extends number>({
           });
         }
         if (terminalSizeRevisionRef.current !== sizeRevision) {
-          const authority = resizeAuthorityRef.current;
+          const authority = attachmentAuthorityRef.current;
           const latestSize = terminalSizeRef.current;
           if (authority) requestResize(authority, latestSize.cols, latestSize.rows);
         }
@@ -392,12 +405,15 @@ export function useAgentTerminal<Version extends number>({
         onReady?.();
       } catch (attachFailure) {
         closeSubscriptions();
-        if (resizeAuthorityRef.current?.attachmentRequestId === requestId) {
-          resizeAuthorityRef.current = null;
+        if (attachmentAuthorityRef.current?.attachmentRequestId === requestId) {
+          attachmentAuthorityRef.current = null;
         }
         if (!disposed && attachmentRequestRef.current === requestId) {
-          setError(terminalFailureMessage(attachFailure));
-          setIsAttaching(false);
+          const error = terminalFailureMessage(attachFailure);
+          const attachmentFailure = attachFailure instanceof AgentTerminalUnavailableError
+            ? error
+            : "Could not open the agent terminal.";
+          updateView(state => ({ ...state, isAttaching: false, error, attachmentFailure }));
         }
       }
     };
@@ -405,9 +421,12 @@ export function useAgentTerminal<Version extends number>({
     void setup();
     return () => {
       disposed = true;
-      if (attachmentRequestRef.current === requestId) attachmentRequestRef.current += 1;
-      if (resizeAuthorityRef.current?.attachmentRequestId === requestId) {
-        resizeAuthorityRef.current = null;
+      if (attachmentRequestRef.current === requestId) {
+        attachmentRequestRef.current += 1;
+        inputQueue.retire();
+      }
+      if (attachmentAuthorityRef.current?.attachmentRequestId === requestId) {
+        attachmentAuthorityRef.current = null;
       }
       closeSubscriptions();
       if (attachedGeneration !== null) {
@@ -420,35 +439,36 @@ export function useAgentTerminal<Version extends number>({
       }
     };
   }, [
-    advanceResizeAuthority,
+    advanceAttachmentAuthority,
     applyAttachment,
+    attachmentAttempt,
+    inputQueue,
     port,
     onReady,
     requestResize,
     setAttachment,
-    setError,
     setIsAttaching,
     terminalFeed,
+    updateView,
     workspace,
   ]);
 
   const write = useCallback(
     (data: string): void => {
-      const authority = resizeAuthorityRef.current;
+      const authority = attachmentAuthorityRef.current;
       if (!mountedRef.current || activeFeedRef.current !== terminalFeed ||
         !workspace || !data || authority?.workspaceId !== workspace.id) return;
-      const bytes = new TextEncoder().encode(data);
       const isAttached = captureAttachment();
-      const isCurrent = () => isAttached() && resizeAuthorityRef.current === authority;
-      writeQueueRef.current = writeQueueRef.current
-        .then(() => isCurrent() ? port.write(workspace.id, bytes, authority.processGeneration, authority.attachmentGeneration) : undefined)
-        .catch((writeFailure) => {
-          if (isCurrent()) {
-            setError(terminalFailureMessage(writeFailure));
-          }
-        });
+      const isCurrent = () => isAttached() && attachmentAuthorityRef.current === authority;
+      const queued = inputQueue.submit(authority, data, async (bytes) => {
+        if (isCurrent())
+          await port.write(workspace.id, bytes, authority.processGeneration, authority.attachmentGeneration);
+      }, (writeFailure) => {
+        if (isCurrent()) setError(terminalFailureMessage(writeFailure));
+      });
+      if (!queued) setError("Terminal input is busy. Paste at most 64 KiB at a time.");
     },
-    [captureAttachment, port, terminalFeed, workspace],
+    [captureAttachment, inputQueue, port, setError, terminalFeed, workspace],
   );
 
   const resize = useCallback(
@@ -456,7 +476,7 @@ export function useAgentTerminal<Version extends number>({
       if (!mountedRef.current || activeFeedRef.current !== terminalFeed) return;
       terminalSizeRef.current = { cols, rows };
       terminalSizeRevisionRef.current += 1;
-      const authority = resizeAuthorityRef.current;
+      const authority = attachmentAuthorityRef.current;
       if (!workspace || !authority || authority.workspaceId !== workspace.id) return;
       requestResize(authority, cols, rows);
     },
@@ -465,7 +485,7 @@ export function useAgentTerminal<Version extends number>({
 
   const start = useCallback(async (): Promise<void> => {
     if (!mountedRef.current || !workspace || activeFeedRef.current !== terminalFeed) return;
-    const authority = resizeAuthorityRef.current;
+    const authority = attachmentAuthorityRef.current;
     const session = view.attachment?.session;
     if (!authority || !session || session.workspaceId !== workspace.id ||
         session.processGeneration !== authority.processGeneration ||
@@ -484,7 +504,7 @@ export function useAgentTerminal<Version extends number>({
       if (!current()) return;
       applyAttachment(next);
       if (terminalSizeRevisionRef.current !== sizeRevision) {
-        const authority = resizeAuthorityRef.current;
+        const authority = attachmentAuthorityRef.current;
         const latestSize = terminalSizeRef.current;
         if (authority) requestResize(authority, latestSize.cols, latestSize.rows);
       }
@@ -496,7 +516,7 @@ export function useAgentTerminal<Version extends number>({
 
   const stop = useCallback(async (expected: AgentTerminalProcessAuthority): Promise<void> => {
     if (!mountedRef.current || !workspace || activeFeedRef.current !== terminalFeed) return;
-    const authority = resizeAuthorityRef.current;
+    const authority = attachmentAuthorityRef.current;
     if (!authority || expected.workspaceId !== workspace.id ||
         authority.processGeneration !== expected.processGeneration ||
         authority.attachmentGeneration !== expected.attachmentGeneration) {
@@ -539,10 +559,12 @@ export function useAgentTerminal<Version extends number>({
     terminalFeed,
     isAttaching: view.isAttaching,
     error: view.error,
+    attachmentFailure: view.attachmentFailure,
     viewId: viewIdRef.current,
     write,
     resize,
     refresh,
+    retryAttachment,
     start,
     stop,
     openDetached,

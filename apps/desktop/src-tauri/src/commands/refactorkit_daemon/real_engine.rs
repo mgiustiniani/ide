@@ -37,6 +37,8 @@ use crate::commands::refactorkit::{
     authorize_location, find_installed_refactorkit, parse_location_line, reported_refactorkit_version,
     run_capped_command, CappedCommandOutput,
 };
+use crate::commands::workspace_registry::current_workspace_binding;
+#[cfg(test)]
 use crate::commands::workspace_registry::workspace_id_for_path;
 
 use super::application::validate_refactoring_target;
@@ -319,7 +321,7 @@ fn probe_help(path: &Path) -> String {
 
 pub(super) fn get_refactorkit_engine_capabilities() -> Result<RealEngineCapabilities, String> {
     let root = canonical_workspace()?;
-    let workspace_id = workspace_id_for_path(&root);
+    let workspace_id = current_workspace_binding(&root)?.workspace_id;
     match discover_real_engine() {
         Ok(probe) => Ok(real_engine_capabilities(&probe, &workspace_id)),
         Err(reason) => Ok(unavailable_real_engine_capabilities(&workspace_id, &reason)),
@@ -623,6 +625,7 @@ fn require_managed_operation_authority(
         RefactoringOperation::SafeDelete => "safeDelete",
         RefactoringOperation::FormatFile => "formatFile",
         RefactoringOperation::OrganizeImports => "organizeImports",
+        RefactoringOperation::CleanupFile => "cleanupFile",
         RefactoringOperation::BatchCleanup => "batchCleanup",
     };
     if java.is_some_and(|adapter| java_has_managed_operation(adapter, capability)) {
@@ -1288,8 +1291,8 @@ fn build_refactor_args(
     }
     let mut args: Vec<OsString> = Vec::new();
     match operation {
-        RefactoringOperation::BatchCleanup => {
-            return Err("Batch cleanup requires a synchronized Java project context.".into());
+        RefactoringOperation::BatchCleanup | RefactoringOperation::CleanupFile => {
+            return Err("Java cleanup requires a synchronized Java project context.".into());
         }
         RefactoringOperation::CreateMavenModule => {
             return Err(
@@ -1984,16 +1987,43 @@ mod tests {
     use super::*;
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
-    use std::sync::{Mutex, OnceLock};
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    type TestMutex<T> = Mutex<T>;
-    static ENGINE_LOCK: OnceLock<TestMutex<()>> = OnceLock::new();
-    fn engine_env_lock() -> std::sync::MutexGuard<'static, ()> {
-        ENGINE_LOCK
-            .get_or_init(|| TestMutex::new(()))
-            .lock()
-            .unwrap()
+    struct EngineEnvironment {
+        _lock: crate::test_environment::EnvironmentGuard<'static>,
+        home: PathBuf,
+        previous_home: Option<OsString>,
+    }
+
+    impl Drop for EngineEnvironment {
+        fn drop(&mut self) {
+            match &self.previous_home {
+                Some(value) => env::set_var("IDE_HOME", value),
+                None => env::remove_var("IDE_HOME"),
+            }
+            let _ = fs::remove_dir_all(&self.home);
+        }
+    }
+
+    fn engine_env_lock() -> EngineEnvironment {
+        // The engine tests rewrite the process-wide workspace registry and IDE_HOME, so they
+        // serialize on the same lock as the other daemon tests instead of a private one.
+        let lock = crate::commands::refactorkit_daemon::daemon_env_test_lock();
+        let root = canonical_workspace().unwrap();
+        let home = temp_workspace("registry-home");
+        register_engine_test_workspace(&home, &root);
+        let previous_home = env::var_os("IDE_HOME");
+        env::set_var("IDE_HOME", &home);
+        EngineEnvironment { _lock: lock, home, previous_home }
+    }
+
+    fn register_engine_test_workspace(home: &Path, root: &Path) {
+        let id = workspace_id_for_path(root);
+        fs::write(home.join("workspaces.json"), json!({
+            "version": 1,
+            "currentWorkspaceId": id,
+            "workspaces": [{"id": id, "name": "Workspace", "rootPath": root}]
+        }).to_string()).unwrap();
     }
 
     fn temp_workspace(label: &str) -> PathBuf {
@@ -2275,6 +2305,7 @@ mod tests {
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(root.join("pom.xml"), "<project><modelVersion>4.0.0</modelVersion><groupId>example</groupId><artifactId>sample</artifactId><version>1</version><properties><maven.compiler.release>21</maven.compiler.release></properties></project>").unwrap();
         crate::workspace::set_workspace_root_override(root.clone()).unwrap();
+        register_engine_test_workspace(&PathBuf::from(env::var_os("IDE_HOME").unwrap()), &root);
         env::set_var("IDE_REFACTORKIT_ENGINE", engine);
         let engine_capabilities = get_refactorkit_engine_capabilities().unwrap();
         assert!(engine_capabilities
@@ -2419,6 +2450,7 @@ mod tests {
         fs::write(root.join("src/main/java/example/A.java"), source).unwrap();
         fs::write(root.join("pom.xml"), "<project><modelVersion>4.0.0</modelVersion><groupId>example</groupId><artifactId>java-refactoring-fixture</artifactId><version>1.0</version><properties><maven.compiler.release>21</maven.compiler.release></properties></project>\n").unwrap();
         crate::workspace::set_workspace_root_override(root.clone()).unwrap();
+        register_engine_test_workspace(&PathBuf::from(env::var_os("IDE_HOME").unwrap()), &root);
         env::set_var("IDE_REFACTORKIT_ENGINE", engine);
         let state = RefactorKitDaemonState::default();
         let workspace = workspace_id();

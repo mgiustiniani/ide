@@ -44,7 +44,7 @@ export function HttpFileRequests(props: Props): JSX.Element {
       {parsed?.file && <>
         <label className="block">File request
           <select aria-label="HTTP file request" value={currentChoice?.index ?? ""} disabled={!workspaceId || busy}
-            className="ml-2 rounded border border-[var(--border-default)]"
+            className="ide-field ml-2 px-2 py-1"
             onChange={event => {
               const index = Number(event.target.value);
               if (!document || !workspaceId || event.target.value === "" || !parsed.file?.requests[index]) setChoice(null);

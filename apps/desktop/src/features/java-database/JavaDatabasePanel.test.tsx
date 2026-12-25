@@ -9,6 +9,7 @@ import type {
 import type { JavaDatabasePort as JavaDatabasePortContract } from "@ide/web-core/ports";
 import { describe, expect, it, vi } from "vitest";
 import { JavaDatabaseFeature } from "./JavaDatabaseFeature";
+import { SqlSavepoints } from "./SqlSavepoints";
 
 const schema: JavaDatabaseConnectionResult = {
   workspaceId: "workspace-one",
@@ -22,6 +23,25 @@ const schema: JavaDatabaseConnectionResult = {
 };
 
 describe("Java database panel", () => {
+  it("retires a savepoint confirmation when the session changes", () => {
+    const onTransaction = vi.fn(async () => {});
+    const session = {
+      sessionId: "old", autoCommit: false, supportsTransactions: true,
+      ddlCausesCommit: false, statementsSinceBoundary: 0, savepoints: [1, 2],
+    };
+    const view = render(<SqlSavepoints session={session} disabled={false}
+      onTransaction={onTransaction} buttonClass="" />);
+    fireEvent.click(screen.getByRole("button", { name: "Roll back to savepoint" }));
+    expect(screen.getByRole("group", { name: "Confirm savepoint action" })).toHaveTextContent("Savepoint 2");
+    view.rerender(<SqlSavepoints session={{ ...session, sessionId: "new" }} disabled={false}
+      onTransaction={onTransaction} buttonClass="" />);
+    expect(screen.queryByRole("button", { name: "Confirm rollback to savepoint" })).toBeNull();
+    expect(onTransaction).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Roll back to savepoint" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm rollback to savepoint" }));
+    expect(onTransaction).toHaveBeenCalledExactlyOnceWith("rollback-to", 2);
+  });
+
   it("requires explicit trust and submission, then refreshes schema and presents SQL results", async () => {
     let inspectionCount = 0;
     const inspect = vi

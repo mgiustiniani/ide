@@ -24,9 +24,8 @@ import {
   sameJavaProjectOperationContext,
   sameJavaProjectContextSettings,
   javaProjectContextAttestationMatches,
+  javaCleanupFormatterProfileOffered,
   javaContextRefactoringOffered,
-  javaSafeDeleteReferenceAnalysisQualified,
-  javaRefactoringMutationAuthorized,
   javaEditorRefactoringPreviewOffered,
   javaEditorMutationOffered,
   javaMutationSelectionOffered,
@@ -44,6 +43,22 @@ import {
   javaRefactoringTargetKind,
   supportsJavaRefactoringTarget,
 } from "./javaRefactoringAvailability";
+import {
+  savedJavaRefactoringApplyOffered,
+  savedJavaSafeDeletePlanQualified,
+  savedJavaRefactoringRollbackOffered,
+} from "./javaSavedRefactoringAvailability";
+import {
+  applySavedJavaRefactoring,
+  rollbackSavedJavaRefactoring,
+  type SavedJavaRefactoringEffects,
+} from "./javaSavedRefactoringTransactions";
+import {
+  discardJavaRefactoringPlan,
+  javaRefactoringPreviewRequest,
+  matchesJavaRefactoringPreview,
+  type JavaRefactoringSelection,
+} from "./javaRefactoringPlan";
 
 export type JavaRefactoringDialogStatus =
   | "idle"
@@ -72,23 +87,6 @@ export const JAVA_REFACTORING_STALE_CONTEXT =
   "The selected Java project context changed. Synchronize the project and preview again.";
 export const JAVA_SAFE_DELETE_REFERENCE_ANALYSIS_UNAVAILABLE =
   "Apply is unavailable because RefactorKit has not qualified complete project-wide reference analysis for safe delete, including build and resource files.";
-
-/** Internal workspace/request context carried by every live Java refactoring dialog. */
-export interface JavaRefactoringSelection {
-  expectedSelectionHash?: string;
-  editorMutationMode?: "durable-editor-owned";
-  editorDirtyPaths?: string[];
-  editorOverlay?: RefactorPreviewRequest["editorOverlay"];
-  projectContext?: JavaProjectOperationContext;
-  formatterProfile?: JavaFormatterProfile;
-  operation: RefactoringOperation;
-  target: RefactoringTarget;
-  workspaceId: string;
-  workspaceGeneration: number;
-  selectionGeneration: number;
-  requestId: string;
-  changeIntent?: RefactorKitChangeIntent;
-}
 
 export interface JavaRefactoringDialogState {
   editorRename?: { selectionHash: string; projectContext: JavaProjectOperationContext };
@@ -192,42 +190,6 @@ export interface JavaRefactoringController {
   resetWorkspace(): void;
 }
 
-function previewRequest(selection: JavaRefactoringSelection): RefactorPreviewRequest {
-  return {
-    operation: selection.operation,
-    target: selection.target,
-    authority: {
-      workspaceId: selection.workspaceId,
-      workspaceGeneration: selection.workspaceGeneration,
-    },
-    selectionGeneration: selection.selectionGeneration,
-    requestId: selection.requestId,
-    ...(selection.changeIntent ? { changeIntent: structuredClone(selection.changeIntent) } : {}),
-    ...(selection.projectContext ? { projectContext: selection.projectContext } : {}),
-    ...(selection.formatterProfile ? { formatterProfile: selection.formatterProfile } : {}),
-    ...(selection.editorOverlay ? { editorOverlay: selection.editorOverlay } : {}),
-    ...(selection.editorMutationMode ? { editorMutationMode: selection.editorMutationMode } : {}),
-    ...(selection.expectedSelectionHash ? { expectedSelectionHash: selection.expectedSelectionHash } : {}),
-  };
-}
-
-function discardRequest(plan: RefactorPreviewResult): {
-  planId: string;
-  requestId: string;
-  selectionGeneration: number;
-} & {
-  workspaceId: string;
-  workspaceGeneration: number;
-} {
-  return {
-    planId: plan.planId,
-    workspaceId: plan.authority.workspaceId,
-    workspaceGeneration: plan.authority.workspaceGeneration,
-    selectionGeneration: plan.selectionGeneration,
-    requestId: plan.requestId,
-  };
-}
-
 function errorMessage(error: unknown): string {
   return error instanceof Error && error.message ? error.message : "RefactorKit operation failed.";
 }
@@ -254,6 +216,9 @@ function captureOperationProjectContext(
     (operation === "create-gradle-module" || operation === "rename-gradle-module") &&
     selected?.context?.status === "partial" &&
     selected.context.modules.some((module) => module.providerId === "gradle-effective-v1");
+  if (
+    operation === "cleanup-file" && !javaContextRefactoringOffered(capabilities, operation, "preview")
+  ) return undefined;
   if (
     isFileLocalOperation(operation) &&
     selected?.settings.sdkHome.trim() &&
@@ -335,7 +300,28 @@ export function useJavaRefactoringController(
   const dialogRef = useRef<JavaRefactoringDialogState | null>(null);
   dialogRef.current = dialog;
   const dialogProviderRef = useRef(dependencies.refactorKit);
+  const providerOwnsReview = useCallback(
+    (provider = dialogProviderRef.current) =>
+      provider === dialogProviderRef.current && provider === editorDependenciesRef.current.refactorKit,
+    [],
+  );
   const mountedRef = useRef(true);
+  const ownsWorkspace = useCallback(
+    (selection: JavaRefactoringSelection) =>
+      mountedRef.current &&
+      workspaceIdRef.current === selection.workspaceId &&
+      currentWorkspaceGeneration() === selection.workspaceGeneration,
+    [currentWorkspaceGeneration],
+  );
+  const savedWriteEffects = useCallback(
+    (selection: JavaRefactoringSelection): SavedJavaRefactoringEffects => ({
+      isCurrent: () => ownsWorkspace(selection),
+      retireProjectContext: () => editorDependenciesRef.current.onSourceChanged?.(),
+      reconcileChanges: (changes, isCurrent) =>
+        editorDependenciesRef.current.reconcileChanges?.(changes, isCurrent),
+    }),
+    [ownsWorkspace],
+  );
   const retainedAppliedRef = useRef<{
     state: JavaRefactoringDialogState;
     provider: RefactorKitPort;
@@ -393,20 +379,29 @@ export function useJavaRefactoringController(
           provider: dialogProviderRef.current,
         };
       }
-      if (closeDialog) setDialog(null);
+      if (closeDialog) {
+        dialogRef.current = null;
+        setDialog(null);
+      }
       if (
         current?.plan?.planId &&
+        !writeInFlightRef.current &&
         current.status !== "applied" &&
         current.status !== "rollback-refused" &&
         current.status !== "rolled-back"
       ) {
-        void dependencies.refactorKit
-          .discardRefactoring(discardRequest(current.plan))
+        void discardJavaRefactoringPlan(dialogProviderRef.current, current.plan)
           .catch(() => undefined);
       }
     },
-    [dependencies.refactorKit, currentWorkspaceGeneration],
+    [currentWorkspaceGeneration],
   );
+
+  useEffect(() => {
+    if (providerOwnsReview()) return;
+    invalidate(true);
+    setSuccessMessage(null);
+  }, [dependencies.refactorKit, invalidate, providerOwnsReview]);
 
   const retainedGeneration = currentWorkspaceGeneration();
   useEffect(() => {
@@ -564,7 +559,9 @@ export function useJavaRefactoringController(
 
   const preview = useCallback(async (): Promise<void> => {
     const current = dialogRef.current;
-    if (!current || current.status !== "idle") return;
+    const provider = dialogProviderRef.current;
+    if (!current || current.status !== "idle" || writeInFlightRef.current || !providerOwnsReview(provider))
+      return;
     if (!supportsJavaRefactoringTarget(current.operation, current.target.kind)) {
       setDialog({
         ...current,
@@ -589,6 +586,7 @@ export function useJavaRefactoringController(
       if (
         [
           "batch-cleanup",
+          "cleanup-file",
           "extract-constant",
           "extract-variable",
           "inline-variable",
@@ -674,13 +672,11 @@ export function useJavaRefactoringController(
         current.operation === "move-member" ||
         (current.operation === "reorder-method-parameters" &&
           current.target.identity === "@cursor");
-      if (current.operation === "batch-cleanup") {
+      if (current.operation === "batch-cleanup" || current.operation === "cleanup-file") {
         if (!capture) throw new Error("The IDE cannot verify editor buffers before Java cleanup.");
         if (capture.documents.some((document) => document.isDirty))
           throw new Error("Save or discard open changes before reviewing Java cleanup.");
-        const capabilities = capabilitiesRef.current?.javaContextRefactoring?.operationCapabilities
-          ?.filter((entry) => entry.operation === "batchCleanup");
-        if (formatterProfile && (capabilities?.length !== 1 || capabilities[0].features?.formatterProfile !== true))
+        if (formatterProfile && !javaCleanupFormatterProfileOffered(capabilitiesRef.current, current.operation))
           throw new Error(
             "This RefactorKit runtime does not support Java Cleanup with the selected Eclipse formatter profile. Review individual file formatting instead.",
           );
@@ -792,7 +788,7 @@ export function useJavaRefactoringController(
       ...(current.editorRename ? { expectedSelectionHash: current.editorRename.selectionHash } : {}),
       ...(editorOverlay &&
       editorDependenciesRef.current.beginEditorTransaction &&
-      dependencies.refactorKit.editorTransaction &&
+      provider.editorTransaction &&
       javaEditorMutationOffered(capabilitiesRef.current, current.operation)
         ? { editorMutationMode: "durable-editor-owned" as const }
         : {}),
@@ -906,10 +902,10 @@ export function useJavaRefactoringController(
       return;
     }
     try {
-      state = await dependencies.refactorKit.previewRefactoring(previewRequest(selection));
+      state = await provider.previewRefactoring(javaRefactoringPreviewRequest(selection));
     } catch (error) {
       const message = errorMessage(error);
-      if (operationRef.current === operation) {
+      if (operationRef.current === operation && providerOwnsReview(provider)) {
         const currentSelection =
           workspaceIdRef.current === selection.workspaceId &&
           currentWorkspaceGeneration() === selection.workspaceGeneration &&
@@ -937,58 +933,29 @@ export function useJavaRefactoringController(
       return;
     }
 
+    const providerChanged = !providerOwnsReview(provider);
     const workspaceGenerationChanged =
       currentWorkspaceGeneration() !== selection.workspaceGeneration;
     if (
       operationRef.current !== operation ||
+      providerChanged ||
       selectionGenerationRef.current !== selection.selectionGeneration ||
       workspaceGenerationChanged ||
       !projectMatches(selection)
     ) {
-      if (operationRef.current === operation && workspaceGenerationChanged) {
+      if (operationRef.current === operation && (workspaceGenerationChanged || providerChanged)) {
         invalidate(true);
       } else if (operationRef.current === operation && !projectMatches(selection)) {
         setDialog({ ...current, status: "refused", message: JAVA_REFACTORING_STALE_CONTEXT });
       }
       // The returned plan belongs to a superseded request; discard it rather than
       // retain a plan the user can never review or apply.
-      void dependencies.refactorKit
-        .discardRefactoring(discardRequest(state))
-        .catch(() => undefined);
+      void discardJavaRefactoringPlan(provider, state).catch(() => undefined);
       return;
     }
 
     // The returned plan must be correlated to the exact request/workspace authority.
-    if (
-      state.authority.workspaceId !== selection.workspaceId ||
-      state.authority.workspaceGeneration !== selection.workspaceGeneration ||
-      state.selectionGeneration !== selection.selectionGeneration ||
-      state.requestId !== selection.requestId ||
-      state.operation !== selection.operation ||
-      state.target.kind !== selection.target.kind ||
-      state.target.path !== selection.target.path ||
-      state.target.identity !== selection.target.identity ||
-      state.target.selection?.start !== selection.target.selection?.start ||
-      state.target.selection?.end !== selection.target.selection?.end ||
-      !javaProjectContextAttestationMatches(selection.projectContext, state.projectContext) ||
-      (selection.editorOverlay &&
-        (!state.editorPreview ||
-          (state.applyEligibility.eligible &&
-            selection.editorMutationMode !== "durable-editor-owned") ||
-          state.editorPreview.mutationMode !== selection.editorMutationMode ||
-          state.editorPreview.baseSnapshotHash !== selection.projectContext?.snapshotHash ||
-          state.editorPreview.documents.length !== selection.editorOverlay.documents.length ||
-          selection.editorOverlay.documents.some(
-            (d) =>
-              !state.editorPreview!.documents.some(
-                (r) => r.path === d.path && r.version === d.version,
-              ),
-          ))) ||
-      (!selection.editorOverlay && state.editorPreview !== undefined) ||
-      (selection.projectContext &&
-        (typeof state.diffTruncated !== "boolean" ||
-          (state.diffTruncated && state.applyEligibility.eligible)))
-    ) {
+    if (!matchesJavaRefactoringPreview(selection, state)) {
       if (operationRef.current === operation) {
         setDialog({
           status: "refused",
@@ -1001,9 +968,7 @@ export function useJavaRefactoringController(
           message: JAVA_REFACTORING_STALE_SELECTION,
         });
       }
-      void dependencies.refactorKit
-        .discardRefactoring(discardRequest(state))
-        .catch(() => undefined);
+      void discardJavaRefactoringPlan(provider, state).catch(() => undefined);
       return;
     }
 
@@ -1026,9 +991,7 @@ export function useJavaRefactoringController(
         });
       }
       if (state.status === "stale") {
-        void dependencies.refactorKit
-          .discardRefactoring(discardRequest(state))
-          .catch(() => undefined);
+        void discardJavaRefactoringPlan(provider, state).catch(() => undefined);
       }
       return;
     }
@@ -1039,9 +1002,7 @@ export function useJavaRefactoringController(
       if (operationRef.current === operation) {
         setDialog({ ...current, status: "refused", selection, message: errorMessage(error) });
       }
-      void dependencies.refactorKit
-        .discardRefactoring(discardRequest(state))
-        .catch(() => undefined);
+      void discardJavaRefactoringPlan(provider, state).catch(() => undefined);
       return;
     }
 
@@ -1056,7 +1017,7 @@ export function useJavaRefactoringController(
         rollback: null,
       });
     }
-  }, [currentWorkspaceGeneration, dependencies.refactorKit, invalidate, projectMatches]);
+  }, [currentWorkspaceGeneration, invalidate, projectMatches, providerOwnsReview]);
 
   const openPreviewReference = useCallback<JavaRefactoringController["openPreviewReference"]>(
     async (plan, location, navigate) => {
@@ -1082,7 +1043,7 @@ export function useJavaRefactoringController(
         dialogRef.current === current;
       const contextIsCurrent = () =>
         dialogIsCurrent() &&
-        dialogProviderRef.current === editorDependenciesRef.current.refactorKit &&
+        providerOwnsReview() &&
         workspaceIdRef.current === selection.workspaceId &&
         currentWorkspaceGeneration() === selection.workspaceGeneration &&
         projectMatches(selection);
@@ -1113,7 +1074,7 @@ export function useJavaRefactoringController(
         if (dialogIsCurrent()) setDialog({ ...current, message: errorMessage(error) });
       }
     },
-    [currentWorkspaceGeneration, invalidate, projectMatches],
+    [currentWorkspaceGeneration, invalidate, projectMatches, providerOwnsReview],
   );
 
   const performEditorTransaction = useCallback(
@@ -1121,9 +1082,11 @@ export function useJavaRefactoringController(
       action: "apply" | "undo" | "recover",
       current: JavaRefactoringDialogState,
     ): Promise<void> => {
+      const provider = dialogProviderRef.current;
       const selection = current.selection,
         plan = current.plan;
       if (
+        !providerOwnsReview(provider) ||
         writeInFlightRef.current ||
         !selection?.projectContext ||
         !plan?.editorPreview ||
@@ -1133,7 +1096,7 @@ export function useJavaRefactoringController(
       const beginBuffers = editorDependenciesRef.current.beginEditorTransaction;
       if (
         !beginBuffers ||
-        !dependencies.refactorKit.editorTransaction ||
+        !provider.editorTransaction ||
         !javaEditorMutationOffered(capabilitiesRef.current, selection.operation)
       ) {
         setDialog({
@@ -1188,7 +1151,7 @@ export function useJavaRefactoringController(
               ? { transactionId: current.editorTransaction.transactionId }
               : {}),
           },
-          port: dependencies.refactorKit,
+          port: provider,
           beginBuffers,
           assertCurrent,
           documentLineage: selection.editorOverlay?.documents.map((d) => ({
@@ -1215,7 +1178,7 @@ export function useJavaRefactoringController(
           message =
             "The draft transformation completed, but some views could not be refreshed. Reactivate the affected tabs.";
         }
-        if (operationRef.current === operation) {
+        if (operationRef.current === operation && providerOwnsReview(provider)) {
           setDialog({
             ...current,
             status: action === "apply" ? "applied" : "undone",
@@ -1247,7 +1210,7 @@ export function useJavaRefactoringController(
             // The original transaction error remains authoritative; refreshing views cannot confirm it.
           }
         }
-        if (operationRef.current === operation)
+        if (operationRef.current === operation && providerOwnsReview(provider))
           setDialog({
             ...current,
             status: "error",
@@ -1262,7 +1225,7 @@ export function useJavaRefactoringController(
         setIsWriting(false);
       }
     },
-    [currentWorkspaceGeneration, dependencies.refactorKit],
+    [currentWorkspaceGeneration, providerOwnsReview],
   );
 
   const undoEditorTransaction = useCallback(async () => {
@@ -1279,8 +1242,13 @@ export function useJavaRefactoringController(
   const applyDisplayedPlan = useCallback(
     async (plan: RefactorPreviewResult): Promise<void> => {
       const current = dialogRef.current;
+      const selection = current?.selection;
+      const provider = dialogProviderRef.current;
       if (
         !current ||
+        !selection ||
+        !ownsWorkspace(selection) ||
+        !providerOwnsReview(provider) ||
         writeInFlightRef.current ||
         current.status !== "preview" ||
         !current.plan ||
@@ -1291,20 +1259,16 @@ export function useJavaRefactoringController(
           plan.editorPreview.mutationMode !== "durable-editor-owned") ||
         plan.diffTruncated === true ||
         plan.applyEligibility.blockers.length > 0 ||
-        plan.staleness.stale ||
-        currentWorkspaceGeneration() !== current.selection!.workspaceGeneration
+        plan.staleness.stale
       ) {
         return;
       }
-      const selection = current.selection!;
       if (
         !projectMatches(selection) ||
         !javaProjectContextAttestationMatches(selection.projectContext, plan.projectContext)
       ) {
         setDialog({ ...current, status: "refused", message: JAVA_REFACTORING_STALE_CONTEXT });
-        void dependencies.refactorKit
-          .discardRefactoring(discardRequest(plan))
-          .catch(() => undefined);
+        void discardJavaRefactoringPlan(provider, plan).catch(() => undefined);
         return;
       }
       if (
@@ -1322,7 +1286,7 @@ export function useJavaRefactoringController(
       }
       if (
         selection.operation === "safe-delete" &&
-        !javaSafeDeleteReferenceAnalysisQualified(capabilitiesRef.current)
+        !savedJavaSafeDeletePlanQualified(capabilitiesRef.current, plan, selection.projectContext)
       ) {
         setDialog({
           ...current,
@@ -1335,14 +1299,10 @@ export function useJavaRefactoringController(
         await performEditorTransaction("apply", current);
         return;
       }
-      const capability = capabilitiesRef.current?.generalRefactoring;
       if (
-        selection.projectContext
-          ? !javaContextRefactoringOffered(capabilitiesRef.current, plan.operation, "apply")
-          : !capability?.supported ||
-            !capability.apply ||
-            !capability.operations.includes(plan.operation) ||
-            !javaRefactoringMutationAuthorized(capabilitiesRef.current, plan.operation)
+        !savedJavaRefactoringApplyOffered(
+          capabilitiesRef.current, plan.operation, Boolean(selection.projectContext),
+        )
       ) {
         setDialog({
           ...current,
@@ -1359,6 +1319,10 @@ export function useJavaRefactoringController(
         release = editorDependenciesRef.current.beginWorkspaceWrite?.();
       } catch (error) {
         setDialog({ ...current, status: "refused", message: errorMessage(error) });
+        return;
+      }
+      if (!ownsWorkspace(selection) || !providerOwnsReview(provider)) {
+        release?.();
         return;
       }
 
@@ -1394,37 +1358,12 @@ export function useJavaRefactoringController(
         },
       };
 
-      let state: RefactorApplyResult;
-      let reconciliationMessage: string | undefined;
-      const matchesWorkspace = () =>
-        workspaceIdRef.current === selection.workspaceId &&
-        currentWorkspaceGeneration() === selection.workspaceGeneration;
+      const effects = savedWriteEffects(selection);
+      let completion: Awaited<ReturnType<typeof applySavedJavaRefactoring>>;
       try {
-        state = await dependencies.refactorKit.applyRefactoring(request);
-        if (
-          matchesWorkspace() &&
-          state.planId === plan.planId &&
-          state.operation === selection.operation &&
-          state.outcome === "applied" &&
-          (!selection.projectContext ||
-            state.appliedContextHash === selection.projectContext.contextHash)
-        ) {
-          try {
-            reconciliationMessage = await editorDependenciesRef.current.reconcileChanges?.(
-              state.changedFiles,
-              matchesWorkspace,
-            );
-          } catch {
-            reconciliationMessage =
-              "The refactoring was applied, but some editor views could not be refreshed. Compare open buffers with disk before saving.";
-          }
-        }
-        if (state.outcome === "applied" || state.outcome === "indeterminate") {
-          editorDependenciesRef.current.onSourceChanged?.();
-        }
+        completion = await applySavedJavaRefactoring(provider, request, effects);
       } catch (error) {
-        editorDependenciesRef.current.onSourceChanged?.();
-        if (operationRef.current === operation) {
+        if (operationRef.current === operation && effects.isCurrent() && providerOwnsReview(provider)) {
           setDialog({
             ...current,
             status: "error",
@@ -1438,24 +1377,20 @@ export function useJavaRefactoringController(
         setIsWriting(false);
       }
 
-      const workspaceGenerationChanged =
-        currentWorkspaceGeneration() !== selection.workspaceGeneration;
-      if (operationRef.current !== operation || workspaceGenerationChanged) {
-        if (operationRef.current === operation && workspaceGenerationChanged) {
+      const workspaceRetired = !effects.isCurrent();
+      if (
+        operationRef.current !== operation ||
+        workspaceRetired ||
+        !providerOwnsReview(provider)
+      ) {
+        if (operationRef.current === operation && workspaceRetired) {
           invalidate(true);
         }
         return;
       }
 
-      if (operationRef.current !== operation) return;
-
-      if (
-        state.planId !== plan.planId ||
-        state.operation !== selection.operation ||
-        (state.outcome === "applied" &&
-          selection.projectContext &&
-          state.appliedContextHash !== selection.projectContext.contextHash)
-      ) {
+      const { result: state, correlated, reconciliationMessage } = completion;
+      if (!correlated) {
         setDialog({
           ...current,
           status: "error",
@@ -1485,11 +1420,16 @@ export function useJavaRefactoringController(
       }
 
       if (state.outcome === "stale") {
+        if (selection.projectContext && projectMatches(selection)) {
+          editorDependenciesRef.current.onProjectContextStale?.();
+        }
         setDialog({
           ...current,
           status: "refused",
           result: state,
-          message: "RefactorKit rejected a stale plan; preview again.",
+          message: selection.projectContext
+            ? JAVA_REFACTORING_STALE_CONTEXT
+            : "RefactorKit rejected a stale plan; preview again.",
         });
         return;
       }
@@ -1513,36 +1453,39 @@ export function useJavaRefactoringController(
       });
     },
     [
-      currentWorkspaceGeneration,
-      dependencies.refactorKit,
       invalidate,
+      ownsWorkspace,
       projectMatches,
+      providerOwnsReview,
       performEditorTransaction,
+      savedWriteEffects,
     ],
   );
 
   const rollback = useCallback(
     async (result: RefactorApplyResult): Promise<void> => {
       const current = dialogRef.current;
+      const provider = dialogProviderRef.current;
       if (
         !current ||
+        !providerOwnsReview(provider) ||
         writeInFlightRef.current ||
         (current.status !== "applied" && current.status !== "rollback-refused") ||
         !current.selection ||
         result !== current.result ||
-        currentWorkspaceGeneration() !== current.selection.workspaceGeneration
+        !ownsWorkspace(current.selection)
       )
         return;
 
-      const capabilities = capabilitiesRef.current;
-      const general = capabilities?.generalRefactoring;
       // Rollback is exposed only when the provider advertises the transaction class
       // AND the applied result carries a correlated transaction identity.
       if (
-        !(current.selection.projectContext
-          ? javaContextRefactoringOffered(capabilities, current.selection.operation, "rollback") &&
-            result.appliedSnapshotHash
-          : general?.supported && general.rollback) ||
+        !savedJavaRefactoringRollbackOffered(
+          capabilitiesRef.current,
+          current.selection.operation,
+          Boolean(current.selection.projectContext),
+          result.appliedSnapshotHash,
+        ) ||
         !result.transactionId
       ) {
         if (current.status === "applied" || current.status === "rollback-refused") {
@@ -1570,6 +1513,10 @@ export function useJavaRefactoringController(
         setDialog({ ...current, message: errorMessage(error) });
         return;
       }
+      if (!ownsWorkspace(selection) || !providerOwnsReview(provider)) {
+        release?.();
+        return;
+      }
 
       const operation = ++operationRef.current;
       writeInFlightRef.current = true;
@@ -1592,41 +1539,12 @@ export function useJavaRefactoringController(
         requestId: `desktop-java-refactor-rollback-${++requestSequenceRef.current}`,
       };
 
-      let state: RefactorRollbackResult;
-      let reconciliationMessage: string | undefined;
-      const matchesWorkspace = () =>
-        workspaceIdRef.current === selection.workspaceId &&
-        currentWorkspaceGeneration() === selection.workspaceGeneration;
+      const effects = savedWriteEffects(selection);
+      let completion: Awaited<ReturnType<typeof rollbackSavedJavaRefactoring>>;
       try {
-        state = await dependencies.refactorKit.rollbackRefactoring(request);
-        if (
-          selection.projectContext &&
-          state.rolledBack &&
-          (state.rolledBackContextHash !== selection.projectContext.contextHash ||
-            state.restoredSnapshotHash !== selection.projectContext.snapshotHash)
-        )
-          throw new Error(
-            "Rollback write outcome is unknown: the original Java authority was not confirmed.",
-          );
-        if (
-          matchesWorkspace() &&
-          state.transactionId === result.transactionId &&
-          state.rolledBack
-        ) {
-          editorDependenciesRef.current.onSourceChanged?.();
-          try {
-            reconciliationMessage = await editorDependenciesRef.current.reconcileChanges?.(
-              state.changedFiles,
-              matchesWorkspace,
-            );
-          } catch {
-            reconciliationMessage =
-              "Rollback completed, but some editor views could not be refreshed. Compare open buffers with disk before saving.";
-          }
-        }
+        completion = await rollbackSavedJavaRefactoring(provider, request, effects);
       } catch (error) {
-        if (matchesWorkspace()) editorDependenciesRef.current.onSourceChanged?.();
-        if (operationRef.current === operation) {
+        if (operationRef.current === operation && effects.isCurrent() && providerOwnsReview(provider)) {
           setDialog({
             ...current,
             status: error instanceof RefactorRollbackNotStartedError ? "rollback-refused" : "error",
@@ -1643,10 +1561,12 @@ export function useJavaRefactoringController(
 
       if (
         operationRef.current !== operation ||
-        currentWorkspaceGeneration() !== selection.workspaceGeneration
+        !providerOwnsReview(provider) ||
+        !effects.isCurrent()
       )
         return;
 
+      const { result: state, reconciliationMessage } = completion;
       if (state.transactionId !== result.transactionId || !state.rolledBack) {
         setDialog({
           ...current,
@@ -1665,7 +1585,7 @@ export function useJavaRefactoringController(
       });
       setSuccessMessage(`Java refactoring rolled back. Transaction ${state.transactionId}.`);
     },
-    [currentWorkspaceGeneration, dependencies.refactorKit, requestSequenceRef],
+    [ownsWorkspace, providerOwnsReview, savedWriteEffects],
   );
 
   const discardDisplayedPlan = useCallback(() => invalidate(true), [invalidate]);

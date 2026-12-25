@@ -269,7 +269,7 @@ export function useEditorRecoveryController(dependencies: EditorRecoveryDependen
       // Preserve the old checkpoint until a separate explicit removal; a crash cannot erase it here.
       if (current(binding)) await flush();
     } catch {
-      if (current(binding))
+      if (current(binding) && request === reviewSequence.current)
         setError(
           replaced
             ? "The buffer was recovered, but language synchronization failed. It remains unsaved; reactivate the tab."

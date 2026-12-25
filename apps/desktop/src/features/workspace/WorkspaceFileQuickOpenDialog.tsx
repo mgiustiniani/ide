@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { WorkspaceFileSearchResult } from "@ide/contracts";
+import { useSearchResultAction } from "./useSearchResultAction";
 
 export interface WorkspaceFileQuickOpenDialogProps {
   readonly enabled: boolean;
@@ -9,8 +10,7 @@ export interface WorkspaceFileQuickOpenDialogProps {
     query: string,
     workspaceGeneration: number,
   ) => Promise<WorkspaceFileSearchResult>;
-  readonly onOpenFile: (path: string, workspaceGeneration: number) => Promise<void>;
-  readonly onOpen: () => void;
+  readonly onOpenFile: (path: string, workspaceGeneration: number, signal: AbortSignal) => Promise<void>;
   readonly onClose: () => void;
 }
 
@@ -20,112 +20,70 @@ export function WorkspaceFileQuickOpenDialog({
   workspaceGeneration,
   search,
   onOpenFile,
-  onOpen,
   onClose,
 }: WorkspaceFileQuickOpenDialogProps): JSX.Element | null {
   const inputRef = useRef<HTMLInputElement>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
-  const requestSequenceRef = useRef(0);
-  const callbacksRef = useRef({ enabled, open, onOpen, onClose });
   const [query, setQuery] = useState("");
   const [result, setResult] = useState<WorkspaceFileSearchResult | null>(null);
   const [selectedIndex, setSelectedIndex] = useState(0);
-  const [openingPath, setOpeningPath] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [searchError, setSearchError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  callbacksRef.current = { enabled, open, onOpen, onClose };
+  const activation = useSearchResultAction(enabled && open, workspaceGeneration, search, onClose);
 
   useEffect(() => {
-    const handleShortcut = (event: globalThis.KeyboardEvent) => {
-      if (
-        event.defaultPrevented ||
-        event.repeat ||
-        event.altKey ||
-        event.shiftKey ||
-        (!event.ctrlKey && !event.metaKey) ||
-        event.key.toLocaleLowerCase() !== "p" ||
-        !callbacksRef.current.enabled
-      )
-        return;
-
-      const target = event.target instanceof HTMLElement ? event.target : null;
-      const inQuickOpen = Boolean(target?.closest("[data-workspace-file-quick-open]"));
-      const inEditor = Boolean(target?.closest(".monaco-editor"));
-      if (
-        !inQuickOpen &&
-        !inEditor &&
-        target?.closest("input, textarea, select, [contenteditable='true']")
-      )
-        return;
-
-      event.preventDefault();
-      if (callbacksRef.current.open) callbacksRef.current.onClose();
-      else callbacksRef.current.onOpen();
-    };
-    window.addEventListener("keydown", handleShortcut, true);
-    return () => window.removeEventListener("keydown", handleShortcut, true);
-  }, []);
+    if (open && !enabled) onClose();
+  }, [enabled, open, onClose]);
 
   useEffect(() => {
-    if (!open) return;
-    previousFocusRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (!enabled || !open) return;
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setQuery("");
-    setResult(null);
     setSelectedIndex(0);
-    setOpeningPath(null);
-    setError(null);
-    requestAnimationFrame(() => inputRef.current?.focus());
-    return () => previousFocusRef.current?.focus();
-  }, [open]);
+    const frame = requestAnimationFrame(() => inputRef.current?.focus());
+    return () => {
+      cancelAnimationFrame(frame);
+      previousFocus?.focus();
+    };
+  }, [enabled, open]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const normalizedQuery = query.trim();
-    const request = ++requestSequenceRef.current;
-    if (!open || normalizedQuery.length === 0) {
-      setResult(null);
+    setResult(null);
+    setSearchError(null);
+    if (!enabled || !open || !normalizedQuery) {
       setLoading(false);
       return;
     }
 
+    let current = true;
     setLoading(true);
-    setResult(null);
-    setError(null);
     const timeout = window.setTimeout(() => {
-      void search(normalizedQuery, workspaceGeneration).then(
+      void Promise.resolve().then(() => current ? search(normalizedQuery, workspaceGeneration) : null).then(
         (response) => {
-          if (request !== requestSequenceRef.current || !callbacksRef.current.open) return;
+          if (!current) return;
           setResult(response);
           setSelectedIndex(0);
           setLoading(false);
         },
         (failure: unknown) => {
-          if (request !== requestSequenceRef.current || !callbacksRef.current.open) return;
-          setError(failure instanceof Error ? failure.message : "Workspace file search failed.");
-          setResult(null);
+          if (!current) return;
+          setSearchError(failure instanceof Error ? failure.message : "Workspace file search failed.");
           setLoading(false);
         },
       );
     }, 120);
 
-    return () => window.clearTimeout(timeout);
-  }, [open, query, search, workspaceGeneration]);
+    return () => {
+      current = false;
+      window.clearTimeout(timeout);
+    };
+  }, [enabled, open, query, search, workspaceGeneration]);
 
-  if (!open) return null;
+  if (!enabled || !open) return null;
 
   const files = result?.files ?? [];
-  const openSelectedFile = async (path: string) => {
-    if (!result || openingPath) return;
-    setOpeningPath(path);
-    setError(null);
-    try {
-      await onOpenFile(path, workspaceGeneration);
-      callbacksRef.current.onClose();
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "The file could not be opened.");
-      setOpeningPath(null);
-    }
-  };
+  const openSelectedFile = (path: string) => activation.run(signal => onOpenFile(path, workspaceGeneration, signal));
+  const error = activation.error ?? searchError;
 
   const handleInputKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.key === "ArrowDown" && files.length > 0) {
@@ -140,7 +98,7 @@ export function WorkspaceFileQuickOpenDialog({
       if (selected) void openSelectedFile(selected.path);
     } else if (event.key === "Escape") {
       event.preventDefault();
-      callbacksRef.current.onClose();
+      activation.close();
     }
   };
 
@@ -149,7 +107,7 @@ export function WorkspaceFileQuickOpenDialog({
       className="fixed inset-0 z-[90] flex items-start justify-center bg-black/55 px-4 pt-[12vh]"
       data-workspace-file-quick-open
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) callbacksRef.current.onClose();
+        if (event.target === event.currentTarget) activation.close();
       }}
     >
       <section
@@ -169,10 +127,11 @@ export function WorkspaceFileQuickOpenDialog({
             setQuery(event.currentTarget.value);
             setSelectedIndex(0);
             setResult(null);
-            setError(null);
+            activation.clearError();
           }}
           onKeyDown={handleInputKeyDown}
           placeholder="Type a file name or path…"
+          readOnly={activation.pending}
           ref={inputRef}
           role="combobox"
           aria-controls="workspace-file-quick-open-results"
@@ -190,7 +149,7 @@ export function WorkspaceFileQuickOpenDialog({
               aria-selected={index === selectedIndex}
               aria-label={`${file.name}, ${file.path}`}
               className={`flex w-full items-center justify-between gap-3 rounded px-3 py-2 text-left text-sm ${index === selectedIndex ? "bg-[var(--highlight-bg)] text-[var(--text-primary)]" : "text-[var(--text-secondary)] hover:bg-[var(--highlight-bg)] hover:text-[var(--text-primary)]"}`}
-              disabled={openingPath !== null}
+              disabled={activation.pending}
               data-path={file.path}
               id={`workspace-file-quick-open-option-${index}`}
               key={file.path}

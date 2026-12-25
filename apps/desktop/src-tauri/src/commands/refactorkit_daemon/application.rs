@@ -7,19 +7,69 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::commands::workspace_registry::workspace_id_for_path;
+use crate::commands::workspace_registry::current_workspace_binding;
 
 use super::capability_policy::*;
 use super::contract::*;
 use super::path_policy::*;
 use super::transport::*;
 
+const MAX_SEEN_DAEMON_PLAN_IDS: usize = 65_536;
+
 #[derive(Clone)]
 pub(super) struct Guard {
+    pub(super) kind: PlanKind,
     pub(super) workspace_id: String,
     pub(super) workspace_generation: u64,
     pub(super) selection_generation: u64,
     pub(super) request_id: String,
+}
+
+#[derive(Clone)]
+pub(super) enum PlanKind {
+    ExternalJavaImport,
+    JavaRefactoring {
+        operation: RefactoringOperation,
+        target: RefactoringTarget,
+    },
+}
+
+#[derive(Clone, Copy)]
+enum PlanFamily {
+    ExternalJavaImport,
+    JavaRefactoring,
+}
+
+fn require_plan_kind(guard: &Guard, expected: PlanFamily) -> Result<(), String> {
+    if !matches!(
+        (&guard.kind, expected),
+        (PlanKind::ExternalJavaImport, PlanFamily::ExternalJavaImport)
+            | (PlanKind::JavaRefactoring { .. }, PlanFamily::JavaRefactoring)
+    ) {
+        return Err("RefactorKit plan operation mismatch.".to_string());
+    }
+    Ok(())
+}
+
+fn require_reviewed_refactoring(
+    guard: &Guard,
+    operation: RefactoringOperation,
+    target: &RefactoringTarget,
+) -> Result<(), String> {
+    let PlanKind::JavaRefactoring {
+        operation: reviewed_operation,
+        target: reviewed_target,
+    } = &guard.kind
+    else {
+        return Err("RefactorKit plan operation mismatch.".to_string());
+    };
+    if *reviewed_operation != operation {
+        return Err("RefactorKit plan operation mismatch.".to_string());
+    }
+    if reviewed_target != target {
+        return Err("RefactorKit plan target mismatch.".to_string());
+    }
+    Ok(())
 }
 
 #[derive(Clone)]
@@ -68,6 +118,9 @@ pub(super) struct Manager {
     pub(super) plans: HashMap<String, Guard>,
     pub(super) transactions: HashMap<String, TransactionGuard>,
     pub(super) consumed_plans: HashSet<String>,
+    // Kept across daemon replacement and workspace switches so an old approval
+    // cannot match an unrelated plan after a provider reuses an identifier.
+    pub(super) seen_daemon_plan_ids: HashSet<String>,
     pub(super) engine_plans: HashMap<String, EnginePlanGuard>,
     pub(super) engine_transactions: HashMap<String, TransactionGuard>,
 }
@@ -98,7 +151,7 @@ pub fn get_refactorkit_capabilities(
     state: &RefactorKitDaemonState,
 ) -> Result<RefactorKitCapabilities, String> {
     let root = canonical_workspace()?;
-    let workspace_id = workspace_id_for_path(&root);
+    let workspace_id = current_workspace_binding(&root)?.workspace_id;
     let mut manager = lock(state)?;
     let current_matches = manager.session.as_mut().is_some_and(|session| {
         session.workspace_id == workspace_id
@@ -142,36 +195,64 @@ pub fn preview_refactorkit_external_java_import(
         request.workspace_generation,
         &root,
     )?;
-    let params = preview_params(&request.code, &target);
-    let raw = call(
-        &mut manager,
-        "java.importExternalClass",
-        params,
-        REQUEST_TIMEOUT,
-    )?;
-    let normalized = match normalize_plan(raw, &root, &request) {
+    preview_external_import_in_session(&mut manager, &root, &target, &request)
+}
+
+pub(super) fn preview_external_import_in_session(
+    manager: &mut Manager,
+    root: &Path,
+    target: &str,
+    request: &PreviewRequest,
+) -> Result<Value, String> {
+    let import = manager
+        .session
+        .as_ref()
+        .and_then(|session| session.capabilities.as_ref())
+        .map(|capabilities| &capabilities.java_import_external_class)
+        .ok_or_else(|| UNAVAILABLE.to_string())?;
+    if !import.supported || !import.target_directory || !import.preview {
+        return Err(UNAVAILABLE.to_string());
+    }
+    let apply_authorized = import.apply;
+    let apply_blocker = import
+        .reason
+        .clone()
+        .unwrap_or_else(|| UNAVAILABLE.to_string());
+    require_daemon_plan_capacity(manager)?;
+    let params = preview_params(&request.code, target);
+    let raw = call(manager, "java.importExternalClass", params, REQUEST_TIMEOUT)?;
+    let mut normalized = match normalize_plan(raw, root, request) {
         Ok(plan) => plan,
         Err(error) => {
             // A malformed preview may still have created a source-bearing pending plan in the
             // daemon. EOF clears it when the session is terminated.
-            reset(&mut manager);
+            reset(manager);
             return Err(error);
         }
     };
     let plan_id = string_field(&normalized, "planId")?.to_string();
+    reject_duplicate_daemon_plan(manager, &plan_id)?;
     let retained = normalized.get("status").and_then(Value::as_str) == Some("ready")
         && normalized
             .pointer("/applyEligibility/eligible")
             .and_then(Value::as_bool)
             == Some(true);
+    if retained && !apply_authorized {
+        normalized["applyEligibility"]["eligible"] = Value::Bool(false);
+        normalized["applyEligibility"]["blockers"]
+            .as_array_mut()
+            .ok_or_else(|| PROTOCOL_FAILED.to_string())?
+            .push(Value::String(apply_blocker));
+    }
     if retained {
         manager.plans.insert(
             plan_id,
             Guard {
-                workspace_id: request.workspace_id,
+                kind: PlanKind::ExternalJavaImport,
+                workspace_id: request.workspace_id.clone(),
                 workspace_generation: request.workspace_generation,
                 selection_generation: request.selection_generation,
-                request_id: request.request_id,
+                request_id: request.request_id.clone(),
             },
         );
     } else {
@@ -204,10 +285,12 @@ pub fn apply_refactorkit_plan(
         request.workspace_generation,
         &root,
     )?;
+    require_external_import_apply(&manager)?;
     let guard = manager
         .plans
         .get(&request.plan_id)
         .ok_or_else(|| "RefactorKit plan is stale or unknown.".to_string())?;
+    require_plan_kind(guard, PlanFamily::ExternalJavaImport)?;
     if !guard_matches(
         guard,
         &request.workspace_id,
@@ -247,6 +330,22 @@ pub fn apply_refactorkit_plan(
     Ok(result)
 }
 
+pub(super) fn require_external_import_apply(manager: &Manager) -> Result<(), String> {
+    let import = manager
+        .session
+        .as_ref()
+        .and_then(|session| session.capabilities.as_ref())
+        .map(|capabilities| &capabilities.java_import_external_class)
+        .ok_or_else(|| UNAVAILABLE.to_string())?;
+    if !import.apply {
+        return Err(import
+            .reason
+            .clone()
+            .unwrap_or_else(|| UNAVAILABLE.to_string()));
+    }
+    Ok(())
+}
+
 pub fn discard_refactorkit_plan(
     request: DiscardRequest,
     state: &RefactorKitDaemonState,
@@ -263,6 +362,7 @@ pub fn discard_refactorkit_plan(
         .plans
         .get(&request.plan_id)
         .ok_or_else(|| "RefactorKit plan is stale or unknown.".to_string())?;
+    require_plan_kind(guard, PlanFamily::ExternalJavaImport)?;
     if !guard_matches(
         guard,
         &request.workspace_id,
@@ -317,12 +417,31 @@ pub fn rollback_refactorkit_transaction(
         request.workspace_generation,
         &root,
     )?;
-    let raw = call(
-        &mut manager,
+    let response = session_call_detailed(
+        manager.session.as_mut().ok_or_else(|| SESSION_FAILED.to_string())?,
         "patch.rollback",
         transaction_params(&request.transaction_id),
         REQUEST_TIMEOUT,
-    )?;
+    );
+    let raw = match response {
+        Ok(raw) => raw,
+        Err(error) if is_rollback_conflict(&error) => {
+            return Ok(json!({
+                "transactionId": request.transaction_id,
+                "rolledBack": false,
+                "changedFiles": [],
+                "diagnostics": [{
+                    "severity": "warning",
+                    "code": "rollback.conflict",
+                    "message": "Files changed after the operation. Resolve the conflicting changes before retrying Undo."
+                }]
+            }));
+        }
+        Err(error) => {
+            reset_daemon(&mut manager);
+            return Err(error.message().to_string());
+        }
+    };
     let result = match normalize_rollback(raw, &root, &request.transaction_id) {
         Ok(result) => result,
         Err(error) => {
@@ -338,6 +457,12 @@ pub fn rollback_refactorkit_transaction(
         manager.transactions.remove(&request.transaction_id);
     }
     Ok(result)
+}
+
+pub(super) fn is_rollback_conflict(error: &SessionCallError) -> bool {
+    error.kind == SessionCallErrorKind::Rejected
+        && error.rpc_code == Some(-32005)
+        && error.rpc_refusal_code.as_deref() == Some("rollback.conflict")
 }
 
 pub fn preview_refactoring(
@@ -360,6 +485,7 @@ pub fn preview_refactoring(
         request.authority.workspace_generation,
         &root,
     )?;
+    require_daemon_plan_capacity(&manager)?;
     let raw = call(
         &mut manager,
         "java.refactor.preview",
@@ -374,6 +500,7 @@ pub fn preview_refactoring(
         }
     };
     let plan_id = string_field(&normalized, "planId")?.to_string();
+    reject_duplicate_daemon_plan(&mut manager, &plan_id)?;
     let retained = normalized.get("status").and_then(Value::as_str) == Some("ready")
         && normalized
             .pointer("/applyEligibility/eligible")
@@ -383,6 +510,10 @@ pub fn preview_refactoring(
         manager.plans.insert(
             plan_id,
             Guard {
+                kind: PlanKind::JavaRefactoring {
+                    operation: request.operation,
+                    target: request.target,
+                },
                 workspace_id: request.authority.workspace_id,
                 workspace_generation: request.authority.workspace_generation,
                 selection_generation: request.selection_generation,
@@ -429,6 +560,7 @@ pub fn apply_refactoring(
         .plans
         .get(&request.plan_id)
         .ok_or_else(|| "RefactorKit plan is stale or unknown.".to_string())?;
+    require_reviewed_refactoring(guard, request.operation, &request.target)?;
     if !guard_matches(
         guard,
         &request.authority.workspace_id,
@@ -538,6 +670,7 @@ pub fn discard_refactoring(
         .plans
         .get(&request.plan_id)
         .ok_or_else(|| "RefactorKit plan is stale or unknown.".to_string())?;
+    require_plan_kind(guard, PlanFamily::JavaRefactoring)?;
     if !guard_matches(
         guard,
         &request.workspace_id,
@@ -763,6 +896,30 @@ pub(super) fn call(
 pub(super) fn consume_plan(manager: &mut Manager, plan_id: &str) {
     manager.plans.remove(plan_id);
     manager.consumed_plans.insert(plan_id.to_string());
+}
+
+fn reject_duplicate_daemon_plan(manager: &mut Manager, plan_id: &str) -> Result<(), String> {
+    if manager.seen_daemon_plan_ids.contains(plan_id)
+        || manager.plans.contains_key(plan_id)
+        || manager.consumed_plans.contains(plan_id)
+    {
+        // The daemon may already have replaced the first plan under this ID. Neither
+        // preview can be safely applied or discarded through the shared session.
+        reset_daemon(manager);
+        return Err(PROTOCOL_FAILED.to_string());
+    }
+    manager.seen_daemon_plan_ids.insert(plan_id.to_string());
+    Ok(())
+}
+
+fn require_daemon_plan_capacity(manager: &Manager) -> Result<(), String> {
+    if manager.seen_daemon_plan_ids.len() >= MAX_SEEN_DAEMON_PLAN_IDS {
+        return Err(
+            "The RefactorKit plan limit has been reached. Restart the IDE to request another preview."
+                .to_string(),
+        );
+    }
+    Ok(())
 }
 
 pub(super) fn guard_matches(

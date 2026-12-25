@@ -1,8 +1,9 @@
 import type { JavaSignatureQueryResult } from "@ide/contracts";
 
-export function JavaSignatureNotice({ notice, dismiss }: {
+export function JavaSignatureNotice({ notice, dismiss, openJavaProject }: {
   notice: { status: "loading" } | JavaSignatureQueryResult;
   dismiss(): void;
+  openJavaProject?(): void;
 }) {
   const active = notice.status === "ready" ? notice.activeParameter : null;
   return (
@@ -21,6 +22,10 @@ export function JavaSignatureNotice({ notice, dismiss }: {
       <button type="button" className="underline" onClick={dismiss}>
         {notice.status === "loading" ? "Cancel" : "Dismiss"}
       </button>
+      {openJavaProject && <button type="button" className="shrink-0 underline" onClick={() => {
+        dismiss();
+        openJavaProject();
+      }}>Open Java Project</button>}
     </div>
   );
 }

@@ -5,6 +5,36 @@ import {
   useJavaWorkspaceSymbolSearchShortcut,
 } from "./useJavaWorkspaceSymbolSearchShortcut";
 
+it.each(["native", "workbench"])("leaves Java search shortcuts alone while a %s modal is open", kind => {
+  const openSymbols = vi.fn();
+  const openTextSearch = vi.fn();
+  renderHook(() => {
+    useJavaWorkspaceSymbolSearchShortcut(openSymbols);
+    useJavaProjectTextSearchShortcut(openTextSearch);
+  });
+  const modal = document.createElement(kind === "native" ? "dialog" : "section");
+  if (kind === "native") modal.setAttribute("open", "");
+  else {
+    modal.setAttribute("role", "dialog");
+    modal.setAttribute("aria-modal", "true");
+  }
+  const button = document.createElement("button");
+  modal.append(button);
+  document.body.append(modal);
+  try {
+    expect(key({ ctrlKey: true }, button).defaultPrevented).toBe(false);
+    expect(key({ key: "f", ctrlKey: true, shiftKey: true }, button).defaultPrevented).toBe(false);
+    expect(openSymbols).not.toHaveBeenCalled();
+    expect(openTextSearch).not.toHaveBeenCalled();
+  } finally {
+    modal.remove();
+  }
+  expect(key({ ctrlKey: true }).defaultPrevented).toBe(true);
+  expect(key({ key: "f", ctrlKey: true, shiftKey: true }).defaultPrevented).toBe(true);
+  expect(openSymbols).toHaveBeenCalledOnce();
+  expect(openTextSearch).toHaveBeenCalledOnce();
+});
+
 function key(options: KeyboardEventInit & { initiallyPrevented?: boolean }, target?: EventTarget) {
   const { initiallyPrevented, ...keyboardOptions } = options;
   const event = new KeyboardEvent("keydown", {

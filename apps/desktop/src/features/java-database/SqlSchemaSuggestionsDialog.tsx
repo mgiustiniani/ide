@@ -78,7 +78,7 @@ export function SqlSchemaSuggestionsDialog({
             setFilter(e.target.value);
             setSelected(0);
           }}
-          className="w-full rounded border border-[var(--border-default)] bg-[var(--surface-primary)] p-2"
+          className="w-full ide-field p-2"
         />
         {!result.available ? (
           <p role="status">
@@ -111,7 +111,7 @@ export function SqlSchemaSuggestionsDialog({
             >
               <button
                 type="button"
-                className="w-full p-2 text-left hover:bg-[var(--surface-primary)]"
+                className="w-full p-2 text-left hover:bg-[var(--highlight-bg)]"
                 aria-label={`Insert ${item.kind} ${item.label}`}
                 onClick={() => onSelect(item)}
               >

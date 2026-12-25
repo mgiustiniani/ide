@@ -1,11 +1,14 @@
 //! Linux PTY ownership is an OS session plus a captured process start time and TTY.
 //! Commands can leave that OS session deliberately; this is lifecycle management, not confinement.
-use super::super::workspace_registry::current_workspace_binding_is_current;
+use self::output::{PtyOutput, BUFFER_SIZE};
+use super::super::workspace_registry::{
+    active_workspace_generation, current_workspace_binding_is_current,
+};
 use super::*;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::HashMap,
     fs,
     os::fd::{AsRawFd, FromRawFd, OwnedFd},
     os::unix::fs::PermissionsExt,
@@ -17,8 +20,9 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-const OUTPUT_LIMIT: usize = 1024 * 1024;
-const READ_LIMIT: usize = 64 * 1024;
+#[path = "linux_output.rs"]
+mod output;
+
 const INPUT_LIMIT: usize = 4096;
 const MAX_SESSIONS: usize = 8;
 const MAX_LAUNCH_IDS: usize = 65_536;
@@ -53,6 +57,43 @@ struct Registry {
     sessions: HashMap<String, Arc<Session>>,
     used_launch_ids: HashMap<String, Option<String>>,
     owner: Option<(CurrentWorkspaceBinding, Context)>,
+    harnesses: harness::HarnessCatalog,
+}
+impl Registry {
+    fn require_owner(
+        &self,
+        binding: &CurrentWorkspaceBinding,
+        context: &Context,
+    ) -> Result<(), String> {
+        if self.owner.as_ref().is_some_and(|(root, owner)| root == binding && owner == context) {
+            return Ok(());
+        }
+        Err("The terminal renderer authority is stale. Refresh the terminal provider.".into())
+    }
+
+    fn launch_executable(
+        &self,
+        binding: &CurrentWorkspaceBinding,
+        request: &StartRequest,
+    ) -> Result<String, String> {
+        match (
+            request.harness,
+            request.shell.as_deref(),
+            request.harness_discovery_id.as_deref(),
+        ) {
+            (Some(kind), None, Some(id)) => self.harnesses.resolve(
+                kind,
+                id,
+                &binding.canonical_root,
+                &std::env::var_os("PATH").unwrap_or_default(),
+            ),
+            (Some(_), Some(_), _) => Err("Choose a shell or an agent harness.".into()),
+            (Some(_), None, None) => Err("Refresh agents before starting an agent harness.".into()),
+            (None, _, Some(_)) => Err("A shell launch cannot select an agent executable.".into()),
+            (None, Some(path), None) => shell_path(path),
+            (None, None, None) => default_shell(),
+        }
+    }
 }
 fn reserve_session_id(
     registry: &mut Registry,
@@ -77,6 +118,7 @@ struct Session {
     id: String,
     shell: String,
     harness: Option<super::TerminalHarness>,
+    _configuration_directory: Option<session_directory::PrivateSessionDirectory>,
     cwd: String,
     owner: ProcessIdentity,
     runtime: Mutex<RuntimeState>,
@@ -86,11 +128,11 @@ struct Session {
 struct RuntimeState {
     master: Option<Box<dyn MasterPty + Send>>,
     child: Box<dyn Child + Send + Sync>,
-    output: VecDeque<u8>,
-    cursor: u64,
+    output: PtyOutput,
     cols: u16,
     rows: u16,
     state: String,
+    exit_observed: bool,
     exit_code: Option<u32>,
     error: Option<String>,
 }
@@ -167,31 +209,53 @@ fn signal(owner: &ProcessIdentity, member: &ProcessIdentity, sig: i32) -> Result
     }
     Ok(())
 }
-fn cleanup(owner: &ProcessIdentity) -> Result<(), String> {
+fn wait_for_processes(
+    owner: &ProcessIdentity,
+    duration: Duration,
+    include: impl Fn(&ProcessIdentity) -> bool,
+    drain_output: &mut impl FnMut(),
+) {
+    let deadline = Instant::now() + duration;
+    while Instant::now() < deadline {
+        drain_output();
+        if !members(owner).iter().any(&include) {
+            return;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn cleanup(owner: &ProcessIdentity, mut drain_output: impl FnMut()) -> Result<(), String> {
     // Let the interactive shell reap foreground/background children before stopping the shell.
     for member in members(owner).into_iter().filter(|p| p.pid != owner.pid) {
         signal(owner, &member, libc::SIGTERM)?;
         signal(owner, &member, libc::SIGCONT)?;
     }
-    let child_deadline = Instant::now() + Duration::from_millis(200);
-    while Instant::now() < child_deadline && members(owner).iter().any(|p| p.pid != owner.pid) {
-        thread::sleep(Duration::from_millis(10));
-    }
+    wait_for_processes(
+        owner,
+        Duration::from_millis(200),
+        |p| p.pid != owner.pid,
+        &mut drain_output,
+    );
     for member in members(owner) {
         signal(owner, &member, libc::SIGTERM)?;
         signal(owner, &member, libc::SIGCONT)?;
     }
-    let deadline = Instant::now() + Duration::from_millis(500);
-    while Instant::now() < deadline && !members(owner).is_empty() {
-        thread::sleep(Duration::from_millis(10));
-    }
+    wait_for_processes(
+        owner,
+        Duration::from_millis(500),
+        |_| true,
+        &mut drain_output,
+    );
     for member in members(owner) {
         signal(owner, &member, libc::SIGKILL)?;
     }
-    let deadline = Instant::now() + Duration::from_millis(500);
-    while Instant::now() < deadline && !members(owner).is_empty() {
-        thread::sleep(Duration::from_millis(10));
-    }
+    wait_for_processes(
+        owner,
+        Duration::from_millis(500),
+        |_| true,
+        &mut drain_output,
+    );
     if members(owner).is_empty() {
         Ok(())
     } else {
@@ -241,18 +305,7 @@ impl Session {
             .runtime
             .lock()
             .map_err(|_| "Terminal state is unavailable.")?;
-        if cursor > state.cursor {
-            return Err("Terminal output cursor is stale or invalid.".into());
-        }
-        let first = state.cursor - state.output.len() as u64;
-        let start = cursor.max(first);
-        let bytes: Vec<_> = state
-            .output
-            .iter()
-            .skip((start - first) as usize)
-            .take(READ_LIMIT)
-            .copied()
-            .collect();
+        let output = state.output.chunk_at(cursor)?;
         Ok(Snapshot {
             workspace_id: self.context.workspace_id.clone(),
             generation: self.context.generation,
@@ -265,11 +318,11 @@ impl Session {
             cwd: self.cwd.clone(),
             cols: state.cols,
             rows: state.rows,
-            data_base64: STANDARD.encode(&bytes),
-            first_cursor: start,
-            next_cursor: start + bytes.len() as u64,
-            end_cursor: state.cursor,
-            reset: cursor < first,
+            data_base64: output.data_base64,
+            first_cursor: output.first_cursor,
+            next_cursor: output.next_cursor,
+            end_cursor: output.end_cursor,
+            reset: output.reset,
             exit_code: state.exit_code,
             error: state.error.clone(),
         })
@@ -279,14 +332,23 @@ impl Session {
             .stopping
             .lock()
             .map_err(|_| "Terminal stop state is unavailable.")?;
-        let was_running = self
-            .runtime
-            .lock()
-            .map_err(|_| "Terminal state is unavailable.")?
-            .state
-            == "running";
-        self.cancelled.store(true, Ordering::Release);
-        let result = cleanup(&self.owner);
+        let was_running = {
+            let runtime = self
+                .runtime
+                .lock()
+                .map_err(|_| "Terminal state is unavailable.")?;
+            self.cancelled.store(true, Ordering::Release);
+            runtime.state == "running"
+        };
+        // After cancellation, Stop owns the PTY reader. Keep draining while a
+        // signalled process can still write, so exit handlers can finish.
+        let mut bytes = [0; BUFFER_SIZE];
+        let mut output_failed = false;
+        let result = cleanup(&self.owner, || {
+            if let Ok(mut runtime) = self.runtime.lock() {
+                output_failed |= runtime.output.drain(&mut bytes).is_err();
+            }
+        });
         let mut runtime = self
             .runtime
             .lock()
@@ -299,7 +361,8 @@ impl Session {
                     break;
                 }
                 Ok(None) if Instant::now() < reap_deadline => {
-                    thread::sleep(Duration::from_millis(5))
+                    output_failed |= runtime.output.drain(&mut bytes).is_err();
+                    thread::sleep(Duration::from_millis(5));
                 }
                 Ok(None) => {
                     runtime.error =
@@ -314,9 +377,20 @@ impl Session {
                 }
             }
         }
+        if (runtime.output.close(&mut bytes).is_err() || output_failed) && runtime.error.is_none() {
+            runtime.error = Some("Cannot read the terminal's final output.".into());
+            runtime.state = "failed".into();
+        }
         runtime.master.take();
         if (was_running || runtime.state == "running") && runtime.error.is_none() {
-            runtime.state = if result.is_ok() { "stopped" } else { "failed" }.into();
+            runtime.state = if result.is_err() {
+                "failed"
+            } else if runtime.exit_observed {
+                "exited"
+            } else {
+                "stopped"
+            }
+            .into();
         }
         if let Err(error) = &result {
             runtime.error = Some(error.clone());
@@ -333,6 +407,43 @@ impl Session {
     }
 }
 impl Sessions {
+    pub(super) fn resolve_harness(
+        &self,
+        binding: &CurrentWorkspaceBinding,
+        context: &Context,
+        kind: TerminalHarness,
+        discovery_id: &str,
+    ) -> Result<String, String> {
+        let registry = self.0.lock().map_err(|_| "Terminal sessions are unavailable.")?;
+        registry.require_owner(binding, context)?;
+        registry.harnesses.resolve(
+            kind, discovery_id, &binding.canonical_root,
+            &std::env::var_os("PATH").unwrap_or_default(),
+        )
+    }
+
+    pub(super) fn require_owner(
+        &self,
+        binding: &CurrentWorkspaceBinding,
+        context: &Context,
+    ) -> Result<(), String> {
+        let registry = self.0.lock().map_err(|_| "Terminal sessions are unavailable.")?;
+        registry.require_owner(binding, context)
+    }
+
+    pub(super) fn discover_harnesses(
+        &self,
+        binding: &CurrentWorkspaceBinding,
+        context: &Context,
+    ) -> Result<Vec<HarnessCapability>, String> {
+        let mut registry = self.0.lock().map_err(|_| "Terminal sessions are unavailable.")?;
+        registry.require_owner(binding, context)?;
+        registry.harnesses.refresh(
+            &binding.canonical_root,
+            &std::env::var_os("PATH").unwrap_or_default(),
+        )
+    }
+
     pub(super) fn claim(
         &self,
         binding: CurrentWorkspaceBinding,
@@ -354,6 +465,7 @@ impl Sessions {
         }
         registry.sessions.clear();
         registry.used_launch_ids.clear();
+        registry.harnesses.clear();
         registry.owner = Some((binding, context.clone()));
         Ok(())
     }
@@ -395,25 +507,11 @@ impl Sessions {
             .to_str()
             .ok_or("The terminal directory is not UTF-8.")?
             .to_owned();
-        let shell = match (request.harness, request.shell.as_deref()) {
-            (Some(_), Some(_)) => return Err("Choose a shell or an agent harness.".into()),
-            (Some(id), None) => super::harness::resolve(id, &binding.canonical_root)?,
-            (None, Some(path)) => shell_path(path)?,
-            (None, None) => default_shell()?,
-        };
         let mut sessions = self
             .0
             .lock()
             .map_err(|_| "Terminal sessions are unavailable.")?;
-        if !sessions
-            .owner
-            .as_ref()
-            .is_some_and(|(root, owner)| *root == binding && *owner == request.context)
-        {
-            return Err(
-                "The terminal renderer authority is stale. Refresh the terminal provider.".into(),
-            );
-        }
+        sessions.require_owner(&binding, &request.context)?;
         if sessions.sessions.len() >= MAX_SESSIONS {
             return Err(
                 "Close a terminal before opening another; at most eight sessions are retained."
@@ -427,20 +525,29 @@ impl Sessions {
             }
         }
         let id = launch_session_id(request.launch_id.as_deref())?;
+        let shell = sessions.launch_executable(&binding, &request)?;
         reserve_session_id(
             &mut sessions,
             &id,
             request.launch_id.is_some(),
             request.recovery_id.as_deref(),
         )?;
+        let mut command = CommandBuilder::new(&shell);
+        let configuration_directory = match request.harness {
+            Some(harness) => harness.configure(
+                &mut command,
+                request.local_model.as_ref(),
+                &binding.canonical_root,
+            )?,
+            None if request.local_model.is_none() => {
+                command.arg("-i");
+                None
+            }
+            None => return Err("Select an agent harness before configuring a local model.".into()),
+        };
         let pair = native_pty_system()
             .openpty(dimensions)
             .map_err(|_| "Cannot open a native PTY.")?;
-        let mut command = CommandBuilder::new(&shell);
-        match request.harness {
-            Some(id) => command.args(id.arguments()),
-            None => command.arg("-i"),
-        }
         command.cwd(&cwd);
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");
@@ -465,20 +572,9 @@ impl Sessions {
                 }
                 thread::sleep(Duration::from_millis(5));
             };
-            let fd = pair
-                .master
-                .as_raw_fd()
-                .ok_or("The native PTY descriptor is unavailable.")?;
-            let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-            if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0
-            {
-                return Err("Cannot configure nonblocking terminal input.");
-            }
-            let duplicate = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 3) };
-            if duplicate < 0 {
-                return Err("Cannot duplicate the native PTY descriptor.");
-            }
-            Ok((owner, unsafe { OwnedFd::from_raw_fd(duplicate) }))
+            let reader = super::super::pty_io::nonblocking_reader(&*pair.master)
+                .map_err(|_| "Cannot configure the nonblocking terminal transport.")?;
+            Ok((owner, reader))
         })();
         let (owner, reader) = match setup {
             Ok(values) => values,
@@ -494,16 +590,17 @@ impl Sessions {
             id: id.clone(),
             shell,
             harness: request.harness,
+            _configuration_directory: configuration_directory,
             cwd: cwd_text,
             owner,
             runtime: Mutex::new(RuntimeState {
                 master: Some(pair.master),
                 child,
-                output: VecDeque::new(),
-                cursor: 0,
+                output: PtyOutput::new(reader),
                 cols: request.cols,
                 rows: request.rows,
                 state: "running".into(),
+                exit_observed: false,
                 exit_code: None,
                 error: None,
             }),
@@ -512,7 +609,7 @@ impl Sessions {
         });
         sessions.sessions.insert(id, session.clone());
         let background = session.clone();
-        thread::spawn(move || monitor(background, reader));
+        thread::spawn(move || monitor(background));
         session.snapshot(0)
     }
     pub(super) fn cancel_launch(
@@ -564,12 +661,36 @@ impl Sessions {
         }
         Ok(session.clone())
     }
-    pub(super) fn read(
+    #[cfg(test)]
+    fn read(
         &self,
         binding: &CurrentWorkspaceBinding,
         request: &SessionRequest,
     ) -> Result<Snapshot, String> {
         self.get(binding, request)?.snapshot(request.cursor)
+    }
+    pub(super) fn read_authorized(
+        &self,
+        request: &SessionRequest,
+        mut authorize: impl FnMut() -> Result<CurrentWorkspaceBinding, String>,
+    ) -> Result<Snapshot, String> {
+        let (binding, generation, session) = with_root_activation(|| {
+            let binding = authorize()?;
+            let generation = active_workspace_generation();
+            let session = self.get(&binding, request)?;
+            Ok((binding, generation, session))
+        })?;
+        let snapshot = session.snapshot(request.cursor);
+        with_root_activation(|| {
+            if authorize()? != binding
+                || active_workspace_generation() != generation
+                || !Arc::ptr_eq(&self.get(&binding, request)?, &session)
+            {
+                return Err("The terminal request belongs to a stale workspace session.".into());
+            }
+            Ok(())
+        })?;
+        snapshot
     }
     pub(super) fn write(
         &self,
@@ -674,6 +795,7 @@ impl Sessions {
             Ok(mut sessions) => {
                 sessions.owner = None;
                 sessions.used_launch_ids.clear();
+                sessions.harnesses.clear();
                 std::mem::take(&mut sessions.sessions)
             }
             Err(_) => return,
@@ -683,8 +805,8 @@ impl Sessions {
         }
     }
 }
-fn monitor(session: Arc<Session>, reader: OwnedFd) {
-    let mut bytes = [0_u8; 8192];
+fn monitor(session: Arc<Session>) {
+    let mut bytes = [0_u8; BUFFER_SIZE];
     let mut last_authority_check = Instant::now();
     loop {
         if session.cancelled.load(Ordering::Acquire) {
@@ -697,51 +819,29 @@ fn monitor(session: Arc<Session>, reader: OwnedFd) {
             }
             last_authority_check = Instant::now();
         }
-        let count =
-            unsafe { libc::read(reader.as_raw_fd(), bytes.as_mut_ptr().cast(), bytes.len()) };
         let mut runtime = match session.runtime.lock() {
             Ok(state) => state,
             Err(_) => break,
         };
-        if count > 0 {
-            let count = count as usize;
-            runtime.output.extend(&bytes[..count]);
-            runtime.cursor += count as u64;
-            while runtime.output.len() > OUTPUT_LIMIT {
-                runtime.output.pop_front();
-            }
-        } else if count < 0 {
-            let error = std::io::Error::last_os_error();
-            if !matches!(
-                error.kind(),
-                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
-            ) && error.raw_os_error() != Some(libc::EIO)
-            {
+        if session.cancelled.load(Ordering::Acquire) {
+            break;
+        }
+        let count = match runtime.output.read(&mut bytes) {
+            Ok(count) => count,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => 0,
+            Err(_) => {
                 runtime.error = Some("Cannot read native terminal output.".into());
                 runtime.state = "failed".into();
                 drop(runtime);
                 let _ = session.stop();
                 break;
             }
-        }
+        };
         match runtime.child.try_wait() {
-            Ok(Some(status)) => {
-                runtime.exit_code = Some(status.exit_code());
-                runtime.state = "exited".into();
-                // Drain bytes already queued after exit before releasing the PTY.
-                for _ in 0..(READ_LIMIT / bytes.len()) {
-                    let n = unsafe {
-                        libc::read(reader.as_raw_fd(), bytes.as_mut_ptr().cast(), bytes.len())
-                    };
-                    if n <= 0 {
-                        break;
-                    }
-                    runtime.output.extend(&bytes[..n as usize]);
-                    runtime.cursor += n as u64;
-                    while runtime.output.len() > OUTPUT_LIMIT {
-                        runtime.output.pop_front();
-                    }
-                }
+            Ok(Some(_)) => {
+                // Readers finish at the final cursor when they see an exited
+                // session. Publish that state only after the drain in Stop.
+                runtime.exit_observed = true;
                 drop(runtime);
                 let _ = session.stop();
                 break;
@@ -756,23 +856,31 @@ fn monitor(session: Arc<Session>, reader: OwnedFd) {
             }
         }
         drop(runtime);
-        if count <= 0 {
+        if count == 0 {
             thread::sleep(Duration::from_millis(15));
         }
     }
 }
 
 #[cfg(test)]
+#[path = "linux_read_tests.rs"]
+mod read_tests;
+
+#[cfg(test)]
 mod tests {
+    use super::output::READ_LIMIT;
     use super::*;
-    struct Fixture {
-        root: std::path::PathBuf,
-        registry: std::path::PathBuf,
-        binding: CurrentWorkspaceBinding,
-        sessions: Sessions,
+    pub(super) struct Fixture {
+        pub(super) root: std::path::PathBuf,
+        pub(super) registry: std::path::PathBuf,
+        pub(super) binding: CurrentWorkspaceBinding,
+        pub(super) sessions: Sessions,
+        /// These tests advance the process-wide workspace generation, so they hold the shared
+        /// test environment lock for their whole duration.
+        _environment: crate::test_environment::EnvironmentGuard<'static>,
     }
     impl Fixture {
-        fn new() -> Self {
+        pub(super) fn new() -> Self {
             let root = std::env::temp_dir().join(format!(
                 "ide-pty-{}-{}",
                 std::process::id(),
@@ -798,9 +906,10 @@ mod tests {
                 registry,
                 binding,
                 sessions,
+                _environment: crate::test_environment::environment_lock(),
             }
         }
-        fn request(&self, id: &str) -> SessionRequest {
+        pub(super) fn request(&self, id: &str) -> SessionRequest {
             SessionRequest {
                 context: Context {
                     workspace_id: "pty".into(),
@@ -811,7 +920,7 @@ mod tests {
                 cursor: 0,
             }
         }
-        fn start(&self) -> Snapshot {
+        pub(super) fn start(&self) -> Snapshot {
             self.sessions
                 .start(
                     self.binding.clone(),
@@ -825,6 +934,8 @@ mod tests {
                         cwd: ".".into(),
                         shell: Some("/bin/bash".into()),
                         harness: None,
+                        harness_discovery_id: None,
+                        local_model: None,
                         launch_id: None,
                         recovery_id: None,
                         cols: 91,
@@ -904,6 +1015,86 @@ mod tests {
         }
     }
     #[test]
+    fn explicit_stop_retains_a_term_handler_output_larger_than_the_pty_buffer() {
+        let fixture = Fixture::new();
+        let running = fixture.start();
+        fixture.input(
+            &running.session_id,
+            concat!(
+                "stty -echo; trap 'read -r -t 0.1 unused || :; ",
+                "printf \"BEGIN_%s\\n\" FINAL; printf \"%98304s\" \"\"; ",
+                "printf \"\\nEND_%s\\n\" FINAL; exit 37' TERM; ",
+                "printf 'STOP_%s\\n' READY; while :; do read -r unused || break; done\n",
+            ),
+        );
+        fixture.wait_text(&running.session_id, "STOP_READY");
+
+        let mut request = fixture.request(&running.session_id);
+        let mut output = fixture.sessions.stop(&fixture.binding, &request).unwrap();
+        assert_eq!(output.state, "stopped");
+        assert_eq!(output.exit_code, Some(37), "the TERM handler did not finish");
+        let end = output.end_cursor;
+        let mut retained = Vec::new();
+        loop {
+            retained.extend(STANDARD.decode(&output.data_base64).unwrap());
+            if output.next_cursor == end {
+                break;
+            }
+            assert!(output.next_cursor > request.cursor && output.next_cursor < end);
+            request.cursor = output.next_cursor;
+            output = fixture.sessions.read(&fixture.binding, &request).unwrap();
+            assert_eq!(output.end_cursor, end);
+        }
+        let text = String::from_utf8_lossy(&retained);
+        let (_, final_output) = text.split_once("BEGIN_FINAL\r\n").unwrap();
+        let (payload, tail) = final_output.split_once("\r\n").unwrap();
+        assert_eq!(payload.len(), 98_304);
+        assert!(payload.bytes().all(|byte| byte == b' '));
+        assert_eq!(tail, "END_FINAL\r\n");
+        gone(running.pid as i32);
+    }
+
+    #[test]
+    fn natural_exit_publishes_the_final_cursor_after_draining_owned_jobs() {
+        let fixture = Fixture::new();
+        let running = fixture.start();
+        fs::write(
+            fixture.root.join("exit-worker.sh"),
+            concat!(
+                "trap 'sleep 0.12; printf \"CHILD_%s\\n\" COMPLETE; exit 0' TERM\n",
+                "printf '%s\\n' \"$$\" > exit-worker.pid\n",
+                "printf 'CHILD_%s\\n' READY\n",
+                "while :; do sleep 0.04; done\n",
+            ),
+        )
+        .unwrap();
+        fixture.input(
+            &running.session_id,
+            "stty -echo; /bin/bash ./exit-worker.sh & disown -h\n",
+        );
+        fixture.wait_text(&running.session_id, "CHILD_READY");
+        let worker = fixture.pid("exit-worker.pid");
+        fixture.input(&running.session_id, "exit 7\n");
+
+        let request = fixture.request(&running.session_id);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            let result = fixture.sessions.read(&fixture.binding, &request).unwrap();
+            if result.state == "exited" {
+                assert_eq!(result.exit_code, Some(7));
+                let bytes = STANDARD.decode(result.data_base64).unwrap();
+                assert!(String::from_utf8_lossy(&bytes).contains("CHILD_COMPLETE"));
+                assert_eq!(result.next_cursor, result.end_cursor);
+                break;
+            }
+            assert!(Instant::now() < deadline, "terminal did not report exit");
+            thread::sleep(Duration::from_millis(5));
+        }
+        gone(running.pid as i32);
+        gone(worker);
+    }
+
+    #[test]
     fn refuses_untrusted_shell_outside_paths_and_invalid_dimensions_before_spawning() {
         let fixture = Fixture::new();
         for (trusted, cwd, cols) in [
@@ -926,6 +1117,8 @@ mod tests {
                         cwd: cwd.into(),
                         shell: Some("/bin/bash".into()),
                         harness: None,
+                        harness_discovery_id: None,
+                        local_model: None,
                         launch_id: None,
                         recovery_id: None,
                         cols,
@@ -1050,6 +1243,8 @@ mod tests {
             cwd: ".".into(),
             shell: Some("/bin/bash".into()),
             harness: None,
+            harness_discovery_id: None,
+            local_model: None,
             launch_id: Some(id.into()),
             recovery_id: Some(recovery.into()),
             cols: 80,
@@ -1092,6 +1287,8 @@ mod tests {
             cwd: ".".into(),
             shell: Some("/bin/bash".into()),
             harness: None,
+            harness_discovery_id: None,
+            local_model: None,
             launch_id: Some(token.into()),
             recovery_id: None,
             cols: 80,
@@ -1108,15 +1305,49 @@ mod tests {
         assert!(fixture.sessions.start(fixture.binding.clone(), request()).is_err());
     }
     #[test]
-    #[ignore = "requires an installed Codex CLI, a fresh home and offline Linux PTY"]
-    fn real_codex_terminal_launch_displays_the_sign_in_screen_and_stops() {
+    fn requires_a_discovery_for_an_agent_and_refuses_it_for_an_ordinary_shell() {
         let fixture = Fixture::new();
-        let start = fixture.sessions.start(fixture.binding.clone(), StartRequest {
+        let registry = Registry::default();
+        let mut request = StartRequest {
             context: fixture.request("").context,
             trusted: true,
             cwd: ".".into(),
             shell: None,
-            harness: Some(super::super::TerminalHarness::Codex),
+            harness: Some(TerminalHarness::Codex),
+            harness_discovery_id: None,
+            local_model: None,
+            launch_id: None,
+            recovery_id: None,
+            cols: 80,
+            rows: 24,
+        };
+        assert_eq!(
+            registry.launch_executable(&fixture.binding, &request).unwrap_err(),
+            "Refresh agents before starting an agent harness."
+        );
+        request.harness = None;
+        request.shell = Some("/bin/bash".into());
+        request.harness_discovery_id = Some("1".into());
+        assert!(registry.launch_executable(&fixture.binding, &request).is_err());
+        request.harness_discovery_id = None;
+        assert!(registry.launch_executable(&fixture.binding, &request).is_ok());
+    }
+
+    #[test]
+    #[ignore = "requires an installed Codex CLI, a fresh home and offline Linux PTY"]
+    fn real_codex_terminal_launch_displays_the_sign_in_screen_and_stops() {
+        let fixture = Fixture::new();
+        let context = fixture.request("").context;
+        let codex = fixture.sessions.discover_harnesses(&fixture.binding, &context).unwrap()
+            .into_iter().find(|item| item.id == TerminalHarness::Codex).unwrap();
+        let start = fixture.sessions.start(fixture.binding.clone(), StartRequest {
+            context,
+            trusted: true,
+            cwd: ".".into(),
+            shell: None,
+            harness: Some(TerminalHarness::Codex),
+            harness_discovery_id: Some(codex.discovery_id),
+            local_model: None,
             launch_id: None,
             recovery_id: None,
             cols: 80,

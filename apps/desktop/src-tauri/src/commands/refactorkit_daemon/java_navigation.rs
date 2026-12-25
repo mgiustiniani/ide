@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Component, Path};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -25,7 +25,8 @@ use super::kotlin_structure::{
     DRAFT_NAMED_FUNCTION_REFERENCES, SAVED_NAMED_FUNCTION_REFERENCES, VERIFIED_RENAME_TIMEOUT,
 };
 use super::transport::{
-    session_call_detailed_cancellable, spawn_session, terminate, Session, REQUEST_TIMEOUT,
+    session_call_detailed_cancellable, session_call_detailed_cancellable_with_grace, spawn_session,
+    terminate, Session, CANCELLATION_ACK_TIMEOUT, REQUEST_TIMEOUT,
 };
 
 const MAX_SOURCE_BYTES: u64 = 1024 * 1024;
@@ -35,6 +36,8 @@ const MAX_TYPE_HIERARCHY_ITEMS: u64 = 200;
 const MAX_CALL_HIERARCHY_ITEMS: u64 = 500;
 const MAX_IMPLEMENTATION_ITEMS: u64 = 200;
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+// Let the shared compiler session finish canceling an overlay definition within the RPC deadline.
+const OVERLAY_DEFINITION_CANCELLATION_GRACE: Duration = Duration::from_secs(3);
 const BACKEND: &str = "eclipse-jdt-3.44-bindings-v1";
 const JSON_RPC_INTERNAL_ERROR: i64 = -32603;
 const KOTLIN_DEFINITION_COMPILER_JAR: &str = "IDE_KOTLIN_DEFINITION_COMPILER_JAR";
@@ -73,6 +76,24 @@ fn has_kotlin_overlay(request: &JavaNavigationRequest) -> bool {
     request.editor_overlay.as_ref().is_some_and(|overlay| {
         overlay.documents.iter().any(|document| document.path.ends_with(".kt"))
     })
+}
+
+fn navigation_cancellation_grace(
+    request: &JavaNavigationRequest,
+    capabilities: &Value,
+    kotlin_toolchain_requested: bool,
+) -> Duration {
+    if request.kind == "definition"
+        && request.project_context.is_some()
+        && request.editor_refactoring.is_none()
+        && has_jvm_source_overlay(request)
+        && !has_kotlin_overlay(request)
+        && !kotlin_toolchain_requested
+        && advertises_query_feature(capabilities, "cooperativeCancellation")
+    {
+        return OVERLAY_DEFINITION_CANCELLATION_GRACE;
+    }
+    CANCELLATION_ACK_TIMEOUT
 }
 
 fn supports_kotlin_definition(request: &JavaNavigationRequest, capabilities: &Value) -> bool {
@@ -257,10 +278,10 @@ fn rpc_failure_message(
             "RefactorKit returned an invalid Java navigation response. Its session was retired; retry the query."
         }
         (SessionCallErrorKind::RequestTooLarge, true) => {
-            "The Java navigation request exceeds RefactorKit's size limit. Reduce the unsaved Java overlay, synchronize the project, and retry."
+            "The Java navigation request exceeds RefactorKit's 1 MiB JSON limit. Reduce the unsaved Java overlay and retry."
         }
         (SessionCallErrorKind::RequestTooLarge, false) => {
-            "The Java navigation request exceeds RefactorKit's size limit."
+            "The Java navigation request exceeds RefactorKit's 1 MiB JSON limit."
         }
         (SessionCallErrorKind::Rejected, true) => {
             "RefactorKit refused Java navigation. The project session was retired; synchronize the Java project and retry."
@@ -269,24 +290,24 @@ fn rpc_failure_message(
     }
 }
 
-fn recoverable_internal_query_error(
+fn recoverable_query_error(
     request: &JavaNavigationRequest,
     error: &super::transport::SessionCallError,
 ) -> Option<Value> {
     use super::transport::SessionCallErrorKind;
 
-    // A complete JSON-RPC INTERNAL_ERROR response proves the transport is
-    // still synchronized. Keep the selected project session so a later query
-    // can retry; transport failures still retire it through the normal path.
-    (error.kind == SessionCallErrorKind::Rejected
-        && error.rpc_code == Some(JSON_RPC_INTERNAL_ERROR))
-    .then(|| {
-        result(
-            request,
-            "refused",
-            "RefactorKit returned an internal error for this Java query. The project context remains selected; retry the query.",
-        )
-    })
+    // Local size refusal writes nothing. A correlated internal error also leaves
+    // the transport synchronized. Preserve the selected context in both cases.
+    let message = match (error.kind, error.rpc_code) {
+        (SessionCallErrorKind::RequestTooLarge, _) => {
+            rpc_failure_message(error.kind, request.project_context.is_some())
+        }
+        (SessionCallErrorKind::Rejected, Some(JSON_RPC_INTERNAL_ERROR)) => {
+            "RefactorKit returned an internal error for this Java query. The project context remains selected; retry the query."
+        }
+        _ => return None,
+    };
+    Some(result(request, "refused", message))
 }
 
 fn trace_navigation_phase(request_id: &str, phase: &str, started: Instant, succeeded: bool) {
@@ -723,11 +744,16 @@ fn validate_request(request: &JavaNavigationRequest, root: &Path) -> Result<Stri
             | "mutationSelection"
             | "diagnostics"
             | "signatureHelp"
+            | "completion"
     ) || request.editor_refactoring.is_some() && request.kind != "mutationSelection"
         || request.kind == "mutationSelection"
             && (request.project_context.is_none() || request.editor_overlay.is_none())
         || request.kind == "signatureHelp"
             && (request.project_context.is_none() || request.editor_overlay.is_none() || request.limit != 1)
+        || request.kind == "completion"
+            && (request.project_context.is_none() || request.editor_overlay.is_none()
+                || request.review_kotlin_target.is_some() || request.include_declaration
+                || request.limit > super::java_static_completion::LIMIT)
         || request.kind == "diagnostics"
             && (request.project_context.is_none()
                 || request.editor_overlay.is_none()
@@ -777,7 +803,8 @@ fn validate_request(request: &JavaNavigationRequest, root: &Path) -> Result<Stri
                 document.path == request.document.path && document.text == request.document.text
                     // Position navigation also correlates a Monaco model version, which can
                     // differ from the editor-buffer inventory's independent version counter.
-                    && (request.kind != "diagnostics" || document.version == request.document.version)
+                    && (!matches!(request.kind.as_str(), "diagnostics" | "completion")
+                        || document.version == request.document.version)
             })
         {
             return Err("Invalid immutable Java editor overlay.".into());
@@ -820,11 +847,11 @@ fn advertised(capabilities: &Value, kind: &str) -> bool {
         return false;
     }
     let method = query[0];
-    if matches!(kind, "diagnostics" | "signatureHelp") {
-        let capability = if kind == "diagnostics" {
-            "javaImmutableEditorOverlayDiagnostics"
-        } else {
-            super::java_signature_help::FEATURE
+    if matches!(kind, "diagnostics" | "signatureHelp" | "completion") {
+        let capability = match kind {
+            "diagnostics" => "javaImmutableEditorOverlayDiagnostics",
+            "completion" => super::java_static_completion::FEATURE,
+            _ => super::java_signature_help::FEATURE,
         };
         return method["requiresProject"] == true
             && method["writesWorkspace"] == false
@@ -1100,6 +1127,9 @@ fn normalize(
     }
     if request.kind == "signatureHelp" {
         return super::java_signature_help::normalize(&raw, request, hash, version);
+    }
+    if request.kind == "completion" {
+        return super::java_static_completion::normalize(&raw, request, hash);
     }
     let jvm_static_references =
         request.kind == "references" && has_kotlin_jvm_static_identity(&raw);
@@ -2283,6 +2313,7 @@ fn query_session(
         ));
     }
     let overlay_feature = match request.kind.as_str() {
+        "completion" => Some(super::java_static_completion::FEATURE),
         "diagnostics" => Some("javaImmutableEditorOverlayDiagnostics"),
         "typeDefinition" => Some("javaImmutableEditorOverlayTypeDefinition"),
         "typeHierarchy" => Some("javaImmutableEditorOverlayTypeHierarchy"),
@@ -2483,7 +2514,7 @@ fn query_session(
         if let Some(overlay) = &request.editor_overlay {
             params["sourceAuthority"] = json!({"kind":"immutable-editor-overlay","documents":overlay.documents.iter()
                 .map(|document|json!({"path":document.path,"version":document.version,"content":document.text})).collect::<Vec<_>>()});
-            if request.kind == "signatureHelp" || (kotlin_jvm_static_draft_definition || kotlin_named_draft_definition
+            if matches!(request.kind.as_str(), "signatureHelp" | "completion") || (kotlin_jvm_static_draft_definition || kotlin_named_draft_definition
                 || kotlin_jvm_static_references || java_method_references || named_function_references || java_test_navigation
                 || kotlin_downstream_draft_method_references)
                 && params.get("kotlinDefinitionToolchain").is_some()
@@ -2597,6 +2628,8 @@ fn query_session(
             )?
         } else {
             let kotlin_toolchain_requested = params.get("kotlinDefinitionToolchain").is_some();
+            let cancellation_grace =
+                navigation_cancellation_grace(request, capabilities, kotlin_toolchain_requested);
             let java_method_references_requested = params["includeSameModuleKotlinCallers"] == true;
             let mut retry_params = (request.kind == "signatureHelp"
                 && request.project_context.is_some()
@@ -2620,7 +2653,7 @@ fn query_session(
             let mut original_local_result: Option<Value> = None;
             let raw = loop {
                 let started = Instant::now();
-                let response = session_call_detailed_cancellable(
+                let response = session_call_detailed_cancellable_with_grace(
                     session,
                     "intelligence.query",
                     query_params,
@@ -2640,6 +2673,7 @@ fn query_session(
                         REQUEST_TIMEOUT
                     },
                     cancelled,
+                    cancellation_grace,
                 );
                 trace_navigation_phase(
                     &request.request_id,
@@ -2678,7 +2712,7 @@ fn query_session(
                             }),
                         );
                         if let Some(response) =
-                            recoverable_internal_query_error(&original_request, &error)
+                            recoverable_query_error(&original_request, &error)
                         {
                             return Ok(response);
                         }

@@ -20,12 +20,14 @@ use crate::app_config::{now_rfc3339, workspace_registry_path};
 use crate::workspace::workspace_root;
 
 use super::ai_agent::{
-    find_pi_executable, list_pi_agent_commands_at, pi_rpc_session_id_for_workspace_id,
+    find_workspace_pi, list_pi_agent_commands_at, pi_rpc_session_id_for_workspace_id,
+    PI_EXECUTABLE_UNAVAILABLE,
 };
 use super::workspace_registry::{active_workspace_generation, current_workspace_binding_at};
 
 pub mod detached_navigation;
 pub use detached_navigation::DetachedPiNavigationState;
+mod input;
 
 pub const PI_WORKSPACE_AGENT_OUTPUT_EVENT: &str = "pi-workspace-agent-output";
 pub const PI_WORKSPACE_AGENT_STATUS_EVENT: &str = "pi-workspace-agent-status";
@@ -168,13 +170,10 @@ fn prepare_spawned_process(
 ) -> Result<SpawnedPiProcess, String> {
     let process_id = child.process_id();
     let mut child = PendingPiChild::new(child);
-    let reader = master.try_clone_reader().map_err(|error| {
-        let failure = format!("Cannot read Pi pseudoterminal: {error}");
-        match child.retire() {
-            Ok(()) => failure,
-            Err(cleanup) => format!("{failure}; {cleanup}"),
-        }
-    })?;
+    let reader = match prepare_pi_reader(&*master) {
+        Ok(reader) => reader,
+        Err(error) => return Err(retire_failed_start(child, error)),
+    };
     let writer = master.take_writer().map_err(|error| {
         let failure = format!("Cannot write Pi pseudoterminal: {error}");
         match child.retire() {
@@ -189,6 +188,17 @@ fn prepare_spawned_process(
         child,
         process_id,
     })
+}
+
+fn prepare_pi_reader(master: &dyn MasterPty) -> Result<Box<dyn Read + Send>, String> {
+    #[cfg(target_os = "linux")]
+    return super::pty_io::nonblocking_reader(master)
+        .map(|fd| Box::new(super::pty_io::PollingReader(fd)) as Box<dyn Read + Send>)
+        .map_err(|error| format!("Cannot configure nonblocking Pi pseudoterminal: {error}"));
+    #[cfg(not(target_os = "linux"))]
+    return master
+        .try_clone_reader()
+        .map_err(|error| format!("Cannot read Pi pseudoterminal: {error}"));
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -459,6 +469,7 @@ struct SessionRuntime {
     last_error: Option<String>,
     master: Option<Box<dyn MasterPty + Send>>,
     writer: Option<Box<dyn Write + Send>>,
+    input_lane: Arc<input::InputLane>,
     child: Option<Box<dyn Child + Send + Sync>>,
     attached_views: BTreeSet<String>,
     main_attachment_generation: u64,
@@ -496,6 +507,7 @@ impl WorkspaceSession {
                 last_error: None,
                 master: None,
                 writer: None,
+                input_lane: Arc::default(),
                 child: None,
                 attached_views: BTreeSet::new(),
                 main_attachment_generation: 0,
@@ -894,7 +906,7 @@ impl PiWorkspaceAgentState {
                 process_state: PiProcessState::Stopped,
                 workspace_activation,
             };
-            let result = find_pi_executable().and_then(|program| {
+            let result = find_workspace_pi(&session.root).and_then(|program| {
                 self.start_session_with_authority(
                     &session,
                     &program,
@@ -1054,7 +1066,7 @@ impl PiWorkspaceAgentState {
     ) -> Result<PiWorkspaceAgentAttachment, String> {
         validate_size(cols, rows)?;
         let session = self.authorize_session(renderer, workspace_id, true)?;
-        let program = find_pi_executable()?;
+        let program = find_workspace_pi(&session.root)?;
         self.start_session_with_authority(&session, &program, cols, rows, Some(expected), emitter)?;
         let session = self.authorize_session(renderer, workspace_id, true)?;
         Ok(self.attachment_snapshot(&session, renderer))
@@ -1279,6 +1291,7 @@ impl PiWorkspaceAgentState {
         }
         runtime.master = Some(master);
         runtime.writer = Some(writer);
+        runtime.input_lane = Arc::default();
         runtime.child = Some(child.take());
         runtime.process_id = process_id;
         runtime.started_at = Some(now_rfc3339());
@@ -1325,6 +1338,7 @@ impl PiWorkspaceAgentState {
         Ok(())
     }
 
+    #[cfg(test)]
     fn write(
         &self,
         renderer: RendererIdentity,
@@ -1333,32 +1347,14 @@ impl PiWorkspaceAgentState {
         expected_attachment_generation: u64,
         data: &[u8],
     ) -> Result<(), String> {
-        let session = self.authorize_session(renderer, workspace_id, true)?;
-        let mut runtime = session
-            .runtime
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        self.require_process_authority(
-            &session,
-            &runtime,
+        input::admit(
+            self,
             renderer,
+            workspace_id,
             expected_process_generation,
             expected_attachment_generation,
-        )?;
-        if data.is_empty() {
-            return Ok(());
-        }
-        if runtime.process_state != PiProcessState::Running {
-            return Err(format!("Pi is not running for workspace '{workspace_id}'"));
-        }
-        let writer = runtime
-            .writer
-            .as_mut()
-            .ok_or_else(|| "Pi pseudoterminal writer is unavailable".to_string())?;
-        writer
-            .write_all(data)
-            .and_then(|_| writer.flush())
-            .map_err(|error| format!("Cannot write Pi pseudoterminal input: {error}"))
+        )?
+        .deliver(self, data)
     }
 
     fn resize(
@@ -1816,6 +1812,14 @@ fn non_empty_workspace_name(workspace_name: &str, workspace_id: &str) -> String 
     }
 }
 
+fn terminal_command_error(message: String) -> Value {
+    if message == PI_EXECUTABLE_UNAVAILABLE {
+        serde_json::json!({ "code": "agentExecutableUnavailable", "message": message })
+    } else {
+        Value::String(message)
+    }
+}
+
 #[tauri::command]
 pub fn attach_pi_workspace_agent<R: Runtime>(
     workspace_id: String,
@@ -1825,7 +1829,7 @@ pub fn attach_pi_workspace_agent<R: Runtime>(
     rows: Option<u16>,
     state: State<'_, PiWorkspaceAgentState>,
     webview: Webview<R>,
-) -> Result<PiWorkspaceAgentAttachment, String> {
+) -> Result<PiWorkspaceAgentAttachment, Value> {
     let renderer = RendererIdentity::from_window_label(webview.label())?;
     renderer.verify_claimed_view_id(&view_id)?;
     state.attach(
@@ -1836,6 +1840,7 @@ pub fn attach_pi_workspace_agent<R: Runtime>(
         rows.unwrap_or(DEFAULT_ROWS),
         EventEmitter::from_app(webview.app_handle().clone()),
     )
+    .map_err(terminal_command_error)
 }
 
 #[tauri::command]
@@ -1857,7 +1862,7 @@ pub fn detach_pi_workspace_agent<R: Runtime>(
 }
 
 #[tauri::command]
-pub fn write_pi_workspace_agent<R: Runtime>(
+pub async fn write_pi_workspace_agent<R: Runtime>(
     workspace_id: String,
     expected_process_generation: u64,
     expected_attachment_generation: u64,
@@ -1866,17 +1871,24 @@ pub fn write_pi_workspace_agent<R: Runtime>(
     webview: Webview<R>,
 ) -> Result<(), String> {
     let renderer = RendererIdentity::from_window_label(webview.label())?;
-    state.authorize_session(renderer, &workspace_id, true)?;
-    let data = BASE64_STANDARD
-        .decode(data_base64)
-        .map_err(|_| "Pi terminal input is not valid base64".to_string())?;
-    state.write(
+    let pending = input::admit(
+        &state,
         renderer,
         &workspace_id,
         expected_process_generation,
         expected_attachment_generation,
-        &data,
-    )
+    )?;
+    if data_base64.len() > input::MAX_BYTES.div_ceil(3) * 4 {
+        return Err("Pi terminal input exceeds 64 KiB.".into());
+    }
+    let data = BASE64_STANDARD
+        .decode(data_base64)
+        .map_err(|_| "Pi terminal input is not valid base64".to_string())?;
+    if data.len() > input::MAX_BYTES {
+        return Err("Pi terminal input exceeds 64 KiB.".into());
+    }
+    let state = state.inner().clone();
+    super::blocking::run(move || pending.deliver(&state, &data)).await
 }
 
 #[tauri::command]
@@ -1910,7 +1922,7 @@ pub fn start_pi_workspace_agent<R: Runtime>(
     expected_process_state: PiProcessState,
     state: State<'_, PiWorkspaceAgentState>,
     webview: Webview<R>,
-) -> Result<PiWorkspaceAgentAttachment, String> {
+) -> Result<PiWorkspaceAgentAttachment, Value> {
     let renderer = RendererIdentity::from_window_label(webview.label())?;
     state.start(
         renderer,
@@ -1926,6 +1938,7 @@ pub fn start_pi_workspace_agent<R: Runtime>(
         },
         EventEmitter::from_app(webview.app_handle().clone()),
     )
+    .map_err(terminal_command_error)
 }
 
 #[tauri::command]
@@ -2107,7 +2120,7 @@ fn discover_accessories(session: &WorkspaceSession) -> PiWorkspaceAgentAccessori
 }
 
 fn discover_packages(root: &Path) -> Result<Vec<PiWorkspaceAgentResource>, String> {
-    let pi = find_pi_executable()?;
+    let pi = find_workspace_pi(root)?;
     let mut child = Command::new(pi)
         .args(["list", "--no-approve"])
         .current_dir(root)
@@ -2328,6 +2341,9 @@ fn status_label(status: Status) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "linux")]
+    mod input;
+
     use super::*;
     use std::fs;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -5320,6 +5336,7 @@ mod tests {
             last_error: None,
             master: None,
             writer: None,
+            input_lane: Arc::default(),
             child: None,
             attached_views: BTreeSet::new(),
             main_attachment_generation: 0,

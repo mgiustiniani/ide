@@ -1,16 +1,24 @@
 import type {
   JavaDatabaseConnectionResult,
   JavaDatabaseEstimatedPlanResult,
+  JavaDatabaseIndexesResult,
   JavaDatabaseQueryResult,
   JavaDatabaseParameter,
   JavaDatabaseParameterType,
   JavaDatabaseSessionState,
+  JavaDatabaseTableIdentity,
   JavaDatabaseTransactionAction,
 } from "@ide/contracts";
 import type { JavaDatabasePort } from "@ide/web-core/ports";
+import { hasJavaDatabasePendingWork } from "@ide/contracts";
 import { SqlResultExportPanel } from "./SqlResultExportPanel";
+import { SqlResultTable } from "./SqlResultTable";
+import { SqlEstimatedPlan } from "./SqlEstimatedPlan";
+import { SqlSavepoints } from "./SqlSavepoints";
+import { SqlSchemaBrowser } from "./SqlSchemaBrowser";
 import { useEffect, useRef, useState } from "react";
 import type { JavaDatabaseConnectionDraft } from "./useJavaDatabaseController";
+import type { JavaDatabaseBusy } from "./useJavaDatabaseSessionController";
 import { SqlSchemaSuggestionsDialog } from "./SqlSchemaSuggestionsDialog";
 import { insertSqlSchemaSuggestion, type SqlSchemaSuggestion } from "./sqlSchemaSuggestions";
 
@@ -18,8 +26,7 @@ interface JavaDatabasePanelProps {
   resultExportPort?: JavaDatabasePort;
   canExplain?: boolean;
   onExplain?(sql: string, parameters?: JavaDatabaseParameter[]): Promise<void>;
-  busy:
-    "connect" | "refresh" | "query" | "transaction" | "disconnect" | "workspace" | "cancel" | null;
+  busy: JavaDatabaseBusy;
   session?: JavaDatabaseSessionState | null;
   notice?: string | null;
   sessionCapable?: boolean;
@@ -27,14 +34,17 @@ interface JavaDatabasePanelProps {
   preserveQueryDraft?: boolean;
   preserveConnectionDraft?: boolean;
   onCancel?(): Promise<void>;
-  onTransaction?(action: JavaDatabaseTransactionAction): Promise<void>;
+  onTransaction?(action: JavaDatabaseTransactionAction, savepointId?: number): Promise<void>;
   connection: JavaDatabaseConnectionResult | null;
+  indexCatalog?: JavaDatabaseIndexesResult | null;
+  onInspectIndexes?(table: JavaDatabaseTableIdentity): Promise<void>;
   error: string | null;
   jdkHome: string;
   queryResult: JavaDatabaseQueryResult | JavaDatabaseEstimatedPlanResult | null;
   workspaceAvailable: boolean;
   workspaceId: string | null;
   generation: number;
+  visible?: boolean;
   onConnect(draft: JavaDatabaseConnectionDraft): Promise<void>;
   onDisconnect(): void;
   onExecute(sql: string, parameters?: JavaDatabaseParameter[]): Promise<void>;
@@ -45,12 +55,15 @@ export function JavaDatabasePanel({
   busy,
   resultExportPort,
   connection,
+  indexCatalog,
+  onInspectIndexes,
   error,
   jdkHome,
   queryResult,
   workspaceAvailable,
   workspaceId,
   generation,
+  visible = true,
   session,
   notice,
   sessionCapable,
@@ -84,16 +97,16 @@ export function JavaDatabasePanel({
     generation: number;
   } | null>(null);
   const [insertionError, setInsertionError] = useState<string | null>(null);
-  const latest = useRef({ connection, workspaceId, generation, sql, busy, workspaceAvailable });
-  latest.current = { connection, workspaceId, generation, sql, busy, workspaceAvailable };
+  const latest = useRef({ connection, workspaceId, generation, sql, busy, workspaceAvailable, visible });
+  latest.current = { connection, workspaceId, generation, sql, busy, workspaceAvailable, visible };
   useEffect(() => {
     setSuggestions(null);
     setInsertionError(null);
-  }, [connection, workspaceId, generation, busy]);
+  }, [connection, workspaceId, generation, busy, visible]);
   const matches = (capture: NonNullable<typeof suggestions>) => {
     const now = latest.current;
     return (
-      now.workspaceAvailable &&
+      now.visible && now.workspaceAvailable &&
       !now.busy &&
       now.connection === capture.metadata &&
       now.workspaceId === capture.workspaceId &&
@@ -102,7 +115,7 @@ export function JavaDatabasePanel({
     );
   };
   const openSuggestions = () => {
-    if (!connection || busy || !workspaceAvailable || !sqlInput.current) return;
+    if (!connection || busy || !workspaceAvailable || !visible || !sqlInput.current) return;
     setInsertionError(null);
     setSuggestions({
       metadata: connection,
@@ -124,7 +137,7 @@ export function JavaDatabasePanel({
         input = sqlInput.current;
       if (
         !input ||
-        !now.workspaceAvailable ||
+        !now.visible || !now.workspaceAvailable ||
         now.busy ||
         now.connection !== capture.metadata ||
         now.workspaceId !== capture.workspaceId ||
@@ -192,7 +205,7 @@ export function JavaDatabasePanel({
   const connected = connection !== null;
   const disabled = !workspaceAvailable || busy !== null || connected;
   const inputClass =
-    "w-full rounded border border-[var(--border-default)] bg-[var(--surface-primary)] px-2 py-1 text-sm text-[var(--text-primary)]";
+    "w-full ide-field px-2 py-1 text-sm";
   const buttonClass =
     "rounded border border-[var(--border-default)] px-3 py-1 text-sm disabled:cursor-not-allowed disabled:opacity-50";
 
@@ -372,7 +385,7 @@ export function JavaDatabasePanel({
                 <button
                   type="button"
                   className={buttonClass}
-                  disabled={busy !== null || session.statementsSinceBoundary > 0}
+                  disabled={busy !== null || hasJavaDatabasePendingWork(session)}
                   onClick={() => void onTransaction?.("auto-commit")}
                 >
                   Enable auto-commit
@@ -380,8 +393,10 @@ export function JavaDatabasePanel({
               </>
             )}
           </div>
+          {onTransaction && <SqlSavepoints key={session.sessionId} session={session}
+            disabled={busy !== null} onTransaction={onTransaction} buttonClass={buttonClass} />}
           {!session.supportsTransactions ? <p>This driver does not support transactions.</p> : null}
-          {!session.autoCommit && session.statementsSinceBoundary > 0 ? (
+          {hasJavaDatabasePendingWork(session) ? (
             <p className="text-xs">
               Commit or roll back before enabling auto-commit, closing the IDE, or switching
               workspaces. Rollback and disconnect explicitly discards pending work.
@@ -413,7 +428,11 @@ export function JavaDatabasePanel({
             disabled={!canCancel}
             onClick={() => void onCancel?.()}
           >
-            {busy === "cancel" ? "Stopping…" : "Stop and disconnect"}
+            {busy === "cancel"
+              ? "Stopping…"
+              : busy === "startup-cleanup"
+                ? "Retry Stop"
+                : "Stop and disconnect"}
           </button>
           <p className="text-xs text-[var(--text-secondary)]">
             Stop closes the JDBC worker and connection. A commit or rollback may not be confirmed;
@@ -429,57 +448,13 @@ export function JavaDatabasePanel({
         </p>
       ) : null}
       {error ? (
-        <p role="alert" aria-label="Database error" className="text-xs text-[var(--text-danger)]">
+        <p role="alert" aria-label="Database error" className="text-xs text-[var(--danger-text)]">
           {error}
         </p>
       ) : null}
 
-      {connection ? (
-        <section aria-label="Database schema" className="flex shrink-0 flex-col gap-2">
-          <div className="rounded border border-[var(--border-default)] p-2">
-            <h3 className="font-medium">
-              {connection.productName} {connection.productVersion}
-            </h3>
-            <p className="text-xs text-[var(--text-secondary)]">
-              {connection.tables.length} tables or views
-              {connection.truncated ? " · schema list truncated" : ""}
-            </p>
-          </div>
-          <div className="max-h-52 overflow-auto rounded border border-[var(--border-default)]">
-            {connection.tables.length === 0 ? (
-              <p className="p-2 text-xs text-[var(--text-secondary)]">
-                No user tables or views were found.
-              </p>
-            ) : (
-              <ul className="divide-y divide-[var(--border-default)]">
-                {connection.tables.map((table) => (
-                  <li
-                    key={(table.catalog ?? "") + ":" + (table.schema ?? "") + ":" + table.name}
-                    className="p-2"
-                  >
-                    <div className="font-mono text-xs">
-                      {[table.schema, table.name].filter(Boolean).join(".")}
-                      <span className="ml-2 text-[var(--text-secondary)]">{table.tableType}</span>
-                    </div>
-                    <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                      {table.columns
-                        .map(
-                          (column) =>
-                            column.name +
-                            " " +
-                            column.typeName +
-                            (column.nullable ? "" : " NOT NULL"),
-                        )
-                        .join(" · ")}
-                      {table.columnsTruncated ? " · columns truncated" : ""}
-                    </p>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </section>
-      ) : null}
+      {connection && <SqlSchemaBrowser connection={connection} indexCatalog={indexCatalog}
+        disabled={busy !== null || !visible} inspecting={busy === "indexes"} inspectIndexes={onInspectIndexes} />}
 
       <section aria-label="SQL console" className="flex shrink-0 flex-col gap-2">
         <label className="text-xs font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
@@ -487,7 +462,7 @@ export function JavaDatabasePanel({
           <textarea
             ref={sqlInput}
             aria-label="SQL statement"
-            className="mt-1 min-h-28 w-full resize-y rounded border border-[var(--border-default)] bg-[var(--surface-editor)] p-2 font-mono text-sm text-[var(--text-primary)]"
+            className="mt-1 min-h-28 w-full resize-y ide-field p-2 font-mono text-sm"
             disabled={!connected || busy !== null}
             maxLength={64 * 1024}
             spellCheck={false}
@@ -665,58 +640,15 @@ export function JavaDatabasePanel({
             data-request-id={queryResult.requestId}
             className="min-h-0 overflow-auto rounded border border-[var(--border-default)]"
           >
-            {"planDialect" in queryResult && queryResult.planDialect === "h2" ? (
-              <section aria-label="Estimated SQL plan" className="p-2">
-                <h3>Estimated query plan · H2</h3>
-                <p className="text-xs text-[var(--text-secondary)]">
-                  Database estimate, without ANALYZE. Planning behavior depends on the driver and
-                  server.
-                </p>
-                <pre className="whitespace-pre-wrap break-words text-xs">
-                  {queryResult.rows[0]?.[0]}
-                </pre>
-              </section>
+            {"planDialect" in queryResult ? (
+              <SqlEstimatedPlan result={queryResult} />
             ) : queryResult.columns.length === 0 ? (
               <p className="p-2">
                 {queryResult.updateCount === null
                   ? "Statement completed."
                   : "Rows affected: " + queryResult.updateCount + "."}
               </p>
-            ) : (
-              <table aria-label="SQL results" className="w-full border-collapse text-left text-xs">
-                <thead className="sticky top-0 bg-[var(--surface-primary)]">
-                  <tr>
-                    {queryResult.columns.map((column, index) => (
-                      <th
-                        key={String(index) + ":" + column.name}
-                        className="border-b border-[var(--border-default)] p-2"
-                      >
-                        <span>{column.name}</span>
-                        <span className="ml-1 font-normal text-[var(--text-secondary)]">
-                          {column.typeName}
-                        </span>
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {queryResult.rows.map((row, rowIndex) => (
-                    <tr key={rowIndex}>
-                      {row.map((value, columnIndex) => (
-                        <td
-                          key={String(rowIndex) + ":" + columnIndex}
-                          className="max-w-96 border-b border-[var(--border-default)] p-2 align-top font-mono"
-                        >
-                          <span className="block max-h-24 overflow-auto whitespace-pre-wrap break-all">
-                            {value ?? "NULL"}
-                          </span>
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
+            ) : <SqlResultTable result={queryResult} />}
             {queryResult.columns.length > 0 ? (
               <SqlResultExportPanel
                 key={JSON.stringify([workspaceId, generation, queryResult.requestId])}

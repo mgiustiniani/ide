@@ -1,10 +1,12 @@
 use super::*;
-use crate::commands::workspace_registry::ensure_workspace_at;
+use crate::commands::workspace_registry::{
+    active_workspace_generation, current_workspace_binding_at, ensure_workspace_at,
+};
 use std::fs;
 use std::io::{BufRead, Read};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::Duration;
 
@@ -28,6 +30,7 @@ impl Fixture {
                 binding,
                 activation: active_workspace_generation(),
                 generation: 1,
+                retirement_revision: 0,
             },
         }
     }
@@ -70,6 +73,30 @@ fn expect_bytes(stream: &mut TcpStream, expected: &[u8]) {
     assert_eq!(actual, expected);
 }
 
+/// A scripted server stops when the client abandons the conversation. Abandonment is the
+/// behaviour under test, so it must not surface as a fixture failure.
+fn expect_bytes_or_stop(stream: &mut TcpStream, expected: &[u8]) -> bool {
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut actual = vec![0; expected.len()];
+    match stream.read_exact(&mut actual) {
+        Ok(()) => assert_eq!(actual, expected),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::UnexpectedEof
+                    | std::io::ErrorKind::TimedOut
+                    | std::io::ErrorKind::NotConnected
+            ) =>
+        {
+            return false;
+        }
+        Err(error) => panic!("{error}"),
+    }
+    true
+}
+
 fn client_count(observer: &mut BufReader<TcpStream>) -> usize {
     observer
         .get_mut()
@@ -98,6 +125,38 @@ fn close_before_open_prevents_the_late_connection() {
     state.close(&session).unwrap();
     assert!(state.open(fixture.authority.clone(), &request).is_err());
     assert!(listener.accept().is_err());
+}
+
+#[test]
+fn document_retirement_before_worker_admission_prevents_a_socket_open() {
+    let fixture = Fixture::new();
+    let (listener, port) = listen();
+    listener.set_nonblocking(true).unwrap();
+    let state = KeyValueDatabaseState::default();
+    let request = fixture.open_request(port);
+    let authorized = fixture.authority.clone();
+    state.retire_all().unwrap();
+    assert!(state.open(authorized, &request).is_err());
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+
+    listener.set_nonblocking(false).unwrap();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        expect_bytes(&mut stream, b"*1\r\n$4\r\nPING\r\n");
+        stream.write_all(b"+PONG\r\n").unwrap();
+        let mut byte = [0];
+        assert_eq!(stream.read(&mut byte).unwrap(), 0);
+    });
+    let fresh = Authority {
+        retirement_revision: state.retirement_revision().unwrap(),
+        ..fixture.authority.clone()
+    };
+    let opened = state.open(fresh, &fixture.open_request(port)).unwrap();
+    state.close(&fixture.session(&opened.session_id)).unwrap();
+    server.join().unwrap();
 }
 
 #[test]
@@ -280,7 +339,7 @@ fn shutdown_during_connection_cannot_publish_a_late_session() {
     let request = fixture.open_request(port);
     let pending = thread::spawn(move || runner.open(authority, &request));
     seen_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-    state.shutdown_all();
+    state.retire_all().unwrap();
     release_tx.send(()).unwrap();
     assert!(pending.join().unwrap().is_err());
     assert!(state.registry.lock().unwrap().sessions.is_empty());
@@ -558,7 +617,7 @@ fn retire_while_connecting(shutdown_all: bool) {
     let pending = thread::spawn(move || runner.open(authority, &request));
     seen_rx.recv_timeout(Duration::from_secs(5)).unwrap();
     if shutdown_all {
-        state.shutdown_all();
+        state.retire_all().unwrap();
     } else {
         state.close(&session).unwrap();
     }
@@ -601,21 +660,16 @@ fn retirement_before_transport_attachment_prevents_a_late_ping() {
         });
         let state = KeyValueDatabaseState::default();
         let request = fixture.open_request(port);
-        let permit = state.reserve(&request).unwrap();
+        let permit = state.reserve(&fixture.authority, &request).unwrap();
         let stream = Connection::tcp(port).unwrap();
         let cancellation = stream.cancellation().unwrap();
         if shutdown_all {
-            state.shutdown_all();
+            state.retire_all().unwrap();
         } else {
             state.close(&fixture.session(&request.session_id)).unwrap();
         }
         assert!(state
-            .attach(
-                &permit,
-                &fixture.authority,
-                &request.session_id,
-                cancellation
-            )
+            .attach(&permit, &fixture.authority, cancellation)
             .is_err());
         drop(stream);
         drop(permit);
@@ -891,6 +945,14 @@ fn closing_while_reading_expiry_prevents_the_value_request() {
 }
 
 fn scripted_string_inspection(reply: &'static [u8]) -> Result<InspectResult, String> {
+    scripted_inspection(b"+string\r\n", b"*2\r\n$3\r\nGET\r\n$1\r\na\r\n", reply)
+}
+
+fn scripted_inspection(
+    kind: &'static [u8],
+    command: &'static [u8],
+    reply: &'static [u8],
+) -> Result<InspectResult, String> {
     let fixture = Fixture::new();
     let (listener, port) = listen();
     let server = thread::spawn(move || {
@@ -905,10 +967,10 @@ fn scripted_string_inspection(reply: &'static [u8]) -> Result<InspectResult, Str
             .write_all(b"*2\r\n$1\r\n0\r\n*1\r\n$1\r\na\r\n")
             .unwrap();
         expect_bytes(&mut stream, b"*2\r\n$4\r\nTYPE\r\n$1\r\na\r\n");
-        stream.write_all(b"+string\r\n").unwrap();
+        stream.write_all(kind).unwrap();
         expect_bytes(&mut stream, b"*2\r\n$4\r\nPTTL\r\n$1\r\na\r\n");
         stream.write_all(b":-1\r\n").unwrap();
-        expect_bytes(&mut stream, b"*2\r\n$3\r\nGET\r\n$1\r\na\r\n");
+        expect_bytes(&mut stream, command);
         stream.write_all(reply).unwrap();
     });
     let state = KeyValueDatabaseState::default();
@@ -924,11 +986,48 @@ fn scripted_string_inspection(reply: &'static [u8]) -> Result<InspectResult, Str
         })
         .unwrap();
     let result = state.inspect(InspectRequest {
-        session,
+        session: session.clone(),
         key_base64: BASE64.encode("a"),
     });
+    if result.is_err() {
+        assert!(state.lookup(&session).is_err());
+    }
     server.join().unwrap();
     result
+}
+
+#[test]
+fn collection_inspection_preserves_binary_pairs_and_falls_back_when_unsupported() {
+    const FIELD_SAMPLE: &[u8] =
+        b"*4\r\n$10\r\nHRANDFIELD\r\n$1\r\na\r\n$2\r\n17\r\n$10\r\nWITHVALUES\r\n";
+    let result = scripted_inspection(
+        b"+hash\r\n",
+        FIELD_SAMPLE,
+        b"*2\r\n$1\r\n\xff\r\n$0\r\n\r\n",
+    )
+    .unwrap();
+    assert_eq!(result.value_status, "sampled");
+    assert_eq!(
+        serde_json::to_value(result.collection_sample).unwrap(),
+        serde_json::json!({
+            "kind": "hash", "limited": false, "entries": [["/w==", ""]]
+        })
+    );
+    for reply in [
+        b"-ERR unknown command 'HRANDFIELD'\r\n".as_slice(),
+        b"-NOPERM permission denied\r\n",
+    ] {
+        let result = scripted_inspection(b"+hash\r\n", FIELD_SAMPLE, reply).unwrap();
+        assert_eq!(result.value_status, "unsupported");
+        assert!(result.collection_sample.is_none());
+    }
+    for reply in [
+        b"*1\r\n$1\r\na\r\n".as_slice(),
+        b"*36\r\n",
+        b"-WRONGTYPE key changed\r\n",
+    ] {
+        assert!(scripted_inspection(b"+hash\r\n", FIELD_SAMPLE, reply).is_err());
+    }
 }
 
 #[test]
@@ -946,24 +1045,41 @@ fn inspection_shares_one_network_budget_across_all_three_commands() {
     let (listener, port) = listen();
     let server = thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
-        expect_bytes(&mut stream, b"*1\r\n$4\r\nPING\r\n");
-        stream.write_all(b"+PONG\r\n").unwrap();
-        expect_bytes(
-            &mut stream,
-            b"*4\r\n$4\r\nSCAN\r\n$1\r\n0\r\n$5\r\nCOUNT\r\n$2\r\n32\r\n",
-        );
-        stream
-            .write_all(b"*2\r\n$1\r\n0\r\n*1\r\n$1\r\na\r\n")
-            .unwrap();
-        expect_bytes(&mut stream, b"*2\r\n$4\r\nTYPE\r\n$1\r\na\r\n");
-        thread::sleep(Duration::from_secs(1));
-        stream.write_all(b"+string\r\n").unwrap();
-        expect_bytes(&mut stream, b"*2\r\n$4\r\nPTTL\r\n$1\r\na\r\n");
-        thread::sleep(Duration::from_secs(1));
-        stream.write_all(b":-1\r\n").unwrap();
-        expect_bytes(&mut stream, b"*2\r\n$3\r\nGET\r\n$1\r\na\r\n");
-        thread::sleep(Duration::from_secs(2));
-        let _ = stream.write_all(b"$-1\r\n");
+        // Each step waits for its request, delays, then answers. The delays exceed the one
+        // connection deadline shared by the three inspection commands, so the client abandons
+        // the conversation partway and the scripted server stops instead of failing on it.
+        let steps: [(&[u8], &[u8], Duration); 5] = [
+            (b"*1\r\n$4\r\nPING\r\n", b"+PONG\r\n", Duration::ZERO),
+            (
+                b"*4\r\n$4\r\nSCAN\r\n$1\r\n0\r\n$5\r\nCOUNT\r\n$2\r\n32\r\n",
+                b"*2\r\n$1\r\n0\r\n*1\r\n$1\r\na\r\n",
+                Duration::ZERO,
+            ),
+            (
+                b"*2\r\n$4\r\nTYPE\r\n$1\r\na\r\n",
+                b"+string\r\n",
+                Duration::from_secs(1),
+            ),
+            (
+                b"*2\r\n$4\r\nPTTL\r\n$1\r\na\r\n",
+                b":-1\r\n",
+                Duration::from_secs(1),
+            ),
+            (
+                b"*2\r\n$3\r\nGET\r\n$1\r\na\r\n",
+                b"$-1\r\n",
+                Duration::from_secs(2),
+            ),
+        ];
+        for (request, response, delay) in steps {
+            if !expect_bytes_or_stop(&mut stream, request) {
+                return;
+            }
+            thread::sleep(delay);
+            if stream.write_all(response).is_err() {
+                return;
+            }
+        }
     });
     let state = KeyValueDatabaseState::default();
     let opened = state
@@ -978,12 +1094,14 @@ fn inspection_shares_one_network_budget_across_all_three_commands() {
         })
         .unwrap();
     let started = std::time::Instant::now();
-    assert!(state
-        .inspect(InspectRequest {
-            session,
-            key_base64: BASE64.encode("a")
-        })
-        .is_err());
+    let error = match state.inspect(InspectRequest {
+        session,
+        key_base64: BASE64.encode("a"),
+    }) {
+        Ok(_) => panic!("the shared connection deadline must refuse the inspection"),
+        Err(error) => error,
+    };
+    assert_eq!(error, "The local database did not respond.");
     assert!(started.elapsed() < Duration::from_secs(5));
     server.join().unwrap();
 }

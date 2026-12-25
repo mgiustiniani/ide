@@ -29,7 +29,7 @@ impl<'a> Sources<'a> {
             if self.saved.len() >= MAX_RENAME_DOCUMENTS {
                 return None;
             }
-            let file = crate::commands::editor_disk::open_checked(self.root, path).ok()?;
+            let file = crate::commands::rooted_file::open_checked(self.root, path).ok()?;
             let before = file.metadata().ok()?;
             if !before.is_file() || before.len() > MAX_DOCUMENT_BYTES as u64 {
                 return None;

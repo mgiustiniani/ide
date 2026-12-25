@@ -127,11 +127,13 @@ export function PiWorkspaceAgentActivity({
       isAttaching={controller.isAttaching}
       isAccessoryLoading={controller.isAccessoryLoading}
       error={controller.error}
+      attachmentFailure={controller.attachmentFailure}
       accessoryError={controller.accessoryError}
       detached={detached}
       onData={controller.write}
       onResize={controller.resize}
       onRefresh={controller.refresh}
+      onRetryAttachment={controller.retryAttachment}
       onRefreshAccessories={controller.refreshAccessories}
       onStart={controller.start}
       onStop={controller.stop}

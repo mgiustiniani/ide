@@ -685,12 +685,10 @@ mod tests {
     use crate::workspace::WORKSPACE_ROOT_ENV;
     use std::env;
     use std::path::PathBuf;
-    use std::sync::{Mutex, OnceLock};
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    fn test_lock() -> std::sync::MutexGuard<'static, ()> {
-        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-        LOCK.get_or_init(|| Mutex::new(())).lock().unwrap()
+    fn test_lock() -> crate::test_environment::EnvironmentGuard<'static> {
+        crate::test_environment::environment_lock()
     }
 
     fn make_temp_workspace() -> PathBuf {

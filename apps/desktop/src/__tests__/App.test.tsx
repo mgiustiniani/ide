@@ -8,8 +8,10 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import { StrictMode, useEffect, useRef, useState } from "react";
 import { FileTree as RealFileTree } from "../../../../packages/ui/src/components/FileTree/FileTree";
+import { organiseActivities } from "../../../../packages/ui/src/components/PanelLayout/activityContributions";
 import {
   type JavaExecutionSnapshot,
+  type RefactorKitMethodCapability,
   XCOM2_PROJECT_FOUNDRY_APPLY_DESTINATION_PRESENT_PRESENTATION,
   XCOM2_PROJECT_FOUNDRY_APPLY_UNAVAILABLE_PRESENTATION,
 } from "@ide/contracts";
@@ -44,6 +46,8 @@ const testHarness = vi.hoisted(() => {
     activeFilePath: null,
     tabs: [],
     contents: {},
+    lastSavedContents: {},
+    bufferLifetimes: new Map<string, symbol>(),
     isLoading: false,
     setActiveFile: vi.fn(),
     closeFile: vi.fn(),
@@ -71,6 +75,7 @@ const testHarness = vi.hoisted(() => {
       bottomPanelHeight: 200,
     },
     setLeftSidebarWidth: vi.fn(),
+    setRightSidebarWidth: vi.fn(),
     setBottomPanelHeight: vi.fn(),
     toggleVisibility: vi.fn(),
     setVisibility: vi.fn(),
@@ -97,7 +102,15 @@ const testHarness = vi.hoisted(() => {
     harness.openFileError = null;
     harness.openFilePromise = null;
     harness.openFilePromises = {};
+    harness.openAgentRange = vi.fn().mockResolvedValue({ kind: "unavailable", reason: "mock desktop" });
     harness.openFileErrors = {};
+    harness.javaLspRefactoringAdapter = {
+      getCapabilities: vi.fn(async () => ({
+        available: false, serverVersion: null, changeVisibility: false,
+        extractParameter: false, extractSuperclass: false, detail: "mock unavailable",
+      })),
+      preview: vi.fn(),
+    };
     harness.openFileActiveFilePath = null;
     harness.openFileObservedEditorText = null;
     harness.createFileError = null;
@@ -1156,6 +1169,10 @@ vi.mock("@ide/tauri-adapters", () => {
     TauriTerminalAdapter: vi.fn().mockImplementation(() => terminalAdapter),
     TauriAiAgentAdapter: vi.fn().mockImplementation(() => aiAgentAdapter),
     TauriPiWorkspaceAgentAdapter: vi.fn().mockImplementation(() => piWorkspaceAgentAdapter),
+    TauriLocalModelPresetPersistence: vi.fn().mockImplementation(() => ({
+      read: vi.fn().mockResolvedValue(null),
+      write: vi.fn().mockResolvedValue(undefined),
+    })),
     createTauriAdapters: vi.fn(() => ({
       gitWorkspaceAdapter,
       fileTreeAdapter,
@@ -1170,15 +1187,8 @@ vi.mock("@ide/tauri-adapters", () => {
       documentSyncAdapter: languageSessionAdapter,
       javaIntelligenceAdapter,
       javaLspRefactoringAdapter: {
-        getCapabilities: vi.fn(async () => ({
-          available: false,
-          serverVersion: null,
-          changeVisibility: false,
-          extractParameter: false,
-          extractSuperclass: false,
-          detail: "mock unavailable",
-        })),
-        preview: vi.fn(),
+        getCapabilities: (...args: unknown[]) => testHarness.javaLspRefactoringAdapter.getCapabilities(...args),
+        preview: (...args: unknown[]) => testHarness.javaLspRefactoringAdapter.preview(...args),
       },
       xcom2ModuleConfigurationAdapter,
       xcom2ModuleScannerAdapter,
@@ -1194,7 +1204,7 @@ vi.mock("@ide/tauri-adapters", () => {
       produceDiff: vi.fn().mockResolvedValue({ kind: "unavailable", reason: "mock desktop" }),
     })),
     TauriEditorOpenRangeAdapter: vi.fn().mockImplementation(() => ({
-      openRange: vi.fn().mockResolvedValue({ kind: "unavailable", reason: "mock desktop" }),
+      openRange: (range: unknown) => testHarness.openAgentRange(range),
     })),
     readKotlinDefinition: vi.fn(),
     readKotlinTypeDefinition: vi.fn(),
@@ -1207,6 +1217,7 @@ vi.mock("@ide/tauri-adapters", () => {
     readKotlinTypeHierarchy: vi.fn(),
     readKotlinCallHierarchy: vi.fn(),
     discoverKotlinCompiler: vi.fn(),
+    readRefactorKitDocumentSymbols: vi.fn(),
     readRefactorKitRuntimePreference: vi.fn().mockResolvedValue({ savedRoot: null, activeRoot: null, restartRequired: false, error: null }),
     saveRefactorKitRuntimePreference: vi.fn(),
     readKotlinCompilerSettings: vi.fn().mockResolvedValue(null),
@@ -1258,6 +1269,10 @@ vi.mock("../features/java-execution/useJavaExecutionController", async importOri
 
 vi.mock("@ide/ui", async () => ({
   javaReviewPaletteCommands: (await import("../../../../packages/ui/src/components/Editor/javaReviewPalette")).javaReviewPaletteCommands,
+  ModalDialog: (await import("../../../../packages/ui/src/components/ui/ModalDialog")).ModalDialog,
+  WelcomeCreateFile: (await import("../../../../packages/ui/src/components/Editor/WelcomeCreateFile")).WelcomeCreateFile,
+  RefactorKitPatchDiff: (await import("../../../../packages/ui/src/components/RefactorKitPatchDiff")).RefactorKitPatchDiff,
+  UnifiedDiffView: (await import("../../../../packages/ui/src/components/ui/UnifiedDiffView")).UnifiedDiffView,
   Button: (props: React.ComponentProps<"button">) => <button {...props} />,
   Icon: ({ type }: any) => <span data-testid={`icon-${type}`} />,
   CommandPalette: ({ commands }: { commands: readonly any[] }) => {
@@ -1290,31 +1305,40 @@ vi.mock("@ide/ui", async () => ({
     onToggleBottomPanel,
     mainContent,
     rightSidebarContent,
+    rightSidebarOpen = true,
+    rightSidebarToggle,
     bottomContent,
     statusBarRight,
   }: any) => {
-    const contribution = activityContributions.find(
+    const { entries, entryByView } = organiseActivities(activityContributions);
+    const selectedEntry = entryByView.get(activeActivity);
+    const contribution = selectedEntry?.views.find(
       (candidate: any) => candidate.id === activeActivity,
     );
     const selectedActivity =
-      activeActivity === "search" || contribution ? activeActivity : "explorer";
+      activeActivity === "search" ? activeActivity : selectedEntry?.id ?? "explorer";
     const selectableActivities = [
       "explorer",
       ...(searchActivityContent === undefined ? [] : ["search"]),
-      ...activityContributions.map((candidate: any) => candidate.id),
+      ...entries.keys(),
     ];
+    const selectActivity = (activity: string) => {
+      const entry = entries.get(activity);
+      const view = entry === selectedEntry ? contribution : entry?.views[0];
+      onActivityChange?.(view?.id ?? activity);
+    };
     const selectAdjacentActivity = (event: any, activity: string) => {
       const currentIndex = selectableActivities.indexOf(activity);
       if (event.key === "ArrowRight" || event.key === "ArrowDown") {
         event.preventDefault();
-        onActivityChange?.(selectableActivities[(currentIndex + 1) % selectableActivities.length]);
+        selectActivity(selectableActivities[(currentIndex + 1) % selectableActivities.length]);
       }
     };
     testHarness.latestPanelLayoutProps = {
       activeActivity,
       activityContributions: Object.freeze(
         activityContributions.filter(
-          (candidate: any) => candidate.id !== "pi-agent" && candidate.id !== "java-intelligence" && candidate.id !== "java-structure" && candidate.id !== "git-source-control",
+          (candidate: any) => candidate.id !== "java-intelligence" && candidate.id !== "structure" && candidate.id !== "git-source-control",
         ),
       ),
       allActivityContributions: activityContributions,
@@ -1345,28 +1369,40 @@ vi.mock("@ide/ui", async () => ({
           >
             Search
           </button>
-          {activityContributions.map((candidate: any) => (
+          {Array.from(entries.values(), (candidate) => (
             <button
               key={candidate.id}
               type="button"
               role="tab"
               aria-selected={selectedActivity === candidate.id}
               title={candidate.title}
-              onClick={() => onActivityChange?.(candidate.id)}
+              onClick={() => selectActivity(candidate.id)}
               onKeyDown={(event) => selectAdjacentActivity(event, candidate.id)}
             >
               {candidate.label}
             </button>
           ))}
         </div>
+        {rightSidebarToggle ? (
+          <button type="button" aria-expanded={rightSidebarOpen && Boolean(rightSidebarContent)}
+            disabled={rightSidebarToggle.disabled} onClick={rightSidebarToggle.onToggle}>
+            {rightSidebarToggle.label}
+          </button>
+        ) : null}
+        {selectedEntry && selectedEntry.views.length > 1 ? (
+          <select aria-label={`${selectedEntry.label} view`} value={contribution?.id}
+            onChange={(event) => onActivityChange?.(event.target.value)}>
+            {selectedEntry.views.map((view) => <option key={view.id} value={view.id}>{view.label}</option>)}
+          </select>
+        ) : null}
         {selectedActivity === "search"
           ? searchActivityContent
           : contribution
             ? contribution.content
             : leftSidebar}
         {mainContent}
-        {rightSidebarContent ? <div data-testid="RightSidebar">{rightSidebarContent}</div> : null}
-        {bottomContent}
+        {rightSidebarContent ? <div data-testid="RightSidebar" hidden={!rightSidebarOpen}>{rightSidebarContent}</div> : null}
+        {typeof bottomContent === "function" ? bottomContent(true) : bottomContent}
         {statusBarRight}
       </div>
     );
@@ -1379,6 +1415,12 @@ vi.mock("@ide/ui", async () => ({
       aria-label={`Pi Agent for ${props.workspaceName}`}
     >
       <span>Native Pi TUI</span>
+      <button type="button" onClick={() => void props.onOpenRange?.("src/First.ts", 2, 4)}>
+        Open first hunk
+      </button>
+      <button type="button" onClick={() => void props.onOpenChangedFile?.("src/Second.ts")}>
+        Open second changed file
+      </button>
       <button type="button" onClick={() => void props.onDetach?.()}>
         Detach
       </button>
@@ -1537,23 +1579,15 @@ vi.mock("@ide/ui", async () => ({
       </div>
     );
   },
-  LeftSidebar: ({ children, workspaceContent, isVisible, onToggle }: any) => {
-    const [filesExpanded, setFilesExpanded] = useState(true);
-    const [workspacesExpanded, setWorkspacesExpanded] = useState(true);
+  LeftSidebar: ({ children, workspaceContent, filesExpanded, onFilesExpandedChange,
+    workspacesExpanded, onWorkspacesExpandedChange }: any) => {
     return (
       <div data-testid="LeftSidebar">
-        <button
-          type="button"
-          aria-label={isVisible ? "Collapse sidebar" : "Expand sidebar"}
-          onClick={onToggle}
-        >
-          Sidebar
-        </button>
         <section>
           <button
             type="button"
             aria-expanded={filesExpanded}
-            onClick={() => setFilesExpanded((expanded) => !expanded)}
+            onClick={() => onFilesExpandedChange(!filesExpanded)}
           >
             File Explorer
           </button>
@@ -1564,7 +1598,7 @@ vi.mock("@ide/ui", async () => ({
             <button
               type="button"
               aria-expanded={workspacesExpanded}
-              onClick={() => setWorkspacesExpanded((expanded) => !expanded)}
+              onClick={() => onWorkspacesExpandedChange(!workspacesExpanded)}
             >
               Workspace Explorer
             </button>
@@ -1850,8 +1884,7 @@ vi.mock("@ide/ui", async () => ({
     revealRequest,
     diagnostics,
     onChange,
-    onCreateNewFile,
-    createFileTargetLabel,
+    emptyContent,
     javaSemantics,
     onGoToKotlinDefinition,
     onGoToKotlinTypeDefinition,
@@ -1877,7 +1910,6 @@ vi.mock("@ide/ui", async () => ({
     testHarness.kotlinDraftAssist = kotlinDraftAssist;
     testHarness.publishKotlinBufferCommands = onKotlinBufferCommandsChange;
     testHarness.activateEditorTab = onTabActivate;
-    const [createError, setCreateError] = useState<string | null>(null);
     return (
       <div
         data-testid="Editor"
@@ -1887,7 +1919,6 @@ vi.mock("@ide/ui", async () => ({
         data-kotlin-usage-highlights={JSON.stringify(kotlinUsageHighlights?.ranges ?? [])}
         data-tabs-count={tabs?.length ?? 0}
         data-has-tab-close={String(typeof onTabClose === "function")}
-        data-create-file-target={createFileTargetLabel ?? ""}
         data-reveal-file-path={revealRequest?.filePath ?? ""}
         data-reveal-line={revealRequest?.line ?? ""}
         data-reveal-column={revealRequest?.column ?? ""}
@@ -1902,7 +1933,7 @@ vi.mock("@ide/ui", async () => ({
         data-is-loading={String(isLoading)}
       >
         {filePath === "" ? (
-          <h2>No document open</h2>
+          emptyContent
         ) : isLoading ? (
           <div role="status">
             <strong>{filePath.split("/").pop()}</strong> Opening editor…
@@ -1916,20 +1947,7 @@ vi.mock("@ide/ui", async () => ({
         <button type="button" onClick={() => onTabClose?.(filePath)}>
           Close active file
         </button>
-        {filePath === "" ? (
-          <button
-            type="button"
-            onClick={() => {
-              setCreateError(null);
-              void Promise.resolve(onCreateNewFile?.("created.ts")).catch((error) => {
-                setCreateError(error instanceof Error ? error.message : "Create failed");
-              });
-            }}
-          >
-            Create test file
-          </button>
-        ) : null}
-        {createError ? <span role="alert">{createError}</span> : null}
+
       </div>
     );
   },
@@ -2568,7 +2586,7 @@ vi.mock("@ide/web-core/view-models", async () => {
         testHarness.editorViewModel = instance;
         return instance;
       }
-      const lifetimes = new Map<string, symbol>();
+      const lifetimes = testHarness.editorState.bufferLifetimes;
       const versions = new Map<string, number>();
       const advanceVersion = (filePath: string) => versions.set(filePath, (versions.get(filePath) ?? 0) + 1);
       const instance = {
@@ -2601,8 +2619,10 @@ vi.mock("@ide/web-core/view-models", async () => {
           if (intent !== instance.openIntent) return;
 
           const activeFilePath = testHarness.openFileActiveFilePath ?? filePath;
+          if (!lifetimes.has(activeFilePath)) lifetimes.set(activeFilePath, Symbol());
           testHarness.editorState.activeFilePath = activeFilePath;
           testHarness.editorState.contents[activeFilePath] = `content for ${activeFilePath}`;
+          testHarness.editorState.lastSavedContents[activeFilePath] = `content for ${activeFilePath}`;
           advanceVersion(activeFilePath);
           testHarness.editorState.tabs = [{ filePath: activeFilePath, isDirty: false }];
           testHarness.editorState.openFiles = [
@@ -2667,6 +2687,11 @@ vi.mock("@ide/web-core/view-models", async () => {
 // Tests
 // ---------------------------------------------------------------------------
 
+function selectNavigationView(view: string) {
+  fireEvent.click(screen.getByRole("tab", { name: "Navigation" }));
+  fireEvent.change(screen.getByRole("combobox", { name: "Navigation view" }), { target: { value: view } });
+}
+
 describe("App", () => {
   beforeEach(() => {
     vi.resetModules();
@@ -2699,6 +2724,127 @@ describe("App", () => {
       else localStorage.setItem(key, previous);
     };
   };
+
+  it.each(["edited and restored", "closed and reopened"])(
+    "retires a Java LSP review before Preview when its target buffer was %s", async change => {
+      testHarness.useRealEditor = true;
+      const path = "src/Main.java";
+      const text = "final class Main { private int answer() { return 42; } }";
+      const position = { line: 1, column: text.indexOf("answer") + 1 };
+      testHarness.savedEditorContents = { [path]: { filePath: path, content: text, language: "java" } };
+      const { getCapabilities, preview } = testHarness.javaLspRefactoringAdapter;
+      getCapabilities.mockResolvedValue({
+        available: true, serverVersion: "0.8.0", changeVisibility: true,
+        extractParameter: false, extractSuperclass: false, detail: null,
+      });
+      preview.mockImplementation(async ({ documents }: { documents: { path: string; version: number }[] }) => ({
+        operation: "changeVisibility", providerVersion: "0.8.0", summary: "Make the method public",
+        workspaceEdit: { documentChanges: [{
+          kind: "edit", path, version: documents.find(document => document.path === path)?.version,
+          edits: [{
+            range: { start: { line: 0, character: text.indexOf("private") },
+              end: { line: 0, character: text.indexOf("private") + "private".length } },
+            newText: "public",
+          }],
+        }] },
+      }));
+      const restoreSettings = configureKotlinProject();
+      try {
+        const { App } = await import("../App");
+        render(<App />);
+        await screen.findByText("Workspace: Workspace One");
+        const editor = testHarness.editorViewModel;
+        await act(async () => {
+          await editor.openFile(path);
+          editor.updateCursorPosition(path, position);
+        });
+        const command = () => testHarness.latestCommandPaletteCommands.find(
+          (action: { id: string }) => action.id === "java.refactor.lsp-change-visibility",
+        );
+        await waitFor(() => expect(command()).toBeDefined());
+        act(() => command().run());
+        const firstPreview = await screen.findByRole("button", { name: "Preview changes" });
+        await act(async () => {
+          if (change === "closed and reopened") {
+            await editor.closeFile(path);
+            await editor.openFile(path);
+            editor.updateCursorPosition(path, position);
+          } else {
+            editor.updateContent(path, text + " // temporary");
+            editor.updateContent(path, text);
+          }
+        });
+        fireEvent.click(firstPreview);
+        expect(preview).not.toHaveBeenCalled();
+        expect((await screen.findByRole("alert")).textContent).toContain("The selected Java buffer changed");
+
+        fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+        act(() => command().run());
+        fireEvent.click(await screen.findByRole("button", { name: "Preview changes" }));
+        fireEvent.click(await screen.findByRole("button", { name: "Apply to editor buffers" }));
+        expect(preview).toHaveBeenCalledOnce();
+        expect(editor.activeFileContent).toBe(text.replace("private", "public"));
+        expect(testHarness.savedEditorContents[path].content).toBe(text);
+      } finally {
+        restoreSettings();
+      }
+    },
+  );
+
+  it("offers RefactorKit editor assistance only from a usable immutable Java query catalog", async () => {
+    testHarness.useRealEditor = true;
+    const path = "src/Main.java";
+    const content = "class Main { String text = Runner.pen; }";
+    testHarness.savedEditorContents = { [path]: { filePath: path, content, language: "java" } };
+    const method = { requiresProject: true, writesWorkspace: false, stability: "experimental" };
+    const query = {
+      ...method, name: "intelligence.query",
+      features: { snapshotBound: true, typedRefusal: true, bounded: true,
+        javaImmutableEditorOverlaySignatureHelp: true, javaImmutableEditorOverlayPublicStaticSourceMemberCompletion: true },
+    };
+    const open = { ...method, name: "project.open", requiresProject: false };
+    const context = { ...method, name: "project.context", features: { immutableJavaEditorOverlays: true } };
+    const catalog = [query, open, context];
+    testHarness.externalJavaCapabilities.methods = catalog;
+
+    const { App } = await import("../App");
+    render(<App />);
+    await screen.findByText("Workspace: Workspace One");
+    const editor = testHarness.editorViewModel;
+    await act(async () => {
+      await editor.openFile(path);
+      editor.updateCursorPosition(path, { line: 1, column: 38 });
+    });
+    const assistance = () => testHarness.latestCommandPaletteCommands
+      .filter(({ id }: { id: string }) => id === "java.inspect-signature" || id === "java.complete-static-method")
+      .map(({ id }: { id: string }) => id);
+    const both = ["java.inspect-signature", "java.complete-static-method"];
+    await waitFor(() => expect(assistance()).toEqual(both));
+
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Java" }));
+    await screen.findByTestId("RefactorKitDiscovery");
+    const refresh = async (methods: RefactorKitMethodCapability[]) => {
+      testHarness.refactorKitAdapter.getCapabilities.mockResolvedValueOnce({ ...testHarness.externalJavaCapabilities, methods });
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "Refresh RefactorKit" })));
+    };
+    for (const methods of [
+      [query, open],
+      [query, { ...open, writesWorkspace: true }, context],
+      [query, open, open, context],
+      [query, query, open, context],
+      [{ ...query, stability: "unknown" }, open, context],
+      ...(["snapshotBound", "typedRefusal", "bounded"] as const).map(feature =>
+        [{ ...query, features: { ...query.features, [feature]: false } }, open, context]),
+    ]) {
+      await refresh(methods);
+      expect(assistance()).toEqual([]);
+    }
+    await refresh([{ ...query, features: { ...query.features, javaImmutableEditorOverlaySignatureHelp: false } }, open, context]);
+    expect(assistance()).toEqual(["java.complete-static-method"]);
+    await refresh(catalog);
+    expect(assistance()).toEqual(both);
+  });
 
   it("uses the current Java Project repository to load Kotlin without synchronization", async () => {
     const repository = "/workspace-maven-cache";
@@ -2775,7 +2921,7 @@ describe("App", () => {
         } else if (operation === "usages") {
           await act(() => testHarness.kotlinNavigation.references(path, { line: 1, column: 5 }));
         } else {
-          fireEvent.click(screen.getByRole("tab", { name: "Kotlin Structure" }));
+          fireEvent.click(screen.getByRole("tab", { name: "Structure" }));
           fireEvent.click(screen.getByRole("button", { name: "Read Kotlin declarations" }));
         }
         await waitFor(() => expect(read).toHaveBeenCalledOnce());
@@ -2890,7 +3036,7 @@ describe("App", () => {
       expect(highlights()).toEqual([usage(path, saved).range]);
       fireEvent.click(screen.getByRole("tab", { name: "Files" }));
       expect(highlights()).toEqual([]);
-      fireEvent.click(screen.getByRole("tab", { name: "Kotlin Usages" }));
+      selectNavigationView("kotlin-usages");
       expect(highlights()).toEqual([usage(path, saved).range]);
       expect(excerpt(java, javaText)?.querySelector("b")).toBeNull();
       expect(testHarness.editorAdapter.readPreviewContent).not.toHaveBeenCalledWith(java);
@@ -3202,7 +3348,7 @@ describe("App", () => {
       });
       expect(activePath()).toBe(latestPath);
       expect(testHarness.editorViewModel.tabs.some((tab: { filePath: string }) => tab.filePath === heldPath)).toBe(false);
-      if (action === "explorer") fireEvent.click(screen.getByRole("tab", { name: "Kotlin Usages" }));
+      if (action === "explorer") selectNavigationView("kotlin-usages");
       expect(screen.getByRole("button", { name: `${uses}:1:5` })).toBeDefined();
     } finally {
       release();
@@ -3581,7 +3727,7 @@ describe("App", () => {
       let obsolete!: ReturnType<typeof run>;
       act(() => { obsolete = run(); });
       await waitFor(() => expect(readKotlinDraft).toHaveBeenCalledOnce());
-      fireEvent.click(screen.getByRole("tab", { name: "Java Project" }));
+      fireEvent.click(screen.getByRole("tab", { name: "Project" }));
       fireEvent.change(screen.getByLabelText("Project JDK home"), { target: { value: "/next-jdk" } });
       await act(async () => {
         finish();
@@ -4327,7 +4473,7 @@ describe("App", () => {
         const command = () => testHarness.latestCommandPaletteCommands.find((item: { id: string }) =>
           item.id === "kotlin.project-symbols");
         expect(command()).toBeUndefined();
-        fireEvent.click(screen.getByRole("tab", { name: "Java Project" }));
+        fireEvent.click(screen.getByRole("tab", { name: "Project" }));
         fireEvent.click(screen.getByRole("button", { name: "Synchronize project" }));
         await screen.findByText("Effective Java project context synchronized.");
         const editor = testHarness.editorViewModel;
@@ -4419,13 +4565,13 @@ describe("App", () => {
       const { App } = await import("../App");
       render(<App />);
       await screen.findByText("Workspace: Workspace One");
-      fireEvent.click(screen.getByRole("tab", { name: "Java Project" }));
+      fireEvent.click(screen.getByRole("tab", { name: "Project" }));
       fireEvent.click(screen.getByRole("button", { name: "Synchronize project" }));
       await screen.findByText("Effective Java project context synchronized.");
       const editor = testHarness.editorViewModel;
       await act(async () => { await editor.openFile(build); });
       const panel = surface === "project panel";
-      if (panel) fireEvent.click(screen.getByRole("tab", { name: "Kotlin Project Symbols" }));
+      if (panel) selectNavigationView("kotlin-project-symbols");
       else fireEvent.click(screen.getByRole("button", { name: "Search" }));
       const start = () => {
         const input = panel ? screen.getByRole("searchbox", { name: "Kotlin symbol name" })
@@ -4681,7 +4827,7 @@ describe("App", () => {
       const { App } = await import("../App");
       render(<App />);
       await screen.findByText("Workspace: Workspace One");
-      fireEvent.click(screen.getByRole("tab", { name: "Java Project" }));
+      fireEvent.click(screen.getByRole("tab", { name: "Project" }));
       fireEvent.click(screen.getByRole("button", { name: "Synchronize project" }));
       await screen.findByText("Effective Java project context synchronized.");
       const editor = testHarness.editorViewModel;
@@ -4774,7 +4920,7 @@ describe("App", () => {
           await editor.openFile(path);
         });
         expect(testHarness.kotlinNavigation.rename).toBeUndefined();
-        fireEvent.click(screen.getByRole("tab", { name: "Java Project" }));
+        fireEvent.click(screen.getByRole("tab", { name: "Project" }));
         fireEvent.click(screen.getByRole("button", { name: "Synchronize project" }));
         await screen.findByText("Effective Java project context synchronized.");
         expect(testHarness.kotlinNavigation.rename).toBeTypeOf("function");
@@ -4870,7 +5016,7 @@ describe("App", () => {
       const { App } = await import("../App");
       ({ unmount } = render(<App />));
       await screen.findByText("Workspace: Workspace One");
-      fireEvent.click(screen.getByRole("tab", { name: "Java Project" }));
+      fireEvent.click(screen.getByRole("tab", { name: "Project" }));
       fireEvent.click(screen.getByRole("button", { name: "Synchronize project" }));
       await screen.findByText("Effective Java project context synchronized.");
       const editor = testHarness.editorViewModel;
@@ -4960,7 +5106,7 @@ describe("App", () => {
       const { App } = await import("../App");
       ({ unmount } = render(<App />));
       await screen.findByText("Workspace: Workspace One");
-      fireEvent.click(screen.getByRole("tab", { name: "Java Project" }));
+      fireEvent.click(screen.getByRole("tab", { name: "Project" }));
       fireEvent.click(screen.getByRole("button", { name: "Synchronize project" }));
       await screen.findByText("Effective Java project context synchronized.");
       const editor = testHarness.editorViewModel;
@@ -5108,7 +5254,7 @@ describe("App", () => {
       const { App } = await import("../App");
       ({ unmount } = render(<App />));
       await screen.findByText("Workspace: Workspace One");
-      fireEvent.click(screen.getByRole("tab", { name: "Java Project" }));
+      fireEvent.click(screen.getByRole("tab", { name: "Project" }));
       fireEvent.click(screen.getByRole("button", { name: "Synchronize project" }));
       await screen.findByText("Effective Java project context synchronized.");
       const editor = testHarness.editorViewModel;
@@ -5225,7 +5371,7 @@ describe("App", () => {
       const { App } = await import("../App");
       render(<App />);
       await screen.findByText("Workspace: Workspace One");
-      fireEvent.click(screen.getByRole("tab", { name: "Java Project" }));
+      fireEvent.click(screen.getByRole("tab", { name: "Project" }));
       fireEvent.click(screen.getByRole("button", { name: "Synchronize project" }));
       await screen.findByText("Effective Java project context synchronized.");
       await act(async () => { await testHarness.editorViewModel.openFile(path); });
@@ -5387,6 +5533,7 @@ describe("App", () => {
         range: { start: { line: 0, character: 13 }, end: { line: 0, character: 20 } } }];
       vi.mocked(readKotlinDiagnostics).mockReset().mockImplementation(async ({ requestId }) => ({
         requestId, path, otherDiagnostics: 0, diagnostics,
+        ...(scenario === "Gradle" ? { analysisMode: "syntax-only" as const } : {}),
       }));
       vi.mocked(readKotlinDraftDiagnostics).mockReset().mockImplementation(async ({ requestId }, draft) => ({
         kind: "diagnostics", requestId, path, version: draft.version, total: 1, truncated: false, diagnostics,
@@ -5418,7 +5565,9 @@ describe("App", () => {
           "The current runtime does not support diagnostics for this Kotlin document.",
         )).toBeTruthy();
       } else {
-        await screen.findByText("1 Kotlin diagnostic in Problems.");
+        await screen.findByText(scenario === "Gradle"
+          ? "1 Gradle script syntax diagnostic in Problems."
+          : "1 Kotlin diagnostic in Problems.");
         if (scenario === "draft") {
           expect(readKotlinDraftDiagnostics).toHaveBeenCalledOnce();
           expect(vi.mocked(readKotlinDraftDiagnostics).mock.calls[0]?.[1]).toMatchObject({ text: draftText });
@@ -5462,6 +5611,7 @@ describe("App", () => {
       const { readKotlinDiagnostics, readKotlinDefinition } = await import("@ide/tauri-adapters");
       const reply = (requestId: string) => ({
         requestId, path, otherDiagnostics: 0,
+        ...(gradleDsl ? { analysisMode: "syntax-only" as const } : {}),
         diagnostics: [{
           message: "Unresolved script name", severity: "error" as const,
           range: { start: { line: 0, character: 13 }, end: { line: 0, character: 20 } },
@@ -5501,7 +5651,8 @@ describe("App", () => {
       expect(readKotlinDefinition).not.toHaveBeenCalled();
       expect(readKotlinDiagnostics).toHaveBeenCalledOnce();
       await act(async () => { finishFirstCheck(); await definition; });
-      await screen.findByText("1 Kotlin diagnostic in Problems.", {}, { timeout: 3_000 });
+      await screen.findByText(gradleDsl ? "1 Gradle script syntax diagnostic in Problems."
+        : "1 Kotlin diagnostic in Problems.", {}, { timeout: 3_000 });
       expect(readKotlinDiagnostics).toHaveBeenCalledTimes(2);
       expect(readKotlinDiagnostics).toHaveBeenLastCalledWith(
         expect.objectContaining({ path, text: content }), expect.any(AbortSignal),
@@ -5534,6 +5685,7 @@ describe("App", () => {
     try {
       vi.mocked(readKotlinDraftDiagnostics).mockImplementationOnce(async ({ requestId }, { version }) => ({
         kind: "diagnostics", requestId, path, version, diagnostics: [], total: 0, truncated: false,
+        ...(path.endsWith(".gradle.kts") ? { analysisMode: "syntax-only" as const } : {}),
       }));
       const { App } = await import("../App");
       render(<App />);
@@ -5552,7 +5704,9 @@ describe("App", () => {
       expect(readKotlinDraftDiagnostics).toHaveBeenCalledWith(
         expect.objectContaining({ path, text: saved }), expect.objectContaining({ text: draft }),
       );
-      expect(screen.getByText("No diagnostics for this draft.")).toBeTruthy();
+      expect(screen.getByText(path.endsWith(".gradle.kts")
+        ? "No syntax diagnostics for this Gradle script draft."
+        : "No diagnostics for this draft.")).toBeTruthy();
       expect(screen.getByTestId("Editor").dataset.content).toBe(draft);
       expect(testHarness.savedEditorContents[path].content).toBe(saved);
     } finally {
@@ -5600,7 +5754,7 @@ describe("App", () => {
       const { App } = await import("../App");
       render(<App />);
       await screen.findByText("Workspace: Workspace One");
-      fireEvent.click(screen.getByRole("tab", { name: "Java Project" }));
+      fireEvent.click(screen.getByRole("tab", { name: "Project" }));
       fireEvent.click(screen.getByRole("button", { name: "Synchronize project" }));
       await screen.findByText("Effective Java project context synchronized.");
       await act(async () => { await testHarness.editorViewModel.openFile(path); });
@@ -5679,7 +5833,7 @@ describe("App", () => {
       const { App } = await import("../App");
       render(<App />);
       await screen.findByText("Workspace: Workspace One");
-      fireEvent.click(screen.getByRole("tab", { name: "Java Project" }));
+      fireEvent.click(screen.getByRole("tab", { name: "Project" }));
       fireEvent.click(screen.getByRole("button", { name: "Synchronize project" }));
       await screen.findByText("Effective Java project context synchronized.");
       const editor = testHarness.editorViewModel;
@@ -5966,7 +6120,7 @@ describe("App", () => {
       render(<App />);
       await screen.findByText("Workspace: Workspace One");
       await act(async () => { await testHarness.editorViewModel.openFile(path); });
-      fireEvent.click(screen.getByRole("tab", { name: "Kotlin Structure" }));
+      fireEvent.click(screen.getByRole("tab", { name: "Structure" }));
       fireEvent.click(screen.getByRole("button", { name: "Read Kotlin declarations" }));
       const symbol = await screen.findByRole("button", { name: "Open function first" });
       let reads = 0;
@@ -6095,7 +6249,7 @@ describe("App", () => {
       const { App } = await import("../App");
       render(<App />);
       await screen.findByText("Workspace: Workspace One");
-      fireEvent.click(screen.getByRole("tab", { name: "Java Project" }));
+      fireEvent.click(screen.getByRole("tab", { name: "Project" }));
       fireEvent.click(screen.getByRole("button", { name: "Synchronize project" }));
       await screen.findByText("Effective Java project context synchronized.");
       const editor = testHarness.editorViewModel;
@@ -6296,7 +6450,7 @@ describe("App", () => {
         expect(query).not.toHaveBeenCalled();
         fireEvent.click(within(recoveryNotice()).getByRole("button", { name: "Open Java Project" }));
       } else {
-        fireEvent.click(screen.getByRole("tab", { name: "Java Project" }));
+        fireEvent.click(screen.getByRole("tab", { name: "Project" }));
       }
       fireEvent.click(screen.getByRole("button", { name: "Synchronize project" }));
       if (declarative) {
@@ -6497,7 +6651,7 @@ describe("App", () => {
       const { App } = await import("../App");
       render(<App />);
       await screen.findByText("Workspace: Workspace One");
-      fireEvent.click(screen.getByRole("tab", { name: "Java Run" }));
+      fireEvent.click(screen.getByRole("tab", { name: "Run" }));
       const openSource = testHarness.openReportedJavaTestSource as import("../features/java-execution/useJavaTestSourceAction").OpenJavaTestSource;
       const open = () => openSource({ className: "pkg.ProbeTest", name: "passes" },
         { projectPath: "app", buildTool: "maven" }, () => true);
@@ -6571,7 +6725,7 @@ describe("App", () => {
         if (switchTabs) await testHarness.editorViewModel.openFile(peer);
         await testHarness.editorViewModel.openFile(origin);
       });
-      fireEvent.click(screen.getByRole("tab", { name: "Java Run" }));
+      fireEvent.click(screen.getByRole("tab", { name: "Run" }));
       const open = () => (testHarness.openReportedJavaTestSource as
         import("../features/java-execution/useJavaTestSourceAction").OpenJavaTestSource)({
         className: "pkg.ProbeTest", name: failed ? "ordinary test display label" : "passes",
@@ -7105,7 +7259,7 @@ describe("App", () => {
         const offer = () => testHarness.latestCommandPaletteCommands.find((item: { id: string }) => item.id === "kotlin.document-symbols");
         if (authority === "draft") {
           expect(offer()).toBeUndefined();
-          fireEvent.click(screen.getByRole("tab", { name: "Kotlin Structure" }));
+          fireEvent.click(screen.getByRole("tab", { name: "Structure" }));
           expect(screen.getByText("This runtime provides Kotlin script declarations for drafts only.")).toBeTruthy();
           expect((screen.getByRole("button", { name: "Read Kotlin declarations" }) as HTMLButtonElement).disabled).toBe(true);
           act(() => editor.updateContent(path, draft));
@@ -7928,7 +8082,7 @@ describe("App", () => {
     render(<App />);
 
     await screen.findByText("Workspace: Workspace One");
-    expect(screen.getByRole("tab", { name: "Agent" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Agent" })).toBeDefined();
 
     // The PanelLayout should be present as the root container.
     expect(screen.getByTestId("PanelLayout")).toBeDefined();
@@ -8424,7 +8578,7 @@ describe("App", () => {
     expect(screen.getAllByRole("button", { name: "New XCOM 2 Project" })).toHaveLength(1);
   });
 
-  it("composes persistent panel controls while retaining the sidebar collapse control", async () => {
+  it("routes the workbench panel controls through desktop layout preferences", async () => {
     const { App } = await import("../App");
     render(<App />);
 
@@ -8434,14 +8588,12 @@ describe("App", () => {
       onToggleBottomPanel: expect.any(Function),
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
     act(() => {
       testHarness.latestPanelLayoutProps.onToggleLeftSidebar();
       testHarness.latestPanelLayoutProps.onToggleBottomPanel();
     });
 
     expect(testHarness.panelState.toggleVisibility.mock.calls).toEqual([
-      ["leftSidebar"],
       ["leftSidebar"],
       ["bottomPanel"],
     ]);
@@ -8515,12 +8667,39 @@ describe("App", () => {
     await waitFor(() => {
       expect(testHarness.editorViewModel.openFile).toHaveBeenCalledWith(
         "maven/app/src/main/java/pkg/Runner.java",
+        undefined,
+        expect.any(Function),
       );
       expect(screen.getByTestId("Editor").dataset.revealFilePath).toBe(
         "maven/app/src/main/java/pkg/Runner.java",
       );
       expect(screen.getByTestId("Editor").dataset.revealLine).toBe("6");
     });
+  });
+
+  it("keeps the newer Java Project navigation result when an older read finishes", async () => {
+    const first = "maven/app/src/main/java/pkg/First.java";
+    const second = "maven/app/src/main/java/pkg/Second.java";
+    const delayed = createDeferred<void>();
+    testHarness.openFilePromises[first] = delayed.promise;
+    const { App } = await import("../App");
+    render(<App />);
+    await screen.findByText("Workspace: Workspace One");
+
+    const contribution = testHarness.latestPanelLayoutProps.activityContributions.find(
+      (candidate: any) => candidate.id === "java-project-model",
+    );
+    const navigate = contribution.content.props.onNavigateLocation;
+    act(() => navigate({ path: first, line: 2 }));
+    await waitFor(() => expect(testHarness.editorViewModel.openFile).toHaveBeenCalledWith(
+      first, undefined, expect.any(Function),
+    ));
+    act(() => navigate({ path: second, line: 4 }));
+    await waitFor(() => expect(screen.getByTestId("Editor").dataset.revealFilePath).toBe(second));
+    await act(async () => delayed.resolve());
+
+    expect(screen.getByTestId("Editor").dataset.revealFilePath).toBe(second);
+    expect(screen.queryByTestId("java-project-navigation-status")).toBeNull();
   });
 
   it("cold-mounts a persisted workspace only after authorization and promotes stale registry data", async () => {
@@ -8646,7 +8825,8 @@ describe("App", () => {
     ]) {
       expect(lifecycle.indexOf(activation), activation).toBeGreaterThan(registryIndex);
     }
-    expect(screen.getAllByRole("option")).toHaveLength(1);
+    expect(within(screen.getByRole("listbox", { name: "Registered workspaces" })).getAllByRole("option"))
+      .toHaveLength(1);
     expect(
       screen
         .getByRole("option", { name: "Persisted Workspace Current" })
@@ -8681,6 +8861,19 @@ describe("App", () => {
     ).toBeDefined();
     expect(testHarness.clipboardAdapter.readText).not.toHaveBeenCalled();
     expect(testHarness.refactorKitAdapter.previewExternalJavaImport).not.toHaveBeenCalled();
+  });
+
+  it("reports a failed import preview without presenting it as a missing capability", async () => {
+    enableExternalJavaImport();
+    const { App } = await import("../App");
+    render(<App />);
+    await screen.findByText("Workspace: Workspace One");
+    testHarness.refactorKitAdapter.previewExternalJavaImport.mockRejectedValueOnce(new Error("private provider details"));
+    fireEvent.contextMenu(screen.getByTestId("directory-src"));
+    fireEvent.click(screen.getByRole("button", { name: "Paste Java Class from Clipboard" }));
+    await screen.findByText("The clipboard or RefactorKit request failed. Check both and try again.");
+    expect(screen.queryByText("Update RefactorKit to a version that supports path-driven external Java import.")).toBeNull();
+    expect(document.body.textContent).not.toContain("private provider details");
   });
 
   it("previews a directory context paste, applies the exact plan, refreshes and opens backend evidence", async () => {
@@ -8728,8 +8921,8 @@ describe("App", () => {
     expect(applyRequest).not.toHaveProperty("code");
     expect(applyRequest).not.toHaveProperty("targetDirectory");
     await waitFor(() => {
-      expect(testHarness.fileTreeViewModel.refreshDirectory).toHaveBeenCalledWith("src");
-      expect(testHarness.editorViewModel.openFile).toHaveBeenCalledWith("src/Imported.java");
+      expect(testHarness.fileTreeViewModel.refreshDirectory).toHaveBeenCalledWith("src", expect.any(Function));
+      expect(testHarness.editorViewModel.openFile).toHaveBeenCalledWith("src/Imported.java", undefined, expect.any(Function));
       expect(screen.getByText("tx-java-1")).toBeDefined();
       expect(screen.getByRole("status", { name: "Java import status" }).textContent).toContain(
         "tx-java-1",
@@ -8740,6 +8933,54 @@ describe("App", () => {
     for (const mutation of ["createFile", "createFolder", "delete", "rename"]) {
       expect(testHarness.fileTreeAdapter[mutation]).not.toHaveBeenCalled();
     }
+    const canOpen = testHarness.editorViewModel.openFile.mock.calls.find(
+      (call: any[]) => call[0] === "src/Imported.java",
+    )[2];
+    expect(canOpen()).toBe(true);
+    fireEvent.click(screen.getByRole("option", { name: "Workspace Two" }));
+    await screen.findByText("Workspace: Workspace Two");
+    expect(canOpen()).toBe(false);
+  });
+
+  it("offers Undo after an admitted import finishes after its review closes", async () => {
+    enableExternalJavaImport();
+    const pending = createDeferred<any>();
+    const { App } = await import("../App");
+    render(<App />);
+    await screen.findByText("Workspace: Workspace One");
+    testHarness.refactorKitAdapter.applyPlan.mockReturnValueOnce(pending.promise);
+    fireEvent.contextMenu(screen.getByTestId("directory-src"));
+    fireEvent.click(screen.getByRole("button", { name: "Paste Java Class from Clipboard" }));
+    await screen.findByText("Create Imported.java");
+    fireEvent.click(screen.getByRole("button", { name: "Apply Import" }));
+    await waitFor(() => expect(testHarness.refactorKitAdapter.applyPlan).toHaveBeenCalledOnce());
+    fireEvent.click(screen.getByRole("button", { name: "Cancel import" }));
+    await act(async () => pending.resolve(testHarness.externalJavaApplyResult));
+    expect(screen.queryByRole("dialog", { name: "Paste Java Class from Clipboard" })).toBeNull();
+    expect(screen.getByRole("status", { name: "Java import status" }).textContent).toContain("tx-java-1");
+    fireEvent.click(screen.getByRole("button", { name: "Review Undo Import" }));
+    expect(screen.getByRole("dialog", { name: "Paste Java Class from Clipboard" }).textContent).toContain("tx-java-1");
+  });
+
+  it("keeps an unconfirmed import outcome visible after its review closes", async () => {
+    enableExternalJavaImport();
+    const pending = createDeferred<any>();
+    const { App } = await import("../App");
+    render(<App />);
+    await screen.findByText("Workspace: Workspace One");
+    testHarness.refactorKitAdapter.applyPlan.mockReturnValueOnce(pending.promise);
+    fireEvent.contextMenu(screen.getByTestId("directory-src"));
+    fireEvent.click(screen.getByRole("button", { name: "Paste Java Class from Clipboard" }));
+    await screen.findByText("Create Imported.java");
+    fireEvent.click(screen.getByRole("button", { name: "Apply Import" }));
+    await waitFor(() => expect(testHarness.refactorKitAdapter.applyPlan).toHaveBeenCalledOnce());
+    fireEvent.click(screen.getByRole("button", { name: "Cancel import" }));
+    await act(async () => pending.reject(new Error("private provider details")));
+    expect(screen.getByRole("status", { name: "Java import status" }).textContent).toContain("outcome could not be confirmed");
+    expect(document.body.textContent).not.toContain("private provider details");
+    expect(screen.queryByRole("button", { name: "Review Undo Import" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss Apply warning" }));
+    expect(screen.queryByRole("status", { name: "Java import status" })).toBeNull();
   });
 
   it("retains complete refused conflict and license evidence while disabling apply", async () => {
@@ -8959,12 +9200,11 @@ describe("App", () => {
         testHarness.fileTreeViewModel.refreshDirectory.mock.calls.map((call: any[]) => call[0]),
       ).toEqual(expect.arrayContaining(["src/generated", "config/java", "src/archive", "legacy"]));
       expect(testHarness.editorViewModel.openFile).toHaveBeenCalledWith(
-        "src/generated/Imported.java",
+        "src/generated/Imported.java", undefined, expect.any(Function),
       );
     });
-    expect(testHarness.editorViewModel.openFile).not.toHaveBeenCalledWith(
-      "config/java/imports.json",
-    );
+    expect(testHarness.editorViewModel.openFile.mock.calls.map((call: any[]) => call[0]))
+      .not.toContain("config/java/imports.json");
     expect(testHarness.fileTreeViewModel.loadRoot).toHaveBeenCalledTimes(1);
   });
 
@@ -9244,21 +9484,21 @@ describe("App", () => {
     expect(testHarness.aiAgentAdapter.getSettings).toHaveBeenCalledTimes(2);
   });
 
-  it("switches between the existing Files authority and workspace-native Agent activity", async () => {
+  it("keeps the active left activity and terminal available while the Agent dock is open", async () => {
     const { App } = await import("../App");
 
     render(<App />);
     await screen.findByText("Workspace: Workspace One");
 
     const filesTab = screen.getByRole("tab", { name: "Files" });
-    const agentTab = screen.getByRole("tab", { name: "Agent" });
+    const agentToggle = screen.getByRole("button", { name: "Agent" });
     expect(filesTab.getAttribute("aria-selected")).toBe("true");
-    expect(agentTab.getAttribute("aria-selected")).toBe("false");
+    expect(agentToggle.getAttribute("aria-expanded")).toBe("false");
     expect(screen.getByTestId("FileTree")).toBeDefined();
     expect(screen.getByRole("region", { name: "Workspace terminal" })).toBeDefined();
     expect(screen.queryByRole("tab", { name: "AI Agent" })).toBeNull();
 
-    fireEvent.click(agentTab);
+    fireEvent.click(agentToggle);
     await waitFor(() => {
       expect(screen.getByTestId("PiWorkspaceAgentScreen").dataset.workspaceId).toBe(
         "workspace-one",
@@ -9268,11 +9508,65 @@ describe("App", () => {
     expect(screen.getByText("Native Pi TUI")).toBeDefined();
     expect(screen.getByRole("region", { name: "Workspace terminal" })).toBeDefined();
 
+    expect(agentToggle.getAttribute("aria-expanded")).toBe("true");
+    expect(filesTab.getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByTestId("FileTree")).toBeDefined();
+    const dock = screen.getByTestId("RightSidebar");
+    fireEvent.click(screen.getByRole("tab", { name: "Search" }));
+    expect(dock).toBe(screen.getByTestId("RightSidebar"));
     fireEvent.click(filesTab);
-    await waitFor(() => {
-      expect(screen.getByTestId("FileTree")).toBeDefined();
-      expect(testHarness.piWorkspaceAgentAdapter.detach).toHaveBeenCalledOnce();
-    });
+    expect(dock).toBe(screen.getByTestId("RightSidebar"));
+    expect(testHarness.piWorkspaceAgentAdapter.detach).not.toHaveBeenCalled();
+
+    fireEvent.click(agentToggle);
+    await waitFor(() => expect(testHarness.piWorkspaceAgentAdapter.detach).toHaveBeenCalledOnce());
+    expect(dock.hidden).toBe(true);
+    expect(screen.getByTestId("RightSidebar")).toBe(dock);
+    expect(screen.queryByTestId("PiWorkspaceAgentScreen")).toBeNull();
+    expect(screen.getByTestId("FileTree")).toBeDefined();
+  });
+
+  it("keeps the most recently selected Pi change when an earlier hunk validates late", async () => {
+    const first = createDeferred<{
+      kind: "ok"; opened: { path: string; startLine: number; endLine: number };
+    }>();
+    testHarness.openAgentRange.mockReturnValueOnce(first.promise);
+    const { App } = await import("../App");
+    render(<App />);
+    await screen.findByText("Workspace: Workspace One");
+    fireEvent.click(screen.getByRole("button", { name: "Agent" }));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Open first hunk" }));
+    expect(testHarness.openAgentRange).toHaveBeenCalledWith({ path: "src/First.ts", startLine: 2, endLine: 4 });
+    fireEvent.click(screen.getByRole("button", { name: "Open second changed file" }));
+    await waitFor(() => expect(screen.getByTestId("Editor").dataset.filePath).toBe("src/Second.ts"));
+
+    await act(async () => first.resolve({
+      kind: "ok", opened: { path: "/workspace/one/src/First.ts", startLine: 2, endLine: 4 },
+    }));
+    expect(screen.getByTestId("Editor").dataset.filePath).toBe("src/Second.ts");
+    expect(testHarness.editorViewModel.openFile).not.toHaveBeenCalledWith("src/First.ts");
+  });
+
+  it("retires a pending Pi hunk when the Agent dock closes", async () => {
+    const pending = createDeferred<{
+      kind: "ok"; opened: { path: string; startLine: number; endLine: number };
+    }>();
+    testHarness.openAgentRange.mockReturnValueOnce(pending.promise);
+    const { App } = await import("../App");
+    render(<App />);
+    await screen.findByText("Workspace: Workspace One");
+
+    fireEvent.click(screen.getByRole("button", { name: "Agent" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open first hunk" }));
+    fireEvent.click(screen.getByRole("button", { name: "Agent" }));
+    await waitFor(() => expect(testHarness.piWorkspaceAgentAdapter.detach).toHaveBeenCalledOnce());
+    await act(async () => pending.resolve({
+      kind: "ok", opened: { path: "/workspace/one/src/First.ts", startLine: 2, endLine: 4 },
+    }));
+
+    expect(testHarness.openAgentRange).toHaveBeenCalledOnce();
+    expect(testHarness.editorViewModel.openFile).not.toHaveBeenCalledWith("src/First.ts");
   });
 
   it("opens Java Run from the command palette", async () => {
@@ -9341,9 +9635,9 @@ describe("App", () => {
     expect(command).toBeDefined();
     act(() => command.run());
     expect(testHarness.panelState.setVisibility).toHaveBeenCalledWith("leftSidebar", true);
-    expect(await screen.findByRole("region", { name: "Java file structure" })).toBeDefined();
-    expect(screen.getByText("Open a workspace Java source file to view its structure.")).toBeDefined();
-    expect(testHarness.latestPanelLayoutProps.activeActivity).toBe("java-structure");
+    expect(await screen.findByRole("region", { name: "File structure" })).toBeDefined();
+    expect(screen.getByText("Structure is unavailable for the active file.")).toBeDefined();
+    expect(testHarness.latestPanelLayoutProps.activeActivity).toBe("structure");
   });
 
   it("offers Go to File from the command palette and opens the native quick-open dialog with Ctrl+P", async () => {
@@ -9420,7 +9714,7 @@ describe("App", () => {
 
     const searchInput = screen.getByPlaceholderText("Text to find in project");
     fireEvent.click(screen.getByRole("tab", { name: "Files" }));
-    fireEvent.click(screen.getByRole("tab", { name: "Java Project" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Project" }));
     expect(document.activeElement).not.toBe(searchInput);
   });
 
@@ -9583,9 +9877,6 @@ describe("App", () => {
     const searchActivity = screen.getByRole("tab", { name: "Search" });
     searchActivity.focus();
     fireEvent.keyDown(searchActivity, { key: "ArrowRight" });
-    expect(screen.getByTestId("PanelLayout").dataset.activeActivity).toBe("pi-agent");
-    fireEvent.keyDown(screen.getByRole("tab", { name: "Agent" }), { key: "ArrowRight" });
-
     expect(screen.getByTestId("PanelLayout").dataset.activeActivity).toBe("xcom2-project");
     expect(xcomActivity.getAttribute("aria-selected")).toBe("true");
     const recognitionPanel = screen.getByTestId("Xcom2ProjectRecognitionPanel");
@@ -10491,7 +10782,7 @@ describe("App", () => {
     expect(testHarness.aiAgentAdapter.sendPrompt).not.toHaveBeenCalled();
     expect(screen.queryByText("private Pi history")).toBeNull();
     expect(screen.queryByRole("tab", { name: "AI Agent" })).toBeNull();
-    expect(screen.getByRole("tab", { name: "Agent" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Agent" })).toBeDefined();
   });
 
   it("renders Files above Workspaces, omits the header selector, and switches by exact sidebar ID", async () => {
@@ -10501,14 +10792,15 @@ describe("App", () => {
 
     await screen.findByRole("option", { name: /Workspace Two/ });
     expect(screen.queryByLabelText("Switch workspace")).toBeNull();
-    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(within(screen.getByTestId("WorkspaceExplorer")).queryByRole("combobox")).toBeNull();
 
     const filesHeading = screen.getByRole("button", { name: "File Explorer" });
     const workspacesHeading = screen.getByRole("button", { name: "Workspace Explorer" });
     expect(
       filesHeading.compareDocumentPosition(workspacesHeading) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    expect(screen.getAllByRole("option")).toHaveLength(2);
+    expect(within(screen.getByRole("listbox", { name: "Registered workspaces" })).getAllByRole("option"))
+      .toHaveLength(2);
     expect(
       screen.getByRole("option", { name: /Workspace One/ }).getAttribute("aria-selected"),
     ).toBe("true");
@@ -10534,6 +10826,29 @@ describe("App", () => {
       ).toBe("true");
       expect(screen.getByText("Workspace: Workspace Two")).toBeDefined();
     });
+  });
+
+  it("reveals the collapsed Workspace Explorer when the toolbar folder chooser fails", async () => {
+    const { App } = await import("../App");
+    const adapter = testHarness.workspaceAdapter;
+    adapter.folders = {
+      choose: vi.fn().mockRejectedValue(new Error("The folder chooser failed.")),
+      activate: vi.fn(), discard: vi.fn(),
+    };
+    try {
+      render(<App />);
+      await screen.findByRole("option", { name: /Workspace One/ });
+      fireEvent.click(screen.getByRole("button", { name: "Workspace Explorer" }));
+      fireEvent.click(screen.getByRole("tab", { name: "Search" }));
+      const toolbar = screen.getByRole("button", { name: "Settings" }).closest("header")!;
+      fireEvent.click(within(toolbar).getByRole("button", { name: "Open Folder…" }));
+      const explorer = await screen.findByTestId("WorkspaceExplorer");
+      expect(within(explorer).getByText("The folder chooser failed.")).toBeDefined();
+      expect(screen.getByRole("button", { name: "Workspace Explorer" }).getAttribute("aria-expanded")).toBe("true");
+      expect(adapter.folders.activate).not.toHaveBeenCalled();
+    } finally {
+      delete adapter.folders;
+    }
   });
 
   it("disables sidebar workspace actions while switching and surfaces refresh errors", async () => {
@@ -10929,7 +11244,7 @@ describe("App", () => {
     await waitFor(() => expect(testHarness.aiAgentAdapter.listCommands).toHaveBeenCalled());
     expectLegacyAiAgentAuthorityToRemainDormant("initial workspace activation");
 
-    fireEvent.click(screen.getByRole("tab", { name: "Agent" }));
+    fireEvent.click(screen.getByRole("button", { name: "Agent" }));
     await waitFor(() =>
       expect(screen.getByTestId("PiWorkspaceAgentScreen").dataset.workspaceId).toBe(
         "workspace-one",
@@ -10938,7 +11253,8 @@ describe("App", () => {
     const workspaceASession = testHarness.piWorkspaceAgentSessions.get("workspace-one");
     const workspaceAProcessId = workspaceASession.processId;
     expect(workspaceASession.sessionId).toBe("ide-workspace-one");
-    expect(screen.queryByTestId("RightSidebar")).toBeNull();
+    expect(screen.getByTestId("RightSidebar")).toBeDefined();
+    expect(screen.getByTestId("FileTree")).toBeDefined();
     expectLegacyAiAgentAuthorityToRemainDormant("workspace A Agent selection");
 
     fireEvent.click(screen.getByRole("button", { name: "Detach" }));
@@ -10949,7 +11265,7 @@ describe("App", () => {
     );
     expectLegacyAiAgentAuthorityToRemainDormant("workspace A Agent detach");
 
-    fireEvent.click(screen.getByRole("tab", { name: "Files" }));
+    fireEvent.click(screen.getByRole("button", { name: "Agent" }));
     await waitFor(() =>
       expect(testHarness.piWorkspaceAgentAdapter.detach).toHaveBeenCalledTimes(1),
     );
@@ -10959,7 +11275,7 @@ describe("App", () => {
     await screen.findByText("Workspace: Workspace Two");
     expectLegacyAiAgentAuthorityToRemainDormant("workspace A to B switch");
 
-    fireEvent.click(screen.getByRole("tab", { name: "Agent" }));
+    fireEvent.click(screen.getByRole("button", { name: "Agent" }));
     await waitFor(() =>
       expect(screen.getByTestId("PiWorkspaceAgentScreen").dataset.workspaceId).toBe(
         "workspace-two",
@@ -10970,14 +11286,13 @@ describe("App", () => {
     expect(workspaceBSession.processId).not.toBe(workspaceAProcessId);
     expectLegacyAiAgentAuthorityToRemainDormant("workspace B Agent selection");
 
-    fireEvent.click(screen.getByRole("tab", { name: "Files" }));
+    fireEvent.click(screen.getByRole("option", { name: /Workspace One/ }));
+    await screen.findByText("Workspace: Workspace One");
     await waitFor(() =>
       expect(testHarness.piWorkspaceAgentAdapter.detach).toHaveBeenCalledTimes(2),
     );
-    expectLegacyAiAgentAuthorityToRemainDormant("workspace B Agent close");
-
-    fireEvent.click(screen.getByRole("option", { name: /Workspace One/ }));
-    await screen.findByText("Workspace: Workspace One");
+    expect(screen.queryByTestId("RightSidebar")).toBeNull();
+    expect(testHarness.piWorkspaceAgentAdapter.attach).toHaveBeenCalledTimes(2);
     expectLegacyAiAgentAuthorityToRemainDormant("workspace B to A return");
 
     fireEvent.click(screen.getByTestId("file-src-main"));
@@ -10987,7 +11302,7 @@ describe("App", () => {
     expect(screen.getByTestId("Editor").dataset.filePath).toBe("src/main.tsx");
     expectLegacyAiAgentAuthorityToRemainDormant("workspace A Files and editor navigation");
 
-    fireEvent.click(screen.getByRole("tab", { name: "Agent" }));
+    fireEvent.click(screen.getByRole("button", { name: "Agent" }));
     await waitFor(() =>
       expect(screen.getByTestId("PiWorkspaceAgentScreen").dataset.workspaceId).toBe(
         "workspace-one",
@@ -11026,8 +11341,9 @@ describe("App", () => {
     render(<App />);
 
     await screen.findByText("Workspace: Workspace One");
-    expect(screen.getByTestId("Editor").dataset.createFileTarget).toBe("Workspace root");
-    fireEvent.click(screen.getByRole("button", { name: "Create test file" }));
+    expect(screen.getByText("Location: Workspace root")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Create a new file"), { target: { value: "created.ts" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create File" }));
 
     await waitFor(() => {
       expect(testHarness.fileTreeViewModel.createFile).toHaveBeenCalledWith(
@@ -11054,8 +11370,9 @@ describe("App", () => {
 
     await screen.findByText("Workspace: Workspace One");
     fireEvent.click(screen.getByTestId("directory-src"));
-    expect(screen.getByTestId("Editor").dataset.createFileTarget).toBe("src");
-    fireEvent.click(screen.getByRole("button", { name: "Create test file" }));
+    expect(screen.getByText("Location: src")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Create a new file"), { target: { value: "created.ts" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create File" }));
 
     await waitFor(() => {
       expect(testHarness.fileTreeViewModel.createFile).toHaveBeenCalledWith(
@@ -11112,7 +11429,8 @@ describe("App", () => {
     render(<App />);
 
     await screen.findByText("Workspace: Workspace One");
-    fireEvent.click(screen.getByRole("button", { name: "Create test file" }));
+    fireEvent.change(screen.getByLabelText("Create a new file"), { target: { value: "created.ts" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create File" }));
 
     await waitFor(() => {
       expect(screen.getByRole("alert").textContent).toContain("File already exists");
@@ -11126,7 +11444,7 @@ describe("App", () => {
     consoleError.mockRestore();
   });
 
-  it("rejects empty-editor creation while a workspace switch is in progress", async () => {
+  it("withdraws empty-editor creation while a workspace switch is in progress", async () => {
     const switchDeferred = createDeferred<any>();
     testHarness.workspaceAdapter.switchWorkspace.mockReturnValueOnce(switchDeferred.promise);
     const { App } = await import("../App");
@@ -11135,11 +11453,7 @@ describe("App", () => {
     const workspaceTwo = await screen.findByRole("option", { name: /Workspace Two/ });
     fireEvent.click(workspaceTwo);
     await waitFor(() => expect(testHarness.workspaceAdapter.switchWorkspace).toHaveBeenCalled());
-    fireEvent.click(screen.getByRole("button", { name: "Create test file" }));
-
-    await waitFor(() => {
-      expect(screen.getByRole("alert").textContent).toContain("workspace switch");
-    });
+    expect(screen.queryByRole("button", { name: "Create File" })).toBeNull();
     expect(testHarness.fileTreeViewModel.createFile).not.toHaveBeenCalled();
 
     const switchedWorkspace = testHarness.workspaceRegistry.workspaces[1];
@@ -11147,6 +11461,7 @@ describe("App", () => {
     await waitFor(() => {
       expect(workspaceTwo.getAttribute("aria-selected")).toBe("true");
       expect((screen.getByRole("option", { name: /Workspace One/ }) as HTMLButtonElement).disabled).toBe(false);
+      expect(screen.getByRole("button", { name: "Create File" })).toBeDefined();
     });
   });
 
@@ -11157,15 +11472,14 @@ describe("App", () => {
     render(<App />);
 
     await screen.findByText("Workspace: Workspace One");
-    fireEvent.click(screen.getByRole("button", { name: "Create test file" }));
+    fireEvent.change(screen.getByLabelText("Create a new file"), { target: { value: "created.ts" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create File" }));
     await waitFor(() => expect(testHarness.fileTreeViewModel.createFile).toHaveBeenCalledOnce());
     fireEvent.click(screen.getByRole("option", { name: /Workspace Two/ }));
     await waitFor(() => expect(testHarness.workspaceAdapter.switchWorkspace).toHaveBeenCalled());
-    createDeferredResult.resolve("old-workspace-created.ts");
-
-    await waitFor(() => {
-      expect(screen.getByRole("alert").textContent).toContain("workspace changed");
-    });
+    await act(async () => { createDeferredResult.resolve("old-workspace-created.ts"); });
+    await screen.findByText("Workspace: Workspace Two");
+    expect(screen.queryByText(/workspace changed before opening the created file/)).toBeNull();
     expect(testHarness.editorViewModel.openFile).not.toHaveBeenCalled();
   });
 
@@ -11175,10 +11489,10 @@ describe("App", () => {
     const { App } = await import("../App");
     render(<App />);
 
-    expect(screen.getByRole("heading", { name: "No document open" })).toBeDefined();
+    expect(screen.getByRole("heading", { name: "Workspace" })).toBeDefined();
     fireEvent.click(screen.getByTestId("file-src-main"));
 
-    expect(screen.queryByRole("heading", { name: "No document open" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Workspace" })).toBeNull();
     expect(screen.getByTestId("Editor").textContent).toContain("main.tsx");
     expect(screen.getByTestId("Editor").textContent).toContain("Opening editor");
     expect(screen.queryByTestId("monaco-editor")).toBeNull();
@@ -11207,7 +11521,7 @@ describe("App", () => {
     render(<App />);
 
     await screen.findByText("Workspace: Workspace One");
-    expect(screen.getByRole("heading", { name: "No document open" })).toBeDefined();
+    expect(screen.getByRole("heading", { name: "Workspace" })).toBeDefined();
     expect(screen.getByTestId("Editor").dataset.filePath).toBe("");
     expect(testHarness.editorViewModel.openFile).not.toHaveBeenCalled();
   });
@@ -11227,7 +11541,7 @@ describe("App", () => {
       expect(editor.dataset.content).toBe("");
       expect(screen.getByRole("alert").textContent).toContain("Unable to open this file.");
       expect(screen.getByRole("alert").textContent).not.toContain("/private/workspace");
-      expect(screen.getByRole("heading", { name: "No document open" })).toBeDefined();
+      expect(screen.getByRole("heading", { name: "Workspace" })).toBeDefined();
       expect(screen.queryByTestId("monaco-editor")).toBeNull();
     });
 
@@ -11252,7 +11566,7 @@ describe("App", () => {
     });
 
     expect(screen.getByRole("alert").textContent).toContain("Unable to open this file.");
-    expect(screen.getByRole("heading", { name: "No document open" })).toBeDefined();
+    expect(screen.getByRole("heading", { name: "Workspace" })).toBeDefined();
     expect(screen.queryByTestId("monaco-editor")).toBeNull();
     consoleError.mockRestore();
   });
@@ -11696,6 +12010,11 @@ describe("App", () => {
     fireEvent.click(screen.getByTestId("file-src-main-java"));
     await waitFor(() => expect(testHarness.languageSessionAdapter.didOpen).toHaveBeenCalled());
     const openedVersion = testHarness.languageSessionAdapter.didOpen.mock.calls.at(-1)![0].document.version;
+    const checking = screen.getByRole("tab", { name: /Problems · checking/ });
+    expect(checking.dataset.badgeCount).toBe("");
+    expect(checking.getAttribute("aria-label")).toBe("Problems · checking");
+    fireEvent.click(checking);
+    expect(await screen.findByText("Waiting for JDT LS diagnostics for this file.")).toBeTruthy();
 
     const diagnostic = {
       range: { start: { line: 2, character: 4 }, end: { line: 2, character: 8 } },
@@ -11722,7 +12041,6 @@ describe("App", () => {
     expect(problemsTab.dataset.badgeCount).toBe("1");
     expect(problemsTab.dataset.badgeSeverity).toBe("error");
     expect(problemsTab.dataset.scope).toBe("project");
-    fireEvent.click(problemsTab);
     fireEvent.click(screen.getByText("Java syntax problem"));
     await waitFor(() => {
       expect(screen.getByTestId("Editor").dataset.revealLine).toBe("3");
@@ -11778,6 +12096,7 @@ describe("App", () => {
     );
     expect(screen.getByTestId("Editor").dataset.diagnosticsCount).toBe("0");
     expect(screen.getByRole("tab", { name: /Problems/ }).dataset.badgeCount).toBe("0");
+    expect(screen.getByText("No problems have been reported.")).toBeTruthy();
 
     fireEvent.click(screen.getByTestId("file-src-main"));
     await waitFor(() => {

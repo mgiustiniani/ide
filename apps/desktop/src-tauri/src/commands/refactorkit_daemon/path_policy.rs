@@ -4,7 +4,7 @@ use std::path::{Component, Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::commands::workspace_registry::workspace_id_for_path;
+use crate::commands::workspace_registry::current_workspace_binding;
 use crate::workspace::{ensure_within_root, workspace_root};
 
 use super::contract::PROTOCOL_FAILED;
@@ -17,7 +17,7 @@ pub(super) fn canonical_workspace() -> Result<PathBuf, String> {
 pub(super) fn validate_workspace(workspace_id: &str, generation: u64) -> Result<PathBuf, String> {
     require_generation(generation)?;
     let root = canonical_workspace()?;
-    if workspace_id_for_path(&root) != workspace_id {
+    if !current_workspace_binding(&root).is_ok_and(|binding| binding.workspace_id == workspace_id) {
         return Err("Stale or mismatched workspace selection.".to_string());
     }
     Ok(root)

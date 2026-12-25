@@ -1,5 +1,7 @@
 #[path = "java_entry_point_real_tests.rs"]
 mod entry_points;
+#[path = "java_saved_symbols_real_tests.rs"]
+mod saved_symbols;
 #[path = "java_declared_execution_real_tests.rs"]
 mod declared_execution;
 use super::*;

@@ -30,6 +30,24 @@ use crate::commands::workspace_registry::{
     current_workspace_binding_is_current, CurrentWorkspaceBinding,
 };
 
+pub(crate) mod diagnostics;
+pub(crate) mod project_queries;
+mod scripts;
+
+use scripts::{read_standalone_script, ScriptQuery};
+#[cfg(test)]
+use scripts::{
+    query_standalone_script, query_standalone_script_with_cancellation,
+    test_normalize as normalize_standalone_script,
+    test_normalize_call_hierarchy as normalize_script_call_hierarchy,
+    test_validate_response as validate_standalone_script_response,
+    SCRIPT_QUERY, TEST_INVALID_RESPONSE as INVALID_SCRIPT_ANALYSIS,
+};
+
+use diagnostics::{draft_diagnostics, DRAFT_DIAGNOSTIC_LIMIT};
+#[cfg(test)]
+use diagnostics::read_diagnostics;
+
 const TIMEOUT: Duration = Duration::from_secs(25);
 pub(super) const KOTLIN_DRAFT_WORKER_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_SOURCE_BYTES: usize = 1024 * 1024;
@@ -1051,6 +1069,9 @@ fn compiler_process_attested(result: &Value) -> bool {
         && process["processId"].as_u64().is_some_and(|id| id > 0)
 }
 
+const KOTLIN_TEST_MAIN_BOOTSTRAP_UNAVAILABLE: &str =
+    "RefactorKit could not compile the saved main sources for Kotlin test analysis. Check the main source diagnostics.";
+
 fn kotlin_refusal(code: Option<&str>) -> Option<&'static str> {
     Some(match code? {
         "kotlin.workspaceClasspathUnsupported" => "This Kotlin analysis provider cannot use compiled outputs from the selected workspace. Navigation and diagnostics requiring those outputs are unavailable.",
@@ -1063,7 +1084,7 @@ fn kotlin_refusal(code: Option<&str>) -> Option<&'static str> {
         "kotlin.usageAmbiguous" => "The Kotlin compiler found multiple candidates at the saved cursor.",
         "kotlin.mixedContextUnavailable" => "RefactorKit could not qualify the Java and Kotlin source set for saved analysis.",
         "kotlin.testMainOutputsUnavailable" => "Compile the main source set before checking or navigating saved Kotlin tests.",
-        "kotlin.testMainBootstrapUnavailable" => "RefactorKit could not compile the saved main sources for Kotlin test analysis. Check the main source diagnostics.",
+        "kotlin.testMainBootstrapUnavailable" => KOTLIN_TEST_MAIN_BOOTSTRAP_UNAVAILABLE,
         "kotlin.testReadScopeUnavailable" => "RefactorKit could not verify the compiled main output and saved sources for this Kotlin test.",
         "kotlin.testReferencesUnqualified" => "RefactorKit could not verify usages in this Kotlin test source set.",
         "kotlin.mixedDefinitionUnqualified" => "No unique saved declaration could be verified at the Kotlin cursor.",
@@ -2531,7 +2552,7 @@ fn checked_dependency_source(
     if reply["contentSha256"] != digest(content.as_bytes()) {
         return Err(invalid());
     }
-    let range = script_range(content, &reply["range"], true).map_err(|_| invalid())?;
+    let range = checked_source_range(content, &reply["range"], true).ok_or_else(invalid)?;
     let identity = &reply["jvmIdentity"];
     let owner = identity["ownerBinaryName"].as_str().filter(|owner| !owner.is_empty()).ok_or_else(invalid)?;
     let member = identity["memberName"].as_str().ok_or_else(invalid)?;
@@ -2941,7 +2962,6 @@ fn definition_range_matches_name(saved: &str, start: &Position, end: &Position, 
         })
 }
 
-const DRAFT_DIAGNOSTIC_LIMIT: usize = 200;
 const DRAFT_OUTLINE_LIMIT: usize = 200;
 
 fn draft_parameter_hints(
@@ -3040,82 +3060,6 @@ fn draft_outline(result: &Value, document: &Document, highlighting: bool) -> Res
         outline["references"] = json!(rows(references, true)?);
     }
     Ok(outline)
-}
-
-fn draft_diagnostics(result: &Value, document: &Document) -> Result<Value, &'static str> {
-    let invalid = "RefactorKit returned invalid Kotlin draft diagnostics.";
-    let items = result["items"].as_array().ok_or(invalid)?;
-    let total = result["total"]
-        .as_u64()
-        .filter(|total| *total <= u64::from(u32::MAX))
-        .ok_or(invalid)?;
-    let returned = items.len() as u64;
-    let truncated = returned < total;
-    if result["path"] != document.path
-        || result["coverage"] != "compiler-diagnostics"
-        || result["returned"] != returned
-        || returned != total.min(DRAFT_DIAGNOSTIC_LIMIT as u64)
-        || result["truncated"] != truncated
-        || result["complete"] != !truncated
-    {
-        return Err(invalid);
-    }
-    let lines: Vec<_> = document.text.split('\n').collect();
-    let diagnostics: Vec<Value> = items
-        .iter()
-        .map(|item| {
-            let location = &item["location"];
-            if location["path"] != document.path {
-                return Err(invalid);
-            }
-            let range: KotlinExpressionRange =
-                serde_json::from_value(location["range"].clone()).map_err(|_| invalid)?;
-            let (mut start, mut end) = (range.start, range.end);
-            if !valid_position(&document.text, &start)
-                || !valid_position(&document.text, &end)
-                || (start.line, start.character) > (end.line, end.character)
-            {
-                return Err(invalid);
-            }
-            let source = match item["locationPrecision"].as_str() {
-                Some("exact-range") => "Kotlin compiler (draft)",
-                Some("line-only") if start.line == end.line => {
-                    start.character = 0;
-                    end.character = lines[start.line as usize]
-                        .trim_end_matches('\r')
-                        .encode_utf16()
-                        .count() as u64;
-                    "Kotlin compiler (draft, line only)"
-                }
-                _ => return Err(invalid),
-            };
-            let severity = match item["severity"].as_str() {
-                Some(severity @ ("error" | "warning" | "hint")) => severity,
-                Some("info" | "information") => "information",
-                _ => return Err(invalid),
-            };
-            let message = item["message"]
-                .as_str()
-                .filter(|value| !value.is_empty() && value.len() <= 4096)
-                .ok_or(invalid)?;
-            let mut diagnostic = json!({"source": source, "severity": severity, "message": message,
-            "range": {
-                "start": {"line": start.line, "character": start.character},
-                "end": {"line": end.line, "character": end.character},
-            }});
-            if !item["code"].is_null() {
-                let code = item["code"]
-                    .as_str()
-                    .filter(|value| !value.is_empty() && value.len() <= 256)
-                    .ok_or(invalid)?;
-                diagnostic["code"] = json!(code);
-            }
-            Ok(diagnostic)
-        })
-        .collect::<Result<_, _>>()?;
-    Ok(json!({
-        "diagnostics": diagnostics, "total": total, "truncated": truncated,
-    }))
 }
 
 const MAX_DRAFT_OVERLAY_DOCUMENTS: usize = 128;
@@ -3939,6 +3883,12 @@ fn read_draft_with_line_range(
         return Err(invalid.into());
     }
     if result["status"] != "ready" {
+        if (definition || diagnostics)
+            && result["status"] == "refused"
+            && result["error"]["code"] == "kotlin.testMainBootstrapUnavailable"
+        {
+            return Err(KOTLIN_TEST_MAIN_BOOTSTRAP_UNAVAILABLE.into());
+        }
         if format {
             return Err(kotlin_buffer_format_refusal(result["error"]["code"].as_str()));
         }
@@ -7302,140 +7252,6 @@ fn checked_call_entries(
     Ok(entries)
 }
 
-fn read_diagnostics(
-    session: &mut Session,
-    request: &Request,
-    project_file: &str,
-    toolchain: Value,
-) -> Result<Value, KotlinEditorReadError> {
-    let invalid = "RefactorKit returned invalid Kotlin diagnostics.";
-    let (started, mixed) = start_semantic(
-        session,
-        request,
-        toolchain,
-        "kotlin.diagnostics",
-        &["compilerBacked", "semanticLease", "processAttestation"],
-    )?;
-    let mut params = json!({
-        "requestId": request.request_id, "expectedSnapshotHash": started["snapshotHash"],
-        "semanticLease": started["semanticLease"],
-    });
-    if let Some(mixed) = &mixed {
-        params["path"] = json!(project_file);
-        params["javaContext"] = mixed.authority.clone();
-    }
-    let timeout = if mixed.as_ref().is_some_and(|context| context.test_features.contains(&"kotlinSavedTestLocalJavaDiagnostics")) {
-        KOTLIN_DRAFT_WORKER_TIMEOUT
-    } else {
-        TIMEOUT
-    };
-    let result = session_call_until_shutdown(session, "kotlin.diagnostics", params, timeout, &SHUTDOWN)?;
-    if result["schemaVersion"] != 1
-        || result["languageId"] != "kotlin"
-        || result["requestId"] != request.request_id
-        || result["snapshotHash"] != started["snapshotHash"]
-        || result["semanticLease"] != started["semanticLease"]
-    {
-        return Err(invalid.into());
-    }
-    if result["status"] != "ready" {
-        return Err(kotlin_refusal(result["failure"]["code"].as_str())
-            .unwrap_or("RefactorKit could not check this saved Kotlin project.")
-            .into());
-    }
-    let build_projection_matches = if mixed.is_some() {
-        hash(&result["buildProjectionHash"])
-    } else {
-        result["buildProjectionHash"] == started["buildProjectionHash"]
-    };
-    if result["backend"] != "kotlin-compiler-diagnostics-k2-v1"
-        || result["toolchainProjectionHash"] != started["toolchainProjectionHash"]
-        || !build_projection_matches
-        || result.get("failure") != Some(&Value::Null)
-        || !compiler_process_attested(&result)
-    {
-        return Err(invalid.into());
-    }
-    if let Some(mixed) = &mixed {
-        if result["contextHash"] != mixed.authority["expectedContextHash"]
-            || !hash(&result["providerSnapshotHash"])
-        {
-            return Err(invalid.into());
-        }
-    }
-    if result["sourceSetKind"] == "test"
-        && (!mixed
-            .as_ref()
-            .is_some_and(|context| context.accepts_test_java_evidence(&result["javaEvidence"]))
-            || !hash(&result["ephemeralClasspathHash"]))
-    {
-        return Err(invalid.into());
-    }
-    let rows = result["diagnostics"]
-        .as_array()
-        .filter(|rows| rows.len() <= 2000)
-        .ok_or(invalid)?;
-    let lines: Vec<&str> = request.text.split('\n').collect();
-    let mut diagnostics = Vec::new();
-    for row in rows.iter().filter(|row| row["file"] == project_file) {
-        let severity = match row["severity"].as_str() {
-            Some(severity @ ("error" | "warning")) => severity,
-            Some("info" | "information") => "information",
-            Some("hint") => "hint",
-            _ => return Err(invalid.into()),
-        };
-        let message = row["message"]
-            .as_str()
-            .filter(|text| !text.is_empty() && text.len() <= 4096)
-            .ok_or(invalid)?;
-        let line = row["line"].as_u64().ok_or(invalid)?;
-        let (start, end, source) = match row["locationPrecision"].as_str() {
-            Some("line-only") => {
-                let text = usize::try_from(line)
-                    .ok()
-                    .and_then(|index| lines.get(index))
-                    .ok_or(invalid)?;
-                (
-                    Position { line, character: 0 },
-                    Position {
-                        line,
-                        character: text.trim_end_matches('\r').encode_utf16().count() as u64,
-                    },
-                    "Kotlin compiler (line only)",
-                )
-            }
-            Some("exact-range") => (
-                Position {
-                    line,
-                    character: row["character"].as_u64().ok_or(invalid)?,
-                },
-                Position {
-                    line: row["endLine"].as_u64().ok_or(invalid)?,
-                    character: row["endCharacter"].as_u64().ok_or(invalid)?,
-                },
-                "Kotlin compiler",
-            ),
-            _ => return Err(invalid.into()),
-        };
-        if !valid_position(&request.text, &start)
-            || !valid_position(&request.text, &end)
-            || (start.line, start.character) > (end.line, end.character)
-        {
-            return Err(invalid.into());
-        }
-        diagnostics.push(
-            json!({"severity": severity, "message": message, "source": source, "range": {
-                "start": {"line": start.line, "character": start.character},
-                "end": {"line": end.line, "character": end.character},
-            }}),
-        );
-    }
-    Ok(
-        json!({"requestId": request.request_id, "path": request.path,
-        "otherDiagnostics": rows.len() - diagnostics.len(), "diagnostics": diagnostics}),
-    )
-}
-
 struct SavedSource {
     native_generation: u64,
     binding: CurrentWorkspaceBinding,
@@ -7589,321 +7405,16 @@ fn saved_source_with_extension(
     Ok(saved)
 }
 
-const SCRIPT_QUERY: &str = "kotlin.script.query";
-
-#[derive(Clone, Copy)]
-enum ScriptQuery<'a> {
-    Diagnostics,
-    Format(Option<LineRange>),
-    Definition(&'a Position),
-    References(&'a Position),
-    CallHierarchy(&'a Position),
-    Implementations(&'a Position),
-    TypeHierarchy(&'a Position),
-    Outline { include_types: bool, include_nested_types: bool },
-    Hover(&'a Position),
-    Completion(&'a Position),
-    SignatureHelp(&'a Position),
-    ParameterHints(LineRange),
-}
-
-impl<'a> ScriptQuery<'a> {
-    fn host(self, path: &str) -> &'static str {
-        if matches!(self, Self::Format(_) | Self::Diagnostics) && path.ends_with(".gradle.kts") {
-            "gradle-kotlin-dsl"
-        } else {
-            "standalone"
-        }
-    }
-
-    fn parameters(self, path: &str) -> (&'static str, &'static str, &'static str, Option<&'a Position>) {
-        match self {
-            Self::Diagnostics if path.ends_with(".gradle.kts") => (
-                "diagnostics", "gradleDslSavedSyntaxDiagnostics", "gradleDslDraftSyntaxDiagnostics", None,
-            ),
-            Self::Diagnostics => ("diagnostics", "standaloneSavedDiagnostics", "standaloneDraftDiagnostics", None),
-            Self::Format(_) => ("format", "editorBufferFormat", "editorBufferFormat", None),
-            Self::Definition(position) => ("definition", "standaloneSavedDefinition", "standaloneDraftDefinition", Some(position)),
-            Self::References(position) => ("references", "standaloneSavedReferences", "standaloneDraftReferences", Some(position)),
-            Self::CallHierarchy(position) => (
-                "callHierarchy", "standaloneSavedCallHierarchy", "standaloneDraftCallHierarchy", Some(position),
-            ),
-            Self::Implementations(position) => (
-                "implementations", "standaloneSavedImplementations", "standaloneDraftImplementations", Some(position),
-            ),
-            Self::TypeHierarchy(position) => (
-                "typeHierarchy", "standaloneSavedTypeHierarchy", "standaloneDraftTypeHierarchy", Some(position),
-            ),
-            Self::Outline { .. } => ("outline", "standaloneSavedOutline", "standaloneDraftOutline", None),
-            Self::Hover(position) => ("hover", "standaloneSavedHover", "standaloneDraftHover", Some(position)),
-            Self::ParameterHints(_) => ("parameterHints", "standaloneSavedParameterHints", "standaloneDraftParameterHints", None),
-            Self::Completion(position) => ("completion", "standaloneSavedCompletion", "standaloneDraftCompletion", Some(position)),
-            Self::SignatureHelp(position) => ("signatureHelp", "standaloneSavedSignatureHelp", "standaloneDraftSignatureHelp", Some(position)),
-        }
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ScriptDraft {
-    text: String,
-    version: u64,
-}
-
-fn read_standalone_script(
-    mut request: Request,
-    query: ScriptQuery<'_>,
-    draft: Option<(&str, u64)>,
-    cancelled: Option<&AtomicBool>,
-) -> Result<Value, KotlinEditorReadError> {
-    check_editor_cancellation(cancelled)?;
-    let _query = QUERY.try_lock().map_err(|_| "A Kotlin analysis request is already running.")?;
-    if SHUTDOWN.load(Ordering::SeqCst) {
-        return Err("The IDE is closing.".into());
-    }
-    // The project settings validator represents the workspace root with an empty path.
-    request.project_path.clear();
-    request.gradle_context = None;
-    request.maven_repository.clear();
-    request.active_maven_profiles.clear();
-    request.inactive_maven_profiles.clear();
-    let saved = saved_source_with_extension(&request, ".kts")?;
-    check_editor_cancellation(cancelled)?;
-    let mut session = spawn_session(&request.workspace_id, request.workspace_generation, &saved.root)?;
-    let result = query_standalone_script_with_cancellation(
-        &mut session, &request, &saved.project_file, saved.toolchain.clone(), query, draft, cancelled,
-    );
-    terminate(&mut session.child);
-    check_editor_cancellation(cancelled)?;
-    saved.verify(&request.text)?;
-    result
-}
-
-#[cfg(test)]
-fn query_standalone_script(
-    session: &mut Session,
-    request: &Request,
-    path: &str,
-    toolchain: Value,
-    query: ScriptQuery<'_>,
-    draft: Option<(&str, u64)>,
-) -> Result<Value, String> {
-    query_standalone_script_with_cancellation(session, request, path, toolchain, query, draft, None).map_err(Into::into)
-}
-
-fn query_standalone_script_with_cancellation(
-    session: &mut Session,
-    request: &Request,
-    path: &str,
-    toolchain: Value,
-    query: ScriptQuery<'_>,
-    draft: Option<(&str, u64)>,
-    cancelled: Option<&AtomicBool>,
-) -> Result<Value, KotlinEditorReadError> {
-    check_editor_cancellation(cancelled)?;
-    let (kind, saved_feature, draft_feature, position) = query.parameters(path);
-    let feature = if draft.is_some() { draft_feature } else { saved_feature };
-    let caps = session_call(session, "server.capabilities", json!({}))?;
-    if caps["apiVersion"] != "0.2" || !advertised(&caps, SCRIPT_QUERY, &[feature]) {
-        return Err("This RefactorKit runtime does not offer the requested Kotlin script analysis.".into());
-    }
-    let can_cancel = advertised(&caps, SCRIPT_QUERY, &["cooperativeCancellation"])
-        && advertises_draft_cancellation(&caps);
-    let read = |session: &mut Session, params|
-        cancellable_editor_read(session, SCRIPT_QUERY, params, TIMEOUT, can_cancel, cancelled);
-    let query = match query {
-        ScriptQuery::Outline { include_types: true, include_nested_types } => {
-            let feature = if draft.is_some() { "standaloneDraftTypeOutline" } else { "standaloneSavedTypeOutline" };
-            let nested_feature = if draft.is_some() { "standaloneDraftNestedTypeOutline" } else { "standaloneSavedNestedTypeOutline" };
-            let include_types = advertised(&caps, SCRIPT_QUERY, &[feature]);
-            ScriptQuery::Outline {
-                include_types,
-                include_nested_types: include_types && include_nested_types && advertised(&caps, SCRIPT_QUERY, &[nested_feature]),
-            }
-        }
-        _ => query,
-    };
-    check_editor_cancellation(cancelled)?;
-    let opened = session_call(session, "project.open", json!({
-        "root": session.root, "resolveDependencies": false,
-    }))?;
-    if opened["root"].as_str().and_then(|root| Path::new(root).canonicalize().ok()).as_ref()
-        != Some(&session.root) || !hash(&opened["snapshotHash"])
-    {
-        return Err("RefactorKit did not confirm the Kotlin script workspace.".into());
-    }
-    let base_digest = digest(request.text.as_bytes());
-    let snapshot = &opened["snapshotHash"];
-    let mut params = json!({
-        "requestId": request.request_id, "kind": kind, "path": path, "host": query.host(path),
-        "expectedSnapshotHash": snapshot, "toolchain": toolchain,
-    });
-    let source = if let Some((text, version)) = draft {
-        let draft_digest = digest(text.as_bytes());
-        let overlay_hash = digest(format!("{path}\0{}\0{}\0", version, text).as_bytes());
-        params["sourceAuthority"] = json!({"kind":"immutable-editor-overlay",
-            "documents":[{"path":path,"version":version,"content":text}]});
-        params["expectedBaseContentSha256"] = json!(base_digest);
-        params["expectedDocumentVersion"] = json!(version);
-        params["expectedDocumentSha256"] = json!(draft_digest);
-        params["expectedOverlayHash"] = json!(overlay_hash);
-        json!({"kind":"immutable-editor-overlay", "baseSnapshotHash":snapshot, "baseContentSha256":base_digest,
-            "overlayHash":overlay_hash, "documents":[{"path":path,"version":version,"contentSha256":draft_digest}]})
-    } else {
-        let authority = json!({"kind":"saved-snapshot", "path":path, "contentSha256":base_digest});
-        params["sourceAuthority"] = authority.clone();
-        authority
-    };
-    if let Some(position) = position {
-        params["position"] = json!({"line": position.line, "character": position.character});
-    }
-    if let ScriptQuery::Format(lines) = query {
-        if draft.is_none() {
-            return Err("Kotlin script formatting requires an editor buffer.".into());
-        }
-        params["formatterJar"] = json!(super::kotlin_toolchain::formatter_jar().map_err(KotlinEditorReadError::formatter_settings)?);
-        if let Some(lines) = lines {
-            if !advertised(&caps, SCRIPT_QUERY, &["editorBufferFormatSelection"]) {
-                return Err("This RefactorKit runtime does not offer Kotlin script selection formatting.".into());
-            }
-            params["formatLines"] = json!(lines);
-        }
-    }
-    if let ScriptQuery::Outline { include_types, include_nested_types } = query {
-        if include_types {
-            params["includeTypes"] = json!(true);
-        }
-        if include_nested_types {
-            params["includeNestedTypes"] = json!(true);
-        }
-    }
-    if let ScriptQuery::ParameterHints(lines) = query {
-        let text = draft.map_or(request.text.as_str(), |(text, _)| text);
-        if lines.start_line > lines.end_line || lines.end_line >= text.split('\n').count() {
-            return Err("The Kotlin script parameter hint lines are outside the buffer.".into());
-        }
-        params["parameterHintLines"] = json!(lines);
-    }
-    let include_overloads = matches!(query, ScriptQuery::SignatureHelp(_))
-        && advertised(&caps, SCRIPT_QUERY, &["standaloneSignatureOverloads"]);
-    if include_overloads {
-        params["includeOverloads"] = json!(true);
-    }
-    if matches!(query, ScriptQuery::References(_)) {
-        params["includeDeclaration"] = json!(false);
-        params["limit"] = json!(MAX_REFERENCES);
-    }
-    if matches!(query, ScriptQuery::Implementations(_) | ScriptQuery::TypeHierarchy(_)) {
-        params["limit"] = json!(MAX_REFERENCES);
-    }
-    if matches!(query, ScriptQuery::TypeHierarchy(_)) {
-        params["direction"] = json!("both");
-    }
-    if matches!(query, ScriptQuery::CallHierarchy(_)) {
-        params["limit"] = json!(MAX_REFERENCES);
-        let mut read_direction = |direction| {
-            let id = format!("{}-{direction}", request.request_id);
-            if id.len() > 128 {
-                return Err("The Kotlin script call hierarchy request is invalid.".into());
-            }
-            params["requestId"] = json!(id);
-            params["direction"] = json!(direction);
-            let result = read(session, params.clone())?;
-            validate_standalone_script_response(&result, &id, kind, query.host(path), &source, snapshot)?;
-            Ok::<_, KotlinEditorReadError>(result)
-        };
-        let incoming = read_direction("incoming")?;
-        let outgoing = read_direction("outgoing")?;
-        return normalize_script_call_hierarchy(request, &source, draft, &incoming, &outgoing).map_err(Into::into);
-    }
-    let result = read(session, params)?;
-    if matches!(query, ScriptQuery::Definition(_)) && result.get("definitionTargetKind").is_some() {
-        let feature = if draft.is_some() { "standaloneDraftTypeDefinition" } else { "standaloneSavedTypeDefinition" };
-        if !advertised(&caps, SCRIPT_QUERY, &[feature]) {
-            return Err(INVALID_SCRIPT_ANALYSIS.into());
-        }
-    }
-    if matches!(query, ScriptQuery::SignatureHelp(_))
-        && result["signatures"].as_array().is_some_and(|rows| rows.len() > 1)
-        && !include_overloads
-    {
-        return Err(INVALID_SCRIPT_ANALYSIS.into());
-    }
-    normalize_standalone_script(&result, request, query, &source, snapshot, draft)
-}
-
-fn validate_standalone_script_response(
-    result: &Value,
-    request_id: &str,
-    kind: &str,
-    host: &str,
-    source: &Value,
-    snapshot: &Value,
-) -> Result<(), KotlinEditorReadError> {
-    let invalid = INVALID_SCRIPT_ANALYSIS;
-    if result["schemaVersion"] != 1 || result["requestId"] != request_id || result["kind"] != kind {
-        return Err(invalid.into());
-    }
-    if result["status"] == "refused" {
-        return Err(match result["error"]["code"].as_str() {
-            Some("kotlin.scriptAuthorityStale") => "The saved Kotlin script changed. Reload it and retry.",
-            Some("kotlin.scriptOverlayStale") => "The Kotlin script draft changed. Check the current buffer again.",
-            Some("kotlin.scriptGradleDslUnsupported") => "Kotlin script analysis is unavailable for Gradle Kotlin DSL files.",
-            Some("kotlin.scriptDirectiveUnsupported") => "Kotlin script analysis is unavailable for scripts with external dependencies or directives.",
-            Some("kotlin.scriptHostUnsupported") => "Kotlin script analysis requires a supported standalone script.",
-            Some("kotlin.scriptDefinitionUnavailable") => "No local declaration could be verified at the Kotlin script cursor.",
-            Some("kotlin.scriptReferencesUnavailable") => "Select a function, property or type declared in this Kotlin script, or a resolved use of it.",
-            Some("kotlin.scriptCallHierarchyUnavailable") => "Kotlin call hierarchy requires a locally resolved function in a script the compiler can analyze.",
-            Some("kotlin.scriptImplementationsUnavailable") => "Kotlin implementations require a resolved declaration in this script.",
-            Some("kotlin.scriptTypeHierarchyUnavailable") => "Kotlin type hierarchy requires a resolved declaration in this script.",
-            Some("kotlin.scriptOutlineUnavailable") => "The Kotlin compiler could not verify this script's declarations.",
-            Some("kotlin.scriptHoverUnavailable") => "No local binding could be verified at the Kotlin script cursor.",
-            Some("kotlin.scriptCompletionUnavailable") => "No local Kotlin script completion could be verified.",
-            Some("kotlin.scriptSignatureHelpUnavailable") => "No local Kotlin script signature could be verified.",
-            Some("kotlin.scriptParameterHintsUnavailable") => "The Kotlin script parameter hints could not be verified.",
-            Some("kotlin.scriptToolchainUnavailable") => {
-                if result["host"] != host || result["snapshotHash"] != *snapshot {
-                    return Err(invalid.into());
-                }
-                return Err(KotlinEditorReadError::SettingsRequired {
-                    code: "kotlin.scriptToolchainRequired",
-                    message: "RefactorKit could not use the configured JDK and compiler for this Kotlin script. Check both settings.".into(),
-                });
-            }
-            code if kind == "format" => return Err(kotlin_buffer_format_refusal(code)),
-            _ => "RefactorKit could not analyze this saved Kotlin script.",
-        }.into());
-    }
-    let analysis_mode = match (kind, host) {
-        ("format", _) => "ktlint-kotlin-syntax",
-        ("diagnostics", "gradle-kotlin-dsl") => "kotlin-psi-syntax-only",
-        _ => "k2-psi-frontend-only",
-    };
-    if result["status"] != "ready"
-        || result["host"] != host
-        || result["snapshotHash"] != *snapshot
-        || result["sourceAuthority"] != *source
-        || result["analysisMode"] != analysis_mode
-        || !hash(&result["scriptContextHash"])
-    {
-        return Err(invalid.into());
-    }
-
-    Ok(())
-}
-
-const INVALID_SCRIPT_ANALYSIS: &str = "RefactorKit returned invalid Kotlin script analysis.";
-
-fn script_range(text: &str, value: &Value, require_nonempty: bool) -> Result<KotlinExpressionRange, String> {
-    let range: KotlinExpressionRange = serde_json::from_value(value.clone()).map_err(|_| INVALID_SCRIPT_ANALYSIS)?;
+fn checked_source_range(text: &str, value: &Value, require_nonempty: bool) -> Option<KotlinExpressionRange> {
+    let range: KotlinExpressionRange = serde_json::from_value(value.clone()).ok()?;
     let start = (range.start.line, range.start.character);
     let end = (range.end.line, range.end.character);
     if !valid_position(text, &range.start) || !valid_position(text, &range.end)
         || start > end || (require_nonempty && start == end)
     {
-        return Err(INVALID_SCRIPT_ANALYSIS.into());
+        return None;
     }
-    Ok(range)
+    Some(range)
 }
 
 fn output_range(range: KotlinExpressionRange) -> Value {
@@ -7913,431 +7424,11 @@ fn output_range(range: KotlinExpressionRange) -> Value {
     })
 }
 
-fn checked_script_navigation_location(
-    request_path: &str,
-    path: &str,
-    text: &str,
-    location: &Value,
-    name: &str,
-) -> Result<Value, String> {
-    let range = script_range(text, &location["range"], true)?;
-    if location["path"] != path
-        || (!definition_range_matches_name(text, &range.start, &range.end, name)
-            && !definition_range_matches_name(text, &range.start, &range.end, &format!("`{name}`")))
-    {
-        return Err(INVALID_SCRIPT_ANALYSIS.into());
-    }
-    Ok(json!({"path": request_path, "range": output_range(range)}))
-}
-
-fn checked_script_declaration(
-    request: &Request,
-    document: &Value,
-    text: &str,
-    declaration: &Value,
-) -> Result<Value, String> {
-    let invalid = INVALID_SCRIPT_ANALYSIS;
-    let path = document["path"].as_str().ok_or(invalid)?;
-    let name = declaration["name"].as_str().filter(|name| kotlin_binding_name(name)).ok_or(invalid)?;
-    if !declaration["id"].as_str().is_some_and(|id| !id.is_empty() && id.len() <= 4096)
-        || declaration["contentSha256"] != document["contentSha256"]
-    {
-        return Err(invalid.into());
-    }
-    let mut result = checked_script_navigation_location(&request.path, path, text, &declaration["location"], name)?;
-    result["name"] = json!(name);
-    Ok(result)
-}
-
-fn script_navigation_items<'a>(result: &'a Value, scope: &str) -> Result<(&'a [Value], bool), String> {
-    let invalid = INVALID_SCRIPT_ANALYSIS;
-    let items = result["items"].as_array().filter(|items| items.len() <= MAX_REFERENCES).ok_or(invalid)?;
-    let total = result["total"].as_u64().ok_or(invalid)?;
-    let truncated = total > items.len() as u64;
-    if result["scope"] != scope || result["complete"] != false || result["scopeComplete"] != !truncated
-        || result["truncated"] != truncated || result["returned"] != items.len()
-        || items.len() as u64 != total.min(MAX_REFERENCES as u64)
-    {
-        return Err(invalid.into());
-    }
-    Ok((items, !truncated))
-}
-
-fn normalize_script_call_hierarchy(
-    request: &Request,
-    source: &Value,
-    draft: Option<(&str, u64)>,
-    incoming: &Value,
-    outgoing: &Value,
-) -> Result<Value, String> {
-    let invalid = INVALID_SCRIPT_ANALYSIS;
-    if incoming["scriptContextHash"] != outgoing["scriptContextHash"] || incoming["root"] != outgoing["root"] {
-        return Err(invalid.into());
-    }
-    let text = draft.map(|(text, _)| text).unwrap_or(&request.text);
-    let document = if draft.is_some() { &source["documents"][0] } else { source };
-    let path = document["path"].as_str().ok_or(invalid)?;
-    let hash = &document["contentSha256"];
-    let checked_declaration = |declaration: &Value| checked_script_declaration(request, document, text, declaration);
-    let root = checked_declaration(&incoming["root"])?;
-    let root_name = root["name"].as_str().ok_or(invalid)?;
-    let entries = |result: &Value, direction: &str| {
-        let (items, scope_complete) = script_navigation_items(result, "same-script-kotlin-direct-calls")?;
-        if result["direction"] != direction {
-            return Err(invalid.into());
-        }
-        let mut declaration_ids = BTreeSet::new();
-        let mut site_positions = BTreeSet::new();
-        let mut output = Vec::with_capacity(items.len());
-        for item in items {
-            let method = &item["method"];
-            let mut entry = checked_declaration(method)?;
-            let id = method["id"].as_str().ok_or(invalid)?;
-            if !declaration_ids.insert(id) {
-                return Err(invalid.into());
-            }
-            let name = if direction == "incoming" { root_name } else { entry["name"].as_str().ok_or(invalid)? };
-            let sites = item["callSites"].as_array().filter(|sites| !sites.is_empty()).ok_or(invalid)?;
-            let mut call_sites = Vec::with_capacity(sites.len());
-            for site in sites {
-                let location = checked_script_navigation_location(&request.path, path, text, site, name)?;
-                let start = &location["range"]["start"];
-                let line = start["line"].as_u64().ok_or(invalid)?;
-                let character = start["character"].as_u64().ok_or(invalid)?;
-                if site["contentSha256"] != *hash || !site_positions.insert((line, character)) {
-                    return Err(invalid.into());
-                }
-                call_sites.push(location);
-            }
-            entry["callSites"] = json!(call_sites);
-            output.push(entry);
-        }
-        Ok::<_, String>((output, scope_complete))
-    };
-    let (callers, incoming_complete) = entries(incoming, "incoming")?;
-    let (callees, outgoing_complete) = entries(outgoing, "outgoing")?;
-    let mut response = json!({
-        "requestId": request.request_id, "path": request.path, "root": root,
-        "scopeComplete": incoming_complete && outgoing_complete, "callers": callers, "callees": callees,
-        "savedFiles": {},
-    });
-    if let Some((_, version)) = draft {
-        response["kind"] = json!("callHierarchy");
-        response["version"] = json!(version);
-        response["draftVersions"] = json!({(&request.path): version});
-    } else {
-        response["savedFiles"] = json!({(&request.path): text});
-    }
-    Ok(response)
-}
-
-fn normalize_standalone_script(
-    result: &Value,
-    request: &Request,
-    query: ScriptQuery<'_>,
-    source: &Value,
-    snapshot: &Value,
-    draft: Option<(&str, u64)>,
-) -> Result<Value, KotlinEditorReadError> {
-    let (kind, _, _, _) = query.parameters(&request.path);
-    validate_standalone_script_response(result, &request.request_id, kind, query.host(&request.path), source, snapshot)?;
-    let invalid = INVALID_SCRIPT_ANALYSIS;
-    let text = draft.map(|(text, _)| text).unwrap_or(&request.text);
-    let mut response = json!({"requestId": request.request_id, "path": request.path});
-    if let Some((_, version)) = draft {
-        response["kind"] = json!(kind);
-        response["version"] = json!(version);
-    }
-    if let ScriptQuery::Format(lines) = query {
-        let document = &source["documents"][0];
-        if draft.is_none() || result["path"] != document["path"] || result["writeAuthority"] != "editor-buffer" {
-            return Err(invalid.into());
-        }
-        response["formattedText"] = json!(checked_formatted_text(result, text, lines, invalid)?);
-        return Ok(response);
-    }
-    let checked_range = |range: &Value, require_nonempty| script_range(text, range, require_nonempty);
-    if matches!(query, ScriptQuery::Implementations(_) | ScriptQuery::TypeHierarchy(_)) {
-        let implementations = matches!(query, ScriptQuery::Implementations(_));
-        let scope = if implementations { "same-script-kotlin-direct-implementations" }
-            else { "same-script-kotlin-type-hierarchy" };
-        let (items, scope_complete) = script_navigation_items(result, scope)?;
-        if !implementations && result["direction"] != "both" {
-            return Err(invalid.into());
-        }
-        let document = if draft.is_some() { &source["documents"][0] } else { source };
-        let root = checked_script_declaration(request, document, text, &result["root"])?;
-        let mut ids = BTreeSet::new();
-        ids.insert(result["root"]["id"].as_str().ok_or(invalid)?);
-        let mut primary = Vec::with_capacity(items.len());
-        let mut subtypes = Vec::new();
-        for item in items {
-            let group = match (implementations, item["relation"].as_str()) {
-                (true, Some("concreteType")) | (false, Some("supertype")) => &mut primary,
-                (false, Some("subtype")) => &mut subtypes,
-                _ => return Err(invalid.into()),
-            };
-            let symbol = &item["symbol"];
-            if !ids.insert(symbol["id"].as_str().ok_or(invalid)?) {
-                return Err(invalid.into());
-            }
-            group.push(checked_script_declaration(request, document, text, symbol)?);
-        }
-        response["scopeComplete"] = json!(scope_complete);
-        response["savedFiles"] = json!({});
-        if let Some((_, version)) = draft {
-            response["draftVersions"] = json!({(&request.path): version});
-        } else {
-            response["savedFiles"] = json!({(&request.path): text});
-        }
-        if implementations {
-            response["rootName"] = root["name"].clone();
-            response["implementations"] = json!(primary);
-        } else {
-            response["root"] = root;
-            response["supertypes"] = json!(primary);
-            response["subtypes"] = json!(subtypes);
-        }
-        return Ok(response);
-    }
-    if matches!(query, ScriptQuery::References(_)) {
-        let rows = result["references"].as_array().filter(|rows| rows.len() <= MAX_REFERENCES).ok_or(invalid)?;
-        let total = result["total"].as_u64().ok_or(invalid)?;
-        let truncated = total > rows.len() as u64;
-        let coverage = result["coverage"].as_str()
-            .filter(|coverage| matches!(*coverage, "same-script-kotlin-direct-calls"
-                | "same-script-kotlin-property-accesses" | "same-script-kotlin-parameter-references"
-                | "same-script-kotlin-type-references"))
-            .ok_or(invalid)?;
-        if result["complete"] != false || result["returned"] != rows.len() || result["truncated"] != truncated
-            || rows.len() as u64 != total.min(MAX_REFERENCES as u64)
-        {
-            return Err(invalid.into());
-        }
-        let document = if draft.is_some() { &source["documents"][0] } else { source };
-        let path = document["path"].as_str().ok_or(invalid)?;
-        let hashes = if rows.is_empty() { json!({}) } else { json!({(path): document["contentSha256"]}) };
-        if result["referenceContentSha256"] != hashes {
-            return Err(invalid.into());
-        }
-        let includes_callable = match result.get("includesCallableReferences") {
-            None => false,
-            Some(Value::Bool(true)) => true,
-            _ => return Err(invalid.into()),
-        };
-        let mut spans = BTreeSet::new();
-        let mut has_callable_site = false;
-        let mut references = Vec::with_capacity(rows.len());
-        for row in rows {
-            let range = script_range(text, &row["range"], true)?;
-            if row["path"] != path || range.start.line != range.end.line
-                || !spans.insert((range.start.line, range.start.character, range.end.character))
-            {
-                return Err(invalid.into());
-            }
-            let mut reference = json!({"path": request.path, "range": output_range(range)});
-            match row.get("accessKind") {
-                None => {}
-                Some(kind) if kind == "callable-reference" && includes_callable => {
-                    reference["accessKind"] = kind.clone();
-                    has_callable_site = true;
-                }
-                _ => return Err(invalid.into()),
-            }
-            references.push(reference);
-        }
-        if includes_callable && !truncated && !has_callable_site {
-            return Err(invalid.into());
-        }
-        if includes_callable {
-            response["scriptIncludesCallableReferences"] = json!(true);
-        }
-        response["scriptCoverage"] = json!(coverage);
-        response["references"] = json!(references);
-        response["total"] = json!(total);
-        response["truncated"] = json!(truncated);
-        response["complete"] = json!(false);
-        response["savedFiles"] = if draft.is_none() && !rows.is_empty() {
-            json!({(&request.path): text})
-        } else {
-            json!({})
-        };
-        if let Some((_, version)) = draft {
-            response["draftVersions"] = if rows.is_empty() { json!({}) } else { json!({(&request.path): version}) };
-        }
-        return Ok(response);
-    }
-    if let ScriptQuery::Completion(position) = query {
-        normalize_kotlin_completion(result, &mut response, |range, label, new_text| {
-            let range = checked_range(range, false).map_err(|_| invalid)?;
-            if range.start.line != position.line || range.end.line != position.line
-                || range.end.character != position.character
-                || !label.chars().all(|ch| ch == '_' || ch.is_alphanumeric())
-                || (new_text != label && new_text.strip_suffix("()") != Some(label)
-                    && new_text.strip_suffix(" = ") != Some(label))
-            {
-                return Err(invalid);
-            }
-            let line = text.split('\n').nth(position.line as usize).ok_or(invalid)?;
-            let length = (range.end.character - range.start.character) as usize;
-            if length == 0 {
-                let preceding = line.encode_utf16().take(position.character as usize);
-                let anchored = if new_text.strip_suffix(" = ") == Some(label) {
-                    let non_space = |unit: &u16| !char::from_u32(u32::from(*unit)).is_some_and(char::is_whitespace);
-                    let delimiter = preceding.filter(non_space).last().or_else(|| {
-                        text.split('\n').take(position.line as usize)
-                            .filter_map(|row| row.encode_utf16().filter(non_space).last()).last()
-                    });
-                    delimiter.is_some_and(|unit| unit == u16::from(b'(') || unit == u16::from(b','))
-                } else {
-                    preceding.last() == Some(u16::from(b'.'))
-                };
-                if !anchored {
-                    return Err(invalid);
-                }
-            }
-            let prefix = line.encode_utf16().skip(range.start.character as usize).take(length);
-            if label.encode_utf16().count() < length || !prefix.eq(label.encode_utf16().take(length)) {
-                return Err(invalid);
-            }
-            Ok(())
-        })?;
-        response["kind"] = json!(kind);
-        return Ok(response);
-    }
-    if let ScriptQuery::ParameterHints(lines) = query {
-        response["parameterHintLines"] = json!(lines);
-        response["parameterHints"] = draft_parameter_hints(result, text, Some(lines))?;
-        if let Some(hints) = inferred_type_hints(result, text, lines)? {
-            response["inferredTypeHints"] = hints;
-        }
-        response["symbols"] = json!([]);
-        response["truncated"] = json!(false);
-        return Ok(response);
-    }
-    if matches!(query, ScriptQuery::SignatureHelp(_)) {
-        let signatures = result["signatures"].as_array().ok_or(invalid)?;
-        if result["activeSignature"] != 0 || signatures.is_empty() || signatures.len() > 8
-            || signatures.len() > 1 && signatures.iter().any(|row| row["activeParameter"].as_u64().is_none())
-        {
-            return Err(invalid.into());
-        }
-        normalize_kotlin_signature_help(result, &mut response)?;
-        response["kind"] = json!(kind);
-        return Ok(response);
-    }
-    if let ScriptQuery::Hover(position) = query {
-        let hover = &result["hover"];
-        let range = checked_range(&hover["range"], true)?;
-        let cursor = (position.line, position.character);
-        if cursor < (range.start.line, range.start.character)
-            || cursor >= (range.end.line, range.end.character)
-        {
-            return Err(invalid.into());
-        }
-        let label = hover["text"].as_str().filter(|label| !label.trim().is_empty() && label.len() <= 4096)
-            .ok_or(invalid)?;
-        response["kind"] = json!(kind);
-        response["text"] = json!(label);
-        response["range"] = output_range(range);
-        return Ok(response);
-    }
-    if let ScriptQuery::Outline { include_types, include_nested_types } = query {
-        let rows = result["symbols"].as_array().filter(|rows| rows.len() <= 500).ok_or(invalid)?;
-        let mut symbols = Vec::with_capacity(rows.len());
-        let mut containers: BTreeMap<_, String> = BTreeMap::new();
-        let mut last_start = None;
-        for row in rows {
-            let name = row["name"].as_str().filter(|name| {
-                !name.is_empty() && name.len() <= 512 && !name.chars().any(char::is_control)
-            }).ok_or(invalid)?;
-            let declaration = match row["kind"].as_str() {
-                Some(kind @ ("function" | "property")) => kind,
-                Some(kind @ ("class" | "interface")) if include_types => kind,
-                Some("object") if include_nested_types => "object",
-                _ => return Err(invalid.into()),
-            };
-            let range = script_range(text, &row["range"], true)?;
-            let start = (range.start.line, range.start.character);
-            if last_start.is_some_and(|previous| previous >= start) {
-                return Err(invalid.into());
-            }
-            last_start = Some(start);
-            if !definition_range_matches_name(text, &range.start, &range.end, name)
-                && !definition_range_matches_name(text, &range.start, &range.end, &format!("`{name}`"))
-            {
-                return Err(invalid.into());
-            }
-            let is_container = matches!(declaration, "class" | "interface" | "object");
-            let key = (start.0, start.1, range.end.line, range.end.character);
-            let mut symbol = json!({"name":name,"kind":declaration,"range":output_range(range)});
-            if is_container {
-                let qualified = if let Some(container) = row.get("containerRange") {
-                    if !include_nested_types { return Err(invalid.into()); }
-                    let owner = script_range(text, container, true)?;
-                    let owner_key = (owner.start.line, owner.start.character, owner.end.line, owner.end.character);
-                    let owner_name = containers.get(&owner_key).ok_or(invalid)?;
-                    let qualified = format!("{owner_name}.{name}");
-                    symbol["qualifiedName"] = json!(qualified);
-                    qualified
-                } else {
-                    name.to_owned()
-                };
-                containers.insert(key, qualified);
-            } else if row.get("containerRange").is_some() {
-                return Err(invalid.into());
-            }
-            symbols.push(symbol);
-        }
-        response["symbols"] = json!(symbols);
-        response["truncated"] = json!(result["truncated"].as_bool().ok_or(invalid)?);
-        return Ok(response);
-    }
-    if matches!(query, ScriptQuery::Definition(_)) {
-        let document = if draft.is_some() { &source["documents"][0] } else { source };
-        let path = document["path"].as_str().ok_or(invalid)?;
-        let destinations = result["locations"].as_array().filter(|rows| rows.len() == 1).ok_or(invalid)?;
-        let location = &destinations[0];
-        if location["path"] != path || result["definitionContentSha256"] != json!({(path): document["contentSha256"]}) {
-            return Err(invalid.into());
-        }
-        let range = checked_range(&location["range"], true)?;
-        if let Some(target) = result.get("definitionTargetKind") {
-            if !matches!(target.as_str(), Some("class" | "interface" | "object")) || range.start.line != range.end.line {
-                return Err(invalid.into());
-            }
-        }
-        response["location"] = json!({"path": request.path, "range": output_range(range)});
-        if let Some((_, version)) = draft {
-            response["location"]["version"] = json!(version);
-        }
-        return Ok(response);
-    }
-
-    let rows = result["diagnostics"].as_array().filter(|rows| rows.len() <= 2000).ok_or(invalid)?;
-    let mut diagnostics = Vec::with_capacity(rows.len());
-    for row in rows {
-        let severity = match row["severity"].as_str() {
-            Some("error") => "error",
-            Some("warning") => "warning",
-            Some("info" | "information") => "information",
-            Some("hint") => "hint",
-            _ => return Err(invalid.into()),
-        };
-        let message = row["message"].as_str().filter(|text| !text.is_empty() && text.len() <= 4096).ok_or(invalid)?;
-        let code = row["code"].as_str().filter(|text| !text.is_empty() && text.len() <= 128).ok_or(invalid)?;
-        if let Some(range) = row.get("range") {
-            diagnostics.push(json!({"source":"Kotlin compiler", "range":output_range(checked_range(range, false)?),
-                                     "severity":severity, "message":message, "code":code}));
-        }
-    }
-    response["otherDiagnostics"] = json!(rows.len() - diagnostics.len());
-    response["diagnostics"] = json!(diagnostics);
-    if draft.is_some() {
-        response["total"] = json!(rows.len());
-        response["truncated"] = json!(false);
-    }
-    Ok(response)
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScriptDraft {
+    text: String,
+    version: u64,
 }
 
 fn read<E: Into<KotlinEditorReadError>>(
@@ -8514,6 +7605,46 @@ fn read_saved<E: Into<KotlinEditorReadError>>(
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SavedKotlinSelection {
+    path: String,
+    content_sha256: String,
+    position: Option<Position>,
+}
+
+fn verify_saved_kotlin_selection(
+    selection: &SavedKotlinSelection,
+    project: &Path,
+    workspace: &Path,
+) -> Result<Value, String> {
+    let unavailable = "Select a saved Kotlin source inside the synchronized project.";
+    if !selection.path.ends_with(".kt") {
+        return Err(unavailable.into());
+    }
+    let absolute = workspace.join(safe_path(&selection.path, workspace)?);
+    let path = absolute
+        .strip_prefix(project)
+        .ok()
+        .and_then(Path::to_str)
+        .ok_or(unavailable)?;
+    let source = read_saved_source(&absolute)?;
+    if digest(source.as_bytes()) != selection.content_sha256 {
+        return Err(
+            "The selected editor content differs from the saved Kotlin launcher file.".into(),
+        );
+    }
+    let mut result =
+        json!({"path": path.replace('\\', "/"), "contentSha256": selection.content_sha256});
+    if let Some(position) = &selection.position {
+        if !valid_position(&source, position) {
+            return Err("The Kotlin source cursor is outside the saved file.".into());
+        }
+        result["position"] = json!({"line": position.line, "character": position.character});
+    }
+    Ok(result)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TestSourceRequest {
     workspace_id: String,
     workspace_generation: u64,
@@ -8527,7 +7658,7 @@ pub struct TestSourceRequest {
     method_descriptor: Option<String>,
     #[serde(default)]
     class_method_candidates: Vec<TestSourceMethodCandidate>,
-    source_selection: Option<KotlinEntryPointSelection>,
+    source_selection: Option<SavedKotlinSelection>,
 }
 
 #[derive(Deserialize)]
@@ -8738,7 +7869,7 @@ fn query_test_source(
         "sourceSetId": source_set,
     });
     if let Some(selection) = &request.source_selection {
-        params["sourceSelection"] = kotlin_entry_point_selection(selection, &session.root, root)?;
+        params["sourceSelection"] = verify_saved_kotlin_selection(selection, &session.root, root)?;
     } else {
         params["className"] = json!(request.class_name);
         if let Some(method) = &request.method_name {
@@ -8914,397 +8045,6 @@ pub async fn read_refactorkit_kotlin_test_source(
     crate::commands::blocking::run_with_error(move || read_test_source(request, shared)).await
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct WorkspaceSymbolRequest {
-    workspace_id: String,
-    workspace_generation: u64,
-    request_id: String,
-    context: ProjectContext,
-    query: String,
-}
-
-const WORKSPACE_SYMBOL_FEATURES: &[&str] = &["evaluatedWorkspaceSymbols", "compilerBacked", "exactUtf16Range", "semanticLease"];
-const WORKSPACE_SYMBOL_LIMIT: u64 = 100;
-
-fn workspace_symbol_search(
-    request: WorkspaceSymbolRequest,
-    shared: Arc<Manager>,
-    cancelled: Option<&AtomicBool>,
-) -> Result<Value, KotlinEditorReadError> {
-    let WorkspaceSymbolRequest { workspace_id, workspace_generation, request_id, context, query } = request;
-    let query = query.trim();
-    if query.is_empty() || query.encode_utf16().count() > 512 || query.chars().any(char::is_control) {
-        return Err("Enter a Kotlin symbol name with at most 512 UTF-16 units.".into());
-    }
-    read_kotlin_project(
-        DraftCancellationId { workspace_id, workspace_generation, request_id }, context, shared, cancelled,
-        "kotlin.symbols", WORKSPACE_SYMBOL_FEATURES,
-        "The selected RefactorKit runtime does not support Kotlin workspace symbol search.",
-        |_, _, _| Ok(serde_json::Map::from_iter([("workspaceSymbols".into(), json!(true)), ("query".into(), json!(query))])),
-        |result, id, started, authority, generation, project, workspace, _|
-            normalize_workspace_symbols(result, id, started, authority, generation, project, workspace),
-    )
-}
-
-fn read_kotlin_project(
-    id: DraftCancellationId,
-    context: ProjectContext,
-    shared: Arc<Manager>,
-    cancelled: Option<&AtomicBool>,
-    method: &str,
-    features: &[&str],
-    unavailable: &str,
-    prepare_arguments: impl FnOnce(&Value, &Path, &Path) -> Result<serde_json::Map<String, Value>, String>,
-    normalize: impl FnOnce(Value, &str, &Value, &Value, u64, &Path, &Path, &Value) -> Result<Value, String>,
-) -> Result<Value, KotlinEditorReadError> {
-    let _query = QUERY.try_lock().map_err(|_| "A Kotlin analysis request is already running.")?;
-    check_editor_cancellation(cancelled)?;
-    if SHUTDOWN.load(Ordering::SeqCst) {
-        return Err("The IDE is closing.".into());
-    }
-    if !id.valid() {
-        return Err("Invalid Kotlin project query identity.".into());
-    }
-    let DraftCancellationId { workspace_id, workspace_generation, request_id } = id;
-    let root = canonical_workspace()?;
-    let binding = current_workspace_binding_at(&root, &workspace_registry_path()?)?;
-    if binding.workspace_id != workspace_id {
-        return Err("The Kotlin project workspace is no longer active.".into());
-    }
-    let (project, sdk) = validate_operation_settings(
-        &binding, workspace_generation, &context.context_schema_version, &context.project_path,
-        &context.sdk_home, &context.maven_repository, &context.active_maven_profiles, &context.inactive_maven_profiles,
-    )?;
-    let toolchain = require_kotlin_toolchain(configured_kotlin_toolchain(&sdk))?;
-    let expected = serde_json::to_value(&context).map_err(|_| "Invalid Kotlin project settings.")?;
-    let result = with_selected_session(&shared, &binding, workspace_generation, &expected, |active| {
-        if !advertised(&active.capabilities, method, features)
-            || !advertised(&active.capabilities, "kotlin.semantic.start", &["explicitToolchain", "hashBoundProvenance", "noBuildExecution"])
-            || !advertised(&active.capabilities, "kotlin.semantic.stop", &[])
-        {
-            return Ok(Err(unavailable.into()));
-        }
-        if active.session.root != project || active.opened.as_ref().is_none_or(|(hash, _)| context.snapshot_hash != *hash)
-            || (!expected["gradle"].is_null() && !active.has_gradle_evaluation())
-        {
-            return Ok(Err("Synchronize the project before querying Kotlin sources.".into()));
-        }
-        if !active.editor_reviews.is_empty() || !active.editor_transactions.is_empty()
-            || !active.maven_module_rename_plans.is_empty() || !active.maven_module_rename_transactions.is_empty()
-        {
-            return Ok(Err("Resolve the active refactoring before querying Kotlin sources.".into()));
-        }
-        let capabilities = &active.capabilities;
-        let session = &mut active.session;
-        let result = (|| -> Result<Value, KotlinEditorReadError> {
-            check_editor_cancellation(cancelled)?;
-            let arguments = prepare_arguments(capabilities, &project, &root)?;
-            let selected_source = arguments.get("sourceSelection").cloned().unwrap_or(Value::Null);
-            let started = start_open_semantic(session, toolchain.clone())?;
-            let mixed = mixed_context(session, &started, toolchain["jdkHome"].clone(), method, capabilities, false)?;
-            if mixed.platform_identities != json!(context.platform_identities) {
-                return Err("The Kotlin project SDK changed. Synchronize and try again.".into());
-            }
-            let generation = index_generation(session, &started["snapshotHash"])?;
-            let mut params = json!({
-                "requestId": request_id, "limit": WORKSPACE_SYMBOL_LIMIT,
-                "expectedSnapshotHash": started["snapshotHash"], "semanticLease": started["semanticLease"],
-                "expectedIndexGeneration": generation, "javaContext": mixed.authority,
-            });
-            params.as_object_mut().expect("query parameters are an object").extend(arguments);
-            let result = cancellable_editor_read(session, method, params, Duration::from_secs(120),
-                advertises_draft_cancellation(capabilities), cancelled)?;
-            normalize(result, &request_id, &started, &mixed.authority, generation, &project, &root, &selected_source)
-                .map_err(Into::into)
-        })();
-        if !finish_shared_kotlin_read(active, &context.snapshot_hash)? {
-            return Ok(Err(KOTLIN_CONTEXT_CHANGED.into()));
-        }
-        Ok(result)
-    })??;
-    if configured_kotlin_toolchain(&sdk)?.as_ref() != Some(&toolchain) {
-        return Err("Kotlin compiler settings changed. Repeat the Kotlin project query.".into());
-    }
-    check_editor_cancellation(cancelled)?;
-    Ok(result)
-}
-
-fn normalize_workspace_symbols(
-    result: Value, id: &str, started: &Value, authority: &Value, generation: u64, project: &Path, workspace: &Path,
-) -> Result<Value, String> {
-    let invalid = "RefactorKit returned an invalid Kotlin symbol catalogue.";
-    if result["schemaVersion"] != 1 || result["requestId"] != id || result["languageId"] != "kotlin"
-        || result["providerId"] != "kotlin-k2-evaluated-workspace-symbols-v1"
-        || result["snapshotHash"] != started["snapshotHash"] || result["semanticLease"] != started["semanticLease"]
-        || result["indexGeneration"] != generation
-    {
-        return Err(invalid.into());
-    }
-    if result["status"] == "refused" && result["symbols"].as_array().is_some_and(Vec::is_empty) {
-        return Err(result["failure"]["message"].as_str().filter(|value|
-            !value.is_empty() && value.len() <= 1024 && !value.chars().any(char::is_control))
-            .unwrap_or("RefactorKit refused the Kotlin symbol search.").into());
-    }
-    let rows = result["symbols"].as_array().filter(|rows| rows.len() as u64 <= WORKSPACE_SYMBOL_LIMIT).ok_or(invalid)?;
-    let total = result["total"].as_u64().ok_or(invalid)?;
-    let truncated = total > rows.len() as u64;
-    let omitted = result["omittedSourceSets"].as_array().filter(|items| items.len() <= 4096).ok_or(invalid)?;
-    let searched = result["searchedSourceSets"].as_array().filter(|items| (1..=16).contains(&items.len())).ok_or(invalid)?;
-    let unowned = result["unownedFiles"].as_u64().ok_or(invalid)?;
-    let complete = !truncated && unowned == 0 && omitted.is_empty();
-    if result["status"] != "ready" || !result["failure"].is_null()
-        || result["coverage"] != "evaluated-kotlin-jvm-source-sets" || result["contextHash"] != authority["expectedContextHash"]
-        || result["returned"] != rows.len() as u64 || total < rows.len() as u64
-        || result["truncated"] != truncated || result["complete"] != complete
-    {
-        return Err(invalid.into());
-    }
-    let label = |value: &Value| value.as_str().is_some_and(|text|
-        !text.is_empty() && text.len() <= 512 && !text.chars().any(char::is_control));
-    let scope = |value: &Value| {
-        matches!(value["buildModelProviderId"].as_str(), Some("maven-effective-v1" | "gradle-effective-v1"))
-            && label(&value["moduleId"]) && label(&value["sourceSetId"])
-            && matches!(value["sourceSetKind"].as_str(), Some("main" | "test"))
-    };
-    if searched.iter().any(|set| !scope(set)) || omitted.iter().any(|set| !scope(set) || !label(&set["code"])) {
-        return Err(invalid.into());
-    }
-    let mut verified = BTreeMap::new();
-    let mut symbols = Vec::with_capacity(rows.len());
-    for row in rows {
-        if !label(&row["id"]) || !label(&row["name"]) || !label(&row["kind"])
-            || !searched.contains(&row["sourceSet"]) || !hash(&row["contentSha256"])
-        {
-            return Err(invalid.into());
-        }
-        let location = &row["location"];
-        let relative = location["path"].as_str().filter(|value| value.ends_with(".kt")).ok_or(invalid)?;
-        let absolute = project.join(safe_path(relative, project)?);
-        if !verified.contains_key(&absolute) {
-            let text = read_saved_source(&absolute)?;
-            verified.insert(absolute.clone(), (digest(text.as_bytes()), text));
-        }
-        let (sha, text) = &verified[&absolute];
-        let range = &location["range"];
-        let start: Position = serde_json::from_value(range["start"].clone()).map_err(|_| invalid)?;
-        let end: Position = serde_json::from_value(range["end"].clone()).map_err(|_| invalid)?;
-        if row["contentSha256"] != *sha || !valid_position(text, &start) || !valid_position(text, &end)
-            || (start.line, start.character) >= (end.line, end.character)
-        {
-            return Err("A saved Kotlin symbol changed or its location could not be verified.".into());
-        }
-        let path = absolute.strip_prefix(workspace).ok().and_then(Path::to_str).ok_or(invalid)?;
-        symbols.push(json!({"id": row["id"], "name": row["name"], "kind": row["kind"],
-            "location": {"path": path.replace('\\', "/"), "range": range},
-            "contentSha256": sha, "sourceSet": row["sourceSet"]}));
-    }
-    Ok(json!({"requestId": id, "complete": complete, "truncated": truncated, "total": total,
-        "unownedFiles": unowned, "omittedSourceSets": omitted, "symbols": symbols}))
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct KotlinEntryPointRequest {
-    workspace_id: String,
-    workspace_generation: u64,
-    request_id: String,
-    context: ProjectContext,
-    scope: KotlinEntryPointScope,
-    source_selection: Option<KotlinEntryPointSelection>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct KotlinEntryPointSelection {
-    path: String,
-    content_sha256: String,
-    position: Option<Position>,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct KotlinEntryPointScope {
-    provider_id: String,
-    module_id: String,
-    source_set_id: String,
-}
-
-const KOTLIN_ENTRY_POINT_FEATURES: &[&str] = &[
-    "evaluatedMainSourceSet", "compilerBacked", "exactUtf16Range", "semanticLease",
-    "verifiedJvmLauncher", "cooperativeCancellation",
-];
-
-fn kotlin_entry_point_selection(
-    selection: &KotlinEntryPointSelection, project: &Path, workspace: &Path,
-) -> Result<Value, String> {
-    let unavailable = "Select a saved Kotlin source inside the synchronized project.";
-    if !selection.path.ends_with(".kt") {
-        return Err(unavailable.into());
-    }
-    let absolute = workspace.join(safe_path(&selection.path, workspace)?);
-    let path = absolute.strip_prefix(project).ok().and_then(Path::to_str).ok_or(unavailable)?;
-    let source = read_saved_source(&absolute)?;
-    if digest(source.as_bytes()) != selection.content_sha256 {
-        return Err("The selected editor content differs from the saved Kotlin launcher file.".into());
-    }
-    let mut result = json!({"path": path.replace('\\', "/"), "contentSha256": selection.content_sha256});
-    if let Some(position) = &selection.position {
-        if !valid_position(&source, position) {
-            return Err("The Kotlin source cursor is outside the saved file.".into());
-        }
-        result["position"] = json!({"line": position.line, "character": position.character});
-    }
-    Ok(result)
-}
-
-fn normalize_kotlin_entry_points(
-    result: Value, id: &str, started: &Value, authority: &Value, generation: u64,
-    project: &Path, workspace: &Path, scope: &KotlinEntryPointScope, selection: &Value,
-) -> Result<Value, String> {
-    let invalid = "RefactorKit returned an invalid Kotlin main-class catalogue.";
-    if result["schemaVersion"] != 1 || result["requestId"] != id || result["languageId"] != "kotlin"
-        || result["providerId"] != "kotlin-k2-jvm-entry-points-v1"
-        || result["snapshotHash"] != started["snapshotHash"] || result["semanticLease"] != started["semanticLease"]
-        || result["indexGeneration"] != generation
-    {
-        return Err(invalid.into());
-    }
-    if result["status"] == "refused" && result["candidates"].as_array().is_some_and(Vec::is_empty) {
-        return Err(result["failure"]["message"].as_str().filter(|value|
-            !value.is_empty() && value.len() <= 1024 && !value.chars().any(char::is_control))
-            .unwrap_or("RefactorKit refused Kotlin main-class discovery.").into());
-    }
-    let matches_module = |set: &Value| set["buildModelProviderId"] == scope.provider_id
-        && set["moduleId"] == scope.module_id && set["sourceSetKind"] == "main";
-    let searched = result["searchedSourceSets"].as_array().ok_or(invalid)?;
-    let rows = result["candidates"].as_array().filter(|rows| rows.len() as u64 <= WORKSPACE_SYMBOL_LIMIT).ok_or(invalid)?;
-    let total = result["total"].as_u64().ok_or(invalid)?;
-    let returned = rows.len() as u64;
-    let truncated = total > returned;
-    if result["status"] != "ready" || !result["failure"].is_null()
-        || result["coverage"] != "kotlin-jvm-declared-launchers" || result["complete"] != false
-        || result["contextHash"] != authority["expectedContextHash"] || !matches_module(&result["scope"])
-        || result["scope"]["sourceSetId"] != scope.source_set_id || &result["sourceSelection"] != selection
-        || result["returned"] != returned || total < returned || result["truncated"] != truncated
-        || searched.iter().any(|set| !matches_module(set))
-    {
-        return Err(invalid.into());
-    }
-    let selected_position = if selection["position"].is_null() { None } else {
-        let position: Position = serde_json::from_value(selection["position"].clone()).map_err(|_| invalid)?;
-        Some((position.line, position.character))
-    };
-    if let Some(path) = selection["path"].as_str() {
-        let absolute = project.join(safe_path(path, project)?);
-        if selection["contentSha256"] != digest(read_saved_source(&absolute)?.as_bytes()) {
-            return Err("The selected Kotlin launcher file changed during discovery.".into());
-        }
-    }
-    let mut candidates = Vec::with_capacity(rows.len());
-    let mut binary_names = BTreeSet::new();
-    for row in rows {
-        let binary_name = row["binaryName"].as_str().filter(|name|
-            name.len() <= 1024 && name.split('.').all(|segment|
-                !segment.is_empty() && segment.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '$')))
-            .ok_or(invalid)?;
-        if !binary_names.insert(binary_name) || !searched.contains(&row["sourceSet"])
-            || row["name"] != "main" || row["kind"] != "function" || row["descriptor"] != "([Ljava/lang/String;)V"
-        {
-            return Err(invalid.into());
-        }
-        let location = &row["location"];
-        let relative = location["path"].as_str().filter(|path| path.ends_with(".kt")).ok_or(invalid)?;
-        let absolute = project.join(safe_path(relative, project)?);
-        let source = read_saved_source(&absolute)?;
-        let range = &location["range"];
-        let start: Position = serde_json::from_value(range["start"].clone()).map_err(|_| invalid)?;
-        let end: Position = serde_json::from_value(range["end"].clone()).map_err(|_| invalid)?;
-        let sha = digest(source.as_bytes());
-        if (!selection.is_null() && (selection["path"] != relative || selection["contentSha256"] != sha))
-            || selected_position.is_some_and(|point| point < (start.line, start.character) || point >= (end.line, end.character))
-        {
-            return Err(invalid.into());
-        }
-        if row["contentSha256"] != sha || !definition_range_matches_name(&source, &start, &end, "main")
-        {
-            return Err("A saved Kotlin main changed or its location could not be verified.".into());
-        }
-        let path = absolute.strip_prefix(workspace).ok().and_then(Path::to_str).ok_or(invalid)?;
-        candidates.push(json!({"binaryName": binary_name, "contentSha256": sha,
-            "source": {"path": path.replace('\\', "/"), "range": range}}));
-    }
-    Ok(json!({"requestId": id, "complete": false, "truncated": truncated, "total": total, "candidates": candidates}))
-}
-
-#[tauri::command]
-pub async fn discover_refactorkit_kotlin_entry_points<R: tauri::Runtime>(
-    window: tauri::WebviewWindow<R>,
-    state: tauri::State<'_, JavaProjectContextState>,
-    request: KotlinEntryPointRequest,
-    on_registered: Option<tauri::ipc::JavaScriptChannelId>,
-) -> Result<Value, KotlinEditorReadError> {
-    if window.label() != "main" {
-        return Err("Kotlin main discovery requires the main workspace window.".into());
-    }
-    let KotlinEntryPointRequest { workspace_id, workspace_generation, request_id, context, scope, source_selection } = request;
-    let id = DraftCancellationId { workspace_id, workspace_generation, request_id };
-    let cancellation = on_registered.map(|channel| -> Result<DraftCancellation, String> {
-        let registration = DraftCancellation::register(DraftCancellationId {
-            workspace_id: id.workspace_id.clone(), workspace_generation: id.workspace_generation,
-            request_id: id.request_id.clone(),
-        })?;
-        channel.channel_on::<_, ()>(window.as_ref().clone()).send(())
-            .map_err(|_| "The Kotlin editor is no longer available.")?;
-        Ok(registration)
-    }).transpose()?;
-    let shared = state.shared();
-    crate::commands::blocking::run_with_error(move ||
-        read_kotlin_project(
-            id, context, shared, cancellation.as_ref().map(|registration| registration.0.as_ref()),
-            "kotlin.entryPoints", KOTLIN_ENTRY_POINT_FEATURES,
-            "The selected RefactorKit runtime does not support Kotlin main-class discovery.",
-            |capabilities, project, workspace| {
-                let mut arguments = serde_json::Map::from_iter([("scope".into(), json!(scope))]);
-                if let Some(selection) = &source_selection {
-                    let verified = kotlin_entry_point_selection(selection, project, workspace)?;
-                    if advertised(capabilities, "kotlin.entryPoints", &["sourceSelection"]) {
-                        arguments.insert("sourceSelection".into(), verified);
-                    }
-                }
-                Ok(arguments)
-            },
-            |result, id, started, authority, generation, project, workspace, selection|
-                normalize_kotlin_entry_points(result, id, started, authority, generation, project, workspace, &scope, selection),
-        )
-    ).await
-}
-
-#[tauri::command]
-pub async fn search_refactorkit_kotlin_workspace_symbols<R: tauri::Runtime>(
-    window: tauri::WebviewWindow<R>,
-    state: tauri::State<'_, JavaProjectContextState>,
-    request: WorkspaceSymbolRequest,
-    on_registered: Option<tauri::ipc::JavaScriptChannelId>,
-) -> Result<Value, KotlinEditorReadError> {
-    if window.label() != "main" {
-        return Err("Kotlin symbol search requires the main workspace window.".into());
-    }
-    let cancellation = on_registered.map(|channel| -> Result<DraftCancellation, String> {
-        let registration = DraftCancellation::register(DraftCancellationId {
-            workspace_id: request.workspace_id.clone(), workspace_generation: request.workspace_generation,
-            request_id: request.request_id.clone(),
-        })?;
-        channel.channel_on::<_, ()>(window.as_ref().clone()).send(())
-            .map_err(|_| "The Kotlin editor is no longer available.")?;
-        Ok(registration)
-    }).transpose()?;
-    let shared = state.shared();
-    crate::commands::blocking::run_with_error(move ||
-        workspace_symbol_search(request, shared, cancellation.as_ref().map(|registration| registration.0.as_ref()))
-    ).await
-}
-
 #[tauri::command]
 pub async fn read_refactorkit_kotlin_structure<R: tauri::Runtime>(
     window: tauri::WebviewWindow<R>,
@@ -9475,7 +8215,7 @@ fn read_expression_type_definition(
         let content = source["content"].as_str().ok_or(invalid)?;
         let identity = source["association"]["jvmIdentity"]["ownerBinaryName"].as_str().ok_or(invalid)?;
         let name = identity.rsplit(['.', '$']).next().ok_or(invalid)?;
-        let range = script_range(content, &source["range"], true).map_err(|_| invalid)?;
+        let range = checked_source_range(content, &source["range"], true).ok_or(invalid)?;
         if !definition_range_matches_name(content, &range.start, &range.end, name) {
             return Err(invalid.into());
         }
@@ -10671,31 +9411,6 @@ pub fn cancel_refactorkit_kotlin_draft(
         return Err("Kotlin editor assistance requires the main workspace window.".into());
     }
     cancel_draft(&cancellation)
-}
-
-#[tauri::command]
-pub async fn read_refactorkit_kotlin_diagnostics<R: tauri::Runtime>(
-    window: tauri::WebviewWindow<R>,
-    state: tauri::State<'_, JavaProjectContextState>,
-    request: Request,
-    on_registered: Option<tauri::ipc::JavaScriptChannelId>,
-) -> Result<Value, KotlinEditorReadError> {
-    if window.label() != "main" {
-        return Err("Kotlin diagnostics require the main workspace window.".into());
-    }
-    let cancellation = if request.path.ends_with(".kts") {
-        DraftCancellation::register_channel(&request, &DraftKind::Diagnostics, &window, on_registered)?
-    } else {
-        None
-    };
-    let shared = state.shared();
-    crate::commands::blocking::run_with_error(move || {
-        if request.path.ends_with(".kts") {
-            return read_standalone_script(request, ScriptQuery::Diagnostics, None,
-                cancellation.as_ref().map(|registration| registration.0.as_ref()));
-        }
-        read(request, Some(shared), read_diagnostics)
-    }).await
 }
 
 #[cfg(test)]
@@ -12806,11 +11521,14 @@ mod tests {
 
         saved_cancelled.unwrap();
         draft_cancelled.unwrap();
-        assert_eq!(saved.unwrap()["diagnostics"], json!([]));
+        let saved = saved.unwrap();
+        assert_eq!(saved["analysisMode"], "syntax-only");
+        assert_eq!(saved["diagnostics"], json!([]));
         let draft = draft.unwrap();
+        assert_eq!(draft["analysisMode"], "syntax-only");
         assert_eq!(draft["version"], 4);
         assert!(draft["diagnostics"].as_array().unwrap().iter().any(|row| {
-            row["code"] == "SYNTAX" && row["range"]["start"] ==
+            row["source"] == "Gradle script syntax" && row["code"] == "SYNTAX" && row["range"]["start"] ==
                 json!({"line": 1, "character": prefix.encode_utf16().count()})
         }), "{draft}");
         source_matches(&script, &text).unwrap();
@@ -12946,7 +11664,7 @@ mod tests {
         }
         let cursor = TestSourceRequest {
             class_name: None, method_name: None,
-            source_selection: Some(KotlinEntryPointSelection {
+            source_selection: Some(SavedKotlinSelection {
                 path: "module/Test.kt".into(), content_sha256: digest(text.as_bytes()),
                 position: Some(Position { line: 0, character: 18 }),
             }),
@@ -14308,44 +13026,6 @@ mod tests {
         }
         assert_eq!(read_saved_source(&project.join(path)).unwrap(), saved);
         assert!(!project.join("app/target").exists());
-    }
-
-    #[test]
-    fn draft_diagnostics_validate_utf16_locations_and_coverage() {
-        let document = Document {
-            path: "Probe.kt".into(),
-            version: 8,
-            text: "ab😀xyz".into(),
-        };
-        let mut result = json!({
-            "path":"Probe.kt", "coverage":"compiler-diagnostics", "complete":true,
-            "total":1, "returned":1, "truncated":false, "items":[{
-                "severity":"error", "code":"KOTLIN_UNRESOLVED_REFERENCE", "message":"Unresolved reference xyz",
-                "locationPrecision":"exact-range", "location":{"path":"Probe.kt","range":{
-                    "start":{"line":0,"character":4},"end":{"line":0,"character":7}
-                }}
-            }]
-        });
-        let diagnostics = draft_diagnostics(&result, &document).unwrap();
-        assert_eq!(
-            diagnostics["diagnostics"][0]["range"]["start"]["character"],
-            4
-        );
-        assert_eq!(
-            diagnostics["diagnostics"][0]["range"]["end"]["character"],
-            7
-        );
-        result["items"][0]["locationPrecision"] = json!("line-only");
-        let diagnostics = draft_diagnostics(&result, &document).unwrap();
-        assert_eq!(
-            diagnostics["diagnostics"][0]["range"]["start"]["character"],
-            0
-        );
-        result["items"][0]["location"]["range"]["start"]["character"] = json!(3);
-        assert!(draft_diagnostics(&result, &document).is_err());
-        result["items"][0]["location"]["range"]["start"]["character"] = json!(4);
-        result["total"] = json!(2);
-        assert!(draft_diagnostics(&result, &document).is_err());
     }
 
     #[test]
@@ -17128,7 +15808,7 @@ mod tests {
                 assert_eq!(association["sourceEntry"], format!("java.base/java/io/{name}.java"));
                 assert!(association["resourceUri"].as_str().unwrap().starts_with("refactorkit-java-platform-source://"));
                 let content = source["content"].as_str().unwrap();
-                let range = script_range(content, &source["range"], true).unwrap();
+                let range = checked_source_range(content, &source["range"], true).unwrap();
                 assert!(definition_range_matches_name(content, &range.start, &range.end, name));
             }
             source_matches(&project.join(file), &saved).unwrap();

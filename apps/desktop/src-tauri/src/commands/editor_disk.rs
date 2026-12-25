@@ -1,11 +1,14 @@
 use crate::app_config::workspace_registry_path;
+use crate::commands::rooted_file::open_checked;
 use crate::commands::workspace_registry::{
     current_workspace_binding_at, current_workspace_binding_is_current, CurrentWorkspaceBinding,
 };
 use crate::workspace::workspace_root;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::fs::{self, File};
+use std::fs;
+#[cfg(test)]
+use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
 use std::sync::{
@@ -94,50 +97,6 @@ fn authorize(
     Ok(binding)
 }
 
-// Descriptor-relative Unix traversal refuses symlink ancestors and special files,
-// including FIFOs, without blocking on opening them or following paths outside root.
-#[cfg(unix)]
-pub(crate) fn open_checked(root: &Path, relative: &str) -> io::Result<File> {
-    use std::ffi::CString;
-    use std::os::fd::{AsRawFd, FromRawFd};
-    use std::os::unix::fs::OpenOptionsExt;
-    let mut current = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
-        .open(root)?;
-    let parts: Vec<_> = relative.split('/').collect();
-    for (index, part) in parts.iter().enumerate() {
-        let name = CString::new(*part).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
-        let flags = libc::O_RDONLY
-            | libc::O_NOFOLLOW
-            | libc::O_CLOEXEC
-            | libc::O_NONBLOCK
-            | if index + 1 < parts.len() {
-                libc::O_DIRECTORY
-            } else {
-                0
-            };
-        // SAFETY: current owns a live directory descriptor and name is NUL-terminated.
-        let descriptor = unsafe { libc::openat(current.as_raw_fd(), name.as_ptr(), flags) };
-        if descriptor < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: successful openat returned a new, exclusively owned descriptor.
-        current = unsafe { File::from_raw_fd(descriptor) };
-    }
-    Ok(current)
-}
-#[cfg(not(unix))]
-pub(crate) fn open_checked(root: &Path, relative: &str) -> io::Result<File> {
-    let mut path = root.to_path_buf();
-    for part in relative.split('/') {
-        path.push(part);
-        if fs::symlink_metadata(&path)?.file_type().is_symlink() {
-            return Err(io::Error::from(io::ErrorKind::PermissionDenied));
-        }
-    }
-    File::open(path)
-}
 fn same_file(before: &fs::Metadata, after: &fs::Metadata) -> bool {
     #[cfg(unix)]
     {

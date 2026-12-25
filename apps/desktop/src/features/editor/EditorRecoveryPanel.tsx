@@ -1,19 +1,23 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { EditorRecoveryEntry } from "@ide/contracts";
 import type { EditorRecoveryController } from "./useEditorRecoveryController";
-import { EditorTextComparisonDialog } from "./EditorDiskComparisonDialog";
+import { EditorTextComparisonDialog } from "./EditorTextComparisonDialog";
 
 export function EditorRecoveryPanel({
   controller,
   activeFilePath,
+  editorError,
   onClose,
 }: {
   controller: EditorRecoveryController;
   activeFilePath: string | null;
+  editorError?: string | null;
   onClose(): void;
 }) {
   const [removing, setRemoving] = useState<EditorRecoveryEntry | null>(null);
-  const [restoring, setRestoring] = useState(false);
+  const [restoring, setRestoring] = useState<EditorRecoveryController["review"]>(null);
+  const reviewTrigger = useRef<HTMLButtonElement | null>(null);
+  const review = controller.review;
   const visible = controller.entries.filter(
     (entry) =>
       (entry.kind === "draft" && !entry.currentSession) || entry.filePath === activeFilePath,
@@ -35,7 +39,7 @@ export function EditorRecoveryPanel({
         pending recovery drafts are not silently evicted.
       </p>
       <p role="status">Checkpoint status: {controller.status}</p>
-      {controller.error && <p role="alert">{controller.error}</p>}
+      {controller.error && !review && <p role="alert">{controller.error}</p>}
       <div className="flex gap-3 py-2">
         <button
           type="button"
@@ -75,7 +79,8 @@ export function EditorRecoveryPanel({
               </span>
               <button
                 type="button"
-                onClick={() => {
+                onClick={(event) => {
+                  reviewTrigger.current = event.currentTarget;
                   void controller.prepareReview(entry);
                 }}
               >
@@ -113,23 +118,26 @@ export function EditorRecoveryPanel({
           </button>
         </div>
       )}
-      {controller.review && (
+      {review && (
         <EditorTextComparisonDialog
           title="Review recovered buffer"
-          filePath={controller.review.snapshot.filePath}
+          filePath={review.snapshot.filePath}
           before={
-            controller.review.replacement?.before ??
+            review.replacement?.before ??
             "File unavailable; no buffer replacement is permitted."
           }
-          after={controller.review.snapshot.content}
+          after={review.snapshot.content}
           selectedLabel="Recovery checkpoint"
           description="Replacing the reviewed buffer discards its current edits and marks the recovered version unsaved. It does not write the source file or change its save revision. The checkpoint remains available until explicitly removed. You can select and copy checkpoint text if its source file is missing."
           confirmLabel="Replace reviewed buffer with recovered version"
-          disabled={restoring || !controller.review.replacement}
+          disabled={!review.replacement}
+          pending={restoring === review}
+          error={[controller.error, editorError].filter(Boolean).join("\n")}
+          returnFocusRef={reviewTrigger}
           onCancel={controller.cancelReview}
           onConfirm={() => {
-            setRestoring(true);
-            void controller.restore().finally(() => setRestoring(false));
+            setRestoring(review);
+            void controller.restore().finally(() => setRestoring((pending) => pending === review ? null : pending));
           }}
         />
       )}

@@ -1,6 +1,7 @@
 //! Thin Tauri inbound facade for the managed RefactorKit daemon application service.
 
 mod application;
+pub mod c_symbol_query;
 mod capability_policy;
 mod contract;
 mod editor_overlay;
@@ -11,17 +12,23 @@ mod java_editor_refactoring;
 mod java_editor_transaction;
 mod java_execution_context;
 mod java_entry_points;
-pub use java_entry_points::JavaEntryPointState;
+mod java_read_requests;
+pub use java_read_requests::JavaReadRequests;
+mod java_saved_symbols;
 mod java_maven_module_rename;
 mod java_navigation;
 mod java_local_references;
 mod java_signature_help;
+mod java_static_completion;
 mod java_editor_diagnostics;
 mod java_platform_source;
 mod java_project_context;
+mod java_project_dependency_cycles;
+mod java_safe_delete;
 pub mod kotlin_structure;
 pub mod kotlin_toolchain;
 pub mod java_source_commands;
+mod method_catalog;
 mod path_policy;
 mod real_engine;
 mod saved_snapshot_diagnostics;
@@ -45,11 +52,8 @@ pub(crate) use java_execution_context::{
 };
 
 #[cfg(test)]
-pub(crate) fn daemon_env_test_lock() -> std::sync::MutexGuard<'static, ()> {
-    static LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
-    LOCK.get_or_init(|| std::sync::Mutex::new(()))
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+pub(crate) fn daemon_env_test_lock() -> crate::test_environment::EnvironmentGuard<'static> {
+    crate::test_environment::environment_lock()
 }
 
 pub(crate) fn trace_java_application_lifecycle(stage: &str) {
@@ -168,35 +172,59 @@ pub async fn discard_refactorkit_maven_module_rename_preview<R: tauri::Runtime>(
 }
 
 #[tauri::command]
-pub fn preview_refactorkit_external_java_import(
+pub async fn preview_refactorkit_external_java_import<R: tauri::Runtime>(
     request: PreviewRequest,
-    state: State<'_, RefactorKitDaemonState>,
+    app: tauri::AppHandle<R>,
 ) -> Result<Value, String> {
-    application::preview_refactorkit_external_java_import(request, &state)
+    use tauri::Manager;
+    super::blocking::run(move || {
+        super::workspace_registry::with_root_activation(|| {
+            application::preview_refactorkit_external_java_import(request, &app.state::<RefactorKitDaemonState>())
+        })
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn apply_refactorkit_plan(
+pub async fn apply_refactorkit_plan<R: tauri::Runtime>(
     request: ApplyRequest,
-    state: State<'_, RefactorKitDaemonState>,
+    app: tauri::AppHandle<R>,
 ) -> Result<Value, String> {
-    application::apply_refactorkit_plan(request, &state)
+    use tauri::Manager;
+    super::blocking::run(move || {
+        super::workspace_registry::with_root_activation(|| {
+            application::apply_refactorkit_plan(request, &app.state::<RefactorKitDaemonState>())
+        })
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn discard_refactorkit_plan(
+pub async fn discard_refactorkit_plan<R: tauri::Runtime>(
     request: DiscardRequest,
-    state: State<'_, RefactorKitDaemonState>,
+    app: tauri::AppHandle<R>,
 ) -> Result<Value, String> {
-    application::discard_refactorkit_plan(request, &state)
+    use tauri::Manager;
+    super::blocking::run(move || {
+        super::workspace_registry::with_root_activation(|| {
+            application::discard_refactorkit_plan(request, &app.state::<RefactorKitDaemonState>())
+        })
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn rollback_refactorkit_transaction(
+pub async fn rollback_refactorkit_transaction<R: tauri::Runtime>(
     request: RollbackRequest,
-    state: State<'_, RefactorKitDaemonState>,
+    app: tauri::AppHandle<R>,
 ) -> Result<Value, String> {
-    application::rollback_refactorkit_transaction(request, &state)
+    use tauri::Manager;
+    super::blocking::run(move || {
+        super::workspace_registry::with_root_activation(|| {
+            application::rollback_refactorkit_transaction(request, &app.state::<RefactorKitDaemonState>())
+        })
+    })
+    .await
 }
 
 #[tauri::command]
@@ -253,6 +281,18 @@ pub fn search_refactorkit_saved_snapshot_symbols(
     state: State<'_, SavedSnapshotSemanticState>,
 ) -> Result<Value, SavedSnapshotSemanticError> {
     saved_snapshot_semantic::search(request, &state)
+}
+
+#[tauri::command]
+pub async fn read_refactorkit_typescript_document_symbols(
+    request: saved_snapshot_semantic::document_symbols::DocumentSymbolsRequest,
+    app: tauri::AppHandle,
+) -> Result<saved_snapshot_semantic::document_symbols::DocumentSymbolsResult, SavedSnapshotSemanticError> {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<SavedSnapshotSemanticState>();
+        saved_snapshot_semantic::document_symbols::read(request, &state)
+    }).await.map_err(|_| saved_snapshot_semantic::document_symbols::worker_failed())?
 }
 
 #[tauri::command]

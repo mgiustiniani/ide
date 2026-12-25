@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { RawTerminal } from "@ide/ui";
+import { WORKSPACE_TERMINAL_SESSION_LIMIT } from "@ide/contracts";
 import type {
   WorkspaceTerminalController,
   WorkspaceTerminalView,
@@ -60,7 +61,8 @@ export function WorkspaceTerminalPanel({
             !state.capabilities?.available ||
             (!state.capabilities.defaultShell && !shell.trim()) ||
             state.pending ||
-            state.sessions.length >= 8
+            state.refreshingHarnesses ||
+            state.sessions.length >= WORKSPACE_TERMINAL_SESSION_LIMIT
           }
           onClick={() => {
             void controller.start(cwd, shell || undefined);
@@ -91,7 +93,7 @@ export function WorkspaceTerminalPanel({
         ) : null}
       </div>
       <div role="tablist" aria-label="Terminal sessions" className="flex gap-3 px-2">
-        {state.sessions.map(({ snapshot }) => (
+        {state.sessions.map(({ snapshot, readError }) => (
           <button
             key={snapshot.sessionId}
             role="tab"
@@ -101,12 +103,29 @@ export function WorkspaceTerminalPanel({
             {state.capabilities?.harnesses?.find(harness => harness.id === snapshot.harness)?.label ??
               snapshot.shell.split("/").pop()} · {snapshot.pid} · {snapshot.state}
             {snapshot.exitCode !== null ? ` (${snapshot.exitCode})` : ""}
+            {readError || snapshot.error ? " · error" : ""}
           </button>
         ))}
       </div>
       {state.error ? (
-        <p role="alert" className="px-2 text-[var(--error)]">
+        <div role="alert" className="px-2 text-[var(--error)]">
           {state.error}
+          {" "}<button onClick={() => controller.dismissError()}>Dismiss</button>
+        </div>
+      ) : null}
+      {active?.readError ? (
+        <p role="alert" className="px-2 text-[var(--error)]">
+          Terminal output unavailable: {active.readError}
+        </p>
+      ) : null}
+      {active?.snapshot.error ? (
+        <p role="alert" className="px-2 text-[var(--error)]">
+          {active.snapshot.error}
+        </p>
+      ) : null}
+      {active && state.capabilities?.available === false && state.capabilities.reason ? (
+        <p role="status" className="px-2 text-[var(--text-secondary)]">
+          {state.capabilities.reason}
         </p>
       ) : null}
       {!active ? (

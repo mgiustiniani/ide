@@ -23,6 +23,7 @@ import type { JavaExecutionPort } from "@ide/web-core/ports";
 import { validateLaunchSettings } from "./validateJavaLaunchSettings";
 import { useJavaApplicationInput } from "./useJavaApplicationInput";
 import { useJavaCoverageHistory } from "./useJavaCoverageHistory";
+import { useJavaExecutionTrust } from "./useJavaExecutionTrust";
 import { checkCoverageThresholds, coverageThresholdError, emptyCoverageThresholds, type JavaCoverageThresholdSettings } from "./javaCoverageThresholds";
 import {
   defaultJavaConfigurations,
@@ -56,6 +57,7 @@ export function useJavaExecutionController({
   port,
   workspaceId,
   generation,
+  getWorkspaceGeneration,
   enabled,
   prepare,
   getSourceBreakpoints,
@@ -72,6 +74,7 @@ export function useJavaExecutionController({
   port: JavaExecutionPort;
   workspaceId: string | null;
   generation: number;
+  getWorkspaceGeneration?(): number;
   enabled: boolean;
   prepare(operation?: JavaExecutionOperation): Promise<void>;
   getSourceBreakpoints?(): import("@ide/contracts").JavaSavedSourceBreakpoint[];
@@ -111,13 +114,7 @@ export function useJavaExecutionController({
     (item) => item.id === collection.selectedId,
   )!;
   const configuration = selectedConfiguration.configuration;
-  const [trusted, setTrustedState] = useState(false);
-  const currentTrusted = useRef(trusted);
-  currentTrusted.current = trusted;
-  const setTrusted = useCallback((value: boolean) => {
-    currentTrusted.current = value;
-    setTrustedState(value);
-  }, []);
+  const { trusted, setTrusted, hasTrust, captureTrust } = useJavaExecutionTrust();
   const [capabilities, setCapabilities] = useState<JavaExecutionCapabilities | null>(null);
   const [restartSupported, setRestartSupported] = useState(false);
   const restartAvailable = useRef(false);
@@ -183,6 +180,7 @@ export function useJavaExecutionController({
   const current = useRef({
     workspaceId,
     generation,
+    getWorkspaceGeneration,
     prepare,
     port,
     getSourceBreakpoints,
@@ -194,6 +192,7 @@ export function useJavaExecutionController({
   current.current = {
     workspaceId,
     generation,
+    getWorkspaceGeneration,
     prepare,
     port,
     getSourceBreakpoints,
@@ -217,12 +216,11 @@ export function useJavaExecutionController({
   const jdkHome = configuration.projectModule
     ? projectContext?.settings.sdkHome
     : configuration.jdkHome;
-  const matches = useCallback(
-    (context: JavaExecutionContext) =>
-      current.current.workspaceId === context.workspaceId &&
-      current.current.generation === context.generation,
-    [],
-  );
+  const matches = useCallback((context: JavaExecutionContext) => {
+    const active = current.current;
+    return active.workspaceId === context.workspaceId && active.generation === context.generation &&
+      (active.getWorkspaceGeneration?.() ?? active.generation) === context.generation;
+  }, []);
   const isCompilerReportCurrent = useCallback(
     (report: JavaExecutionSnapshot) => matches(report) && !starting.current &&
       currentSnapshot.current === report && !["starting", "running"].includes(report.state),
@@ -268,7 +266,7 @@ export function useJavaExecutionController({
       activeSession.current = null;
       configurationOwner.current = { workspaceId: null, generation };
     };
-  }, [workspaceId, generation, port]);
+  }, [workspaceId, generation, port, setTrusted]);
 
   const gradleExecutable = configuration.projectModule ? projectContext?.settings.gradle?.executable || undefined : undefined;
   useEffect(() => {
@@ -360,7 +358,7 @@ export function useJavaExecutionController({
       if (
         !id ||
         id !== workspaceId ||
-        current.current.generation !== generation ||
+        !matches({ workspaceId: id, generation }) ||
         configurationOwner.current.workspaceId !== id ||
         configurationOwner.current.generation !== current.current.generation ||
         starting.current ||
@@ -497,6 +495,7 @@ export function useJavaExecutionController({
         return;
       const context = { workspaceId: id, generation: current.current.generation };
       const startedEpoch = epoch.current;
+      const isCurrent = () => matches(context) && epoch.current === startedEpoch && current.current.port === port;
       const compilerRevision = current.current.kotlinCompilerRevision;
       starting.current = true;
       setPending(true);
@@ -508,51 +507,50 @@ export function useJavaExecutionController({
       setFlightRecordingTimeline(null);
       setFlightRecordingTimelinePending(false);
       setExecutionProjectContext(null);
-      const selected = configurations.current.configurations.find(
-        (item) => item.id === configurations.current.selectedId,
-      )!;
-      const preparationTool = operation === "prepare-gradle" ? "gradle" :
-        operation === "prepare-maven" ? "maven" : undefined;
-      const project = current.current.projectContext;
-      const preparationSettings = preparationTool && project
-        ? structuredClone(project.getSettings())
-        : undefined;
-      const gradlePreparation = preparationTool === "gradle" ? preparationSettings?.gradle : undefined;
-      const mavenPreparation = preparationTool === "maven" && preparationSettings ? {
-        mavenRepository: preparationSettings.mavenRepository,
-        activeMavenProfiles: preparationSettings.activeMavenProfiles,
-        inactiveMavenProfiles: preparationSettings.inactiveMavenProfiles,
-      } : undefined;
-      const launchConfiguration: JavaLaunchConfiguration = preparationTool
-        ? {
-            buildTool: preparationTool,
-            mainClass: "",
-            classPath: [],
-            projectPath: preparationSettings?.projectPath,
-            jdkHome: preparationSettings?.sdkHome,
-          }
-        : structuredClone(selected.configuration);
-      if (isJavaTestDebugOperation(operation)) launchConfiguration.debuggerMode = "jdi";
-      const thresholds = structuredClone(selected.coverageThresholds ?? emptyCoverageThresholds);
-      const selectedProject = launchConfiguration.projectModule;
-      const projectSettings =
-        selectedProject && current.current.projectContext
-          ? structuredClone(current.current.projectContext.getSettings())
-          : undefined;
-      let retainedProjectContext: JavaEffectiveProjectContext | null = null;
-      let launchProjectContext: JavaEffectiveProjectContext | null = null;
-      let sourceCapture: ReturnType<NonNullable<typeof captureCoverageSources>> | undefined;
-      const verifyMainSelection = () => {
-        if (kotlinMain && !kotlinMain.isCurrent())
-          throw new Error("The Kotlin main selection changed during launch preparation. Discover Kotlin mains again.");
-      };
-      const verifyTestSelection = () => {
-        if (sourceTest && !sourceTest.isCurrent())
-          throw new Error("The Kotlin test selection changed before it could be started.");
-      };
+      let projectSettings: JavaProjectContextSettings | undefined;
       try {
-        if (!currentTrusted.current)
-          throw new Error("Confirm workspace trust before executing Java code or build plugins.");
+        const verifyTrust = captureTrust("Confirm workspace trust before executing Java code or build plugins.");
+        const selected = configurations.current.configurations.find(
+          (item) => item.id === configurations.current.selectedId,
+        )!;
+        const preparationTool = operation === "prepare-gradle" ? "gradle" :
+          operation === "prepare-maven" ? "maven" : undefined;
+        const project = current.current.projectContext;
+        const preparationSettings = preparationTool && project
+          ? structuredClone(project.getSettings())
+          : undefined;
+        const gradlePreparation = preparationTool === "gradle" ? preparationSettings?.gradle : undefined;
+        const mavenPreparation = preparationTool === "maven" && preparationSettings ? {
+          mavenRepository: preparationSettings.mavenRepository,
+          activeMavenProfiles: preparationSettings.activeMavenProfiles,
+          inactiveMavenProfiles: preparationSettings.inactiveMavenProfiles,
+        } : undefined;
+        const launchConfiguration: JavaLaunchConfiguration = preparationTool
+          ? {
+              buildTool: preparationTool,
+              mainClass: "",
+              classPath: [],
+              projectPath: preparationSettings?.projectPath,
+              jdkHome: preparationSettings?.sdkHome,
+            }
+          : structuredClone(selected.configuration);
+        if (isJavaTestDebugOperation(operation)) launchConfiguration.debuggerMode = "jdi";
+        const thresholds = structuredClone(selected.coverageThresholds ?? emptyCoverageThresholds);
+        const selectedProject = launchConfiguration.projectModule;
+        projectSettings = selectedProject && project ? structuredClone(project.getSettings()) : undefined;
+        let retainedProjectContext: JavaEffectiveProjectContext | null = null;
+        let launchProjectContext: JavaEffectiveProjectContext | null = null;
+        let sourceCapture: ReturnType<NonNullable<typeof captureCoverageSources>> | undefined;
+        const verifyMainSelection = () => {
+          if (kotlinMain && !kotlinMain.isCurrent())
+            throw new Error("The Kotlin main selection changed during launch preparation. Discover Kotlin mains again.");
+        };
+        const verifyTestSelection = () => {
+          if (sourceTest && !sourceTest.isCurrent())
+            throw new Error("The Kotlin test selection changed before it could be started.");
+        };
+        if (!isCurrent()) return;
+        verifyTrust();
         verifyMainSelection();
         if (sourceTest) {
           if (!selectedProject ||
@@ -604,13 +602,15 @@ export function useJavaExecutionController({
           throw new Error(
             "Saved source breakpoints require Structured Java debugger (JDI). Select it before Debug.",
           );
+        if (!isCurrent()) return;
+        verifyTrust();
         if (preparationTool || (selectedProject && operation !== "attach"))
           await current.current.projectContext?.pauseMonitoring?.();
-        if (!currentTrusted.current)
-          throw new Error("Workspace trust was withdrawn before Java execution.");
+        if (!isCurrent()) return;
+        verifyTrust();
         if (operation !== "attach" && !preparationTool) await current.current.prepare(operation);
-        if (!currentTrusted.current)
-          throw new Error("Workspace trust was withdrawn before Java execution.");
+        if (!isCurrent()) return;
+        verifyTrust();
         if (["coverage", "integration-coverage"].includes(operation)) {
           try {
             sourceCapture = current.current.captureCoverageSources?.();
@@ -619,7 +619,7 @@ export function useJavaExecutionController({
           }
         }
         const verifySaved = selectedProject ? current.current.reviewSavedBuffers?.() : undefined;
-        if (!matches(context) || epoch.current !== startedEpoch) return;
+        if (!isCurrent()) return;
         if (preparationTool) {
           const actual = current.current.projectContext?.getSettings();
           if (!actual || !preparationSettings ||
@@ -668,12 +668,15 @@ export function useJavaExecutionController({
               : { sourceSetId: selectedProject.sourceSetId }),
           };
           verifySaved?.();
+          if (!isCurrent()) return;
+          verifyTrust();
           const fresh = await project.refresh(projectSettings, refreshSelection, {
             ...(verifySaved ? { afterSavedBufferReview: true as const } : {}),
             ...(["run", "debug"].includes(operation) && launchConfiguration.launchAsModule === true ? { requiredFacts: ["jpms"] } : {}),
           });
           launchProjectContext = fresh;
-          if (!matches(context) || epoch.current !== startedEpoch) return;
+          if (!isCurrent()) return;
+          verifyTrust();
           const actualProject = current.current.projectContext;
           if (
             !actualProject ||
@@ -710,11 +713,14 @@ export function useJavaExecutionController({
         if (sourceTest) {
           if (!projectAuthority || !sourceTest.isCurrent())
             throw new Error("The Kotlin test selection changed before it could be verified.");
+          verifyTrust();
           const filter = await sourceTest.resolve(projectAuthority);
-          if (!matches(context) || epoch.current !== startedEpoch) return;
+          if (!isCurrent()) return;
+          verifyTrust();
           verifyTestSelection();
           await sourceTest.verifySaved();
-          if (!matches(context) || epoch.current !== startedEpoch) return;
+          if (!isCurrent()) return;
+          verifyTrust();
           verifyTestSelection();
           const selectedNow = configurations.current.configurations.find(
             item => item.id === configurations.current.selectedId,
@@ -728,24 +734,25 @@ export function useJavaExecutionController({
         }
         if (kotlinMain) {
           verifyMainSelection();
+          verifyTrust();
           await kotlinMain.verifySaved();
-          if (!matches(context) || epoch.current !== startedEpoch) return;
+          if (!isCurrent()) return;
+          verifyTrust();
           verifyMainSelection();
           if (!projectSettings || !current.current.projectContext ||
               !sameJavaProjectContextSettings(projectSettings, current.current.projectContext.getSettings()))
             throw new Error("The selected project settings changed while verifying the Kotlin main.");
         }
-        if (!currentTrusted.current)
-          throw new Error("Workspace trust was withdrawn before Java execution.");
+        verifyTrust();
         verifySaved?.();
         sourceCapture?.verify();
-        if (!currentTrusted.current)
-          throw new Error("Workspace trust was withdrawn before Java execution.");
+        if (!isCurrent()) return;
+        verifyTrust();
         if (projectAuthority || preparationTool) current.current.projectContext?.retire?.();
-        if (!currentTrusted.current)
-          throw new Error("Workspace trust was withdrawn before Java execution.");
         verifyMainSelection();
         verifyTestSelection();
+        if (!isCurrent()) return;
+        verifyTrust();
         const value = await port.start({
           ...context,
           operation,
@@ -764,7 +771,7 @@ export function useJavaExecutionController({
           ...(projectAuthority ? { projectContext: projectAuthority } : {}),
           ...(sourceBreakpoints.length ? { sourceBreakpoints } : {}),
         });
-        if (matches(context) && epoch.current === startedEpoch) {
+        if (isCurrent()) {
           coverageThresholdSession.current = { sessionId: value.sessionId, settings: thresholds };
           activeSession.current = value.sessionId;
           currentSnapshot.current = value;
@@ -820,7 +827,7 @@ export function useJavaExecutionController({
             .catch(() => undefined);
         }
       } catch (cause) {
-        if (matches(context) && epoch.current === startedEpoch) {
+        if (isCurrent()) {
           if (sourceTest && cause instanceof Error && kotlinToolchainRecovery(cause)) {
             if (sourceTest.isCurrent())
               setError({ cause, compilerRevision, sdkHome: projectSettings?.sdkHome });
@@ -834,7 +841,7 @@ export function useJavaExecutionController({
         }
       }
     },
-    [port, workspaceId, generation, matches],
+    [port, workspaceId, generation, matches, captureTrust],
   );
   const captureRepeatedCoverageSources = useCallback((operation: JavaExecutionOperation) => {
     if (!isCoverageOperation(operation)) return undefined;
@@ -885,33 +892,40 @@ export function useJavaExecutionController({
   const restart = useCallback(async () => {
     const previous = currentSnapshot.current;
     if (!previous || !canRestartSession(previous) || !matches(previous) ||
+        current.current.port !== port ||
         starting.current || preparingClassReload.current || !port.restart ||
         !restartAvailable.current) return;
     const startedEpoch = epoch.current;
     const attempt = ++restartAttempt.current;
-    const isCurrent = () => epoch.current === startedEpoch && matches(previous) &&
+    const isCurrent = () => epoch.current === startedEpoch && matches(previous) && current.current.port === port &&
       activeSession.current === previous.sessionId && restartAttempt.current === attempt;
     starting.current = true;
     setPending(true);
     setError(null);
     const retained = retainedLaunchContext.current?.sessionId === previous.sessionId
       ? retainedLaunchContext.current : null;
-    const breakpoints = (previous.operation === "debug" || isJavaTestDebugOperation(previous.operation))
-      ? structuredClone(current.current.getSourceBreakpoints?.() ?? []) : [];
     try {
-      if (!currentTrusted.current) throw new Error("Confirm workspace trust before restarting Java execution.");
-      if (retained) await current.current.projectContext?.pauseMonitoring?.();
-      await current.current.prepare(previous.operation);
-      const verifySaved = current.current.reviewSavedBuffers?.();
+      const verifyTrust = captureTrust("Confirm workspace trust before restarting Java execution.");
+      const debug = previous.operation === "debug" || isJavaTestDebugOperation(previous.operation);
+      const breakpoints = debug ? structuredClone(current.current.getSourceBreakpoints?.() ?? []) : [];
       if (!isCurrent()) return;
-      if (!currentTrusted.current) throw new Error("Workspace trust was withdrawn before restart.");
-      if ((previous.operation === "debug" || isJavaTestDebugOperation(previous.operation)) && JSON.stringify(breakpoints) !== JSON.stringify(current.current.getSourceBreakpoints?.() ?? []))
+      verifyTrust();
+      if (retained) await current.current.projectContext?.pauseMonitoring?.();
+      if (!isCurrent()) return;
+      verifyTrust();
+      await current.current.prepare(previous.operation);
+      if (!isCurrent()) return;
+      verifyTrust();
+      const verifySaved = current.current.reviewSavedBuffers?.();
+      if (debug && JSON.stringify(breakpoints) !== JSON.stringify(current.current.getSourceBreakpoints?.() ?? []))
         throw new Error("Saved breakpoints changed while preparing restart; retry.");
       if (retained && (!current.current.projectContext ||
           !sameJavaProjectContextSettings(retained.settings, current.current.projectContext.getSettings())))
         throw new Error("The selected project settings changed; start a new Java session.");
       verifySaved?.();
       const sourceCapture = captureRepeatedCoverageSources(previous.operation);
+      if (!isCurrent()) return;
+      verifyTrust();
       const value = await port.restart({
         workspaceId: previous.workspaceId, generation: previous.generation,
         sessionId: previous.sessionId, trusted: true, sourceBreakpoints: breakpoints,
@@ -955,7 +969,7 @@ export function useJavaExecutionController({
     } finally {
       if (epoch.current === startedEpoch) { starting.current = false; setPending(false); }
     }
-  }, [port, matches, captureRepeatedCoverageSources, adoptRepeatedCoverage]);
+  }, [port, matches, captureTrust, captureRepeatedCoverageSources, adoptRepeatedCoverage]);
   const rerunFailed = useCallback(async (withDebugger = false) => {
     const previous = currentSnapshot.current;
     const retainedLaunch = retainedLaunchContext.current?.sessionId === previous?.sessionId
@@ -972,25 +986,26 @@ export function useJavaExecutionController({
     )
       return;
     const startedEpoch = epoch.current;
+    const isCurrent = () => epoch.current === startedEpoch && matches(previous) && current.current.port === port &&
+      activeSession.current === previous.sessionId;
     starting.current = true;
     setPending(true);
     setError(null);
     const operation = withDebugger
       ? (["integration-test", "integration-coverage"].includes(previous.operation) ? "debug-integration-test" : "debug-test")
       : previous.operation;
-    const breakpoints = isJavaTestDebugOperation(operation)
-      ? structuredClone(current.current.getSourceBreakpoints?.() ?? []) : undefined;
     try {
-      if (!currentTrusted.current) throw new Error("Confirm workspace trust before rerunning failed tests.");
+      const verifyTrust = captureTrust("Confirm workspace trust before rerunning failed tests.");
+      const breakpoints = isJavaTestDebugOperation(operation)
+        ? structuredClone(current.current.getSourceBreakpoints?.() ?? []) : undefined;
+      if (!isCurrent()) return;
+      verifyTrust();
       if (retainedLaunch) await current.current.projectContext?.pauseMonitoring?.();
+      if (!isCurrent()) return;
+      verifyTrust();
       await current.current.prepare(operation);
-      if (
-        epoch.current !== startedEpoch ||
-        !matches(previous) ||
-        activeSession.current !== previous.sessionId
-      )
-        return;
-      if (!currentTrusted.current) throw new Error("Workspace trust was withdrawn before rerun.");
+      if (!isCurrent()) return;
+      verifyTrust();
       if (breakpoints && JSON.stringify(breakpoints) !== JSON.stringify(current.current.getSourceBreakpoints?.() ?? []))
         throw new Error("Saved breakpoints changed while preparing failed-test rerun; retry.");
       if (retainedLaunch && (!current.current.projectContext ||
@@ -998,6 +1013,8 @@ export function useJavaExecutionController({
         throw new Error("The selected project settings changed; start a new Java session.");
       current.current.reviewSavedBuffers?.()();
       const sourceCapture = captureRepeatedCoverageSources(operation);
+      if (!isCurrent()) return;
+      verifyTrust();
       const value = await port.rerunFailed({
         workspaceId: previous.workspaceId,
         generation: previous.generation,
@@ -1011,11 +1028,7 @@ export function useJavaExecutionController({
           await port.stop({ workspaceId: value.workspaceId, generation: value.generation, sessionId: value.sessionId }).catch(() => undefined);
         throw new Error("Invalid repeated Java test operation.");
       }
-      if (
-        epoch.current === startedEpoch &&
-        matches(previous) &&
-        activeSession.current === previous.sessionId
-      ) {
+      if (isCurrent()) {
         adoptRepeatedCoverage(previous, value, sourceCapture);
         activeSession.current = value.sessionId;
         currentSnapshot.current = value;
@@ -1034,19 +1047,14 @@ export function useJavaExecutionController({
           .catch(() => undefined);
       }
     } catch (cause) {
-      if (
-        epoch.current === startedEpoch &&
-        matches(previous) &&
-        activeSession.current === previous.sessionId
-      )
-        setError(message(cause));
+      if (isCurrent()) setError(message(cause));
     } finally {
       if (epoch.current === startedEpoch) {
         starting.current = false;
         setPending(false);
       }
     }
-  }, [port, workspaceId, generation, matches, captureRepeatedCoverageSources, adoptRepeatedCoverage]);
+  }, [port, workspaceId, generation, matches, captureTrust, captureRepeatedCoverageSources, adoptRepeatedCoverage]);
   const runDiscovered = useCallback(
     async (testId: string, withCoverage = false, withDebugger = false) => {
       const previous = currentSnapshot.current;
@@ -1071,12 +1079,14 @@ export function useJavaExecutionController({
       )
         return;
       const startedEpoch = epoch.current;
+      const isCurrent = () => epoch.current === startedEpoch && matches(previous) && current.current.port === port &&
+        activeSession.current === previous.sessionId;
       starting.current = true;
       setPending(true);
       setError(null);
       let sourceCapture: ReturnType<NonNullable<typeof captureCoverageSources>> | undefined;
       try {
-        if (!currentTrusted.current) throw new Error("Confirm workspace trust before running discovered tests.");
+        const verifyTrust = captureTrust("Confirm workspace trust before running discovered tests.");
         if (withCoverage && withDebugger) throw new Error("Choose either debug or coverage for this test execution.");
         if (withDebugger && currentCapabilities.current?.debugTests !== true) throw new Error("This native runtime does not advertise test debugging.");
         const sourceBreakpoints = withDebugger ? structuredClone(current.current.getSourceBreakpoints?.() ?? []) : [];
@@ -1088,9 +1098,11 @@ export function useJavaExecutionController({
           const invalid = coverageThresholdError(thresholds);
           if (invalid) throw new Error(invalid);
         }
+        if (!isCurrent()) return;
+        verifyTrust();
         await current.current.prepare(withDebugger ? "debug-test" : withCoverage ? "coverage" : "test");
-        if (!currentTrusted.current)
-          throw new Error("Workspace trust was withdrawn before running discovered tests.");
+        if (!isCurrent()) return;
+        verifyTrust();
         if (withCoverage) {
           try {
             sourceCapture = current.current.captureCoverageSources?.();
@@ -1099,15 +1111,9 @@ export function useJavaExecutionController({
             sourceCapture = undefined;
           }
         }
-        if (
-          epoch.current !== startedEpoch ||
-          !matches(previous) ||
-          activeSession.current !== previous.sessionId
-        )
-          return;
         if (withDebugger && JSON.stringify(sourceBreakpoints) !== JSON.stringify(current.current.getSourceBreakpoints?.() ?? [])) throw new Error("Saved breakpoints changed while preparing test debugging; retry.");
-        if (!currentTrusted.current)
-          throw new Error("Workspace trust was withdrawn before running discovered tests.");
+        if (!isCurrent()) return;
+        verifyTrust();
         const value = await port.start({
           workspaceId: previous.workspaceId,
           generation: previous.generation,
@@ -1117,11 +1123,7 @@ export function useJavaExecutionController({
           trusted: true,
           testSelection: { discoverySessionId: previous.sessionId, testId },
         });
-        if (
-          epoch.current === startedEpoch &&
-          matches(previous) &&
-          activeSession.current === previous.sessionId
-        ) {
+        if (isCurrent()) {
           // Keep the discovery session's name because native execution uses its captured launch settings.
           coverageThresholdSession.current = { sessionId: value.sessionId, settings: thresholds };
           activeSession.current = value.sessionId;
@@ -1161,12 +1163,7 @@ export function useJavaExecutionController({
             .catch(() => undefined);
         }
       } catch (cause) {
-        if (
-          epoch.current === startedEpoch &&
-          matches(previous) &&
-          activeSession.current === previous.sessionId
-        )
-          setError(message(cause));
+        if (isCurrent()) setError(message(cause));
       } finally {
         if (epoch.current === startedEpoch) {
           starting.current = false;
@@ -1174,7 +1171,7 @@ export function useJavaExecutionController({
         }
       }
     },
-    [port, workspaceId, generation, matches, coverageProjectContext],
+    [port, workspaceId, generation, matches, captureTrust, coverageProjectContext],
   );
   const stop = useCallback(async () => {
     if (!snapshot) return;
@@ -1206,7 +1203,7 @@ export function useJavaExecutionController({
       active.operation !== "run" ||
       !["succeeded", "failed"].includes(active.state) ||
       !active.profilePath ||
-      !currentTrusted.current ||
+      !hasTrust() ||
       !port.analyzeFlightRecording ||
       pendingFlightRecordingSession.current === active.sessionId
     )
@@ -1216,7 +1213,7 @@ export function useJavaExecutionController({
     const isCurrent = () =>
       epoch.current === startedEpoch &&
       matches(active) &&
-      currentTrusted.current &&
+      hasTrust() &&
       activeSession.current === active.sessionId &&
       currentSnapshot.current?.sessionId === active.sessionId &&
       currentSnapshot.current.operation === "run" &&
@@ -1251,7 +1248,7 @@ export function useJavaExecutionController({
         setFlightRecordingAnalysisPending(false);
       }
     }
-  }, [port, matches]);
+  }, [port, matches, hasTrust]);
   const readFlightRecordingTimeline = useCallback(
     async (eventType: string) => {
       const active = currentSnapshot.current;
@@ -1261,7 +1258,7 @@ export function useJavaExecutionController({
         active.operation !== "run" ||
         !["succeeded", "failed"].includes(active.state) ||
         !active.profilePath ||
-        !currentTrusted.current ||
+        !hasTrust() ||
         !port.readFlightRecordingTimeline ||
         pendingFlightRecordingTimelineSession.current === active.sessionId ||
         summary?.sessionId !== active.sessionId ||
@@ -1273,7 +1270,7 @@ export function useJavaExecutionController({
       const isCurrent = () =>
         epoch.current === startedEpoch &&
         matches(active) &&
-        currentTrusted.current &&
+        hasTrust() &&
         activeSession.current === active.sessionId &&
         currentSnapshot.current?.sessionId === active.sessionId &&
         currentSnapshot.current.operation === "run" &&
@@ -1310,7 +1307,7 @@ export function useJavaExecutionController({
         }
       }
     },
-    [flightRecordingSummary, matches, port],
+    [flightRecordingSummary, matches, port, hasTrust],
   );
   const debugCommand = useCallback(
     async (command: string) => {
@@ -1384,7 +1381,7 @@ export function useJavaExecutionController({
         (currentSnapshot.current?.debuggerState?.stopId ?? null) === stopId;
       if (!isCurrent()) return;
       try {
-        if (!currentTrusted.current)
+        if (!hasTrust())
           throw new Error("Confirm workspace trust before reloading classes.");
         if (
           !port.reloadClasses ||
@@ -1424,7 +1421,7 @@ export function useJavaExecutionController({
         }
       }
     },
-    [port, snapshot, matches],
+    [port, snapshot, matches, hasTrust],
   );
   const buildClasses = useCallback(
     async (classes: JavaClassReloadRequest["classes"] | null) => {
@@ -1434,6 +1431,7 @@ export function useJavaExecutionController({
       const stopId = active.debuggerState?.stopId ?? null;
       const isCurrent = () =>
         epoch.current === startedEpoch &&
+        current.current.port === port &&
         matches(active) &&
         activeSession.current === active.sessionId &&
         currentSnapshot.current?.sessionId === active.sessionId &&
@@ -1441,8 +1439,7 @@ export function useJavaExecutionController({
         (currentSnapshot.current.debuggerState?.stopId ?? null) === stopId;
       if (!isCurrent()) return;
       try {
-        if (!currentTrusted.current)
-          throw new Error("Confirm workspace trust before building classes for HotSwap.");
+        const verifyTrust = captureTrust("Confirm workspace trust before building classes for HotSwap.");
         if (!port.buildForClassReload || (classes !== null && !port.reloadClasses))
           throw new Error("Build and HotSwap are unavailable from this provider.");
         if (active.debuggerState?.canReloadClasses !== true)
@@ -1455,6 +1452,7 @@ export function useJavaExecutionController({
         setError(null);
         await current.current.prepare("debug");
         if (!isCurrent()) return;
+        verifyTrust();
         const selected = configurations.current.configurations.find(
           (item) => item.id === configurations.current.selectedId,
         );
@@ -1462,8 +1460,8 @@ export function useJavaExecutionController({
           ? current.current.reviewSavedBuffers?.()
           : undefined;
         verifySaved?.();
-        if (!currentTrusted.current)
-          throw new Error("Workspace trust was withdrawn before building classes for HotSwap.");
+        if (!isCurrent()) return;
+        verifyTrust();
         const build = await port.buildForClassReload({
           workspaceId: active.workspaceId,
           generation: active.generation,
@@ -1473,6 +1471,7 @@ export function useJavaExecutionController({
         if (!isCurrent()) return;
         setClassReloadBuild(build);
         if (build.state !== "succeeded") return;
+        verifyTrust();
 
         const afterBuild = await port.snapshot({
           workspaceId: active.workspaceId,
@@ -1503,8 +1502,7 @@ export function useJavaExecutionController({
           }
           return;
         }
-        if (!currentTrusted.current)
-          throw new Error("Workspace trust was withdrawn before reloading classes.");
+        verifyTrust();
         await port.reloadClasses!({
           workspaceId: active.workspaceId,
           generation: active.generation,
@@ -1532,7 +1530,7 @@ export function useJavaExecutionController({
         }
       }
     },
-    [port, matches],
+    [port, matches, captureTrust],
   );
   const buildAndReloadClasses = useCallback(
     (classes: JavaClassReloadRequest["classes"]) => buildClasses(classes),

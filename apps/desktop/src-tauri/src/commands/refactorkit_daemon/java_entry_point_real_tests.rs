@@ -54,7 +54,7 @@ fn real_entry_point_v2_service_preserves_modern_owners_and_refuses_stale_sources
           "contextSchemaVersion":context["schemaVersion"],"platformIdentities":context["sdk"].as_array().unwrap().iter().map(|s|s["identitySha256"].clone()).collect::<Vec<_>>()},
         "scope":{"providerId":module["providerId"],"moduleId":module["id"],"sourceSetId":"main"},"limit":100,
         "entryPointSchemaVersion":"java-entry-points-v2","launchProfile":"java25-v1"});
-    let pending = discovery::JavaEntryPointState::default();
+    let pending = crate::commands::refactorkit_daemon::JavaReadRequests::default();
     let query = |value: &Value| {
         discovery::prepare_bound(
             serde_json::from_value(value.clone()).unwrap(),
@@ -265,7 +265,7 @@ fn real_entry_point_service_preserves_scope_sources_and_cancellation() {
         assert_eq!(module["root"], "");
     }
     let mut request = json!({"workspaceId":fixture.binding.workspace_id,"generation":1,"requestId":"entry-service","projectContext":{"projectPath":"","sdkHome":settings.sdk_home,"mavenRepository":settings.maven_repository,"activeMavenProfiles":[],"inactiveMavenProfiles":[],"snapshotHash":context["snapshotHash"],"contextHash":context["contextHash"],"contextSchemaVersion":context["schemaVersion"],"platformIdentities":context["sdk"].as_array().unwrap().iter().map(|s|s["identitySha256"].clone()).collect::<Vec<_>>()},"scope":{"providerId":module["providerId"],"moduleId":module["id"],"sourceSetId":"main"},"limit":100});
-    let requests = discovery::JavaEntryPointState::default();
+    let requests = crate::commands::refactorkit_daemon::JavaReadRequests::default();
     if declared {
         use crate::commands::refactorkit_daemon::{
             JavaExecutionProjectContext, JavaExecutionProjectSelection,
@@ -434,8 +434,8 @@ fn real_entry_point_service_preserves_scope_sources_and_cancellation() {
             fixture.binding.clone(),
         )
         .unwrap();
-        discovery::cancel(
-            &requests,
+        requests.cancel(
+            crate::commands::refactorkit_daemon::java_read_requests::JavaRead::EntryPoints,
             fixture.binding.workspace_id.clone(),
             1,
             "entry-service".into(),

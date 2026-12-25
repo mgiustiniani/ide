@@ -4,7 +4,7 @@ import type { JavaSignatureQuery, JavaSignatureQueryResult } from "@ide/contract
 import { javaProjectContextResponse } from "../../../../../tests/story/fixtures/java-project-context-response";
 import { useJavaSignatureInspection } from "./useJavaSignatureInspection";
 
-function setup() {
+function setup(contextAvailable = true) {
   const view = { line: 2, column: 8, workspaceId: "one", generation: 1, revision: 1, buffersCurrent: true, runtime: "first" };
   const path = "Main.java";
   const settings = { projectPath: "", sdkHome: "/jdk", mavenRepository: "", activeMavenProfiles: [], inactiveMavenProfiles: [] };
@@ -28,7 +28,7 @@ function setup() {
       }),
     },
     getWorkspace: () => ({ workspaceId: view.workspaceId, generation: view.generation, isSwitching: false }),
-    getProject: () => ({ settings, context }), getProjectRevision: () => view.revision,
+    getProject: () => ({ settings, context: contextAvailable ? context : null }), getProjectRevision: () => view.revision,
     projectBlock: () => undefined, captureBuildInputs: () => () => true,
     subscribeEditor: listener => { changed = listener; return () => {}; }, retireContext,
   }));
@@ -92,4 +92,25 @@ it("keeps a signature during an equivalent runtime refresh", async () => {
   await h.reply();
   expect(h.result.current.notice?.status).toBe("ready");
   expect(h.port.cancel).not.toHaveBeenCalled();
+});
+
+it("offers project recovery without querying if the selected context is unavailable", () => {
+  const h = setup(false);
+  expect(h.result.current.notice).toMatchObject({ status: "unavailable" });
+  expect(h.result.current.needsJavaProject).toBe(true);
+  expect(h.port.querySignatureHelp).not.toHaveBeenCalled();
+  h.view.runtime = "second";
+  h.rerender();
+  expect(h.result.current.needsJavaProject).toBe(false);
+  expect(h.result.current.notice).toBeNull();
+});
+
+it("offers recovery for a current project retirement but not an ordinary binding refusal", async () => {
+  const h = setup();
+  await h.reply({ status: "refused", message: "No Java call here" });
+  expect(h.result.current.needsJavaProject).toBe(false);
+  act(() => { void h.result.current.inspect(); });
+  await h.reply({ status: "refused", message: "The project changed", projectContextRetired: true });
+  expect(h.result.current.needsJavaProject).toBe(true);
+  expect(h.retireContext).toHaveBeenCalledExactlyOnceWith("The project changed");
 });

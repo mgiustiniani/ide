@@ -1,3 +1,4 @@
+import type { EditorDiskStatus } from "@ide/contracts";
 import type { EditorPort } from "@ide/web-core";
 import { createEditorStore, EditorViewModel } from "@ide/web-core";
 import { describe, expect, it, vi } from "vitest";
@@ -22,6 +23,9 @@ async function harness() {
       revision: "revision",
       changedSinceRead: true,
     })),
+    inspectDiskStatus: vi.fn(async (_context, filePath): Promise<EditorDiskStatus | null> => ({
+      filePath, status: "missing",
+    })),
     acceptDiskSnapshot: vi.fn(),
   };
   const editor = new EditorViewModel(store.getState, port);
@@ -37,7 +41,7 @@ async function harness() {
     loadRoot: vi.fn(async () => undefined),
     refreshDirectory: vi.fn(async () => undefined),
     selectedFilePath: "src/A.java" as string | null,
-    selectFile: vi.fn((path: string) => {
+    selectFile: vi.fn((path: string | null) => {
       fileTree.selectedFilePath = path;
     }),
   };
@@ -67,13 +71,114 @@ async function harness() {
     port,
     release,
     navigation,
-    dependencies: { editor, navigation, documents, fileTree, refreshProjectModel },
+    dependencies: {
+      editor, navigation, documents, fileTree, refreshProjectModel,
+      getDiskContext: () => ({ workspaceId: "one", generation: 1 }),
+    },
   };
 }
 
 const changes = [{ path: "src/A.java", change: "edit" as const, primary: true }];
+const deleted = [{ path: "src/A.java", change: "delete" as const, primary: true }];
 
 describe("post-refactoring editor reconciliation", () => {
+  it("closes a clean tab after a reviewed deletion and a confirmed missing file", async () => {
+    const h = await harness();
+    const closed = vi.spyOn(h.navigation, "fileClosed");
+    const message = await reconcileRefactoringEditor(h.dependencies, deleted, () => true);
+    expect(message).toBeUndefined();
+    expect(h.port.inspectDiskStatus).toHaveBeenCalledWith(
+      { workspaceId: "one", generation: 1 }, "src/A.java",
+    );
+    expect(h.store.getState().tabs).toHaveLength(0);
+    expect(h.port.closeFile).toHaveBeenCalledWith("src/A.java");
+    expect(h.dependencies.documents.closeDocument).toHaveBeenCalledWith("src/A.java");
+    expect(closed).toHaveBeenCalledWith("src/A.java");
+    expect(h.dependencies.fileTree.selectedFilePath).toBeNull();
+    expect(h.dependencies.fileTree.loadRoot).toHaveBeenCalledOnce();
+    expect(h.port.inspectContent).not.toHaveBeenCalled();
+    expect(h.port.saveContent).not.toHaveBeenCalled();
+    h.release();
+  });
+
+  it.each(["changed", "unchanged", "unavailable", null] as const)(
+    "retains the saved buffer when deletion inspection returns %s",
+    async (status) => {
+      const h = await harness();
+      vi.mocked(h.port.inspectDiskStatus!).mockResolvedValueOnce(
+        status ? { filePath: "src/A.java", status } : null,
+      );
+      const warning = await reconcileRefactoringEditor(h.dependencies, deleted, () => true);
+      expect(warning).toContain("The open buffer for src/A.java was retained.");
+      expect(h.store.getState().contents["src/A.java"]).toBe("before");
+      expect(h.port.inspectContent).not.toHaveBeenCalled();
+      expect(h.port.closeFile).not.toHaveBeenCalled();
+      expect(h.dependencies.documents.closeDocument).not.toHaveBeenCalled();
+      expect(h.dependencies.fileTree.loadRoot).toHaveBeenCalledOnce();
+      h.release();
+    },
+  );
+
+  it("preserves dirty source even when the provider reports deletion", async () => {
+    const h = await harness();
+    h.store.getState().editContent("src/A.java", "unsaved draft");
+    const warning = await reconcileRefactoringEditor(h.dependencies, deleted, () => true);
+    expect(warning).toContain("was retained");
+    expect(h.store.getState().contents["src/A.java"]).toBe("unsaved draft");
+    expect(h.port.inspectDiskStatus).not.toHaveBeenCalled();
+    expect(h.port.closeFile).not.toHaveBeenCalled();
+    h.release();
+  });
+
+  it("preserves a replacement tab while deletion inspection is pending", async () => {
+    const h = await harness();
+    let finish!: (status: EditorDiskStatus) => void;
+    vi.mocked(h.port.inspectDiskStatus!).mockImplementationOnce(() => new Promise((resolve) => {
+      finish = resolve;
+    }));
+    const pending = reconcileRefactoringEditor(h.dependencies, deleted, () => true);
+    const state = h.store.getState();
+    state.closeFile("src/A.java");
+    state.openFile({ filePath: "src/A.java", name: "A.java", language: "java", openedAt: 2 });
+    h.store.getState().setContent("src/A.java", "before");
+    finish({ filePath: "src/A.java", status: "missing" });
+    expect(await pending).toContain("was retained");
+    expect(h.store.getState().contents["src/A.java"]).toBe("before");
+    expect(h.port.closeFile).not.toHaveBeenCalled();
+    expect(h.dependencies.documents.closeDocument).not.toHaveBeenCalled();
+    h.release();
+  });
+
+  it("refuses a late missing-file observation after the workspace retires", async () => {
+    const h = await harness();
+    let current = true;
+    vi.mocked(h.port.inspectDiskStatus!).mockImplementationOnce(async (_context, filePath) => {
+      current = false;
+      return { filePath, status: "missing" };
+    });
+    await reconcileRefactoringEditor(h.dependencies, deleted, () => current);
+    expect(h.port.closeFile).not.toHaveBeenCalled();
+    expect(h.dependencies.documents.closeDocument).not.toHaveBeenCalled();
+    expect(h.dependencies.fileTree.loadRoot).not.toHaveBeenCalled();
+    h.release();
+  });
+
+  it("preserves a newer explorer selection and stops when the language close retires the workspace", async () => {
+    const h = await harness();
+    let current = true;
+    vi.mocked(h.port.inspectDiskStatus!).mockImplementationOnce(async (_context, filePath) => {
+      h.dependencies.fileTree.selectedFilePath = "src/Other.java";
+      return { filePath, status: "missing" };
+    });
+    h.dependencies.documents.closeDocument.mockImplementationOnce(async () => { current = false; });
+    await reconcileRefactoringEditor(h.dependencies, deleted, () => current);
+    expect(h.store.getState().tabs).toHaveLength(0);
+    expect(h.dependencies.fileTree.selectedFilePath).toBe("src/Other.java");
+    expect(h.dependencies.fileTree.loadRoot).not.toHaveBeenCalled();
+    expect(h.dependencies.refreshProjectModel).not.toHaveBeenCalled();
+    h.release();
+  });
+
   it("reloads actual disk text, synchronizes the document and refreshes the affected directories and project view", async () => {
     const h = await harness();
     const message = await reconcileRefactoringEditor(h.dependencies, changes, () => true);

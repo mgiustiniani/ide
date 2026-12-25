@@ -5,6 +5,16 @@ import {
   availableJavaRefactoringOperations,
   type JavaRefactoringAvailabilityOptions,
 } from "./javaRefactoringAvailability";
+import { savedJavaRefactoringRollbackOffered } from "./javaSavedRefactoringAvailability";
+
+it("withholds saved-source rollback when the general provider marks the route unsupported", () => {
+  const advertised = capabilities();
+  const generalRefactoring = { ...advertised.generalRefactoring!, supported: false };
+  expect(savedJavaRefactoringRollbackOffered(advertised, "move-package", false, undefined)).toBe(true);
+  expect(savedJavaRefactoringRollbackOffered(
+    { ...advertised, generalRefactoring }, "move-package", false, undefined,
+  )).toBe(false);
+});
 
 function capabilities(): RefactorKitCapabilities {
   return {

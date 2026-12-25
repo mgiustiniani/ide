@@ -1,4 +1,5 @@
 import type {
+  EditorPoint,
   RefactorKitCapabilities,
   RefactorKitLanguageAdapterRuntime,
   SavedSnapshotDefinitionRequest,
@@ -268,7 +269,7 @@ function createHarness(options: HarnessOptions = {}) {
   const legacySymbols = vi.fn();
   const legacyDefinition = vi.fn();
   const legacyReferences = vi.fn();
-  const navigateToPoint = vi.fn(async () => {
+  const navigateToPoint = vi.fn<(path: string, point: EditorPoint, isCurrent?: () => boolean) => Promise<boolean>>(async () => {
     order.push("navigate");
     return true;
   });
@@ -358,6 +359,7 @@ describe("useRefactorKitSymbolNavigationController", () => {
     expect(harness.mocks.navigateToPoint).toHaveBeenCalledWith(
       "maven/app/src/main/java/pkg/Runner.java",
       { lineNumber: 6, column: 1 },
+      expect.any(Function),
     );
   });
 
@@ -383,10 +385,9 @@ describe("useRefactorKitSymbolNavigationController", () => {
 
     await act(() => harness.result.current.resolveJavaDefinition("pkg.Runner#run()"));
 
-    expect(harness.mocks.navigateToPoint).toHaveBeenCalledWith("src/Runner.java", {
-      lineNumber: 12,
-      column: 9,
-    });
+    expect(harness.mocks.navigateToPoint).toHaveBeenCalledWith(
+      "src/Runner.java", { lineNumber: 12, column: 9 }, expect.any(Function),
+    );
     expect(harness.result.current.javaError).toBe(
       "The resolved Java definition could not be opened in the editor.",
     );
@@ -429,6 +430,56 @@ describe("useRefactorKitSymbolNavigationController", () => {
     expect(harness.result.current.javaError).toBe(
       "The selected Java reference could not be opened in the editor.",
     );
+  });
+
+  it("retires an earlier Java reference while the editor is still loading it", async () => {
+    const loading = deferred<void>();
+    const opened = vi.fn();
+    const harness = createHarness();
+    harness.mocks.navigateToPoint.mockImplementation(async (filePath, _point, isCurrent) => {
+      if (filePath === "src/First.java") await loading.promise;
+      if (isCurrent?.() === false) return false;
+      opened(filePath);
+      return true;
+    });
+    const point = { lineNumber: 1, column: 1 };
+    let first!: Promise<boolean>;
+    act(() => { first = harness.result.current.selectJavaReference({ filePath: "src/First.java", point }); });
+    await waitFor(() => expect(harness.mocks.navigateToPoint).toHaveBeenCalledOnce());
+
+    await act(() => harness.result.current.selectJavaReference({ filePath: "src/Second.java", point }));
+    loading.resolve();
+    await act(() => first);
+
+    expect(await first).toBe(false);
+    expect(opened.mock.calls).toEqual([["src/Second.java"]]);
+    expect(harness.result.current.javaError).toBeNull();
+  });
+
+  it("runs name-based Java navigation independently of a pending TypeScript search", async () => {
+    const delayedSearch = deferred<void>();
+    const harness = createHarness({ search: async (request) => {
+      await delayedSearch.promise;
+      return searchResult(request);
+    } });
+    harness.dependencies.capabilities = {
+      ...capabilities(),
+      operationalSurface: ["definition", "references"],
+    } as RefactorKitCapabilities & { operationalSurface: string[] };
+    harness.mocks.legacyReferences.mockResolvedValueOnce({ success: true, locations: [] });
+    await configureApprovedSearch(harness);
+    let search!: Promise<void>;
+    act(() => { search = harness.result.current.submit(); });
+    await waitFor(() => expect(harness.mocks.searchSavedSnapshotSymbols).toHaveBeenCalledOnce());
+
+    await act(() => harness.result.current.resolveJavaReferences("pkg.Runner"));
+    expect(harness.mocks.legacyReferences).toHaveBeenCalledWith("pkg.Runner");
+    expect(harness.result.current.isBusy).toBe(true);
+    expect(harness.result.current.javaResult?.success).toBe(true);
+
+    delayedSearch.resolve();
+    await act(() => search);
+    expect(harness.result.current.results).toHaveLength(1);
   });
 
   it("runs approved start → search → definition → exact point reveal → stop without discovery or fallback", async () => {
@@ -491,10 +542,9 @@ describe("useRefactorKitSymbolNavigationController", () => {
       providerVersion: "0.6.2",
       backend: "typescript-language-server-4.3.4",
     });
-    expect(harness.mocks.navigateToPoint).toHaveBeenCalledWith("private/SecretWidget.ts", {
-      lineNumber: 13,
-      column: 8,
-    });
+    expect(harness.mocks.navigateToPoint).toHaveBeenCalledWith(
+      "private/SecretWidget.ts", { lineNumber: 13, column: 8 }, expect.any(Function),
+    );
 
     await act(() => harness.result.current.stop());
 
@@ -681,6 +731,57 @@ describe("useRefactorKitSymbolNavigationController", () => {
     pending.resolve(definitionResult(captured!));
     await act(async () => selection);
     expect(harness.mocks.navigateToPoint).not.toHaveBeenCalled();
+  });
+
+  it("refuses to open a resolved definition after its search changes during document loading", async () => {
+    const loading = deferred<void>();
+    const opened = vi.fn();
+    const harness = createHarness();
+    harness.mocks.navigateToPoint.mockImplementation(async (filePath, _point, isCurrent) => {
+      await loading.promise;
+      if (isCurrent?.() === false) return false;
+      opened(filePath);
+      return true;
+    });
+    await submitSuccessfully(harness);
+    let selection!: Promise<void>;
+    act(() => { selection = harness.result.current.selectResult(harness.result.current.results[0]!); });
+    await waitFor(() => expect(harness.mocks.navigateToPoint).toHaveBeenCalledOnce());
+
+    act(() => harness.result.current.setQuery("Another symbol"));
+    loading.resolve();
+    await act(() => selection);
+
+    expect(opened).not.toHaveBeenCalled();
+    expect(harness.result.current.error).toBeNull();
+  });
+
+  it.each([
+    ["the destination", "private/SecretWidget.ts", true],
+    ["an unrelated document", "src/unrelated.ts", false],
+  ])("handles opening %s before the editor applies a resolved definition", async (_label, path, shouldReveal) => {
+    const loading = deferred<void>();
+    const revealed = vi.fn();
+    const harness = createHarness();
+    harness.mocks.navigateToPoint.mockImplementation(async (filePath, _point, isCurrent) => {
+      await loading.promise;
+      if (isCurrent?.() === false) return false;
+      revealed(filePath);
+      return true;
+    });
+    await submitSuccessfully(harness);
+    let selection!: Promise<void>;
+    act(() => { selection = harness.result.current.selectResult(harness.result.current.results[0]!); });
+    await waitFor(() => expect(harness.mocks.navigateToPoint).toHaveBeenCalledOnce());
+
+    harness.buffers.push({ path, languageId: "typescript", savedState: "saved", dirty: false });
+    harness.rerender();
+    loading.resolve();
+    await act(() => selection);
+
+    expect(revealed).toHaveBeenCalledTimes(shouldReveal ? 1 : 0);
+    expect(harness.result.current.results).toHaveLength(0);
+    expect(harness.result.current.error).toBeNull();
   });
 
   it("keeps a queued newer search busy when diagnostics invalidates the old session", async () => {

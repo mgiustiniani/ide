@@ -8,12 +8,17 @@ export interface JavaProjectCommandState {
   isSwitching: boolean;
   isMetadataLoading: boolean;
   isWriting: boolean;
-  controller: Pick<JavaProjectContextController, "settings" | "isBusy" | "synchronize" | "evaluateGradle">;
+  controller: Pick<JavaProjectContextController, "settings" | "isBusy" | "isDiscoveringCapabilities" |
+    "synchronize" | "evaluateGradle">;
 }
 
 function available(state: JavaProjectCommandState): boolean {
   return Boolean(state.workspaceId && !state.isSwitching && !state.isMetadataLoading &&
     !state.isWriting && !state.controller.isBusy && state.controller.settings.sdkHome.trim());
+}
+
+function canEvaluate(state: JavaProjectCommandState): boolean {
+  return !state.controller.isDiscoveringCapabilities && isJavaGradleSettings(state.controller.settings.gradle);
 }
 
 /** Explicit commands share Java Project's acquisition path and never save editor buffers. */
@@ -36,12 +41,12 @@ export function javaProjectContextCommands(
       const current = getCurrent();
       if (!available(current) || current.workspaceId !== workspaceId || current.generation !== generation ||
         JSON.stringify(current.controller.settings) !== signature ||
-        (evaluate && !isJavaGradleSettings(current.controller.settings.gradle))) return;
+        (evaluate && !canEvaluate(current))) return;
       openProject();
       // The controller owns progress and errors; leave its panel available during acquisition.
       if (evaluate) void current.controller.evaluateGradle();
       else void current.controller.synchronize();
     },
   });
-  return [command(false), ...(isJavaGradleSettings(state.controller.settings.gradle) ? [command(true)] : [])];
+  return [command(false), ...(canEvaluate(state) ? [command(true)] : [])];
 }

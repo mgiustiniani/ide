@@ -8,7 +8,10 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 
 import "@ide/ui/styles/globals.css";
+import { initializeAppearance } from "@ide/ui/appearance";
 import { App } from "./App";
+
+initializeAppearance();
 
 const rootElement = document.getElementById("root");
 

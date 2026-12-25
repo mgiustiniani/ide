@@ -60,6 +60,7 @@ export function useKotlinDiagnostics({
   const buildInputsRevision = document?.buildInputsRevision;
   const diskChanged = document?.diskChanged;
   const script = path?.endsWith(".kts") === true;
+  const gradleSyntax = path?.endsWith(".gradle.kts") === true;
   const runtimeKind = script ? "script" : "project";
   const runtime = runtimes?.[runtimeKind];
   const gradleContext = script ? undefined : configuredGradleContext;
@@ -173,7 +174,8 @@ export function useKotlinDiagnostics({
 
     if (automaticCheck) attemptedAutomatic.current = scope;
     const requestId = `kotlin-diagnostics-${++sequence.current}`;
-    setState({ scope, message: draft ? "Checking Kotlin draft…" : "Checking saved Kotlin source…",
+    setState({ scope, message: gradleSyntax ? "Checking Gradle script syntax…"
+      : draft ? "Checking Kotlin draft…" : "Checking saved Kotlin source…",
       busy: automatic ? "automatic" : "manual" });
     const task = (async () => {
       await previous?.task;
@@ -219,13 +221,19 @@ export function useKotlinDiagnostics({
         if (result.requestId !== requestId || result.path !== path) {
           throw new Error("RefactorKit returned Kotlin diagnostics for a different request.");
         }
+        if (result.analysisMode !== (gradleSyntax ? "syntax-only" : undefined)) {
+          throw new Error("RefactorKit returned diagnostics for a different kind of Kotlin check.");
+        }
         const matches = await matchesJvmDraftBases(latest.current.loadSaved, [{ path, savedBase: savedText }, ...companions], current, cancellation.signal);
         if (!current()) return;
         if (!matches) throw new Error(savedSourceChanged);
         const count = result.diagnostics.length;
         const withoutLocation = "truncated" in result ? Math.max(0, result.total - count) : result.otherDiagnostics;
-        const message = count === 0 ? `No diagnostics${withoutLocation ? " with a source location" : ""} for this ${draft ? "draft" : "saved file"}.`
-          : `${count} Kotlin ${count === 1 ? "diagnostic" : "diagnostics"} in Problems.`;
+        const subject = gradleSyntax ? (draft ? "Gradle script draft" : "saved Gradle script") : (draft ? "draft" : "saved file");
+        const missing = gradleSyntax ? "No syntax diagnostics" : "No diagnostics";
+        const source = gradleSyntax ? "Gradle script syntax" : "Kotlin";
+        const message = count === 0 ? `${missing}${withoutLocation ? " with a source location" : ""} for this ${subject}.`
+          : `${count} ${source} ${count === 1 ? "diagnostic" : "diagnostics"} in Problems.`;
         const additional = "truncated" in result && result.truncated
           ? ` Showing ${count} of ${result.total} diagnostics.`
           : (withoutLocation ? ` ${withoutLocation} outside this file or without a source location.` : "");
@@ -257,7 +265,7 @@ export function useKotlinDiagnostics({
         setState(previous => previous?.scope === scope && previous.busy ? undefined : previous);
       }
     }
-  }, [canCheck, path, text, savedBase, version, workspaceId, lifetime, scope, bufferDirty, draft, script, companions,
+  }, [canCheck, path, text, savedBase, version, workspaceId, lifetime, scope, bufferDirty, draft, script, gradleSyntax, companions,
     generation, settings, gradleContext, projectContextRevision, buildInputsRevision, compilerRevision, runtimeKind, runtime,
     automaticCheck, savedCheckMode, removeChecked]);
 

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type {
   JavaEffectiveProjectContext,
@@ -178,7 +178,119 @@ function setup({
   };
 }
 
+async function reviewRename() {
+  fireEvent.click(screen.getByRole("button", { name: "Review Maven module rename" }));
+  fireEvent.change(
+    screen.getByLabelText("New module directory, relative to the selected Java project"),
+    { target: { value: "catalog-domain" } },
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Preview rename" }));
+  await screen.findByText("Rename catalog-model to catalog-domain");
+}
+
 describe("Maven module rename preview", () => {
+  it("uses a native modal and focuses the module selector", () => {
+    setup();
+    fireEvent.click(screen.getByRole("button", { name: "Review Maven module rename" }));
+    const dialog = screen.getByRole("dialog", { name: "Maven module rename preview" });
+    expect(dialog).toBeInstanceOf(HTMLDialogElement);
+    expect((dialog as HTMLDialogElement).open).toBe(true);
+    expect(document.activeElement).toBe(screen.getByRole("combobox", { name: "Module" }));
+  });
+
+  it("lets Escape dismiss a pending read-only preview and discards its late plan", async () => {
+    const { port, result } = setup();
+    let respond!: (preview: MavenModuleRenamePreviewResult) => void;
+    vi.mocked(port.previewMavenModuleRename).mockReturnValueOnce(new Promise((resolve) => {
+      respond = resolve;
+    }));
+    fireEvent.click(screen.getByRole("button", { name: "Review Maven module rename" }));
+    fireEvent.change(
+      screen.getByLabelText("New module directory, relative to the selected Java project"),
+      { target: { value: "catalog-domain" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Preview rename" }));
+    await waitFor(() => expect(port.previewMavenModuleRename).toHaveBeenCalledOnce());
+    const request = vi.mocked(port.previewMavenModuleRename).mock.calls[0]![0];
+    fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await act(async () => respond({ ...result, requestId: request.requestId }));
+    expect(port.discardMavenModuleRenamePreview).toHaveBeenCalledWith(
+      expect.objectContaining({ planId: result.planId, requestId: request.requestId }),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("keeps a confirmed Apply and rollback action when the editor cannot refresh", async () => {
+    const { port, reconcileChanges, onSourceChanged } = setup();
+    reconcileChanges.mockRejectedValueOnce(new Error("Editor refresh failed"));
+    await reviewRename();
+    fireEvent.click(screen.getByRole("button", { name: "Apply reviewed rename" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Maven module rename applied. The editor could not refresh the affected files.",
+    );
+    expect(screen.getByRole("alert").textContent).toContain("Editor refresh failed");
+    expect((screen.getByRole("button", { name: "Rollback Maven rename" }) as HTMLButtonElement).disabled).toBe(false);
+    expect(port.applyMavenModuleRename).toHaveBeenCalledOnce();
+    expect(onSourceChanged).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a confirmed rollback when the editor cannot refresh", async () => {
+    const { port, reconcileChanges, onSourceChanged } = setup();
+    await reviewRename();
+    fireEvent.click(screen.getByRole("button", { name: "Apply reviewed rename" }));
+    const rollback = await screen.findByRole("button", { name: "Rollback Maven rename" });
+    await waitFor(() => expect((rollback as HTMLButtonElement).disabled).toBe(false));
+    reconcileChanges.mockRejectedValueOnce(new Error("Editor refresh failed"));
+    fireEvent.click(rollback);
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Maven module rename rolled back. The editor could not refresh the affected files.",
+    );
+    expect(screen.queryByRole("button", { name: "Rollback Maven rename" })).toBeNull();
+    expect(port.rollbackMavenModuleRename).toHaveBeenCalledOnce();
+    expect(onSourceChanged).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves a replacement workspace context alone after a failed Apply", async () => {
+    const { port, beginWorkspaceWrite, onSourceChanged, reconcileChanges, setWorkspace } = setup();
+    const release = vi.fn();
+    beginWorkspaceWrite.mockReturnValueOnce(release);
+    let rejectApply!: (error: Error) => void;
+    vi.mocked(port.applyMavenModuleRename).mockReturnValueOnce(new Promise((_, reject) => {
+      rejectApply = reject;
+    }));
+    await reviewRename();
+    fireEvent.click(screen.getByRole("button", { name: "Apply reviewed rename" }));
+    await waitFor(() => expect(port.applyMavenModuleRename).toHaveBeenCalledOnce());
+    setWorkspace({ workspaceId: "workspace-two", generation: 4, isSwitching: false, isMetadataLoading: false });
+    rejectApply(new Error("Provider session retired"));
+    await waitFor(() => expect(release).toHaveBeenCalledOnce());
+    expect(onSourceChanged).not.toHaveBeenCalled();
+    expect(reconcileChanges).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps ownership of a submitted Apply when the project panel unmounts", async () => {
+    const { port, onSourceChanged, setPanelVisible } = setup();
+    const apply = vi.mocked(port.applyMavenModuleRename);
+    const answer = apply.getMockImplementation()!;
+    let confirmApply!: () => void;
+    apply.mockImplementationOnce((request) => new Promise((resolve) => {
+      confirmApply = () => resolve(answer(request));
+    }));
+    await reviewRename();
+    fireEvent.click(screen.getByRole("button", { name: "Apply reviewed rename" }));
+    await waitFor(() => expect(apply).toHaveBeenCalledOnce());
+    fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }));
+    expect(screen.queryByRole("dialog")).not.toBeNull();
+    setPanelVisible(false);
+    expect(port.discardMavenModuleRenamePreview).not.toHaveBeenCalled();
+    confirmApply();
+    await waitFor(() => expect(onSourceChanged).toHaveBeenCalledOnce());
+    setPanelVisible(true);
+    expect(await screen.findByRole("button", { name: "Rollback Maven rename" })).toBeTruthy();
+  });
+
   it("keeps provider-scoped rename available when the aggregate context is partial", () => {
     setup({ projectContext: { ...context, status: "partial" } });
 

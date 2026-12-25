@@ -5,7 +5,11 @@
 //! every URI/version/resource operation against the active workspace, and
 //! returns a normalized proposal for the editor to review and stage.
 
-use std::collections::{HashMap, HashSet};
+mod outbound;
+mod workspace_edit;
+
+use std::collections::HashSet;
+use workspace_edit::normalize_workspace_edit;
 use std::env;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -21,18 +25,16 @@ use serde_json::{json, Value};
 use tauri::State;
 use url::Url;
 
-use crate::commands::workspace_registry::{active_workspace_generation, workspace_id_for_path};
+use crate::commands::workspace_registry::{active_workspace_generation, current_workspace_binding};
 use crate::workspace::workspace_root;
 
 const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(30);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(45);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
-const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
+const MAX_RESPONSE_BODY_BYTES: usize = 8 * 1024 * 1024;
 const MAX_DOCUMENTS: usize = 256;
 const MAX_TOTAL_DOCUMENT_BYTES: usize = 32 * 1024 * 1024;
-const MAX_EDIT_COUNT: usize = 64;
 const MAX_TEXT_BYTES: usize = 8 * 1024 * 1024;
-const REFUSE: &str = "RefactorKit LSP returned an unsupported or stale Java edit.";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -89,48 +91,48 @@ pub struct RefactorKitLspCapabilities {
     pub available: bool,
     pub server_version: Option<String>,
     pub change_visibility: bool,
+    pub change_type: bool,
+    pub encapsulate_field: bool,
     pub extract_parameter: bool,
     pub extract_superclass: bool,
     pub detail: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
-#[serde(
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase",
-    tag = "operation"
-)]
-pub enum RefactorKitLspPreviewRequest {
+#[serde(rename_all = "camelCase")]
+pub struct RefactorKitLspPreviewRequest {
+    workspace_id: String,
+    generation: u64,
+    project_path: String,
+    sdk_home: String,
+    file: String,
+    documents: Vec<RefactorKitLspDocument>,
+    #[serde(flatten)]
+    operation: JavaProposal,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "operation")]
+enum JavaProposal {
     ChangeVisibility {
-        workspace_id: String,
-        generation: u64,
-        project_path: String,
-        sdk_home: String,
-        file: String,
         position: LspPosition,
         visibility: String,
-        documents: Vec<RefactorKitLspDocument>,
+    },
+    ChangeType {
+        position: LspPosition,
+        new_type: String,
+    },
+    EncapsulateField {
+        position: LspPosition,
     },
     ExtractParameter {
-        workspace_id: String,
-        generation: u64,
-        project_path: String,
-        sdk_home: String,
-        file: String,
         range: LspRange,
         name: String,
-        documents: Vec<RefactorKitLspDocument>,
     },
     ExtractSuperclass {
-        workspace_id: String,
-        generation: u64,
-        project_path: String,
-        sdk_home: String,
-        file: String,
         position: LspPosition,
         superclass_name: String,
         method_name: String,
-        documents: Vec<RefactorKitLspDocument>,
     },
 }
 
@@ -314,11 +316,7 @@ impl LspProcess {
     }
 
     fn write(&mut self, message: &Value) -> Result<(), String> {
-        let body = serde_json::to_vec(message)
-            .map_err(|_| "Cannot encode the RefactorKit LSP request.".to_string())?;
-        if body.len() > MAX_FRAME_BYTES {
-            return Err("The RefactorKit LSP request exceeds the size limit.".to_string());
-        }
+        let body = outbound::encode(message)?;
         write!(self.stdin, "Content-Length: {}\r\n\r\n", body.len())
             .and_then(|_| self.stdin.write_all(&body))
             .and_then(|_| self.stdin.flush())
@@ -405,17 +403,17 @@ impl RefactorKitLspState {
             .gate
             .lock()
             .map_err(|_| "RefactorKit LSP state is unavailable.".to_string())?;
-        let (
+        let RefactorKitLspPreviewRequest {
             workspace_id,
             generation,
             project_path,
             sdk_home,
             file,
             operation,
-            mut arguments,
             documents,
-        ) = request_parts(request);
-        validate_operation_arguments(&operation, &arguments)?;
+        } = request;
+        let (command, mut arguments) = operation.command();
+        validate_operation_arguments(command, &arguments)?;
         let (workspace_root, native_generation) = authorize_workspace(&workspace_id, generation)?;
         let project_path = normalize_project_path(&project_path)?;
         let project_root = resolve_project_root(&workspace_root, &project_path)?;
@@ -450,6 +448,7 @@ impl RefactorKitLspState {
         if let Some(arguments) = arguments.as_object_mut() {
             arguments.insert("file".to_string(), json!(target_path));
         }
+        let document_opens = outbound::document_opens(&project_root, &docs)?;
         let executable =
             discover_lsp().ok_or_else(|| "RefactorKit LSP is not installed.".to_string())?;
         let mut process = LspProcess::spawn(&executable, &project_root)?;
@@ -460,24 +459,18 @@ impl RefactorKitLspState {
             INITIALIZE_TIMEOUT,
         )?;
         let capabilities = capabilities_from_initialize(&initialize);
-        if !capabilities.available || !capabilities.advertises(&operation) {
+        if !capabilities.available || !capabilities.advertises(command) {
             return Err(
                 "The installed RefactorKit LSP does not advertise this Java operation.".to_string(),
             );
         }
         process.notify("initialized", json!({}))?;
-        for doc in &docs {
-            let path = project_root.join(&doc.path);
-            process.notify(
-                "textDocument/didOpen",
-                json!({"textDocument":{
-                    "uri":file_uri(&path)?,"languageId":"java","version":doc.version,"text":doc.text
-                }}),
-            )?;
+        for message in &document_opens {
+            process.write(message)?;
         }
         let lsp_result = process.request(
             "workspace/executeCommand",
-            json!({"command":operation,"arguments":[arguments]}),
+            json!({"command":command,"arguments":[arguments]}),
             REQUEST_TIMEOUT,
         );
         let provider_version = capabilities
@@ -496,10 +489,10 @@ impl RefactorKitLspState {
             .unwrap_or("Review the proposed Java refactoring.")
             .to_string();
         let mut workspace_edit =
-            normalize_workspace_edit(&project_root, &docs, &target_path, &operation, &result)?;
+            normalize_workspace_edit(&project_root, &docs, &target_path, command, &result)?;
         prefix_project_paths(&mut workspace_edit, &project_path);
         Ok(RefactorKitLspPreview {
-            operation: operation_name(&operation).to_string(),
+            operation: command.trim_start_matches("refactorkit.").to_string(),
             summary: safe_provider_message(&summary),
             workspace_edit,
             provider_version,
@@ -511,6 +504,8 @@ impl RefactorKitLspCapabilities {
     fn advertises(&self, operation: &str) -> bool {
         match operation {
             "refactorkit.changeVisibility" => self.change_visibility,
+            "refactorkit.changeType" => self.change_type,
+            "refactorkit.encapsulateField" => self.encapsulate_field,
             "refactorkit.extractParameter" => self.extract_parameter,
             "refactorkit.extractSuperclass" => self.extract_superclass,
             _ => false,
@@ -518,86 +513,29 @@ impl RefactorKitLspCapabilities {
     }
 }
 
-fn request_parts(
-    request: RefactorKitLspPreviewRequest,
-) -> (
-    String,
-    u64,
-    String,
-    String,
-    String,
-    String,
-    Value,
-    Vec<RefactorKitLspDocument>,
-) {
-    match request {
-        RefactorKitLspPreviewRequest::ChangeVisibility {
-            workspace_id,
-            generation,
-            project_path,
-            sdk_home,
-            file,
-            position,
-            visibility,
-            documents,
-        } => {
-            let arguments =
-                json!({"file":file,"sdkHome":sdk_home,"position":position,"visibility":visibility});
-            (
-                workspace_id,
-                generation,
-                project_path,
-                sdk_home,
-                file,
-                "refactorkit.changeVisibility".into(),
-                arguments,
-                documents,
-            )
-        }
-        RefactorKitLspPreviewRequest::ExtractParameter {
-            workspace_id,
-            generation,
-            project_path,
-            sdk_home,
-            file,
-            range,
-            name,
-            documents,
-        } => {
-            let arguments = json!({"file":file,"sdkHome":sdk_home,"range":range,"name":name});
-            (
-                workspace_id,
-                generation,
-                project_path,
-                sdk_home,
-                file,
-                "refactorkit.extractParameter".into(),
-                arguments,
-                documents,
-            )
-        }
-        RefactorKitLspPreviewRequest::ExtractSuperclass {
-            workspace_id,
-            generation,
-            project_path,
-            sdk_home,
-            file,
-            position,
-            superclass_name,
-            method_name,
-            documents,
-        } => {
-            let arguments = json!({"file":file,"sdkHome":sdk_home,"position":position,"superclassName":superclass_name,"methodName":method_name});
-            (
-                workspace_id,
-                generation,
-                project_path,
-                sdk_home,
-                file,
-                "refactorkit.extractSuperclass".into(),
-                arguments,
-                documents,
-            )
+impl JavaProposal {
+    fn command(&self) -> (&'static str, Value) {
+        match self {
+            Self::ChangeVisibility { position, visibility } => (
+                "refactorkit.changeVisibility",
+                json!({"position": position, "visibility": visibility}),
+            ),
+            Self::ChangeType { position, new_type } => (
+                "refactorkit.changeType",
+                json!({"position": position, "newType": new_type}),
+            ),
+            Self::EncapsulateField { position } => (
+                "refactorkit.encapsulateField",
+                json!({"position": position}),
+            ),
+            Self::ExtractParameter { range, name } => (
+                "refactorkit.extractParameter",
+                json!({"range": range, "name": name}),
+            ),
+            Self::ExtractSuperclass { position, superclass_name, method_name } => (
+                "refactorkit.extractSuperclass",
+                json!({"position": position, "superclassName": superclass_name, "methodName": method_name}),
+            ),
         }
     }
 }
@@ -732,7 +670,7 @@ fn authorize_workspace(workspace_id: &str, generation: u64) -> Result<(PathBuf, 
     let root = workspace_root()?
         .canonicalize()
         .map_err(|_| "The active workspace is unavailable.".to_string())?;
-    if workspace_id_for_path(&root) != workspace_id {
+    if !current_workspace_binding(&root).is_ok_and(|binding| binding.workspace_id == workspace_id) {
         return Err("The Java refactoring belongs to a stale workspace.".to_string());
     }
     Ok((root, native_generation))
@@ -752,7 +690,7 @@ fn ensure_workspace_current(
 ) -> Result<(), String> {
     if active_workspace_generation() != generation
         || workspace_root()?.canonicalize().ok().as_deref() != Some(root)
-        || workspace_id_for_path(root) != workspace_id
+        || !current_workspace_binding(root).is_ok_and(|binding| binding.workspace_id == workspace_id)
     {
         return Err(
             "The workspace changed while RefactorKit was preparing this Java refactoring."
@@ -822,204 +760,6 @@ fn normalize_relative(raw: &str) -> Result<String, String> {
         .join("/"))
 }
 
-fn normalize_workspace_edit(
-    root: &Path,
-    documents: &[RefactorKitLspDocument],
-    target_path: &str,
-    operation: &str,
-    result: &Value,
-) -> Result<RefactorKitLspWorkspaceEdit, String> {
-    if result.get("status").and_then(Value::as_str) != Some("PREVIEW")
-        || result
-            .get("refactorkitEditOwnership")
-            .and_then(Value::as_str)
-            != Some("client-managed")
-        || result
-            .get("refactorkitRollbackAvailable")
-            .and_then(Value::as_bool)
-            != Some(false)
-        || result
-            .get("refactorkitDocumentVersionsChecked")
-            .and_then(Value::as_bool)
-            != Some(true)
-    {
-        return Err(REFUSE.to_string());
-    }
-    let raw_changes = result
-        .get("documentChanges")
-        .and_then(Value::as_array)
-        .ok_or_else(|| REFUSE.to_string())?;
-    if raw_changes.is_empty() || raw_changes.len() > 8 {
-        return Err(REFUSE.to_string());
-    }
-    let current: HashMap<_, _> = documents
-        .iter()
-        .map(|doc| (doc.path.as_str(), doc))
-        .collect();
-    let mut creates = HashMap::<String, String>::new();
-    let mut changes = Vec::new();
-    let mut edited = HashSet::new();
-    for raw in raw_changes {
-        if raw.get("kind").and_then(Value::as_str) == Some("create") {
-            let uri = raw
-                .get("uri")
-                .and_then(Value::as_str)
-                .ok_or_else(|| REFUSE.to_string())?;
-            let path = workspace_path_from_uri(root, uri)?;
-            let options = raw.get("options");
-            if options.is_some_and(|value| !value.is_object())
-                || options.is_some_and(|value| {
-                    ["overwrite", "ignoreIfExists"].iter().any(|key| {
-                        value
-                            .get(key)
-                            .is_some_and(|option| option.as_bool() != Some(false))
-                    })
-                })
-                || current.contains_key(path.as_str())
-                || creates.insert(path.clone(), String::new()).is_some()
-            {
-                return Err(REFUSE.to_string());
-            }
-            let target = root.join(&path);
-            if Path::new(&path).parent() != Path::new(target_path).parent() {
-                return Err(REFUSE.to_string());
-            }
-            if target.exists() {
-                return Err(
-                    "The proposed Java file already exists; refresh the workspace before retrying."
-                        .to_string(),
-                );
-            }
-            let parent = target
-                .parent()
-                .ok_or_else(|| REFUSE.to_string())?
-                .canonicalize()
-                .map_err(|_| REFUSE.to_string())?;
-            if !parent.starts_with(root) {
-                return Err(REFUSE.to_string());
-            }
-            continue;
-        }
-        let text_document = raw.get("textDocument").ok_or_else(|| REFUSE.to_string())?;
-        let uri = text_document
-            .get("uri")
-            .and_then(Value::as_str)
-            .ok_or_else(|| REFUSE.to_string())?;
-        let path = workspace_path_from_uri(root, uri)?;
-        let version_value = text_document.get("version");
-        let version = version_value.and_then(Value::as_i64);
-        let edits = raw
-            .get("edits")
-            .and_then(Value::as_array)
-            .ok_or_else(|| REFUSE.to_string())?;
-        if edits.is_empty() || edits.len() > MAX_EDIT_COUNT || !edited.insert(path.clone()) {
-            return Err(REFUSE.to_string());
-        }
-        let mut parsed = Vec::with_capacity(edits.len());
-        for edit in edits {
-            parsed.push(RefactorKitLspTextEdit {
-                range: serde_json::from_value(
-                    edit.get("range")
-                        .cloned()
-                        .ok_or_else(|| REFUSE.to_string())?,
-                )
-                .map_err(|_| REFUSE.to_string())?,
-                new_text: edit
-                    .get("newText")
-                    .and_then(Value::as_str)
-                    .filter(|text| text.len() <= MAX_TEXT_BYTES)
-                    .ok_or_else(|| REFUSE.to_string())?
-                    .to_string(),
-            });
-        }
-        if let Some(expected) = current.get(path.as_str()) {
-            if version != Some(expected.version as i64) || path != target_path {
-                return Err(REFUSE.to_string());
-            }
-            changes.push(RefactorKitLspDocumentChange::Edit {
-                path,
-                version: expected.version,
-                edits: parsed,
-            });
-        } else if creates.contains_key(&path) && version_value.is_some_and(Value::is_null) {
-            let text = apply_lsp_edits_to_empty(&parsed)?;
-            creates.insert(path, text);
-        } else {
-            return Err(REFUSE.to_string());
-        }
-    }
-    if changes.is_empty() {
-        return Err(REFUSE.to_string());
-    }
-    for (path, text) in creates {
-        if text.is_empty()
-            || text.len() > MAX_TEXT_BYTES
-            || !path.to_ascii_lowercase().ends_with(".java")
-        {
-            return Err(REFUSE.to_string());
-        }
-        changes.push(RefactorKitLspDocumentChange::Create { path, text });
-    }
-    let edit_count: usize = changes
-        .iter()
-        .map(|change| match change {
-            RefactorKitLspDocumentChange::Edit { edits, .. } => edits.len(),
-            RefactorKitLspDocumentChange::Create { .. } => 0,
-        })
-        .sum();
-    match operation {
-        "refactorkit.changeVisibility" if changes.len() == 1 && edit_count == 1 => {}
-        "refactorkit.extractParameter" if changes.len() == 1 && edit_count == 3 => {}
-        "refactorkit.extractSuperclass"
-            if changes.len() == 2
-                && edit_count == 2
-                && changes.iter().any(|change| {
-                    matches!(change, RefactorKitLspDocumentChange::Create { .. })
-                }) => {}
-        _ => return Err(REFUSE.to_string()),
-    }
-    Ok(RefactorKitLspWorkspaceEdit {
-        document_changes: changes,
-    })
-}
-
-fn apply_lsp_edits_to_empty(edits: &[RefactorKitLspTextEdit]) -> Result<String, String> {
-    if edits.len() != 1
-        || edits[0].range.start.line != 0
-        || edits[0].range.start.character != 0
-        || edits[0].range.end.line != 0
-        || edits[0].range.end.character != 0
-    {
-        return Err(REFUSE.to_string());
-    }
-    Ok(edits[0].new_text.clone())
-}
-
-fn workspace_path_from_uri(root: &Path, raw_uri: &str) -> Result<String, String> {
-    let uri = Url::parse(raw_uri).map_err(|_| REFUSE.to_string())?;
-    if uri.scheme() != "file" || uri.query().is_some() || uri.fragment().is_some() {
-        return Err(REFUSE.to_string());
-    }
-    let path = uri
-        .to_file_path()
-        .map_err(|_| REFUSE.to_string())?
-        .normalize();
-    if !path.starts_with(root) || path == root {
-        return Err(REFUSE.to_string());
-    }
-    let relative = path.strip_prefix(root).map_err(|_| REFUSE.to_string())?;
-    normalize_relative(&relative.to_string_lossy().replace('\\', "/"))
-}
-
-trait NormalizePath {
-    fn normalize(&self) -> PathBuf;
-}
-impl NormalizePath for Path {
-    fn normalize(&self) -> PathBuf {
-        self.components().collect()
-    }
-}
-
 fn initialize_params(root_uri: &str, create_file: bool) -> Value {
     let mut resource_operations = vec![json!("create")];
     if !create_file {
@@ -1043,9 +783,11 @@ fn capabilities_from_initialize(result: &Value) -> RefactorKitLspCapabilities {
         commands.is_some_and(|values| values.iter().any(|value| value.as_str() == Some(command)))
     };
     let change_visibility = has("refactorkit.changeVisibility");
+    let change_type = has("refactorkit.changeType");
+    let encapsulate_field = has("refactorkit.encapsulateField");
     let extract_parameter = has("refactorkit.extractParameter");
     let extract_superclass = has("refactorkit.extractSuperclass");
-    let available = change_visibility || extract_parameter || extract_superclass;
+    let available = change_visibility || change_type || encapsulate_field || extract_parameter || extract_superclass;
     RefactorKitLspCapabilities {
         available,
         server_version: result
@@ -1053,6 +795,8 @@ fn capabilities_from_initialize(result: &Value) -> RefactorKitLspCapabilities {
             .and_then(Value::as_str)
             .map(str::to_owned),
         change_visibility,
+        change_type,
+        encapsulate_field,
         extract_parameter,
         extract_superclass,
         detail: (!available).then(|| {
@@ -1066,17 +810,11 @@ fn unavailable_capabilities(detail: &str) -> RefactorKitLspCapabilities {
         available: false,
         server_version: None,
         change_visibility: false,
+        change_type: false,
+        encapsulate_field: false,
         extract_parameter: false,
         extract_superclass: false,
         detail: Some(detail.to_string()),
-    }
-}
-
-fn operation_name(operation: &str) -> &'static str {
-    match operation {
-        "refactorkit.changeVisibility" => "changeVisibility",
-        "refactorkit.extractParameter" => "extractParameter",
-        _ => "extractSuperclass",
     }
 }
 
@@ -1088,6 +826,11 @@ fn validate_operation_arguments(operation: &str, arguments: &Value) -> Result<()
             "This RefactorKit operation currently supports promoting a method to public only."
                 .to_string(),
         );
+    }
+    if operation == "refactorkit.changeType"
+        && arguments.get("newType").and_then(Value::as_str) != Some("long")
+    {
+        return Err("This RefactorKit operation currently supports widening a field to long only.".into());
     }
     Ok(())
 }
@@ -1194,7 +937,7 @@ fn read_lsp_frame(reader: &mut impl BufRead) -> Result<Option<Value>, String> {
     }
     let length =
         length.ok_or_else(|| "The RefactorKit LSP frame has no content length.".to_string())?;
-    if length > MAX_FRAME_BYTES {
+    if length > MAX_RESPONSE_BODY_BYTES {
         return Err("The RefactorKit LSP response exceeds the size limit.".to_string());
     }
     let mut body = vec![0; length];
@@ -1290,6 +1033,33 @@ mod tests {
     }
 
     #[test]
+    fn workspace_recheck_uses_registered_identity_and_detects_registry_removal() {
+        let current = workspace_root().unwrap().canonicalize().unwrap();
+        let home = root();
+        let registry = home.join("workspaces.json");
+        let id = "persistent-lsp-workspace";
+        fs::write(&registry, json!({
+            "version": 1, "currentWorkspaceId": id,
+            "workspaces": [{"id": id, "name": "Workspace", "rootPath": current}]
+        }).to_string()).unwrap();
+        let previous_home = env::var_os("IDE_HOME");
+        env::set_var("IDE_HOME", &home);
+        let generation = active_workspace_generation();
+        let accepted = ensure_workspace_current(&current, id, generation);
+        let foreign = ensure_workspace_current(&current, "other", generation);
+        fs::remove_file(registry).unwrap();
+        let stale = ensure_workspace_current(&current, id, generation);
+        match previous_home {
+            Some(value) => env::set_var("IDE_HOME", value),
+            None => env::remove_var("IDE_HOME"),
+        }
+        fs::remove_dir_all(home).unwrap();
+        assert!(accepted.is_ok());
+        assert!(foreign.is_err());
+        assert!(stale.is_err());
+    }
+
+    #[test]
     fn accepts_json_rpc_success_with_a_null_error_member() {
         assert!(lsp_error(&json!({"result":{"capabilities":{}},"error":null})).is_none());
         assert_eq!(
@@ -1317,7 +1087,8 @@ mod tests {
 
         assert!(matches!(
             request,
-            RefactorKitLspPreviewRequest::ChangeVisibility {
+            RefactorKitLspPreviewRequest {
+                operation: JavaProposal::ChangeVisibility { .. },
                 workspace_id,
                 generation: 3,
                 project_path,

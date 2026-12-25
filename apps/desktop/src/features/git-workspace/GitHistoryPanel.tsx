@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { UnifiedDiffView } from "@ide/ui";
 import type { GitWorkspaceController } from "./useGitWorkspaceController";
 export function GitHistoryPanel({ git }: { git: GitWorkspaceController }) {
   const [path, setPath] = useState("");
@@ -86,12 +87,11 @@ export function GitHistoryPanel({ git }: { git: GitWorkspaceController }) {
             </button>
           </div>
           {git.commitSelection && (
-            <pre
-              aria-label="Git historical commit review"
-              className="max-h-96 overflow-auto whitespace-pre border border-[var(--border-default)] p-2 text-xs"
-            >
-              {git.commitSelection.text}
-            </pre>
+            <UnifiedDiffView
+              label="Git historical commit review"
+              text={git.commitSelection.text}
+              className="max-h-96 border border-[var(--border-default)] p-2 text-xs"
+            />
           )}
         </section>
       )}

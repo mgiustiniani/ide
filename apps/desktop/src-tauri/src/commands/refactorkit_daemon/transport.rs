@@ -9,21 +9,22 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use super::capability_policy::{ManagedCapabilityMetadata, UNAVAILABLE};
 use super::contract::PROTOCOL_FAILED;
-use super::rpc_responses::{ResponseFailure, RpcResponses};
+use super::rpc_responses::{PendingReply, ResponseFailure, RpcResponses};
 
 const DAEMON_NAME: &str = "refactorkit-daemon";
 pub(super) const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 pub(super) const START_TIMEOUT: Duration = Duration::from_secs(15);
-const MAX_REQUEST_BYTES: usize = 2 * 1024 * 1024 + 64 * 1024;
+// RefactorKit bounds the UTF-8 JSON request, excluding the NDJSON delimiter.
+const MAX_REQUEST_BYTES: usize = 1024 * 1024;
 const MAX_RPC_ERROR_MESSAGE_CHARS: usize = 512;
-const CANCELLATION_ACK_TIMEOUT: Duration = Duration::from_secs(1);
+pub(super) const CANCELLATION_ACK_TIMEOUT: Duration = Duration::from_secs(1);
 pub(super) const SESSION_FAILED: &str = "RefactorKit daemon session failed safely.";
 const SCRATCH_UNAVAILABLE: &str =
     "Cannot create temporary storage for RefactorKit in the IDE data directory.";
@@ -38,6 +39,7 @@ fn should_trace_rpc(method: &str, context_enabled: bool, editor_enabled: bool) -
             "server.version"
                 | "server.capabilities"
                 | "project.summary"
+                | "project.dependencyCycles"
                 | "project.sync"
                 | "project.context.aggregate"
                 | "project.context"
@@ -75,6 +77,75 @@ mod rpc_trace_tests {
         assert!(should_trace_rpc("patch.recover", true, false));
         assert!(!should_trace_rpc("patch.recover", false, true));
         assert!(!should_trace_rpc("unlisted.method", true, true));
+    }
+}
+
+#[cfg(test)]
+mod request_budget_tests {
+    use super::*;
+
+    #[test]
+    fn admits_an_exact_limit_json_body_without_counting_its_newline() {
+        let method = "server.version";
+        let empty = prepare_call(9, method, json!({"padding": "é"})).unwrap();
+        let remaining = MAX_REQUEST_BYTES + 1 - empty.frame.len();
+        let padding = format!("é{}{}", "\"".repeat(remaining / 2), " ".repeat(remaining % 2));
+        assert!(padding.len() < MAX_REQUEST_BYTES);
+        let prepared = prepare_call(9, method, json!({"padding": padding})).unwrap();
+        assert_eq!(prepared.id, 10);
+        assert_eq!(prepared.frame.len(), MAX_REQUEST_BYTES + 1);
+        assert_eq!(prepared.frame.last(), Some(&b'\n'));
+        let error = prepare_call(9, method, json!({"padding": format!("{padding} ")}))
+            .err()
+            .expect("one extra serialized byte must be refused");
+        assert_eq!(error.kind, SessionCallErrorKind::RequestTooLarge);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_oversized_second_read_leaves_the_daemon_ready_for_a_fresh_request() {
+        let mut child = Command::new("/bin/sh")
+            .arg("-c")
+            .arg(r#"IFS= read -r line || exit 1
+case "$line" in
+    *'"method":"server.version"'*) printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":"ready"}' ;;
+    *) exit 2 ;;
+esac"#)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let responses = RpcResponses::read_from(child.stdout.take().unwrap());
+        let mut session = Session {
+            workspace_id: "workspace".into(),
+            generation: 1,
+            root: env::temp_dir(),
+            executable: PathBuf::from("/bin/sh"),
+            executable_sha256: None,
+            child,
+            stdin,
+            responses,
+            next_id: 0,
+            capabilities: None,
+            scratch: None,
+        };
+        let error = session_call_pair_until_shutdown(
+            &mut session,
+            "intelligence.query",
+            [json!({}), json!({"padding": "x".repeat(MAX_REQUEST_BYTES)})],
+            Duration::from_secs(2),
+            &AtomicBool::new(false),
+        )
+        .unwrap_err();
+        assert_eq!(error.kind, SessionCallErrorKind::RequestTooLarge);
+        assert_eq!(session.next_id, 0);
+        assert!(session.child.try_wait().unwrap().is_none());
+        assert_eq!(
+            session_call_detailed(&mut session, "server.version", json!({}), Duration::from_secs(2)).unwrap(),
+            "ready"
+        );
+        assert!(session.child.wait().unwrap().success());
     }
 }
 
@@ -327,7 +398,7 @@ impl SessionCallError {
             SessionCallErrorKind::Session => SESSION_FAILED,
             SessionCallErrorKind::Protocol => PROTOCOL_FAILED,
             SessionCallErrorKind::RequestTooLarge => {
-                "RefactorKit daemon request exceeds the allowed size."
+                "The RefactorKit daemon request exceeds its 1 MiB JSON limit."
             }
             SessionCallErrorKind::Rejected => REQUEST_REJECTED,
         }
@@ -373,7 +444,8 @@ pub(super) fn session_call_detailed_cancellable_with_grace(
 ) -> Result<Value, SessionCallError> {
     if !matches!(
         method,
-        "intelligence.query" | "kotlin.script.query" | "kotlin.dependencySource" | "kotlin.symbols" | "kotlin.entryPoints"
+        "intelligence.query" | "project.dependencyCycles" | "kotlin.script.query" |
+        "kotlin.dependencySource" | "kotlin.symbols" | "kotlin.entryPoints"
     ) {
         return session_call_detailed(session, method, params, timeout);
     }
@@ -453,13 +525,93 @@ fn session_call_detailed_inner(
             rpc_refusal_code: None,
         });
     }
-    session.next_id = session.next_id.checked_add(1).ok_or(SessionCallError {
+    let prepared = prepare_call(session.next_id, method, params)?;
+    let call = begin_call(session, method, prepared)?;
+    finish_call(session, method, call, timeout, cancellation)
+}
+
+/// Both reads own their response slots before waiting for either result.
+pub(super) fn session_call_pair_until_shutdown(
+    session: &mut Session,
+    method: &str,
+    params: [Value; 2],
+    timeout: Duration,
+    shutdown: &AtomicBool,
+) -> Result<[Value; 2], SessionCallError> {
+    let result = (|| {
+        let [first, second] = params;
+        let cancellation = Some((shutdown, None));
+        if shutdown.load(Ordering::Acquire) {
+            return Err(SessionCallError {
+                kind: SessionCallErrorKind::Rejected,
+                rpc_code: Some(-32800),
+                rpc_message: None,
+                rpc_refusal_code: None,
+            });
+        }
+        let first = prepare_call(session.next_id, method, first)?;
+        let second = prepare_call(first.id, method, second)?;
+        let first = begin_call(session, method, first)?;
+        let second = begin_call(session, method, second)?;
+        let first_result = finish_call(session, method, first, timeout, cancellation)?;
+        let second_result = finish_call(session, method, second, timeout, cancellation)?;
+        Ok([first_result, second_result])
+    })();
+    if result.as_ref().is_err_and(|error| error.kind != SessionCallErrorKind::RequestTooLarge)
+        && !matches!(session.child.try_wait(), Ok(Some(_)))
+    {
+        terminate(&mut session.child);
+    }
+    result
+}
+
+struct InFlight {
+    id: u64,
+    trace_rpc: bool,
+    pending: PendingReply,
+    started: Instant,
+}
+
+struct PreparedCall {
+    id: u64,
+    message: Value,
+    frame: Vec<u8>,
+}
+
+fn prepare_call(previous_id: u64, method: &str, params: Value) -> Result<PreparedCall, SessionCallError> {
+    let id = previous_id.checked_add(1).ok_or(SessionCallError {
         kind: SessionCallErrorKind::Session,
         rpc_code: None,
         rpc_message: None,
         rpc_refusal_code: None,
     })?;
-    let id = session.next_id;
+    let message = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+    let mut frame = serde_json::to_vec(&message).map_err(|_| SessionCallError {
+        kind: SessionCallErrorKind::Session,
+        rpc_code: None,
+        rpc_message: None,
+        rpc_refusal_code: None,
+    })?;
+    if frame.len() > MAX_REQUEST_BYTES {
+        return Err(SessionCallError {
+            kind: SessionCallErrorKind::RequestTooLarge,
+            rpc_code: None,
+            rpc_message: None,
+            rpc_refusal_code: None,
+        });
+    }
+    frame.push(b'\n');
+    Ok(PreparedCall { id, message, frame })
+}
+
+fn begin_call(
+    session: &mut Session,
+    method: &str,
+    prepared: PreparedCall,
+) -> Result<InFlight, SessionCallError> {
+    let PreparedCall { id, message, frame } = prepared;
+    session.next_id = id;
+    let params = &message["params"];
     let trace_editor = std::env::var("IDE_JAVA_EDITOR_TRACE").as_deref() == Ok("1");
     let trace_rpc = should_trace_rpc(
         method,
@@ -482,31 +634,12 @@ fn session_call_detailed_inner(
             }),
         );
     }
-    let mut frame = serde_json::to_vec(&json!({
-        "jsonrpc": "2.0", "id": id, "method": method, "params": params
-    }))
-    .map_err(|_| SessionCallError {
-        kind: SessionCallErrorKind::Session,
-        rpc_code: None,
-        rpc_message: None,
-        rpc_refusal_code: None,
-    })?;
-    if frame.len() > MAX_REQUEST_BYTES {
-        terminate(&mut session.child);
-        return Err(SessionCallError {
-            kind: SessionCallErrorKind::RequestTooLarge,
-            rpc_code: None,
-            rpc_message: None,
-            rpc_refusal_code: None,
-        });
-    }
     let pending = match session.responses.expect(id) {
         Ok(pending) => pending,
         Err(failure) => return Err(retire_after_response_failure(
             session, trace_rpc, id, method, failure, std::time::Instant::now(), None,
         )),
     };
-    frame.push(b'\n');
     if session.stdin.write_all(&frame).is_err() || session.stdin.flush().is_err() {
         trace_transport_terminal(
             session,
@@ -525,7 +658,17 @@ fn session_call_detailed_inner(
             rpc_refusal_code: None,
         });
     }
-    let response_wait_started = std::time::Instant::now();
+    Ok(InFlight { id, trace_rpc, pending, started: Instant::now() })
+}
+
+fn finish_call(
+    session: &mut Session,
+    method: &str,
+    call: InFlight,
+    timeout: Duration,
+    cancellation: Option<(&AtomicBool, Option<(&str, Duration)>)>,
+) -> Result<Value, SessionCallError> {
+    let InFlight { id, trace_rpc, pending, started: response_wait_started } = call;
     let response = if let Some((cancelled, semantic_request_id)) = cancellation {
         let started = response_wait_started;
         let mut cancellation_sent_at = None;
@@ -626,7 +769,7 @@ fn session_call_detailed_inner(
             }
         }
     } else {
-        match pending.inbox.recv_timeout(timeout) {
+        match pending.inbox.recv_timeout(timeout.saturating_sub(response_wait_started.elapsed())) {
             Ok(Ok(response)) => response,
             Ok(Err(failure)) => return Err(retire_after_response_failure(
                 session, trace_rpc, id, method, failure, response_wait_started, None,

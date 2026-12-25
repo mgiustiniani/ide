@@ -107,6 +107,8 @@ export function useXcom2SetupController(
 ): Xcom2SetupController {
   const setupRequestRef = useRef(0);
   const transactionRequestRef = useRef(0);
+  const activeTransactionActionRef = useRef<number | null>(null);
+  const pendingTransactionEventRef = useRef(false);
   const workspaceGenerationRef = useRef(INITIAL_WORKSPACE_GENERATION);
   const workspaceIdRef = useRef<string | null>(null);
   const currentWorkspaceIdRef = useRef(dependencies.currentWorkspaceId);
@@ -129,7 +131,8 @@ export function useXcom2SetupController(
   const [transaction, setTransaction] = useState<Xcom2SetupTransactionDetail | null>(null);
   const [transactions, setTransactions] = useState<readonly Xcom2SetupTransactionSummary[]>([]);
   const [isTransactionLoading, setIsTransactionLoading] = useState(false);
-  const [transactionError, setTransactionError] = useState<string | null>(null);
+  const [transactionActionError, setTransactionActionError] = useState<string | null>(null);
+  const [transactionReadError, setTransactionReadError] = useState<string | null>(null);
   const [transactionProgressEvent, setTransactionProgressEvent] =
     useState<Xcom2SetupTransactionEvent | null>(null);
 
@@ -169,7 +172,7 @@ export function useXcom2SetupController(
         return;
       }
       setIsTransactionLoading(true);
-      setTransactionError(null);
+      setTransactionReadError(null);
 
       try {
         const listed = await dependencies.transactions.listTransactions({
@@ -188,7 +191,7 @@ export function useXcom2SetupController(
           if (listed.error.transaction) {
             applyTransaction(listed.error.transaction, workspaceGeneration, expectedWorkspaceId);
           }
-          setTransactionError(listed.error.message);
+          setTransactionReadError(listed.error.message);
           return;
         }
 
@@ -219,7 +222,7 @@ export function useXcom2SetupController(
           if (current.error.transaction) {
             applyTransaction(current.error.transaction, workspaceGeneration, expectedWorkspaceId);
           }
-          setTransactionError(current.error.message);
+          setTransactionReadError(current.error.message);
           return;
         }
 
@@ -232,12 +235,13 @@ export function useXcom2SetupController(
         ) {
           return;
         }
-        setTransactionError(UNEXPECTED_TRANSACTION_ERROR);
+        setTransactionReadError(UNEXPECTED_TRANSACTION_ERROR);
         console.error("[Xcom2Setup] Failed to load setup transactions", {
           errorType: getErrorType(loadError),
         });
       } finally {
         if (
+          authoritativeRequestId === undefined &&
           transactionRequestRef.current === requestId &&
           workspaceGenerationRef.current === workspaceGeneration &&
           !switchingWorkspaceRef.current
@@ -345,8 +349,11 @@ export function useXcom2SetupController(
 
       const requestId = transactionRequestRef.current + 1;
       transactionRequestRef.current = requestId;
+      activeTransactionActionRef.current = requestId;
+      pendingTransactionEventRef.current = false;
       setIsTransactionLoading(true);
-      setTransactionError(null);
+      setTransactionActionError(null);
+      setTransactionReadError(null);
 
       try {
         const result = await action();
@@ -362,21 +369,13 @@ export function useXcom2SetupController(
         if (nativeTransaction) {
           applyTransaction(nativeTransaction, workspaceGeneration, expectedWorkspaceId);
         }
-        if (!result.ok) setTransactionError(result.error.message);
+        if (!result.ok) setTransactionActionError(result.error.message);
 
         // Native state remains authoritative after every action. The reload
         // shares this action's request authority so it cannot invalidate itself.
-        await loadTransactions(workspaceGeneration, expectedWorkspaceId, requestId);
-        if (
-          transactionRequestRef.current !== requestId ||
-          workspaceGenerationRef.current !== workspaceGeneration ||
-          switchingWorkspaceRef.current
-        ) {
-          return;
-        }
-
-        if (transactionId && transactionRef.current?.transactionId !== transactionId) {
-          const exact = await dependencies.transactions.getTransaction({ transactionId });
+        do {
+          pendingTransactionEventRef.current = false;
+          await loadTransactions(workspaceGeneration, expectedWorkspaceId, requestId);
           if (
             transactionRequestRef.current !== requestId ||
             workspaceGenerationRef.current !== workspaceGeneration ||
@@ -384,10 +383,20 @@ export function useXcom2SetupController(
           ) {
             return;
           }
-          if (exact.ok) {
-            applyTransaction(exact.value, workspaceGeneration, expectedWorkspaceId);
+          if (transactionId && transactionRef.current?.transactionId !== transactionId) {
+            const exact = await dependencies.transactions.getTransaction({ transactionId });
+            if (
+              transactionRequestRef.current !== requestId ||
+              workspaceGenerationRef.current !== workspaceGeneration ||
+              switchingWorkspaceRef.current
+            ) {
+              return;
+            }
+            if (exact.ok) {
+              applyTransaction(exact.value, workspaceGeneration, expectedWorkspaceId);
+            }
           }
-        }
+        } while (pendingTransactionEventRef.current);
       } catch (actionError) {
         if (
           transactionRequestRef.current !== requestId ||
@@ -396,11 +405,24 @@ export function useXcom2SetupController(
         ) {
           return;
         }
-        setTransactionError(UNEXPECTED_TRANSACTION_ERROR);
+        setTransactionActionError(UNEXPECTED_TRANSACTION_ERROR);
         console.error("[Xcom2Setup] Setup transaction action failed", {
           errorType: getErrorType(actionError),
         });
+        while (
+          pendingTransactionEventRef.current &&
+          transactionRequestRef.current === requestId &&
+          workspaceGenerationRef.current === workspaceGeneration &&
+          !switchingWorkspaceRef.current
+        ) {
+          pendingTransactionEventRef.current = false;
+          await loadTransactions(workspaceGeneration, expectedWorkspaceId, requestId);
+        }
       } finally {
+        if (activeTransactionActionRef.current === requestId) {
+          activeTransactionActionRef.current = null;
+          pendingTransactionEventRef.current = false;
+        }
         if (
           transactionRequestRef.current === requestId &&
           workspaceGenerationRef.current === workspaceGeneration &&
@@ -426,7 +448,7 @@ export function useXcom2SetupController(
   const prepare = useCallback(async (): Promise<void> => {
     const currentSnapshot = snapshotRef.current;
     if (!currentSnapshot) {
-      setTransactionError("Refresh Steam setup status before preparing a transaction.");
+      setTransactionActionError("Refresh Steam setup status before preparing a transaction.");
       return;
     }
     await runTransactionAction(() =>
@@ -445,12 +467,12 @@ export function useXcom2SetupController(
         !SHA256_DIGEST.test(approvalDigest) ||
         reviewedDigest.digest !== approvalDigest
       ) {
-        setTransactionError(APPLY_IDENTITY_ERROR);
+        setTransactionActionError(APPLY_IDENTITY_ERROR);
         return;
       }
 
       if (!canApplyXcom2SetupTransaction(currentTransaction)) {
-        setTransactionError(APPLY_ELIGIBILITY_ERROR);
+        setTransactionActionError(APPLY_ELIGIBILITY_ERROR);
         return;
       }
 
@@ -503,12 +525,14 @@ export function useXcom2SetupController(
     if (!lifecycle || !settingsOpenRef.current || switchingWorkspaceRef.current) {
       return Promise.resolve();
     }
+    setTransactionActionError(null);
     return loadTransactions(lifecycle.workspaceGeneration, lifecycle.workspaceId);
   }, [loadTransactions]);
 
   const refresh = useCallback(async (): Promise<void> => {
     const lifecycle = lifecycleRef.current;
     if (!lifecycle || !settingsOpenRef.current || switchingWorkspaceRef.current) return;
+    setTransactionActionError(null);
 
     // Monitor evidence and native journals are independent sources of truth.
     await Promise.all([
@@ -535,6 +559,8 @@ export function useXcom2SetupController(
     lifecycleRef.current = null;
     setupRequestRef.current += 1;
     transactionRequestRef.current += 1;
+    activeTransactionActionRef.current = null;
+    pendingTransactionEventRef.current = false;
     lifecycle.unsubscribeMonitor();
     lifecycle.unsubscribeTransactions();
     setIsLoading(false);
@@ -604,6 +630,10 @@ export function useXcom2SetupController(
         transactionEventSequencesRef.current.set(event.transactionId, event.sequence);
         setTransactionProgressEvent(event);
         // Events are notifications only; native detail and history are re-read.
+        if (activeTransactionActionRef.current === transactionRequestRef.current) {
+          pendingTransactionEventRef.current = true;
+          return;
+        }
         void loadTransactions(lifecycle.workspaceGeneration, lifecycle.workspaceId);
       });
 
@@ -643,7 +673,8 @@ export function useXcom2SetupController(
       setIsLoading(settingsOpenRef.current);
       setTransaction(null);
       setTransactions([]);
-      setTransactionError(null);
+      setTransactionActionError(null);
+      setTransactionReadError(null);
       setTransactionProgressEvent(null);
       setIsTransactionLoading(settingsOpenRef.current);
       return { generation: workspaceGeneration, previousWorkspaceId };
@@ -724,7 +755,9 @@ export function useXcom2SetupController(
     transaction,
     transactions,
     isTransactionLoading,
-    transactionError,
+    transactionError: transactionActionError && transactionReadError
+      ? `${transactionActionError} ${transactionReadError}`
+      : transactionActionError ?? transactionReadError,
     transactionProgressEvent,
     workspaceCollaborator,
     refresh,

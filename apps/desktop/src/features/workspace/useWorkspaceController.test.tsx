@@ -42,7 +42,7 @@ function registryFor(currentWorkspaceId: string): WorkspaceRegistry {
 }
 
 function createHarness(
-  overrides: Partial<Pick<WorkspacePort, "ensureCurrentWorkspace" | "listWorkspaces">> = {},
+  overrides: Partial<Pick<WorkspacePort, "ensureCurrentWorkspace" | "listWorkspaces" | "folders">> = {},
 ) {
   const order: string[] = [];
   let currentWorkspace = workspaceOne;
@@ -64,6 +64,7 @@ function createHarness(
     ensureCurrentWorkspace,
     listWorkspaces,
     switchWorkspace,
+    folders: overrides.folders,
   };
   const javaDetach = vi.fn(async (generation: number) => {
     order.push(`java.detach:${generation}`);
@@ -197,6 +198,74 @@ afterEach(() => {
 });
 
 describe("useWorkspaceController", () => {
+  it("cancels the folder chooser without detaching tools or resetting the editor", async () => {
+    const folders = { choose: vi.fn(async () => null), activate: vi.fn(), discard: vi.fn() };
+    const harness = createHarness({ folders });
+    await waitForInitialRefresh(harness);
+
+    await act(() => harness.controller.result.current.openFolder!());
+
+    expect(folders.choose).toHaveBeenCalledOnce();
+    expect(folders.activate).not.toHaveBeenCalled();
+    expect(harness.collaborators.editor.resetWorkspace).not.toHaveBeenCalled();
+    expect(harness.collaboratorMocks.javaDetach).not.toHaveBeenCalled();
+    expect(harness.controller.result.current.generation).toBe(1);
+  });
+
+  it("rechecks dirty buffers after folder selection and retires the unused choice", async () => {
+    const selection = deferred<string>();
+    const folders = { choose: vi.fn(() => selection.promise), activate: vi.fn(), discard: vi.fn(async () => {}) };
+    const harness = createHarness({ folders });
+    await waitForInitialRefresh(harness);
+
+    await act(async () => {
+      const request = harness.controller.result.current.openFolder!();
+      harness.collaborators.editor.hasUnsavedChanges = () => true;
+      selection.resolve("1");
+      await expect(request).rejects.toThrow("Save modified files");
+    });
+
+    expect(folders.activate).not.toHaveBeenCalled();
+    expect(folders.discard).toHaveBeenCalledWith("1");
+    expect(harness.collaborators.editor.resetWorkspace).not.toHaveBeenCalled();
+  });
+
+  it("retires a folder choice returned after a different workspace activation", async () => {
+    const selection = deferred<string>();
+    const folders = { choose: vi.fn(() => selection.promise), activate: vi.fn(), discard: vi.fn(async () => {}) };
+    const harness = createHarness({ folders });
+    await waitForInitialRefresh(harness);
+
+    await act(async () => {
+      const request = harness.controller.result.current.openFolder!();
+      await harness.controller.result.current.switchWorkspace(workspaceTwo.id);
+      selection.resolve("1");
+      await expect(request).rejects.toThrow("workspace changed");
+    });
+
+    expect(folders.activate).not.toHaveBeenCalled();
+    expect(folders.discard).toHaveBeenCalledWith("1");
+    expect(harness.controller.result.current.workspaceInfo).toEqual(workspaceTwo);
+  });
+
+  it("preserves activation authority across metadata refresh without trusting registry data", async () => {
+    const harness = createHarness({
+      ensureCurrentWorkspace: async () => ({ ...workspaceOne, authorityRevision: 7 }),
+      listWorkspaces: async () => ({ currentWorkspaceId: workspaceOne.id, workspaces: [{ ...workspaceOne, name: "Renamed", authorityRevision: 99 }] }),
+    });
+    await waitFor(() => expect(harness.controller.result.current.isLoading).toBe(false));
+    await act(() => harness.controller.result.current.refresh());
+    expect(harness.controller.result.current.workspaceInfo).toMatchObject({ name: "Renamed", authorityRevision: 7 });
+  });
+
+  it("does not acquire activation authority from a registry refresh on a legacy provider", async () => {
+    const harness = createHarness({
+      listWorkspaces: async () => ({ currentWorkspaceId: workspaceOne.id, workspaces: [{ ...workspaceOne, authorityRevision: 99 }] }),
+    });
+    await waitFor(() => expect(harness.controller.result.current.isLoading).toBe(false));
+    await act(() => harness.controller.result.current.refresh());
+    expect(harness.controller.result.current.workspaceInfo).toEqual(workspaceOne);
+  });
   it("completes initial activation once during StrictMode effect replay", async () => {
     const harness = createHarness();
     harness.controller.unmount();

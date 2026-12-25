@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 
-/** Open the JDT LS workspace-symbol search from the editor without owning its query or provider. */
+/** Open the workbench's Java symbol search from the editor. */
 export function useJavaWorkspaceSymbolSearchShortcut(onOpen: () => void): void {
   useJavaModifierShortcut("t", false, onOpen);
 }
@@ -26,7 +26,8 @@ function useJavaModifierShortcut(key: string, requireShift: boolean, onOpen: () 
         event.altKey ||
         event.shiftKey !== requireShift ||
         (!event.ctrlKey && !event.metaKey) ||
-        event.key.toLowerCase() !== key
+        event.key.toLowerCase() !== key ||
+        hasOpenModal()
       )
         return;
 
@@ -37,6 +38,12 @@ function useJavaModifierShortcut(key: string, requireShift: boolean, onOpen: () 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
+}
+
+function hasOpenModal() {
+  return document.querySelector(
+    'dialog[open], [aria-modal="true"]:not(dialog):not([hidden]):not([aria-hidden="true"])',
+  ) !== null;
 }
 
 function isTextEntryTarget(target: EventTarget | null): boolean {

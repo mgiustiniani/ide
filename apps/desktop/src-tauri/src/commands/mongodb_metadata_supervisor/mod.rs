@@ -1,7 +1,14 @@
 //! Internal Linux supervisor; callers must supply a trusted worker and workspace authority.
+pub mod ipc;
+pub mod lifecycle;
 mod process;
 mod registry;
+pub mod tickets;
+pub mod workspace;
 
+pub use crate::mongodb_document_id::MongoDocumentId;
+use crate::mongodb_metadata_request::WorkerRequest;
+pub use crate::mongodb_read_result::{MongoDocumentSample, MongoReadResult};
 use registry::Registry;
 use std::{
     path::Path,
@@ -53,15 +60,33 @@ impl MetadataSupervisor {
         timeout: Duration,
         cancel: Arc<AtomicBool>,
     ) -> Result<Vec<String>, Failure> {
+        match self.read(
+            worker,
+            &WorkerRequest::ListDatabases { port },
+            timeout,
+            cancel,
+        )? {
+            MongoReadResult::Names(names) => Ok(names),
+            MongoReadResult::Sample(_) | MongoReadResult::Indexes(_) => Err(Failure::Output),
+        }
+    }
+
+    fn read(
+        &self,
+        worker: &Path,
+        request: &WorkerRequest,
+        timeout: Duration,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<MongoReadResult, Failure> {
         if !worker.is_absolute()
-            || port == 0
+            || !request.is_valid()
             || timeout.is_zero()
             || timeout > Duration::from_secs(30)
         {
             return Err(Failure::Invalid);
         }
         let permit = registry::Permit::reserve(self, cancel.clone())?;
-        process::list(worker, port, timeout, cancel, permit)
+        process::read(worker, request, timeout, cancel, permit)
     }
 
     /// Cancel current requests and reject subsequent admissions.

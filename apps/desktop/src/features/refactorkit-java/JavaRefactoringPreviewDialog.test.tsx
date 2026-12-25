@@ -587,7 +587,12 @@ describe("Java refactoring change form", () => {
     );
 
     expect(screen.getByRole("heading", { name: "Reference analysis" })).toBeInTheDocument();
-    expect(screen.getByText(/Text scan complete: 12 files, 4,096 bytes/)).toBeInTheDocument();
+    // The dialog formats counts for the person's locale, so the assertion follows that format.
+    const localized = (value: number): string =>
+      value.toLocaleString().replace(/[.*+?^${}()|[\]\\]/gu, (match) => `\\${match}`);
+    expect(
+      screen.getByText(new RegExp(`Text scan complete: ${localized(12)} files, ${localized(4096)} bytes`)),
+    ).toBeInTheDocument();
     expect(
       screen.getByText(/does not establish complete project reference closure/i),
     ).toBeInTheDocument();

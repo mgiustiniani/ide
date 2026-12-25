@@ -1528,7 +1528,7 @@ describe("Java execution controller", () => {
 describe("synchronized project execution", () => {
   async function setupProject(restartExecution = false, kotlinDiscovery?: Pick<
     Parameters<typeof useJavaExecutionController>[0], "discoverKotlinEntryPoints" | "verifyKotlinEntryPoint"
-  >) {
+  >, getWorkspaceGeneration?: () => number) {
     const { javaProjectContextResponse } =
       await import("../../../../../tests/story/fixtures/java-project-context-response");
     let settings = {
@@ -1547,7 +1547,7 @@ describe("synchronized project execution", () => {
     response.context.snapshotHash = "d".repeat(64);
     response.context.contextHash = "e".repeat(64);
     const native = port(),
-      prepare = vi.fn(async () => undefined),
+      prepare = vi.fn(async (): Promise<void> => undefined),
       refresh = vi.fn(async () => response.context);
     if (restartExecution) {
       vi.mocked(native.getCapabilities).mockImplementation(async (context) => ({
@@ -1562,7 +1562,7 @@ describe("synchronized project execution", () => {
       },
       getSettings: () => settings,
       refresh,
-      pauseMonitoring: vi.fn(async () => undefined),
+      pauseMonitoring: vi.fn(async (): Promise<void> => undefined),
       retire: vi.fn(() => {
         projectContextValue = null;
       }),
@@ -1583,6 +1583,7 @@ describe("synchronized project execution", () => {
         useJavaExecutionController({
           ...p,
           ...kotlinDiscovery,
+          getWorkspaceGeneration,
           port: native,
           prepare,
           projectContext: project,
@@ -1960,6 +1961,82 @@ describe("synchronized project execution", () => {
       expect(h.hook.result.current.error).toMatch(/trust/);
     },
   );
+  it("does not save buffers in a newer activation when project monitoring finishes late", async () => {
+    const h = await setupProject();
+    let resumeMonitoring!: () => void;
+    h.project.pauseMonitoring.mockImplementationOnce(() => new Promise<void>(resolve => {
+      resumeMonitoring = resolve;
+    }));
+    let launch!: Promise<void>;
+    act(() => { launch = h.hook.result.current.start("run"); });
+    expect(h.project.pauseMonitoring).toHaveBeenCalledOnce();
+    h.hook.rerender({ ...props, workspaceId: "two", generation: 2 });
+    h.hook.rerender({ ...props, generation: 3 });
+    act(() => h.hook.result.current.setTrusted(true));
+
+    await act(async () => { resumeMonitoring(); await launch; });
+
+    expect(h.prepare).not.toHaveBeenCalled();
+    expect(h.reviewSavedBuffers).not.toHaveBeenCalled();
+    expect(h.refresh).not.toHaveBeenCalled();
+    expect(h.project.retire).not.toHaveBeenCalled();
+    expect(h.native.start).not.toHaveBeenCalled();
+    expect(h.hook.result.current.trusted).toBe(true);
+    expect(h.hook.result.current.error).toBeNull();
+  });
+  it("rejects preparation before the workspace switch has reached the execution view", async () => {
+    let activeGeneration = props.generation;
+    const h = await setupProject(false, undefined, () => activeGeneration);
+    let resumeMonitoring!: () => void;
+    h.project.pauseMonitoring.mockImplementationOnce(() => new Promise<void>(resolve => {
+      resumeMonitoring = resolve;
+    }));
+    let launch!: Promise<void>;
+    act(() => { launch = h.hook.result.current.start("run"); });
+    expect(h.project.pauseMonitoring).toHaveBeenCalledOnce();
+    activeGeneration += 1;
+
+    await act(async () => { resumeMonitoring(); await launch; });
+    await act(() => h.hook.result.current.start("run"));
+
+    expect(h.project.pauseMonitoring).toHaveBeenCalledOnce();
+    expect(h.prepare).not.toHaveBeenCalled();
+    expect(h.refresh).not.toHaveBeenCalled();
+    expect(h.project.retire).not.toHaveBeenCalled();
+    expect(h.native.start).not.toHaveBeenCalled();
+  });
+  it.each(["settings", "monitoring", "saving", "refresh", "verification"] as const)(
+    "requires a fresh synchronized Run after trust is withdrawn and restored during %s", async phase => {
+      const h = await setupProject();
+      const replaceGrant = () => {
+        h.hook.result.current.setTrusted(false);
+        h.hook.result.current.setTrusted(true);
+      };
+      if (phase === "settings") vi.spyOn(h.project, "getSettings").mockImplementationOnce(() => {
+        replaceGrant();
+        return h.settings;
+      });
+      if (phase === "monitoring") h.project.pauseMonitoring.mockImplementationOnce(async () => replaceGrant());
+      if (phase === "saving") h.prepare.mockImplementationOnce(async () => replaceGrant());
+      if (phase === "refresh") h.refresh.mockImplementationOnce(async () => {
+        replaceGrant();
+        return h.response.context;
+      });
+      if (phase === "verification") h.reviewSavedBuffers.mockImplementationOnce(() => replaceGrant);
+      await act(() => h.hook.result.current.start("run"));
+
+      expect(h.native.start).not.toHaveBeenCalled();
+      expect(h.prepare).toHaveBeenCalledTimes(phase === "settings" || phase === "monitoring" ? 0 : 1);
+      expect(h.refresh).toHaveBeenCalledTimes(phase === "refresh" ? 1 : 0);
+      expect(h.project.retire).not.toHaveBeenCalled();
+      expect(h.hook.result.current.trusted).toBe(true);
+      expect(h.hook.result.current.error).toMatch(/trust was withdrawn/i);
+
+      await act(() => h.hook.result.current.start("run"));
+      expect(h.native.start).toHaveBeenCalledOnce();
+      expect(h.hook.result.current.error).toBeNull();
+    },
+  );
   it("does not save or acquire metadata without explicit execution trust", async () => {
     const h = await setupProject();
     act(() => h.hook.result.current.setTrusted(false));
@@ -2209,3 +2286,94 @@ it.each(["captured", "saving"] as const)("refuses discovered tests after trust w
   expect(prepare).toHaveBeenCalledTimes(phase === "captured" ? 1 : 2);
   expect(hook.result.current.error).toMatch(/trust/);
 });
+
+it.each(["restart", "rerunFailed", "runDiscovered"] as const)(
+  "requires a fresh %s when trust is withdrawn and restored after saving starts", async operation => {
+    const native = port();
+    vi.mocked(native.getCapabilities).mockImplementation(async context => ({
+      ...context,
+      available: true,
+      projectKind: "maven",
+      jdk: true,
+      maven: true,
+      gradle: false,
+      debugger: true,
+      restartExecution: true,
+      reason: null,
+    }));
+    const first = operation === "runDiscovered" ? {
+      ...failedSnapshot(), operation: "discover" as const, state: "succeeded" as const, exitCode: 0,
+      testResults: undefined,
+      testDiscovery: {
+        status: "ready" as const, projectPath: "service", buildTool: "maven" as const,
+        scope: "engines" as const, message: null,
+        tests: [{ id: "selected", kind: "method" as const, className: "Test", methodName: "selected", label: "selected" }],
+      },
+    } : failedSnapshot();
+    vi.mocked(native.start).mockResolvedValueOnce(first);
+    const repeated = { ...failedSnapshot(), sessionId: "new-test-run" };
+    native.restart = vi.fn(async () => repeated);
+    vi.mocked(native.rerunFailed).mockResolvedValue(repeated);
+    vi.mocked(native.start).mockResolvedValue(repeated);
+    const prepare = vi.fn(async () => {});
+    const hook = renderHook(() => useJavaExecutionController({ ...props, port: native, prepare }));
+    await waitFor(() => expect(hook.result.current.capabilities?.restartExecution).toBe(true));
+    act(() => hook.result.current.setTrusted(true));
+    await act(() => hook.result.current.start(first.operation));
+    prepare.mockImplementationOnce(async () => {
+      hook.result.current.setTrusted(false);
+      hook.result.current.setTrusted(true);
+    });
+
+    const repeat = () => operation === "runDiscovered"
+      ? hook.result.current.runDiscovered("selected")
+      : hook.result.current[operation]();
+    await act(repeat);
+
+    expect(native.start).toHaveBeenCalledOnce();
+    expect(native.restart).not.toHaveBeenCalled();
+    expect(native.rerunFailed).not.toHaveBeenCalled();
+    expect(hook.result.current.snapshot).toBe(first);
+    expect(hook.result.current.error).toMatch(/trust was withdrawn/i);
+
+    await act(repeat);
+    expect(hook.result.current.snapshot?.sessionId).toBe("new-test-run");
+  },
+);
+
+it.each(["saving", "compilation"] as const)(
+  "retires Build and HotSwap when trust is withdrawn and restored during %s", async phase => {
+    const native = port();
+    const suspended: JavaExecutionSnapshot = {
+      ...failedSnapshot(), operation: "debug", state: "running", exitCode: null,
+      testResults: undefined, debuggerState: { ...debuggerState(), canReloadClasses: true },
+    };
+    vi.mocked(native.start).mockResolvedValue(suspended);
+    vi.mocked(native.snapshot).mockResolvedValue(suspended);
+    const prepare = vi.fn(async () => {});
+    const hook = renderHook(() => useJavaExecutionController({ ...props, port: native, prepare }));
+    const replaceGrant = () => {
+      hook.result.current.setTrusted(false);
+      hook.result.current.setTrusted(true);
+    };
+    native.buildForClassReload = vi.fn(async request => {
+      if (phase === "compilation") replaceGrant();
+      return { ...request, state: "succeeded", exitCode: 0, output: "Compiled", outputTruncated: false };
+    });
+    native.reloadClasses = vi.fn(async () => undefined);
+    act(() => {
+      hook.result.current.setTrusted(true);
+      hook.result.current.updateConfiguration({ buildTool: "jdk", mainClass: "Main", classPath: [], debuggerMode: "jdi" });
+    });
+    await act(() => hook.result.current.start("debug"));
+    if (phase === "saving") prepare.mockImplementationOnce(async () => replaceGrant());
+
+    await act(() => hook.result.current.buildAndReloadClasses([{ className: "Main", classFile: "out/Main.class" }]));
+
+    expect(native.buildForClassReload).toHaveBeenCalledTimes(phase === "saving" ? 0 : 1);
+    expect(native.reloadClasses).not.toHaveBeenCalled();
+    expect(hook.result.current.trusted).toBe(true);
+    expect(hook.result.current.error).toMatch(/trust was withdrawn/i);
+    expect(hook.result.current.snapshot?.debuggerState?.stopId).toBe("stop-1");
+  },
+);

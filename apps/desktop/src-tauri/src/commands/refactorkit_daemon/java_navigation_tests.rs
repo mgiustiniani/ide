@@ -500,7 +500,7 @@ fn internal_json_rpc_error_refuses_only_the_query_and_preserves_selected_context
         rpc_refusal_code: None,
     };
 
-    let response = recoverable_internal_query_error(&request, &error).unwrap();
+    let response = recoverable_query_error(&request, &error).unwrap();
     assert_eq!(response["status"], "refused");
     assert!(response.get("projectContextRetired").is_none());
     assert!(response["message"]
@@ -512,7 +512,7 @@ fn internal_json_rpc_error_refuses_only_the_query_and_preserves_selected_context
         rpc_code: Some(-32602),
         ..error
     };
-    assert!(recoverable_internal_query_error(&request, &unrelated_rpc_error).is_none());
+    assert!(recoverable_query_error(&request, &unrelated_rpc_error).is_none());
 }
 
 #[test]
@@ -555,6 +555,33 @@ fn selected_context_refusal_reports_retirement_only_when_context_was_selected() 
     assert_eq!(changed_maven_runtime["projectContextRetired"], true);
     let still_selected = selected_context_refusal(&request, message, false);
     assert!(still_selected.get("projectContextRetired").is_none());
+}
+
+#[test]
+fn longer_definition_cancellation_is_limited_to_cooperative_java_sdk_overlays() {
+    let fixture = Fixture::new();
+    let mut request = fixture.request("definition");
+    request.project_context = Some(verification_context("java-project-context-v2"));
+    let capabilities = json!({
+        "methods": [{"name": "intelligence.query", "features": {"cooperativeCancellation": true}}]
+    });
+    assert_eq!(navigation_cancellation_grace(&request, &capabilities, false), CANCELLATION_ACK_TIMEOUT);
+    request.editor_overlay = Some(EditorOverlay {
+        documents: vec![Document { path: MAIN_PATH.into(), text: MAIN.into(), version: 1 }],
+    });
+    assert_eq!(navigation_cancellation_grace(&request, &capabilities, false), Duration::from_secs(3));
+    assert_eq!(navigation_cancellation_grace(&request, &json!({}), false), CANCELLATION_ACK_TIMEOUT);
+    assert_eq!(navigation_cancellation_grace(&request, &capabilities, true), CANCELLATION_ACK_TIMEOUT);
+    let mut mixed = request.clone();
+    mixed.editor_overlay.as_mut().unwrap().documents.push(Document {
+        path: "Peer.kt".into(), text: "class Peer".into(), version: 1,
+    });
+    assert_eq!(navigation_cancellation_grace(&mixed, &capabilities, false), CANCELLATION_ACK_TIMEOUT);
+    let mut usages = request.clone();
+    usages.kind = "references".into();
+    assert_eq!(navigation_cancellation_grace(&usages, &capabilities, false), CANCELLATION_ACK_TIMEOUT);
+    request.project_context = None;
+    assert_eq!(navigation_cancellation_grace(&request, &capabilities, false), CANCELLATION_ACK_TIMEOUT);
 }
 
 #[test]

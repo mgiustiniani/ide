@@ -15,6 +15,7 @@ use quick_xml::events::{BytesEnd, BytesText, Event};
 use quick_xml::{Reader, Writer};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use crate::commands::jdk;
 use crate::commands::refactorkit_daemon::GradleGeneratedSourceSet;
 
 use super::contract::JavaLanguageFormatterProfile;
@@ -153,10 +154,7 @@ pub(super) fn probe_project_jdk(home: &str) -> Result<ProjectJdk, String> {
     let resolved = Path::new(home)
         .canonicalize()
         .map_err(|error| format!("Cannot resolve selected project JDK: {error}"))?;
-    let install = probe_java(
-        &resolved.join("bin").join(executable_name("java")),
-        &resolved.join("bin").join(executable_name("javac")),
-    )?;
+    let install = probe_jdk_home(&resolved)?;
     let release = fs::read_to_string(resolved.join("release"))
         .map_err(|error| format!("Cannot read selected project JDK release: {error}"))?;
     let version = release
@@ -171,14 +169,7 @@ pub(super) fn probe_project_jdk(home: &str) -> Result<ProjectJdk, String> {
         .and_then(|value| value.parse::<u32>().ok())
         .filter(|major| *major >= 8)
         .ok_or_else(|| "Selected project JDK has an unsupported Java version".to_string())?;
-    let probed_version = install.version.split('"').nth(1).unwrap_or("");
-    let probed_major = probed_version
-        .strip_prefix("1.")
-        .unwrap_or(probed_version)
-        .split(['.', '-', '+', '_'])
-        .next()
-        .and_then(|value| value.parse::<u32>().ok());
-    if probed_major != Some(major) {
+    if java_major(&install.version) != Some(major) {
         return Err("Selected project JDK executable and release metadata disagree".to_string());
     }
     Ok(ProjectJdk {
@@ -885,52 +876,33 @@ pub(super) fn discover_jdtls_java_with_home(
     jdtls: &JdtlsInstall,
     server_jdk_home: Option<&str>,
 ) -> Result<JavaInstall, String> {
-    let candidates = if let Some(home) = server_jdk_home {
+    if let Some(home) = server_jdk_home {
         let home = PathBuf::from(home);
         if !home.is_absolute() {
             return Err(
                 "The selected JDT LS runtime JDK home must be an absolute path".to_string(),
             );
         }
-        vec![(
-            home.join("bin").join(executable_name("java")),
-            home.join("bin").join(executable_name("javac")),
-        )]
-    } else if let Some(home) = env::var_os("IDE_JDTLS_JAVA_HOME") {
+        return probe_jdtls_runtime(jdtls, &home);
+    }
+    if let Some(home) = env::var_os("IDE_JDTLS_JAVA_HOME") {
         let home = PathBuf::from(home);
         if !home.is_absolute() {
             return Err("IDE_JDTLS_JAVA_HOME must be an absolute JDK home".to_string());
         }
-        vec![(
-            home.join("bin").join(executable_name("java")),
-            home.join("bin").join(executable_name("javac")),
-        )]
-    } else {
-        let mut candidates = Vec::new();
-        for variable in ["IDE_JAVA_HOME", "JAVA_HOME"] {
-            if let Some(home) = env::var_os(variable) {
-                let home = PathBuf::from(home);
-                candidates.push((
-                    home.join("bin").join(executable_name("java")),
-                    home.join("bin").join(executable_name("javac")),
-                ));
-            }
-        }
-        if let (Some(java), Some(javac)) = (
-            find_on_path(executable_name("java")),
-            find_on_path(executable_name("javac")),
-        ) {
-            candidates.push((java, javac));
-        }
-        candidates
-    };
+        return probe_jdtls_runtime(jdtls, &home);
+    }
 
     select_compatible_jdtls_java(
         jdtls,
-        candidates
-            .into_iter()
-            .map(|(java, javac)| probe_java(&java, &javac)),
+        jdk::automatic_homes().map(|home| probe_jdk_home(&home)),
     )
+}
+
+fn probe_jdtls_runtime(install: &JdtlsInstall, home: &Path) -> Result<JavaInstall, String> {
+    let java = probe_jdk_home(home)?;
+    validate_jdtls_runtime(install, &java)?;
+    Ok(java)
 }
 
 fn select_compatible_jdtls_java(
@@ -954,28 +926,14 @@ fn select_compatible_jdtls_java(
 }
 
 pub(super) fn discover_java() -> Result<JavaInstall, String> {
-    let mut candidates = Vec::new();
-    for variable in ["IDE_JAVA_HOME", "JAVA_HOME"] {
-        if let Some(home) = env::var_os(variable) {
-            let home = PathBuf::from(home);
-            candidates.push((
-                home.join("bin").join(executable_name("java")),
-                home.join("bin").join(executable_name("javac")),
-            ));
-        }
-    }
-    if let (Some(java), Some(javac)) = (
-        find_on_path(executable_name("java")),
-        find_on_path(executable_name("javac")),
-    ) {
-        candidates.push((java, javac));
-    }
-    for (java, javac) in candidates {
-        if let Ok(install) = probe_java(&java, &javac) {
-            return Ok(install);
-        }
-    }
-    Err("Cannot discover a full usable Java JDK".to_string())
+    jdk::automatic_homes()
+        .find_map(|home| probe_jdk_home(&home).ok())
+        .ok_or_else(|| "Cannot discover a full usable Java JDK".to_string())
+}
+
+fn probe_jdk_home(home: &Path) -> Result<JavaInstall, String> {
+    let (java, javac) = jdk::java_tools(home);
+    probe_java(&java, &javac)
 }
 
 pub(super) fn probe_java(java: &Path, javac: &Path) -> Result<JavaInstall, String> {
@@ -989,18 +947,26 @@ pub(super) fn probe_java(java: &Path, javac: &Path) -> Result<JavaInstall, Strin
         .canonicalize()
         .map_err(|error| format!("Cannot resolve javac executable: {error}"))?;
     let java_output = run_probe(&java, &["-version"], Duration::from_secs(5))?;
-    let _ = run_probe(&javac, &["-version"], Duration::from_secs(5))?;
-    let version = java_output
-        .lines()
-        .find(|line| !line.trim().is_empty())
-        .unwrap_or("Java version unavailable")
-        .chars()
-        .take(300)
-        .collect();
+    let compiler_output = run_probe(&javac, &["-version"], Duration::from_secs(5))?;
+    let (version, runtime_major) = reported_java_version(&java_output, &["java ", "openjdk "])
+        .ok_or_else(|| "Cannot determine the version of the Java runtime".to_string())?;
+    let (_, compiler_major) = reported_java_version(&compiler_output, &["javac "])
+        .ok_or_else(|| "Cannot determine the version of the Java compiler".to_string())?;
+    if runtime_major != compiler_major {
+        return Err("The Java runtime and compiler must have the same major version".to_string());
+    }
     Ok(JavaInstall {
         executable: java,
-        version,
+        version: version.chars().take(300).collect(),
     })
+}
+
+fn reported_java_version<'a>(output: &'a str, prefixes: &[&str]) -> Option<(&'a str, u32)> {
+    output
+        .lines()
+        .map(str::trim)
+        .filter(|line| prefixes.iter().any(|prefix| line.starts_with(prefix)))
+        .find_map(|line| java_major(line).map(|major| (line, major)))
 }
 
 pub(super) fn run_probe(
@@ -1539,8 +1505,34 @@ mod tests {
         assert_eq!(java_major("openjdk version \"25-ea\""), Some(25));
     }
 
+    #[cfg(unix)]
+    fn fake_jdk(root: &Path, runtime: &str, compiler: &str) {
+        use std::os::unix::fs::PermissionsExt;
+
+        let bin = root.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        for (executable, version) in [
+            ("java", format!("openjdk version \"{runtime}\"")),
+            ("javac", format!("javac {compiler}")),
+        ] {
+            let path = bin.join(executable);
+            fs::write(&path, format!("#!/bin/sh\necho 'Launcher warning' >&2\necho '{version}'\n"))
+                .unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+
+    #[cfg(unix)]
     #[test]
-    fn managed_jdtls_runtime_selection_skips_an_older_project_jdk() {
+    fn managed_jdtls_runtime_selection_skips_old_and_mixed_installations_on_path() {
+        let root = temp_dir("compatible-server-jdk");
+        let old = root.join("old");
+        let mixed = root.join("mixed");
+        let current = root.join("current");
+        fake_jdk(&old, "21.0.9", "21.0.9");
+        fake_jdk(&mixed, "25.0.3", "21.0.9");
+        fake_jdk(&current, "25.0.3", "25.0.3");
+        let path = env::join_paths([old.join("bin"), mixed.join("bin"), current.join("bin")]).unwrap();
         let install = JdtlsInstall {
             home: PathBuf::from("/tool"),
             launcher: PathBuf::from("/tool/launcher.jar"),
@@ -1550,48 +1542,24 @@ mod tests {
         };
         let selected = select_compatible_jdtls_java(
             &install,
-            [
-                Ok(JavaInstall {
-                    executable: PathBuf::from("/jdk-21/bin/java"),
-                    version: "openjdk version \"21.0.9\" 2026-07-21".to_string(),
-                }),
-                Ok(JavaInstall {
-                    executable: PathBuf::from("/jdk-25/bin/java"),
-                    version: "openjdk version \"25.0.3\" 2026-04-21".to_string(),
-                }),
-            ],
+            jdk::homes([None, None], Some(&path)).map(|home| probe_jdk_home(&home)),
         )
         .unwrap();
-
-        assert_eq!(selected.executable, PathBuf::from("/jdk-25/bin/java"));
+        assert_eq!(selected.executable, current.join("bin/java").canonicalize().unwrap());
+        assert!(probe_jdk_home(&mixed)
+            .unwrap_err()
+            .contains("same major version"));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[cfg(unix)]
     #[test]
     fn configured_jdtls_runtime_home_is_probed_and_checked_against_the_server_floor() {
-        use std::os::unix::fs::PermissionsExt;
-
-        fn fake_jdk(root: &Path, version: &str) {
-            let bin = root.join("bin");
-            fs::create_dir_all(&bin).unwrap();
-            for executable in ["java", "javac"] {
-                let path = bin.join(executable);
-                fs::write(
-                    &path,
-                    format!("#!/bin/sh\necho 'openjdk version \"{version}\"'\n"),
-                )
-                .unwrap();
-                let mut permissions = fs::metadata(&path).unwrap().permissions();
-                permissions.set_mode(0o755);
-                fs::set_permissions(path, permissions).unwrap();
-            }
-        }
-
         let root = temp_dir("selected-server-jdk");
         let configured = root.join("runtime-25");
         let too_old = root.join("runtime-21");
-        fake_jdk(&configured, "25.0.3");
-        fake_jdk(&too_old, "21.0.9");
+        fake_jdk(&configured, "25.0.3", "25.0.3");
+        fake_jdk(&too_old, "21.0.9", "21.0.9");
         let install = JdtlsInstall {
             home: PathBuf::from("/tool"),
             launcher: PathBuf::from("/tool/launcher.jar"),

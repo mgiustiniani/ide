@@ -4,7 +4,7 @@ import type {
   HttpRequestMethod,
   HttpRequestResult,
 } from "@ide/contracts";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { OpenApiHttpOperation } from "./openapi";
 import { OpenApiParameterForm } from "./OpenApiParameterForm";
 
@@ -16,19 +16,10 @@ import { HttpAuthenticationFields } from "./HttpAuthenticationFields";
 import type { HttpAuthentication } from "./httpAuthentication";
 import type { HttpFileDocument, HttpRequestSource } from "./httpRequestFile";
 import { HttpCollectionsPanel } from "./HttpCollectionsPanel";
+import { HttpRequestLine } from "./HttpRequestLine";
 import { resolveHttpRequest } from "./httpLibrary";
 import type { useHttpClientLibrary } from "./useHttpClientLibrary";
 import { useOpenApiFileImport } from "./useOpenApiFileImport";
-
-const METHODS: readonly HttpRequestMethod[] = [
-  "GET",
-  "POST",
-  "PUT",
-  "PATCH",
-  "DELETE",
-  "HEAD",
-  "OPTIONS",
-];
 
 interface HttpClientPanelProps {
   oauthPort?: HttpClientPort;
@@ -85,7 +76,6 @@ export function HttpClientPanel({
   requestSource = null,
   supportsExplicitHttp11 = false,
 }: HttpClientPanelProps): JSX.Element {
-  const id = useId();
   const [environmentName, setEnvironmentName] = useState("");
   const environment = collections.library.environments.find(
     (entry) => entry.name === environmentName,
@@ -241,6 +231,27 @@ export function HttpClientPanel({
         </span>
       </header>
 
+      <HttpRequestLine method={method} url={url} busy={busy} onMethodChange={setMethod} onUrlChange={setUrl}
+        canSend={workspaceAvailable && Boolean(url.trim()) && !busy && !pendingParameters}
+        onSend={() => { void send(); }} />
+
+      {url.includes("{{") ? (
+        <p
+          aria-label="Resolved request URL"
+          className="break-all text-xs text-[var(--text-secondary)]"
+        >
+          {(() => {
+            try {
+              return `Resolved URL: ${resolveHttpRequest({ method, url, headers: [], body: "" }, environment).url}`;
+            } catch (error) {
+              return error instanceof Error
+                ? error.message
+                : "Select an environment to resolve this URL.";
+            }
+          })()}
+        </p>
+      ) : null}
+
       <HttpFileRequests
         document={activeDocument}
         getActiveDocument={getActiveDocument}
@@ -314,7 +325,7 @@ export function HttpClientPanel({
           )}
           <textarea
             aria-label="OpenAPI specification"
-            className="min-h-24 resize-y rounded border border-[var(--border-default)] bg-[var(--surface-primary)] p-2 font-mono text-xs text-[var(--text-primary)]"
+            className="min-h-24 resize-y ide-field p-2 font-mono text-xs text-[var(--text-primary)]"
             maxLength={1024 * 1024}
             placeholder={"openapi: 3.0.3\nservers:\n  - url: http://localhost:8080\npaths: {}"}
             spellCheck={false}
@@ -350,7 +361,7 @@ export function HttpClientPanel({
               <select
                 aria-label="OpenAPI operation"
                 disabled={!workspaceAvailable || openApiText !== loadedOpenApiText}
-                className="min-w-64 flex-1 rounded border border-[var(--border-default)] bg-[var(--surface-primary)] px-2 py-1 text-xs"
+                className="min-w-64 flex-1 ide-field px-2 py-1 text-xs"
                 value={selectedOpenApiOperation}
                 onChange={(event) =>
                   selectOpenApiOperation(
@@ -399,7 +410,7 @@ export function HttpClientPanel({
             <p
               role="alert"
               aria-label="OpenAPI import error"
-              className="text-xs text-[var(--text-danger)]"
+              className="text-xs text-[var(--danger-text)]"
             >
               {openApiError}
             </p>
@@ -413,71 +424,6 @@ export function HttpClientPanel({
           ) : null}
         </div>
       </details>
-
-      <form
-        className="flex min-w-0 shrink-0 flex-wrap gap-2"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void send();
-        }}
-      >
-        <label className="sr-only" htmlFor={`${id}-method`}>
-          HTTP method
-        </label>
-        <select
-          id={`${id}-method`}
-          aria-label="HTTP method"
-          className="rounded border border-[var(--border-default)] bg-[var(--surface-primary)] px-2 py-1 text-sm"
-          value={method}
-          onChange={(event) => setMethod(event.currentTarget.value as HttpRequestMethod)}
-        >
-          {METHODS.map((value) => (
-            <option key={value} value={value}>
-              {value}
-            </option>
-          ))}
-        </select>
-        <label className="sr-only" htmlFor={`${id}-url`}>
-          Request URL
-        </label>
-        <input
-          id={`${id}-url`}
-          aria-label="Request URL"
-          autoCapitalize="off"
-          autoComplete="url"
-          autoCorrect="off"
-          className="min-w-48 flex-1 rounded border border-[var(--border-default)] bg-[var(--surface-primary)] px-2 py-1 text-sm"
-          maxLength={8192}
-          placeholder="http://localhost:8080/api/hello"
-          spellCheck={false}
-          value={url}
-          onChange={(event) => setUrl(event.currentTarget.value)}
-        />
-        <button
-          type="submit"
-          className="rounded bg-[var(--accent-primary)] px-3 py-1 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"
-          disabled={!workspaceAvailable || !url.trim() || busy || pendingParameters}
-        >
-          {busy ? "Sending…" : "Send"}
-        </button>
-      </form>
-
-      {url.includes("{{") ? (
-        <p
-          aria-label="Resolved request URL"
-          className="break-all text-xs text-[var(--text-secondary)]"
-        >
-          {(() => {
-            try {
-              return `Resolved URL: ${resolveHttpRequest({ method, url, headers: [], body: "" }, environment).url}`;
-            } catch (error) {
-              return error instanceof Error
-                ? error.message
-                : "Select an environment to resolve this URL.";
-            }
-          })()}
-        </p>
-      ) : null}
 
       <OAuthAuthorizationPanel key={"browser:" + oauthReset} port={oauthPort}
         workspaceId={workspaceId} generation={generation} enabled={!busy && workspaceAvailable} onUseToken={setAuthentication} />
@@ -521,7 +467,7 @@ export function HttpClientPanel({
                       autoCapitalize="off"
                       autoComplete="off"
                       autoCorrect="off"
-                      className="min-w-24 flex-1 rounded border border-[var(--border-default)] bg-[var(--surface-primary)] px-2 py-1 text-xs"
+                      className="min-w-24 flex-1 ide-field px-2 py-1 text-xs"
                       placeholder="Content-Type"
                       spellCheck={false}
                       value={header.name}
@@ -535,7 +481,7 @@ export function HttpClientPanel({
                       autoCapitalize="off"
                       autoComplete="off"
                       autoCorrect="off"
-                      className="min-w-24 flex-[2] rounded border border-[var(--border-default)] bg-[var(--surface-primary)] px-2 py-1 text-xs"
+                      className="min-w-24 flex-[2] ide-field px-2 py-1 text-xs"
                       placeholder="application/json"
                       spellCheck={false}
                       value={header.value}
@@ -564,7 +510,7 @@ export function HttpClientPanel({
             <textarea
               aria-label="Request body"
               maxLength={1024 * 1024}
-              className="min-h-24 flex-1 resize-y rounded border border-[var(--border-default)] bg-[var(--surface-primary)] p-2 font-mono text-xs normal-case tracking-normal text-[var(--text-primary)] disabled:opacity-50"
+              className="min-h-24 flex-1 resize-y ide-field p-2 font-mono text-xs normal-case tracking-normal text-[var(--text-primary)] disabled:opacity-50"
               disabled={!bodyAllowed}
               placeholder={
                 bodyAllowed ? '{\n  "name": "example"\n}' : "This method does not send a body."
@@ -595,7 +541,7 @@ export function HttpClientPanel({
             </p>
           )}
           {error ? (
-            <p role="alert" className="rounded border border-[var(--border-danger)] p-2 text-sm">
+            <p role="alert" className="rounded border border-[var(--danger-text)] bg-[var(--danger-bg)] p-2 text-sm text-[var(--danger-text)]">
               {error}
             </p>
           ) : null}
@@ -621,7 +567,7 @@ export function HttpClientPanel({
                   ))}
                 </dl>
               </details>
-              <div className="min-h-0 flex-1 overflow-auto rounded border border-[var(--border-default)] bg-[var(--surface-primary)] p-2">
+              <div className="min-h-0 flex-1 overflow-auto rounded border border-[var(--border-default)] bg-[var(--surface-editor)] p-2">
                 {result.body.encoding === "base64" ? (
                   <p className="mb-1 text-xs text-[var(--text-secondary)]">
                     Binary response body shown as base64.

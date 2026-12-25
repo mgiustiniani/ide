@@ -1,0 +1,16 @@
+export const kotlinReviewLabels = {
+  renameSymbol: { title: "Review Kotlin Rename", action: "Kotlin rename", undo: "Undo Kotlin Rename" },
+  moveDeclaration: { title: "Review Kotlin Move", action: "Kotlin move", undo: "Undo Kotlin Move" },
+  safeDelete: { title: "Review Kotlin Safe Delete", action: "Kotlin deletion", undo: "Undo Kotlin Safe Delete" },
+  extractVariable: { title: "Review Kotlin Extract Variable", action: "Kotlin variable extraction", undo: "Undo Kotlin Extract Variable" },
+  extractMethod: { title: "Review Kotlin Extract Method", action: "Kotlin method extraction", undo: "Undo Kotlin Extract Method" },
+  inlineVariable: { title: "Review Kotlin Inline Variable", action: "Kotlin variable inlining", undo: "Undo Kotlin Inline Variable" },
+  "changeSignature.changeReturnType": { title: "Review Kotlin Return Type", action: "Kotlin return type change", undo: "Undo Kotlin Return Type Change" },
+  "changeSignature.changeParameterType": { title: "Review Kotlin Parameter Type", action: "Kotlin parameter type change", undo: "Undo Kotlin Parameter Type Change" },
+  "changeSignature.removeParameter": { title: "Review Kotlin Remove Parameter", action: "Kotlin parameter removal", undo: "Undo Kotlin Remove Parameter" },
+  "changeSignature.addParameter": { title: "Review Kotlin Add Parameter", action: "Kotlin parameter addition", undo: "Undo Kotlin Add Parameter" },
+  "changeSignature.reorderParameters": { title: "Review Kotlin Parameter Order", action: "Kotlin parameter reorder", undo: "Undo Kotlin Parameter Reorder" },
+  inlineMethod: { title: "Review Kotlin Inline Method", action: "Kotlin method inlining", undo: "Undo Kotlin Inline Method" },
+  organizeImports: { title: "Review Kotlin Imports", action: "Kotlin import organization", undo: "Undo Kotlin Import Organization" },
+  formatFile: { title: "Review Kotlin Formatting", action: "Kotlin formatting", undo: "Undo Kotlin Formatting" },
+} as const;

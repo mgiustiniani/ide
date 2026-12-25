@@ -11,6 +11,7 @@ import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
+import java.sql.Savepoint;
 import java.sql.Statement;
 import java.sql.PreparedStatement;
 import java.sql.SQLFeatureNotSupportedException;
@@ -22,7 +23,12 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.NavigableMap;
 import java.util.Properties;
+import java.util.TreeMap;
+import java.util.UUID;
+import java.util.HashSet;
+import java.util.Set;
 
 /** Private, one-operation JDBC bridge. All connection secrets arrive through stdin. */
 public final class IdeDatabaseBridge {
@@ -58,7 +64,7 @@ public final class IdeDatabaseBridge {
         if (args[0].equals("session")) {
           session(connection, input);
         } else if (args[0].equals("inspect")) {
-          OUTPUT.println(inspect(connection.getMetaData()));
+          OUTPUT.println(inspect(connection.getMetaData(), new HashSet<>()));
         } else {
           OUTPUT.println(execute(connection, sql, parameters));
         }
@@ -76,15 +82,15 @@ public final class IdeDatabaseBridge {
     }
   }
 
-  private static String transactionState(Connection connection, int statements) throws Exception {
+  private static String transactionState(Connection connection, int statements, Savepoints savepoints) throws Exception {
     DatabaseMetaData metadata = connection.getMetaData();
     return "{\"autoCommit\":" + connection.getAutoCommit() +
         ",\"supportsTransactions\":" + metadata.supportsTransactions() +
         ",\"ddlCausesCommit\":" + metadata.dataDefinitionCausesTransactionCommit() +
-        ",\"statementsSinceBoundary\":" + statements + "}";
+        ",\"statementsSinceBoundary\":" + statements + savepoints.state() + "}";
   }
-  private static void sessionReply(Connection connection, long sequence, int statements, String result, String error, String sqlState) throws Exception {
-    StringBuilder reply = new StringBuilder("{\"sequence\":" + sequence + ",\"session\":" + transactionState(connection, statements));
+  private static void sessionReply(Connection connection, long sequence, int statements, Savepoints savepoints, String result, String error, String sqlState) throws Exception {
+    StringBuilder reply = new StringBuilder("{\"sequence\":" + sequence + ",\"session\":" + transactionState(connection, statements, savepoints));
     if (error == null) reply.append(",\"result\":").append(result);
     else { reply.append(",\"error\":"); appendString(reply, error); reply.append(",\"sqlState\":"); appendString(reply, sqlState == null ? "" : sqlState); }
     OUTPUT.println(reply.append('}'));
@@ -93,8 +99,10 @@ public final class IdeDatabaseBridge {
   /** One connection belongs to this worker until explicit close or transport EOF. */
   private static void session(Connection connection, BufferedReader input) throws Exception {
     int statements = 0;
+    Savepoints savepoints = new Savepoints(connection);
+    Set<IdeJdbcIndexes.Table> schemaTables = new HashSet<>();
     try {
-      sessionReply(connection, 0, statements, inspect(connection.getMetaData()), null, null);
+      sessionReply(connection, 0, statements, savepoints, inspect(connection.getMetaData(), schemaTables), null, null);
       long expected = 1;
       for (;;) {
         String sequenceText = input.readLine();
@@ -107,7 +115,11 @@ public final class IdeDatabaseBridge {
         try {
           String result;
           switch (operation) {
-            case "inspect": result = inspect(connection.getMetaData()); break;
+            case "inspect": result = inspect(connection.getMetaData(), schemaTables); break;
+            case "indexes":
+              IdeJdbcIndexes.Table table = new IdeJdbcIndexes.Table(readField(input), readField(input), readField(input));
+              if (!schemaTables.contains(table)) throw new ParameterException("Refresh the schema before inspecting this table's indexes.");
+              result = IdeJdbcIndexes.inspect(connection.getMetaData(), table); break;
             case "execute":
               String sql = readField(input);
               List<Parameter> parameters = readParameters(input);
@@ -124,36 +136,115 @@ public final class IdeDatabaseBridge {
               result = "{\"outcome\":\"transaction-started\"}"; break;
             case "commit":
               if (connection.getAutoCommit()) throw new ParameterException("Begin a manual transaction before committing.");
-              connection.commit(); statements = 0;
+              connection.commit(); statements = 0; savepoints.clear();
               result = "{\"outcome\":\"committed\"}"; break;
             case "rollback":
               if (connection.getAutoCommit()) throw new ParameterException("Begin a manual transaction before rolling back.");
-              connection.rollback(); statements = 0;
+              connection.rollback(); statements = 0; savepoints.clear();
               result = "{\"outcome\":\"rolled-back\"}"; break;
             case "auto-commit":
-              if (statements != 0) throw new ParameterException("Commit or roll back before enabling auto-commit.");
+              if (statements != 0 || !savepoints.isEmpty()) throw new ParameterException("Commit or roll back before enabling auto-commit.");
               connection.setAutoCommit(true);
               result = "{\"outcome\":\"auto-commit-enabled\"}"; break;
+            case "savepoint":
+              result = savepoints.create(); break;
+            case "rollback-to":
+            case "release":
+              result = savepoints.apply(operation, readSavepointId(input)); break;
             case "close":
               boolean rollback = !connection.getAutoCommit();
               if (rollback) connection.rollback();
-              String state = transactionState(connection, 0);
+              savepoints.clear();
+              String state = transactionState(connection, 0, savepoints);
               connection.close();
               OUTPUT.println("{\"sequence\":" + sequence + ",\"session\":" + state + ",\"result\":{\"closed\":true,\"rollbackConfirmed\":" + rollback + "}}");
               OUTPUT.flush(); return;
             default: throw new IllegalArgumentException();
           }
-          sessionReply(connection, sequence, statements, result, null, null);
+          sessionReply(connection, sequence, statements, savepoints, result, null, null);
         } catch (ParameterException error) {
-          sessionReply(connection, sequence, statements, null, error.getMessage(), null);
+          sessionReply(connection, sequence, statements, savepoints, null, error.getMessage(), null);
         } catch (SQLException error) {
-          sessionReply(connection, sequence, statements, null, "The JDBC provider could not complete the database operation.", error.getSQLState());
+          sessionReply(connection, sequence, statements, savepoints, null, "The JDBC provider could not complete the database operation.", error.getSQLState());
         }
       }
     } finally {
       if (!connection.isClosed() && !connection.getAutoCommit()) {
         try { connection.rollback(); } catch (SQLException ignored) { }
       }
+    }
+  }
+
+  private static int readSavepointId(BufferedReader input) throws Exception {
+    String line = input.readLine();
+    if (line == null || !line.matches("[1-9][0-9]{0,9}")) throw new IllegalArgumentException();
+    return Integer.parseInt(line);
+  }
+
+  /** Owns JDBC handles for a single connection. Renderer identifiers never become SQL names. */
+  private static final class Savepoints {
+    private static final int LIMIT = 16;
+    private final Connection connection;
+    private final boolean supported;
+    private final NavigableMap<Integer, Savepoint> handles = new TreeMap<Integer, Savepoint>();
+    private int nextId = 1;
+
+    Savepoints(Connection connection) {
+      this.connection = connection;
+      this.supported = supportsSavepoints(connection);
+    }
+
+    private static boolean supportsSavepoints(Connection connection) {
+      try {
+        DatabaseMetaData metadata = connection.getMetaData();
+        return metadata.supportsTransactions() && metadata.supportsSavepoints();
+      } catch (SQLException | AbstractMethodError ignored) {
+        return false;
+      }
+    }
+
+    boolean isEmpty() { return handles.isEmpty(); }
+    void clear() { handles.clear(); }
+    String state() {
+      return supported ? ",\"savepoints\":" + handles.navigableKeySet().toString() : "";
+    }
+
+    private void requireTransaction() throws SQLException, ParameterException {
+      if (!supported || connection.getAutoCommit()) {
+        throw new ParameterException("Savepoints require a supported manual transaction.");
+      }
+    }
+
+    String create() throws SQLException, ParameterException {
+      requireTransaction();
+      if (handles.size() >= LIMIT || nextId == Integer.MAX_VALUE) {
+        throw new ParameterException("Commit, roll back, or release a savepoint before creating another.");
+      }
+      String name = "IDE_SP_" + UUID.randomUUID().toString().replace("-", "");
+      Savepoint savepoint = connection.setSavepoint(name);
+      int id = nextId++;
+      handles.put(id, savepoint);
+      return result("savepoint-created", id);
+    }
+
+    String apply(String operation, int id) throws SQLException, ParameterException {
+      requireTransaction();
+      Savepoint selected = handles.get(id);
+      if (selected == null) throw new ParameterException("That savepoint is no longer available.");
+      boolean release = operation.equals("release");
+      try {
+        if (release) connection.releaseSavepoint(selected);
+        else connection.rollback(selected);
+      } catch (SQLException error) {
+        clear();
+        throw new ParameterException("The JDBC provider could not confirm the savepoint operation. The savepoint list was cleared.");
+      }
+      handles.tailMap(id, release).clear();
+      return result(release ? "savepoint-released" : "savepoint-rolled-back", id);
+    }
+
+    private static String result(String outcome, int id) {
+      return "{\"outcome\":\"" + outcome + "\",\"savepointId\":" + id + "}";
     }
   }
 
@@ -167,7 +258,7 @@ public final class IdeDatabaseBridge {
     final String type, value;
     Parameter(String type, String value) { this.type = type; this.value = value; }
   }
-  private static final class ParameterException extends Exception {
+  static final class ParameterException extends Exception {
     ParameterException(String message) { super(message); }
   }
   private static List<Parameter> readParameters(BufferedReader input) throws Exception {
@@ -222,7 +313,8 @@ public final class IdeDatabaseBridge {
     }
   }
 
-  private static String inspect(DatabaseMetaData metadata) throws Exception {
+  private static String inspect(DatabaseMetaData metadata, Set<IdeJdbcIndexes.Table> schemaTables) throws Exception {
+    Set<IdeJdbcIndexes.Table> captured = new HashSet<>();
     StringBuilder output = new StringBuilder("{\"productName\":");
     appendString(output, limited(metadata.getDatabaseProductName(), 256));
     output.append(",\"productVersion\":");
@@ -243,12 +335,14 @@ public final class IdeDatabaseBridge {
     output.append(",\"currentCatalog\":");
     appendNullableString(output, catalog);
     output.append(",\"estimatedPlanDialect\":");
-    appendNullableString(output, estimatedPlanDialect(metadata));
+    IdeSqlPlans.Dialect dialect = IdeSqlPlans.detect(metadata);
+    appendNullableString(output, dialect == null ? null : dialect.id);
     output.append(",\"tables\":[");
     boolean truncated = false;
     int tableCount = 0;
     try (ResultSet tables = metadata.getTables(null, null, "%", new String[] {"TABLE", "VIEW"})) {
       while (tables.next()) {
+        String tableCatalog = tables.getString("TABLE_CAT");
         String schema = tables.getString("TABLE_SCHEM");
         String name = tables.getString("TABLE_NAME");
         String type = tables.getString("TABLE_TYPE");
@@ -258,10 +352,12 @@ public final class IdeDatabaseBridge {
           break;
         }
         if (tableCount > 0) output.append(',');
+        IdeJdbcIndexes.Table identity = new IdeJdbcIndexes.Table(tableCatalog, schema, name);
+        if (identity.inspectable()) captured.add(identity);
         output.append("{\"catalog\":");
-        appendNullableString(output, limited(tables.getString("TABLE_CAT"), MAX_NAME_CHARS));
+        appendNullableString(output, optionalIdentifier(tableCatalog));
         output.append(",\"schema\":");
-        appendNullableString(output, limited(schema, MAX_NAME_CHARS));
+        appendNullableString(output, optionalIdentifier(schema));
         output.append(",\"name\":");
         appendString(output, limited(name, MAX_NAME_CHARS));
         output.append(",\"tableType\":");
@@ -270,8 +366,10 @@ public final class IdeDatabaseBridge {
         boolean columnsTruncated = false;
         int columnCount = 0;
         try (ResultSet columns = metadata.getColumns(
-            tables.getString("TABLE_CAT"), schema, name, "%")) {
+            tableCatalog, schema, name, "%")) {
           while (columns.next()) {
+            if (!identity.equals(new IdeJdbcIndexes.Table(columns.getString("TABLE_CAT"),
+                columns.getString("TABLE_SCHEM"), columns.getString("TABLE_NAME")))) continue;
             String columnName = columns.getString("COLUMN_NAME");
             String typeName = columns.getString("TYPE_NAME");
             if (columnCount >= MAX_COLUMNS || output.length() >= MAX_RESULT_CHARS) {
@@ -296,87 +394,38 @@ public final class IdeDatabaseBridge {
     }
     output.append("],\"truncated\":").append(truncated).append('}');
     if (output.length() > MAX_RESULT_CHARS + 16_384) throw new IllegalStateException();
+    schemaTables.clear();
+    schemaTables.addAll(captured);
     return output.toString();
   }
 
-  private static String estimatedPlanDialect(DatabaseMetaData metadata) throws SQLException {
-    return "H2".equals(metadata.getDatabaseProductName()) && metadata.getDatabaseMajorVersion() == 2 ? "h2" : null;
-  }
-
-  /** Admission fence for one H2 statement, not a SQL parser or semantic model. */
-  private static void requireSingleH2Statement(String sql) throws ParameterException {
-    boolean terminated = false;
-    String first = null;
-    for (int i = 0; i < sql.length();) {
-      char c = sql.charAt(i);
-      char next = i + 1 < sql.length() ? sql.charAt(i + 1) : 0;
-      if (Character.isWhitespace(c)) { i++; continue; }
-      if ((c == '-' && next == '-') || (c == '/' && next == '/')) {
-        i += 2;
-        while (i < sql.length() && sql.charAt(i) != '\n' && sql.charAt(i) != '\r') i++;
-        continue;
-      }
-      if (c == '/' && next == '*') {
-        int depth = 1; i += 2;
-        while (i < sql.length() && depth > 0) {
-          if (i + 1 < sql.length() && sql.charAt(i) == '/' && sql.charAt(i+1) == '*') { depth++; i += 2; }
-          else if (i + 1 < sql.length() && sql.charAt(i) == '*' && sql.charAt(i+1) == '/') { depth--; i += 2; }
-          else i++;
-        }
-        if (depth != 0) throw new ParameterException("Close the SQL comment before estimating a plan.");
-        continue;
-      }
-      if (terminated) throw new ParameterException("Estimate one SQL statement at a time.");
-      if (first == null) {
-        int start = i;
-        while (i < sql.length() && ((sql.charAt(i) >= 'a' && sql.charAt(i) <= 'z') || (sql.charAt(i) >= 'A' && sql.charAt(i) <= 'Z'))) i++;
-        first = sql.substring(start, i).toUpperCase(java.util.Locale.ROOT);
-        if (!java.util.Arrays.asList("SELECT", "WITH", "TABLE", "VALUES", "INSERT", "UPDATE", "DELETE", "MERGE").contains(first))
-          throw new ParameterException("Estimate a query or INSERT, UPDATE, DELETE or MERGE statement; do not include EXPLAIN or ANALYZE.");
-        continue;
-      }
-      if (c == ';') { terminated = true; i++; continue; }
-      if (c == '\'' || c == '"' || c == '`') {
-        char quote = c; boolean closed = false; i++;
-        while (i < sql.length()) {
-          if (sql.charAt(i++) == quote) {
-            if (i < sql.length() && sql.charAt(i) == quote) { i++; continue; }
-            closed = true; break;
-          }
-        }
-        if (!closed) throw new ParameterException("Close the SQL string or identifier before estimating a plan.");
-        continue;
-      }
-      if (c == '$' && next == '$') {
-        // H2 identifiers can contain dollar signs. Requiring the documented
-        // preceding whitespace prevents treating an identifier suffix as a string.
-        if (i == 0 || !Character.isWhitespace(sql.charAt(i-1)))
-          throw new ParameterException("Separate dollar-quoted strings from preceding tokens with whitespace.");
-        int end = sql.indexOf("$$", i+2);
-        if (end < 0) throw new ParameterException("Close the dollar-quoted SQL string before estimating a plan.");
-        i = end+2; continue;
-      }
-      i++;
-    }
-    if (first == null) throw new ParameterException("Enter one SQL statement to estimate its plan.");
-  }
-
   private static String explain(Connection connection, String sql, List<Parameter> parameters) throws Exception {
-    if (!"h2".equals(estimatedPlanDialect(connection.getMetaData())))
-      throw new ParameterException("Estimated query plans are unavailable for this JDBC provider.");
-    // Compatibility modes have different lexical rules. Recheck the live mode on
-    // every request because the SQL console can change it after schema inspection.
-    try (Statement statement = connection.createStatement()) {
-      statement.setQueryTimeout(25);
-      try (ResultSet result = statement.executeQuery("SELECT SETTING_VALUE FROM INFORMATION_SCHEMA.SETTINGS WHERE SETTING_NAME = 'MODE'")) {
-        if (!result.next() || !"REGULAR".equals(result.getString(1)))
-          throw new ParameterException("Estimated query plans currently require H2 REGULAR mode.");
-      }
+    IdeSqlPlans.Dialect dialect = IdeSqlPlans.detect(connection.getMetaData());
+    if (dialect == null) throw new ParameterException("Estimated query plans are unavailable for this JDBC provider.");
+    switch (dialect) {
+      case H2:
+        IdeSqlPlans.requireH2RegularMode(connection);
+        IdeSqlPlans.requireSingleH2Statement(sql);
+        break;
+      case SQLITE:
+        IdeSqlPlans.requireSingleSqliteStatement(sql);
+        if (parameters == null) parameters = java.util.Collections.emptyList();
+        break;
+      case POSTGRESQL:
+        return planResponse(dialect, explainPostgresql(connection, dialect.prefix, sql, parameters));
     }
-    requireSingleH2Statement(sql);
-    // PLAN FOR fixes the grammar to the estimated form. User SQL cannot promote
-    // this operation to EXPLAIN ANALYZE. Typed parameters still use JDBC binding.
-    return "{\"planDialect\":\"h2\",\"query\":" + execute(connection, "EXPLAIN PLAN FOR " + sql, parameters) + "}";
+    return planResponse(dialect, execute(connection, dialect.prefix + sql, parameters));
+  }
+
+  private static String explainPostgresql(Connection connection, String prefix, String sql,
+      List<Parameter> parameters) throws Exception {
+    String statement = IdePostgresqlPlan.admit(connection, prefix, sql);
+    List<Parameter> bindings = parameters == null ? java.util.Collections.emptyList() : parameters;
+    return IdePostgresqlPlan.estimate(connection, () -> execute(connection, statement, bindings));
+  }
+
+  private static String planResponse(IdeSqlPlans.Dialect dialect, String query) {
+    return "{\"planDialect\":\"" + dialect.id + "\",\"query\":" + query + "}";
   }
 
   private static String execute(Connection connection, String sql, List<Parameter> parameters) throws Exception {
@@ -485,7 +534,11 @@ public final class IdeDatabaseBridge {
     return value.length() <= maximum ? value : value.substring(0, maximum);
   }
 
-  private static void appendNullableString(StringBuilder output, String value) {
+  private static String optionalIdentifier(String value) {
+    return value == null || value.isEmpty() ? null : limited(value, MAX_NAME_CHARS);
+  }
+
+  static void appendNullableString(StringBuilder output, String value) {
     if (value == null) output.append("null");
     else appendString(output, value);
   }

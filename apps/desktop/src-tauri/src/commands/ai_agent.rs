@@ -643,9 +643,10 @@ fn trim_jsonl_line(mut line: &[u8]) -> &[u8] {
 }
 
 pub(crate) fn list_pi_agent_commands_at(workspace_root: PathBuf) -> Result<Value, String> {
+    let installed_pi = find_workspace_pi(&workspace_root).ok();
     list_pi_agent_commands_impl(
         workspace_root,
-        || find_executable_in_path("pi"),
+        || installed_pi,
         run_pi_rpc_get_commands_process,
     )
 }
@@ -1186,8 +1187,21 @@ pub(crate) fn pi_rpc_session_id_for_workspace_id(workspace_id: &str) -> String {
     format!("ide-{workspace_id}")
 }
 
-pub(crate) fn find_pi_executable() -> Result<PathBuf, String> {
-    find_executable_in_path("pi").ok_or_else(|| "pi CLI was not found on PATH".to_string())
+pub(super) const PI_EXECUTABLE_UNAVAILABLE: &str = "The installed Pi executable is unavailable.";
+
+pub(super) fn find_workspace_pi(workspace: &Path) -> Result<PathBuf, String> {
+    #[cfg(target_os = "linux")]
+    let executable = env::var_os("PATH").and_then(|search_path| {
+        super::installed_agent::candidates("pi", workspace, &search_path)
+            .next()
+            .map(|(path, _)| path)
+    });
+    #[cfg(not(target_os = "linux"))]
+    let executable = {
+        let _ = workspace;
+        find_executable_in_path("pi")
+    };
+    executable.ok_or_else(|| PI_EXECUTABLE_UNAVAILABLE.to_string())
 }
 
 fn new_rpc_request_id() -> String {
@@ -2320,12 +2334,10 @@ fn executable_names(program: &str) -> Vec<OsString> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::{Mutex, OnceLock};
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    fn test_lock() -> std::sync::MutexGuard<'static, ()> {
-        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-        LOCK.get_or_init(|| Mutex::new(())).lock().unwrap()
+    fn test_lock() -> crate::test_environment::EnvironmentGuard<'static> {
+        crate::test_environment::environment_lock()
     }
 
     fn temp_settings_path() -> PathBuf {

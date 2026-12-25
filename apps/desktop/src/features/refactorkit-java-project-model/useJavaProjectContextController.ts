@@ -8,9 +8,12 @@ import type {
   JavaProjectLanguageSettingsRequest,
   JavaProjectLanguageSettingsResult,
   JavaSavedSourceRecoveryRequest,
+  JavaProjectDependencyCyclesResult,
 } from "@ide/contracts";
 import type { JavaProjectContextPort } from "@ide/web-core";
-import { isJavaGradleSettings } from "@ide/contracts";
+import {
+  captureJavaProjectOperationContext, isJavaGradleSettings, supportsDependencyCycleContext,
+} from "@ide/contracts";
 import {
   changedSavedJvmBuildInput,
   jvmProjectBuildInputMatcher,
@@ -61,6 +64,7 @@ export interface JavaProjectContextController {
   getContextRevision(): number;
   engineVersion: string | null;
   isBusy: boolean;
+  isDiscoveringCapabilities?: boolean;
   isSynchronizing(): boolean;
   error: string | null;
   message: string | null;
@@ -100,6 +104,7 @@ export interface JavaProjectContextController {
   ): Promise<JavaEffectiveProjectContext>;
   evaluateGradle(): Promise<void>;
   applyLanguageSettings(): Promise<JavaProjectLanguageSettingsResult | null>;
+  inspectDependencyCycles?(providerId: string, signal?: AbortSignal): Promise<JavaProjectDependencyCyclesResult | null>;
   inspectSource(
     providerId: string | undefined,
     moduleId: string,
@@ -115,6 +120,7 @@ interface Dependencies {
   port: JavaProjectContextPort;
   workspaceId: string | null;
   generation: number;
+  isDiscoveringCapabilities?: boolean;
   supportsProviderQualifiedSourceAssociation?: boolean;
   supportsJavaProjectContextV7?: boolean;
   supportsAggregateGradleCompositeIdentity?: boolean;
@@ -854,6 +860,7 @@ export function useJavaProjectContextController(deps: Dependencies): JavaProject
   );
   const synchronizeAggregate = useCallback(
     async (evaluateGradle = false) => {
+      if (evaluateGradle && latest.current.isDiscoveringCapabilities) return;
       const requirement = pendingProjectSync.current;
       const clearSyncRequirement = (context: JavaEffectiveProjectContext) => {
         const published = publishedContext.current;
@@ -918,19 +925,25 @@ export function useJavaProjectContextController(deps: Dependencies): JavaProject
     ],
   );
   refreshSourceContext.current = () => synchronizeAggregate();
-  const applyLanguageSettings = useCallback(async () => {
+  const capturePublishedContext = useCallback(() => {
     const published = publishedContext.current;
+    if (!published || !context || published.context !== context) return null;
     const isCurrent = () => {
       const current = latest.current, workspace = current.getWorkspaceContext();
-      return published !== null && context !== null &&
-        publishedContext.current === published && published.context === context &&
+      return publishedContext.current === published &&
         published.revision === revision.current && published.port === current.port &&
         published.workspaceId === current.workspaceId && published.generation === current.generation &&
         workspace.workspaceId === published.workspaceId && workspace.generation === published.generation &&
         !workspace.isSwitching && !workspace.isMetadataLoading &&
         JSON.stringify(settingsRef.current) === signature;
     };
-    if (!context || !published || !published.port.applyLanguageSettings || !isCurrent()) return null;
+    return isCurrent() ? { published, context, isCurrent } : null;
+  }, [context, signature]);
+  const applyLanguageSettings = useCallback(async () => {
+    const selection = capturePublishedContext();
+    if (!selection) return null;
+    const { published, context, isCurrent } = selection;
+    if (!published.port.applyLanguageSettings) return null;
     const request: JavaProjectLanguageSettingsRequest = {
       workspaceId: published.workspaceId,
       generation: published.generation,
@@ -959,7 +972,40 @@ export function useJavaProjectContextController(deps: Dependencies): JavaProject
       }
       return null;
     }
-  }, [context, settings.projectPath, signature]);
+  }, [capturePublishedContext, setMessage, settings.projectPath]);
+
+  const inspectDependencyCycles = useCallback(async (providerId: string, signal?: AbortSignal) => {
+    const selection = capturePublishedContext();
+    if (!selection || signal?.aborted || pendingProjectSync.current || busy.current) return null;
+    const { published, context, isCurrent } = selection;
+    if (!published.port.inspectDependencyCycles ||
+        !supportsDependencyCycleContext(context.schemaVersion, providerId) ||
+        !context.providers.some(provider => provider.providerId === providerId && provider.status === "available"))
+      return null;
+    const projectContext = captureJavaProjectOperationContext(
+      { settings: settingsRef.current, context }, { allowUnqualifiedSemanticAnalysis: true },
+    );
+    if (!projectContext) return null;
+    const request = {
+      projectContext, workspaceId: published.workspaceId, generation: published.generation, providerId,
+      requestId: `java-dependency-cycles-${++sequence.current}`,
+    };
+    try {
+      const result = await (signal ? published.port.inspectDependencyCycles(request, signal)
+        : published.port.inspectDependencyCycles(request));
+      if (!result || !isCurrent() || pendingProjectSync.current) return null;
+      if (result.workspaceId !== request.workspaceId || result.generation !== request.generation ||
+          result.requestId !== request.requestId || result.providerId !== providerId ||
+          result.projectPath !== projectContext.projectPath ||
+          result.snapshotHash !== projectContext.snapshotHash || result.contextHash !== projectContext.contextHash ||
+          result.contextSchemaVersion !== projectContext.contextSchemaVersion)
+        throw new Error("The dependency-cycle reply belongs to another project context.");
+      return result;
+    } catch (error) {
+      if (!isCurrent() || pendingProjectSync.current) return null;
+      throw error;
+    }
+  }, [capturePublishedContext]);
 
   const recoverSavedSources = useCallback<
     NonNullable<JavaProjectContextController["recoverSavedSources"]>
@@ -1021,6 +1067,7 @@ export function useJavaProjectContextController(deps: Dependencies): JavaProject
     getContextRevision,
     engineVersion: context ? observed!.engineVersion : null,
     isBusy,
+    isDiscoveringCapabilities: deps.isDiscoveringCapabilities,
     isSynchronizing,
     error,
     message: notice?.message ?? null,
@@ -1036,6 +1083,7 @@ export function useJavaProjectContextController(deps: Dependencies): JavaProject
       return stopWatching();
     },
     applyLanguageSettings,
+    inspectDependencyCycles: deps.port.inspectDependencyCycles ? inspectDependencyCycles : undefined,
     retireContext,
     synchronize: async (expected) => {
       if (expected) {

@@ -48,6 +48,7 @@ import type {
   LanguageSessionPort,
 } from "@ide/web-core/ports";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { watchInitialJavaDiagnostics } from "./initialJavaDiagnostics";
 
 function copyCodeActionsRequest(request: JavaCodeActionsRequest): JavaCodeActionsRequest {
   return {
@@ -170,7 +171,16 @@ type SynchronizedJavaDocument = {
   pendingVersion?: number;
   changeQueue: Promise<void>;
   changeTimer?: ReturnType<typeof setTimeout>;
+  cancelInitialDiagnostics?: () => void;
+  initialDiagnosticsMissing?: boolean;
 };
+
+function retireInitialDiagnostics(document: SynchronizedJavaDocument | undefined): void {
+  if (!document) return;
+  document.cancelInitialDiagnostics?.();
+  document.cancelInitialDiagnostics = undefined;
+  document.initialDiagnosticsMissing = undefined;
+}
 
 type SemanticWorkspaceFrame = {
   documents: Map<string, { uri: string; version: number; text: string }>;
@@ -388,10 +398,12 @@ export function useJavaLanguageController(
 
   const clearDiagnostics = useCallback((path?: string): void => {
     if (path) {
+      retireInitialDiagnostics(documentsRef.current.get(path));
       for (const [key, event] of diagnosticsRef.current) {
         if (event.document.path === path) diagnosticsRef.current.delete(key);
       }
     } else {
+      for (const document of documentsRef.current.values()) retireInitialDiagnostics(document);
       diagnosticsRef.current.clear();
     }
     if (mountedRef.current) setDiagnosticsRevision((revision) => revision + 1);
@@ -402,6 +414,7 @@ export function useJavaLanguageController(
     documentTopologyRevisionRef.current += 1;
     for (const document of documentsRef.current.values()) {
       if (document.changeTimer) clearTimeout(document.changeTimer);
+      retireInitialDiagnostics(document);
       document.open = false;
     }
     syncEpochRef.current += 1;
@@ -694,6 +707,7 @@ export function useJavaLanguageController(
       }
       if (document.closePromise) return document.closePromise;
       if (document.changeTimer) clearTimeout(document.changeTimer);
+      retireInitialDiagnostics(document);
       documentTopologyRevisionRef.current += 1;
       document.closing = true;
       publishSemanticRevision();
@@ -951,6 +965,7 @@ export function useJavaLanguageController(
           // Explicitly reject older evidence. Unversioned provider events are receipt-associated
           // with the synchronized version by the adapter before crossing this port.
           if (previous && event.document.version < previous.document.version) return;
+          retireInitialDiagnostics(document);
           diagnosticsRef.current.set(key, event);
           if (mountedRef.current) setDiagnosticsRevision((revision) => revision + 1);
         },
@@ -958,6 +973,36 @@ export function useJavaLanguageController(
     },
     [applyStatus],
   );
+
+  const validateInitialDiagnostics = useCallback(async (document: SynchronizedJavaDocument): Promise<void> => {
+    const port = dependenciesRef.current.documentSync;
+    if (!port.revalidate) return;
+    const { workspaceId, path, uri, sentVersion: version } = document;
+    const editorLifetime = dependenciesRef.current.getEditorState().bufferLifetimes.get(path);
+    const revalidate = port.revalidate.bind(port, { document: { workspaceId, path, uri, version } });
+    const isWaiting = () => {
+      const current = statusRef.current;
+      const editor = dependenciesRef.current.getEditorState();
+      return mountedRef.current && current?.workspaceId === workspaceId &&
+        current.generation === document.generation && READY_SESSION_STATES.has(current.state) &&
+        current.capabilities.diagnostics && documentsRef.current.get(path) === document &&
+        document.syncEpoch === syncEpochRef.current && document.open && !document.closing &&
+        !closingPathsRef.current.has(path) && document.version === version &&
+        editorLifetime !== undefined && editor.bufferLifetimes.get(path) === editorLifetime &&
+        editor.contents[path] === document.text &&
+        !diagnosticsRef.current.has(`${current.provider}\u0000${path}`);
+    };
+    try {
+      await revalidate();
+    } catch {
+      console.warn("[App] Initial Java document validation failed", { path });
+    }
+    if (!isWaiting()) return;
+    document.cancelInitialDiagnostics = watchInitialJavaDiagnostics(isWaiting, revalidate, () => {
+      document.initialDiagnosticsMissing = true;
+      setDiagnosticsRevision((revision) => revision + 1);
+    });
+  }, []);
 
   const activate = useCallback(
     async (path: string, text: string): Promise<void> => {
@@ -999,6 +1044,7 @@ export function useJavaLanguageController(
           existing.text = text;
           existing.pendingText = text;
           existing.pendingVersion = existing.version;
+          clearDiagnostics(path);
           publishSemanticRevision();
           await flushCurrentDocument(path);
         }
@@ -1165,13 +1211,7 @@ export function useJavaLanguageController(
           }
           document.open = true;
           publishSemanticRevision();
-          try {
-            await dependenciesRef.current.documentSync.revalidate?.({
-              document: { workspaceId: document.workspaceId, path, uri: document.uri, version: document.sentVersion },
-            });
-          } catch {
-            console.warn("[App] Initial Java document validation failed", { path });
-          }
+          await validateInitialDiagnostics(document);
           if (document.pendingText !== undefined) {
             document.changeTimer = setTimeout(() => {
               document.changeTimer = undefined;
@@ -1203,7 +1243,7 @@ export function useJavaLanguageController(
         if (startupsRef.current.get(startupKey) === startup) startupsRef.current.delete(startupKey);
       }
     },
-    [applyStatus, flushCurrentDocument, publishSemanticRevision],
+    [applyStatus, clearDiagnostics, flushCurrentDocument, publishSemanticRevision, validateInitialDiagnostics],
   );
 
   const queueChange = useCallback(
@@ -2410,7 +2450,10 @@ export function useJavaLanguageController(
       : [];
     return {
       activeDiagnostics: activeEvents.flatMap((event) => event.diagnostics),
-      diagnosticUnavailableMessage: activeEvents.find((event) => event.unavailableReason)?.unavailableReason,
+      diagnosticUnavailableMessage: activeEvents.find((event) => event.unavailableReason)?.unavailableReason ??
+        (semanticDocument?.initialDiagnosticsMissing
+          ? "JDT LS has not reported diagnostics for this file. Refresh the Java language service to retry."
+          : undefined),
       activeDiagnosticDocument: activeEvents[0]?.document,
       activeDiagnosticOwner:
         activeEvents.length === 1 ? activeEvents[0].provider : "language-services",
@@ -2420,6 +2463,7 @@ export function useJavaLanguageController(
     dependencies.workspaceInfo?.id,
     diagnosticsRevision,
     readyActiveDocument?.path,
+    semanticDocument,
     status?.generation,
   ]);
 
@@ -2431,8 +2475,10 @@ export function useJavaLanguageController(
     try {
       await flushCurrentDocument(path);
       const document = documentsRef.current.get(path);
-      if (document?.open && document.generation === statusRef.current?.generation && document.workspaceId === workspaceIdRef.current)
+      if (document?.open && document.generation === statusRef.current?.generation && document.workspaceId === workspaceIdRef.current) {
+        document.cancelInitialDiagnostics?.();
         await dependenciesRef.current.documentSync.revalidate?.({ document: { workspaceId: document.workspaceId, path, uri: document.uri, version: document.sentVersion } });
+      }
     } catch {
       if (mountedRef.current && epoch === syncEpochRef.current)
         setError("Java diagnostics could not be refreshed. Check the language service and retry.");

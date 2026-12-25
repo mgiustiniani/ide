@@ -152,6 +152,30 @@ describe("editor recovery orchestration", () => {
     expect(h.hook.result.current.error).toContain("reviewed buffer changed");
     expect(h.documents.activate).not.toHaveBeenCalled();
   });
+  it("keeps a replacement review free of errors from a cancelled restore", async () => {
+    const h = await harness();
+    await act(() => h.hook.result.current.prepareReview(entry));
+    let rejectFlush!: (error: Error) => void;
+    h.documents.flush.mockReturnValueOnce(new Promise((_, reject) => {
+      rejectFlush = reject;
+    }));
+    let pendingRestore!: Promise<void>;
+    act(() => {
+      pendingRestore = h.hook.result.current.restore();
+    });
+    expect(h.documents.flush).toHaveBeenCalledWith("Main.java");
+    act(() => h.hook.result.current.cancelReview());
+    const next = { ...entry, id: "c".repeat(32), content: "other draft" };
+    vi.mocked(h.port.read).mockResolvedValueOnce(next);
+    await act(() => h.hook.result.current.prepareReview(next));
+    await act(async () => {
+      rejectFlush(new Error("old language operation failed"));
+      await pendingRestore;
+    });
+    expect(h.hook.result.current.review?.snapshot).toEqual(next);
+    expect(h.hook.result.current.error).toBeNull();
+    expect(h.store.getState().contents["Main.java"]).toBe("disk");
+  });
   it("retains missing-file checkpoints for copying rather than fabricating a source file", async () => {
     const h = await harness();
     h.props.openFile.mockResolvedValueOnce(false);

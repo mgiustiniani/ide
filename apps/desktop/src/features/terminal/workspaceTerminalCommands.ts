@@ -4,15 +4,16 @@ import type { WorkspaceTerminalController } from "@ide/web-core/terminal/Workspa
 /** Terminal commands use the same session owner and trust checks as the panel. */
 export function workspaceTerminalCommands(
   controller: WorkspaceTerminalController,
-  open: () => void,
+  open: (intent?: "show") => void,
 ): CommandPaletteCommand[] {
   const state = controller.getState();
   const context = state.capabilities;
   const currentContext = () => !!context && controller.getState().capabilities === context;
   const commands: CommandPaletteCommand[] = [{
-    id: "terminal.open", label: "Show workspace terminal", category: "Terminal", run: open,
+    id: "terminal.open", label: "Show workspace terminal", category: "Terminal", run: () => open("show"),
   }];
-  if (state.trusted && context?.available && context.defaultShell && !state.pending && state.sessions.length < 8)
+  const canStart = state.trusted && !state.pending && !state.refreshingHarnesses && state.sessions.length < 8;
+  if (canStart && context?.available && context.defaultShell)
     commands.push({
       id: "terminal.new", label: "New terminal at workspace root", category: "Terminal",
       description: "Starts the provider's default shell in the workspace root. Requires workspace shell trust.",
@@ -22,14 +23,14 @@ export function workspaceTerminalCommands(
         return controller.start(".");
       },
     });
-  if (state.trusted && context?.available && !state.pending && state.sessions.length < 8) {
-    for (const harness of context.harnesses ?? []) commands.push({
+  if (canStart && context?.available) {
+    for (const harness of (context.harnesses ?? []).filter(({ configuration }) => !configuration)) commands.push({
       id: `terminal.harness.${harness.id}`, label: `Start ${harness.label} in Workspace Terminal`,
       category: "Agent",
-      run: () => {
+      run: async () => {
         if (!currentContext()) return;
         open();
-        return controller.startHarness(".", harness.id);
+        await controller.startHarness(".", harness.id);
       },
     });
   }

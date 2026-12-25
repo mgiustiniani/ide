@@ -9,6 +9,7 @@ import type {
   JavaProjectContextAuthority,
 } from "@ide/contracts";
 import type { JavaProjectScaffoldPort } from "@ide/web-core";
+import { Button, ModalDialog } from "@ide/ui";
 
 type WorkspaceContext = Omit<JavaProjectContextAuthority, "workspaceId"> & {
   workspaceId: string | null;
@@ -120,19 +121,17 @@ export function JavaProjectScaffoldDialog({
   const field =
     "mt-1 w-full rounded border border-[var(--border-default)] bg-[var(--input-bg)] px-2 py-1 text-[var(--text-primary)]";
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+    <ModalDialog labelledBy="java-project-wizard-title" describedBy="java-project-wizard-description"
+      initialFocusSelector="input" onDismiss={() => { if (!pendingRequest.current) onClose(); }}>
       <form
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="java-project-wizard-title"
-        className="w-full max-w-lg space-y-3 rounded border border-[var(--border-default)] bg-[var(--panel-bg)] p-4 text-sm text-[var(--text-primary)] shadow-xl"
+        className="space-y-3 text-sm"
         onSubmit={(event) => void submit(event)}
       >
         <div>
           <h2 id="java-project-wizard-title" className="text-base font-semibold">
             New {buildSystem === "maven" ? "Maven" : "Gradle"} {kotlin ? "Kotlin/JVM" : "Java"} project
           </h2>
-          <p className="mt-1 text-xs text-[var(--text-secondary)]">
+          <p id="java-project-wizard-description" className="mt-1 text-xs text-[var(--text-secondary)]">
             Creates a {buildSystem === "maven" ? "Maven" : "Gradle"} starter{" "}
             {layout === "multi-module"
               ? "with application and library modules plus JUnit tests"
@@ -263,28 +262,27 @@ export function JavaProjectScaffoldDialog({
           </p>
         )}
         {error ? (
-          <p role="alert" className="text-red-300">
+          <p role="alert" className="text-[var(--danger-text)]">
             {error}
           </p>
         ) : null}
         <div className="flex justify-end gap-2 pt-2">
-          <button
+          <Button
             type="button"
-            className="rounded px-3 py-1 hover:bg-[var(--highlight-bg)]"
+            variant="secondary"
             disabled={busy}
             onClick={onClose}
           >
             Cancel
-          </button>
-          <button
+          </Button>
+          <Button
             type="submit"
-            className="rounded bg-[var(--highlight-bg)] px-3 py-1 disabled:opacity-50"
             disabled={busy || !workspaceId}
           >
             {busy ? "Creating…" : "Create project"}
-          </button>
+          </Button>
         </div>
       </form>
-    </div>
+    </ModalDialog>
   );
 }

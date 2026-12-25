@@ -1,4 +1,4 @@
-import type { ApplyRefactorKitPlanResult, FileNode, RefactorKitPatchPlan } from "@ide/contracts";
+import type { ApplyRefactorKitPlanResult, FileNode, RefactorKitAffectedFile, RefactorKitPatchPlan } from "@ide/contracts";
 import {
   PasteExternalJavaClass,
   type ClipboardPort,
@@ -7,9 +7,12 @@ import {
   type RefactorKitPort,
 } from "@ide/web-core";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { refreshImportedFiles, type RefactorKitImportFileTree } from "./refreshImportedFiles";
+
+export type { RefactorKitImportFileTree } from "./refreshImportedFiles";
 
 export type RefactorKitImportDialogState = {
-  status: "loading" | "unavailable" | "refused" | "preview" | "applying" | "applied" | "error";
+  status: "loading" | "unavailable" | "refused" | "preview" | "applying" | "applied" | "rolling-back" | "rolled-back" | "rollback-refused" | "rollback-error" | "error";
   targetDirectory: string;
   selection: PasteExternalJavaClassSelection;
   plan: RefactorKitPatchPlan | null;
@@ -20,9 +23,15 @@ export type RefactorKitImportDialogState = {
 export const REFACTOR_KIT_IMPORT_UNAVAILABLE =
   "Update RefactorKit to a version that supports path-driven external Java import.";
 
-export interface RefactorKitImportFileTree {
-  refreshDirectory(path: string): Promise<void>;
-  loadRoot(): Promise<void>;
+type UndoFlight = { token: symbol; workspaceId: string; workspaceGeneration: number };
+type UndoRecord = {
+  targetDirectory: string;
+  selection: PasteExternalJavaClassSelection;
+  result: ApplyRefactorKitPlanResult;
+};
+
+function matchesUndoFlight(flight: UndoFlight | null, workspaceId: string | null, generation: number): boolean {
+  return flight !== null && flight.workspaceId === workspaceId && flight.workspaceGeneration === generation;
 }
 
 export interface UseRefactorKitImportControllerDependencies {
@@ -32,7 +41,11 @@ export interface UseRefactorKitImportControllerDependencies {
   workspaceId: string | null;
   /** Uses the application workspace authority when supplied; standalone consumers keep a local generation. */
   getWorkspaceGeneration?: () => number;
-  openResultFile(node: FileNode): Promise<unknown>;
+  openResultFile(node: FileNode, isCurrent: () => boolean): Promise<unknown>;
+  /** Locks saved buffers against edits and saves until a workspace write settles. */
+  beginWorkspaceWrite(): () => void;
+  /** Reconcile actual rollback results without replacing dirty or stale buffers. */
+  reconcileRollback(changes: readonly RefactorKitAffectedFile[], isCurrent: () => boolean): Promise<string | undefined>;
 }
 
 export interface RefactorKitImportController {
@@ -40,18 +53,21 @@ export interface RefactorKitImportController {
   focusedDirectoryPath: string | null;
   dialog: RefactorKitImportDialogState | null;
   successMessage: string | null;
+  canReviewUndo: boolean;
+  undoInProgress: boolean;
+  undoUncertain: boolean;
+  applyUncertain: boolean;
   selectDirectory(node: FileNode): void;
   focusDirectory(node: FileNode): void;
   previewFromClipboard(directoryNode: FileNode): Promise<void>;
   applyDisplayedPlan(displayedPlan: RefactorKitPatchPlan): Promise<void>;
+  rollbackDisplayedTransaction(): Promise<void>;
+  reviewUndo(): void;
+  dismissUndoWarning(): void;
+  dismissApplyWarning(): void;
   cancel(): void;
   resetWorkspace(): void;
   getSelectedDirectoryPath(): string | null;
-}
-
-function parentDirectory(path: string): string | null {
-  const separator = path.lastIndexOf("/");
-  return separator < 0 ? null : path.slice(0, separator);
 }
 
 /**
@@ -79,12 +95,27 @@ export function useRefactorKitImportController(
   const selectionGenerationRef = useRef(0);
   const requestSequenceRef = useRef(0);
   const operationRef = useRef(0);
+  const applySequenceRef = useRef(0);
+  const lastReportedApplyRef = useRef(0);
+  const rollbackInFlightRef = useRef<UndoFlight | null>(null);
+  const undoRecordRef = useRef<UndoRecord | null>(null);
+  const mountedRef = useRef(true);
+  const lifecycleRef = useRef(Symbol("import-controller"));
   const selectedDirectoryPathRef = useRef<string | null>(null);
 
   const [selectedDirectoryPath, setSelectedDirectoryPath] = useState<string | null>(null);
   const [focusedDirectoryPath, setFocusedDirectoryPath] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<RefactorKitImportDialogState | null>(null);
+  const [dialog, setDialogState] = useState<RefactorKitImportDialogState | null>(null);
+  const dialogRef = useRef<RefactorKitImportDialogState | null>(null);
+  const setDialog = useCallback((next: RefactorKitImportDialogState | null) => {
+    dialogRef.current = next;
+    setDialogState(next);
+  }, []);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [canReviewUndo, setCanReviewUndo] = useState(false);
+  const [undoFlight, setUndoFlight] = useState<UndoFlight | null>(null);
+  const [undoUncertain, setUndoUncertain] = useState(false);
+  const [applyUncertain, setApplyUncertain] = useState(false);
 
   const invalidate = useCallback(
     (closeDialog: boolean) => {
@@ -92,7 +123,7 @@ export function useRefactorKitImportController(
       workflow.cancel();
       if (closeDialog) setDialog(null);
     },
-    [workflow],
+    [setDialog, workflow],
   );
 
   const selectDirectory = useCallback(
@@ -112,7 +143,8 @@ export function useRefactorKitImportController(
 
   const previewFromClipboard = useCallback(
     async (directoryNode: FileNode): Promise<void> => {
-      if (directoryNode.type !== "folder") return;
+      if (directoryNode.type !== "folder" || matchesUndoFlight(rollbackInFlightRef.current,
+        workspaceIdRef.current, currentWorkspaceGeneration())) return;
 
       if (selectedDirectoryPathRef.current !== directoryNode.path) {
         selectedDirectoryPathRef.current = directoryNode.path;
@@ -142,15 +174,15 @@ export function useRefactorKitImportController(
       });
 
       const state: PasteExternalJavaClassState = await workflow.preview(selection);
-      const workspaceGenerationChanged =
+      const workspaceChanged = workspaceIdRef.current !== selection.workspaceId ||
         currentWorkspaceGeneration() !== selection.workspaceGeneration;
       if (
         operationRef.current !== operation ||
         selectedDirectoryPathRef.current !== selection.targetDirectory ||
         selectionGenerationRef.current !== selection.selectionGeneration ||
-        workspaceGenerationChanged
+        workspaceChanged
       ) {
-        if (operationRef.current === operation && workspaceGenerationChanged) {
+        if (operationRef.current === operation && workspaceChanged) {
           invalidate(true);
         }
         return;
@@ -180,21 +212,24 @@ export function useRefactorKitImportController(
           selection,
           plan: null,
           result: null,
-          message: REFACTOR_KIT_IMPORT_UNAVAILABLE,
+          message: state.status === "unavailable" && state.reason === "request"
+            ? state.message : REFACTOR_KIT_IMPORT_UNAVAILABLE,
         });
       }
     },
-    [currentWorkspaceGeneration, invalidate, workflow],
+    [currentWorkspaceGeneration, invalidate, setDialog, workflow],
   );
 
   const applyDisplayedPlan = useCallback(
     async (displayedPlan: RefactorKitPatchPlan): Promise<void> => {
-      const currentDialog = dialog;
+      const currentDialog = dialogRef.current;
       if (
-        !currentDialog ||
+        !currentDialog || currentDialog !== dialog || matchesUndoFlight(rollbackInFlightRef.current,
+          workspaceIdRef.current, currentWorkspaceGeneration()) ||
         currentDialog.status !== "preview" ||
         currentDialog.plan?.status !== "ready" ||
         displayedPlan.planId !== currentDialog.plan.planId ||
+        workspaceIdRef.current !== currentDialog.selection.workspaceId ||
         selectedDirectoryPathRef.current !== currentDialog.selection.targetDirectory ||
         selectionGenerationRef.current !== currentDialog.selection.selectionGeneration ||
         currentWorkspaceGeneration() !== currentDialog.selection.workspaceGeneration
@@ -203,28 +238,75 @@ export function useRefactorKitImportController(
       }
 
       const operation = ++operationRef.current;
+      const lifecycle = lifecycleRef.current;
+      const workspaceCurrent = () => mountedRef.current && lifecycleRef.current === lifecycle &&
+        workspaceIdRef.current === currentDialog.selection.workspaceId &&
+        currentWorkspaceGeneration() === currentDialog.selection.workspaceGeneration;
       setDialog({ ...currentDialog, status: "applying" });
-      const state = await workflow.apply({
-        workspaceId: currentDialog.selection.workspaceId,
-        workspaceGeneration: currentDialog.selection.workspaceGeneration,
-        selectionGeneration: currentDialog.selection.selectionGeneration,
-        requestId: currentDialog.selection.requestId,
-        approval: {
-          approvalId: `desktop-approval-${currentDialog.selection.requestId}`,
-          approvedPlanId: currentDialog.plan.planId,
-          approvedAt: new Date().toISOString(),
-        },
-      });
+      let releaseWrite: () => void;
+      try {
+        releaseWrite = dependencies.beginWorkspaceWrite();
+      } catch (error) {
+        if (workspaceCurrent() && operationRef.current === operation)
+          setDialog({ ...currentDialog, message: error instanceof Error ? error.message : "Editor buffers cannot be protected." });
+        return;
+      }
+      let state: Awaited<ReturnType<typeof workflow.apply>>;
+      let completed: ApplyRefactorKitPlanResult | undefined;
+      let applySequence = 0;
+      try {
+        if (!workspaceCurrent() || operationRef.current !== operation || dialogRef.current?.status !== "applying") return;
+        applySequence = ++applySequenceRef.current;
+        state = await workflow.apply({
+          workspaceId: currentDialog.selection.workspaceId,
+          workspaceGeneration: currentDialog.selection.workspaceGeneration,
+          selectionGeneration: currentDialog.selection.selectionGeneration,
+          requestId: currentDialog.selection.requestId,
+          approval: {
+            approvalId: `desktop-approval-${currentDialog.selection.requestId}`,
+            approvedPlanId: currentDialog.plan.planId,
+            approvedAt: new Date().toISOString(),
+          },
+        }, async result => {
+          await refreshImportedFiles(dependencies.fileTree, result.changedFiles, workspaceCurrent);
+        }, {
+          onFailure: async () => {
+            if (!workspaceCurrent()) return;
+            setApplyUncertain(true);
+            if (applySequence >= lastReportedApplyRef.current) {
+              lastReportedApplyRef.current = applySequence;
+              undoRecordRef.current = null;
+              setCanReviewUndo(false);
+              setSuccessMessage(null);
+            }
+            await refreshImportedFiles(dependencies.fileTree, currentDialog.plan!.affectedFiles, workspaceCurrent);
+          },
+          onApplied: result => { completed = result; },
+        });
+      } finally {
+        releaseWrite();
+      }
 
-      const workspaceGenerationChanged =
+      if (completed && workspaceCurrent() && applySequence >= lastReportedApplyRef.current) {
+        lastReportedApplyRef.current = applySequence;
+        undoRecordRef.current = {
+          targetDirectory: currentDialog.targetDirectory,
+          selection: currentDialog.selection,
+          result: completed,
+        };
+        setCanReviewUndo(true);
+        setSuccessMessage(`Java import applied successfully. Transaction ${completed.transactionId}.`);
+      }
+
+      const workspaceChanged = workspaceIdRef.current !== currentDialog.selection.workspaceId ||
         currentWorkspaceGeneration() !== currentDialog.selection.workspaceGeneration;
       if (
         operationRef.current !== operation ||
         selectedDirectoryPathRef.current !== currentDialog.selection.targetDirectory ||
         selectionGenerationRef.current !== currentDialog.selection.selectionGeneration ||
-        workspaceGenerationChanged
+        workspaceChanged
       ) {
-        if (operationRef.current === operation && workspaceGenerationChanged) {
+        if (operationRef.current === operation && workspaceChanged) {
           invalidate(true);
         }
         return;
@@ -240,31 +322,25 @@ export function useRefactorKitImportController(
         return;
       }
 
-      setDialog({ ...currentDialog, status: "applied", result: state.result });
-      setSuccessMessage(
-        `Java import applied successfully. Transaction ${state.result.transactionId}.`,
-      );
+      const appliedDialog: RefactorKitImportDialogState = { ...currentDialog, status: "applied", result: state.result };
+      setDialog(appliedDialog);
 
-      const parentPaths = new Set<string>();
-      let requiresRootRefresh = false;
-      for (const file of state.result.changedFiles) {
-        for (const path of [file.path, file.previousPath]) {
-          if (!path) continue;
-          const parent = parentDirectory(path);
-          if (parent === null || parent.length === 0) requiresRootRefresh = true;
-          else parentPaths.add(parent);
+      const operationCurrent = () => workspaceCurrent() && operationRef.current === operation &&
+        selectedDirectoryPathRef.current === currentDialog.selection.targetDirectory &&
+        selectionGenerationRef.current === currentDialog.selection.selectionGeneration;
+      const retireStaleWorkspace = () => {
+        if (operationRef.current === operation && !workspaceCurrent()) {
+          invalidate(true);
+          setSuccessMessage(null);
         }
-      }
-      try {
-        await Promise.all(
-          [...parentPaths].map((path) => dependencies.fileTree.refreshDirectory(path)),
-        );
-        if (requiresRootRefresh) await dependencies.fileTree.loadRoot();
-      } catch {
-        await dependencies.fileTree.loadRoot().catch(() => undefined);
-      }
+      };
 
-      if (operationRef.current !== operation) return;
+      await refreshImportedFiles(dependencies.fileTree, state.result.changedFiles, workspaceCurrent);
+
+      if (!operationCurrent()) {
+        retireStaleWorkspace();
+        return;
+      }
       const primaryFile =
         state.result.primaryFile ??
         state.result.changedFiles.find((file) => file.primary)?.path ??
@@ -275,13 +351,108 @@ export function useRefactorKitImportController(
           name: primaryFile,
           path: primaryFile,
           type: "file",
-        });
+        }, operationCurrent);
+        retireStaleWorkspace();
       }
     },
-    [currentWorkspaceGeneration, dependencies.fileTree, dialog, invalidate, workflow],
+    [currentWorkspaceGeneration, dependencies.beginWorkspaceWrite, dependencies.fileTree, dialog, invalidate, setDialog, workflow],
   );
 
+  const rollbackDisplayedTransaction = useCallback(async (): Promise<void> => {
+    const current = dialogRef.current;
+    const retained = undoRecordRef.current;
+    if (!current || current !== dialog || (current.status !== "applied" && current.status !== "rollback-refused") ||
+      !current.result || matchesUndoFlight(rollbackInFlightRef.current,
+        current.selection.workspaceId, current.selection.workspaceGeneration) || !retained ||
+      retained.result !== current.result || workspaceIdRef.current !== current.selection.workspaceId ||
+      currentWorkspaceGeneration() !== current.selection.workspaceGeneration) return;
+
+    const lifecycle = lifecycleRef.current;
+    const workspaceCurrent = () => mountedRef.current && lifecycleRef.current === lifecycle &&
+      workspaceIdRef.current === current.selection.workspaceId &&
+      currentWorkspaceGeneration() === current.selection.workspaceGeneration;
+    const operation = ++operationRef.current;
+    const flight: UndoFlight = { token: Symbol("import-undo"), workspaceId: current.selection.workspaceId,
+      workspaceGeneration: current.selection.workspaceGeneration };
+    rollbackInFlightRef.current = flight;
+    setUndoFlight(flight);
+    let release: (() => void) | undefined;
+    try {
+      try {
+        release = dependencies.beginWorkspaceWrite();
+      } catch (error) {
+        if (workspaceCurrent() && operationRef.current === operation)
+          setDialog({ ...current, message: error instanceof Error ? error.message : "Editor buffers cannot be protected." });
+        return;
+      }
+      if (!workspaceCurrent() || operationRef.current !== operation || undoRecordRef.current !== retained) return;
+      setDialog({ ...current, status: "rolling-back", message: undefined });
+      const result = await dependencies.refactorKit.rollbackTransaction({
+        transactionId: current.result.transactionId,
+        workspaceId: current.selection.workspaceId,
+        workspaceGeneration: current.selection.workspaceGeneration,
+        requestId: `desktop-import-rollback-${++requestSequenceRef.current}`,
+      });
+      if (result.transactionId !== current.result.transactionId)
+        throw new Error("Uncorrelated rollback response.");
+      if (!result.rolledBack) {
+        if (workspaceCurrent() && operationRef.current === operation)
+          setDialog({ ...current, status: "rollback-refused", message: result.diagnostics.map((item) => item.message).join(" ") || "RefactorKit did not roll back this import." });
+        return;
+      }
+      let warning: string | undefined;
+      if (workspaceCurrent()) {
+        try {
+          warning = await dependencies.reconcileRollback(result.changedFiles, workspaceCurrent);
+        } catch {
+          warning = "Import was undone, but some views could not be refreshed. Compare open buffers with disk.";
+        }
+      }
+      if (workspaceCurrent() && undoRecordRef.current === retained) {
+        undoRecordRef.current = null;
+        setCanReviewUndo(false);
+        setSuccessMessage("Java import was undone.");
+        if (operationRef.current === operation) setDialog({ ...current, status: "rolled-back", message: warning });
+      }
+    } catch {
+      if (workspaceCurrent()) {
+        const sameRecord = undoRecordRef.current === retained;
+        if (sameRecord) {
+          undoRecordRef.current = null;
+          setCanReviewUndo(false);
+          setUndoUncertain(true);
+          setSuccessMessage("Undo could not be confirmed. Refresh the workspace and compare open buffers with disk.");
+        }
+        await refreshImportedFiles(dependencies.fileTree, current.result.changedFiles, workspaceCurrent);
+        if (sameRecord && operationRef.current === operation)
+          setDialog({ ...current, status: "rollback-error", message: "Undo could not be confirmed. Refresh the workspace and compare open buffers with disk." });
+      }
+    } finally {
+      release?.();
+      if (rollbackInFlightRef.current?.token === flight.token) {
+        rollbackInFlightRef.current = null;
+        if (mountedRef.current) setUndoFlight(null);
+      }
+    }
+  }, [currentWorkspaceGeneration, dependencies, dialog, setDialog]);
+
+  const reviewUndo = useCallback(() => {
+    const retained = undoRecordRef.current;
+    if (!retained || matchesUndoFlight(rollbackInFlightRef.current,
+      retained.selection.workspaceId, retained.selection.workspaceGeneration) || workspaceIdRef.current !== retained.selection.workspaceId ||
+      currentWorkspaceGeneration() !== retained.selection.workspaceGeneration) return;
+    invalidate(false);
+    setDialog({ ...retained, status: "applied", plan: null });
+  }, [currentWorkspaceGeneration, invalidate, setDialog]);
+
   const cancel = useCallback(() => invalidate(true), [invalidate]);
+
+  const dismissUndoWarning = useCallback(() => {
+    setUndoUncertain(false);
+    setSuccessMessage(null);
+  }, []);
+
+  const dismissApplyWarning = useCallback(() => setApplyUncertain(false), []);
 
   const resetWorkspace = useCallback(() => {
     invalidate(true);
@@ -289,30 +460,48 @@ export function useRefactorKitImportController(
       localWorkspaceGenerationRef.current += 1;
     }
     selectionGenerationRef.current += 1;
+    undoRecordRef.current = null;
+    setCanReviewUndo(false);
     selectedDirectoryPathRef.current = null;
     setSelectedDirectoryPath(null);
     setFocusedDirectoryPath(null);
     setSuccessMessage(null);
+    setUndoUncertain(false);
+    setApplyUncertain(false);
   }, [invalidate]);
 
   const getSelectedDirectoryPath = useCallback(() => selectedDirectoryPathRef.current, []);
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      lifecycleRef.current = Symbol("import-controller");
+      undoRecordRef.current = null;
+      dialogRef.current = null;
       invalidate(false);
-    },
-    [invalidate],
-  );
+    };
+  }, [invalidate]);
 
   return {
     selectedDirectoryPath,
     focusedDirectoryPath,
     dialog,
     successMessage,
+    canReviewUndo: Boolean(canReviewUndo && undoRecordRef.current &&
+      undoRecordRef.current.selection.workspaceId === dependencies.workspaceId &&
+      undoRecordRef.current.selection.workspaceGeneration === currentWorkspaceGeneration()),
+    undoInProgress: matchesUndoFlight(undoFlight, dependencies.workspaceId, currentWorkspaceGeneration()),
+    undoUncertain,
+    applyUncertain,
     selectDirectory,
     focusDirectory,
     previewFromClipboard,
     applyDisplayedPlan,
+    rollbackDisplayedTransaction,
+    reviewUndo,
+    dismissUndoWarning,
+    dismissApplyWarning,
     cancel,
     resetWorkspace,
     getSelectedDirectoryPath,

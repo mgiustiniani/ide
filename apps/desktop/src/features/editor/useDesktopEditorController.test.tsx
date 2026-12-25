@@ -243,6 +243,15 @@ describe("DesktopEditorController", () => {
     expect(h.editorViewModel.openFile).toHaveBeenCalledWith("src/example/orders/Created.java");
   });
 
+  it("refuses file creation while the workspace is switching", async () => {
+    const h = createHarness();
+    h.workspace.isSwitching = true;
+
+    await expect(h.controller.createFile("", "created.ts")).rejects.toThrow("workspace switch");
+    expect(h.fileTreeViewModel.createFile).not.toHaveBeenCalled();
+    expect(h.editorViewModel.openFile).not.toHaveBeenCalled();
+  });
+
   it("creates a folder only in the workspace that started the request", async () => {
     const h = createHarness();
 

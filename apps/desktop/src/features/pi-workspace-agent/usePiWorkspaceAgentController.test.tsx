@@ -597,8 +597,17 @@ describe("usePiWorkspaceAgentController", () => {
       { initialProps: { workspace: WORKSPACE_A } },
     );
     await waitFor(() => expect(result.current.error).toBe("first attach failed"));
-    rerender({ workspace: { ...WORKSPACE_A } });
+    expect(result.current.attachmentFailure).toBe("Could not open the agent terminal.");
+    const retry = result.current.retryAttachment;
+    act(() => {
+      retry();
+      retry();
+    });
     await waitFor(() => expect(result.current.session?.workspaceId).toBe("workspace-a"));
+    expect(port.attach).toHaveBeenCalledTimes(2);
+    expect(result.current.attachmentFailure).toBeNull();
+    act(() => retry());
+    expect(port.attach).toHaveBeenCalledTimes(2);
     port.detach.mockRejectedValueOnce(new Error("cleanup failed"));
     rerender({ workspace: WORKSPACE_B });
     await waitFor(() => expect(result.current.session?.workspaceId).toBe("workspace-b"));
@@ -607,7 +616,7 @@ describe("usePiWorkspaceAgentController", () => {
     unmount();
   });
 
-  it("drops queued terminal input when the renderer changes workspace", async () => {
+  it("writes to the new workspace while input from the retired workspace is still pending", async () => {
     const { result, rerender } = renderHook(
       ({ workspace }) => usePiWorkspaceAgentController({ port, workspace, viewKind: "docked" }),
       { initialProps: { workspace: WORKSPACE_A } },
@@ -624,26 +633,60 @@ describe("usePiWorkspaceAgentController", () => {
     await waitFor(() => expect(port.write).toHaveBeenCalledOnce());
     rerender({ workspace: WORKSPACE_B });
     await waitFor(() => expect(result.current.session?.workspaceId).toBe("workspace-b"));
-    await act(async () => finishWrite());
-    expect(port.write).toHaveBeenCalledOnce();
     act(() => result.current.write("B-current"));
     await waitFor(() => expect(port.write).toHaveBeenLastCalledWith(
       "workspace-b", new TextEncoder().encode("B-current"), 1, 1,
     ));
+    expect(port.write).toHaveBeenCalledTimes(2);
+    await act(async () => finishWrite());
+    expect(port.write).toHaveBeenCalledTimes(2);
   });
 
-  it("binds terminal input to the captured process and drops queued input after a restart", async () => {
+  it("lets the restarted process accept input and ignores the retired process write failure", async () => {
+    const { result } = renderHook(() => usePiWorkspaceAgentController({ port, workspace: WORKSPACE_A, viewKind: "docked" }));
+    await waitFor(() => expect(result.current.session?.workspaceId).toBe("workspace-a"));
+    let failWrite!: (error: Error) => void;
+    port.write.mockReturnValueOnce(new Promise<undefined>((_resolve, reject) => { failWrite = reject; }));
+    act(() => { result.current.write("old"); result.current.write("queued old"); });
+    await waitFor(() => expect(port.write).toHaveBeenCalledWith("workspace-a", new TextEncoder().encode("old"), 1, 1));
+    act(() => port.emitStatus({ ...result.current.session!, processGeneration: 3 }));
+    act(() => result.current.write("new"));
+    await waitFor(() => expect(port.write).toHaveBeenLastCalledWith("workspace-a", new TextEncoder().encode("new"), 3, 1));
+    await act(async () => failWrite(new Error("Old Pi write failed")));
+    expect(port.write).toHaveBeenCalledTimes(2);
+    expect(result.current.error).toBeNull();
+  });
+
+  it("keeps input in order and refuses a queue overflow without dropping accepted input", async () => {
     const { result } = renderHook(() => usePiWorkspaceAgentController({ port, workspace: WORKSPACE_A, viewKind: "docked" }));
     await waitFor(() => expect(result.current.session?.workspaceId).toBe("workspace-a"));
     let finishWrite!: () => void;
     port.write.mockReturnValueOnce(new Promise<undefined>((resolve) => { finishWrite = () => resolve(undefined); }));
-    act(() => { result.current.write("old"); result.current.write("queued old"); });
-    await waitFor(() => expect(port.write).toHaveBeenCalledWith("workspace-a", new TextEncoder().encode("old"), 1, 1));
-    act(() => port.emitStatus({ ...result.current.session!, processGeneration: 3 }));
+    const prefix = "é".repeat(32_767);
+    act(() => { result.current.write(prefix); result.current.write("ab"); result.current.write("c"); });
+    await waitFor(() => expect(port.write).toHaveBeenCalledOnce());
+    expect(result.current.error).toContain("64 KiB");
     await act(async () => finishWrite());
-    expect(port.write).toHaveBeenCalledTimes(1);
-    act(() => result.current.write("new"));
-    await waitFor(() => expect(port.write).toHaveBeenLastCalledWith("workspace-a", new TextEncoder().encode("new"), 3, 1));
+    await waitFor(() => expect(port.write).toHaveBeenCalledTimes(2));
+    expect(port.write.mock.calls.map(([, bytes]) => new TextDecoder().decode(bytes))).toEqual([prefix, "ab"]);
+    act(() => result.current.write("next"));
+    await waitFor(() => expect(port.write).toHaveBeenCalledTimes(3));
+    expect(port.write).toHaveBeenLastCalledWith("workspace-a", new TextEncoder().encode("next"), 1, 1);
+  });
+
+  it("drops queued input after a partially delivered write fails", async () => {
+    const { result } = renderHook(() => usePiWorkspaceAgentController({ port, workspace: WORKSPACE_A, viewKind: "docked" }));
+    await waitFor(() => expect(result.current.session?.workspaceId).toBe("workspace-a"));
+    let failWrite!: (error: Error) => void;
+    port.write.mockReturnValueOnce(new Promise<undefined>((_resolve, reject) => { failWrite = reject; }));
+    act(() => { result.current.write("pasted request"); result.current.write("\r"); });
+    await waitFor(() => expect(port.write).toHaveBeenCalledOnce());
+    await act(async () => failWrite(new Error("The PTY accepted 4 of 14 bytes.")));
+    expect(result.current.error).toContain("The PTY accepted 4 of 14 bytes.");
+    expect(port.write).toHaveBeenCalledOnce();
+    act(() => result.current.write("new input"));
+    await waitFor(() => expect(port.write).toHaveBeenCalledTimes(2));
+    expect(port.write).toHaveBeenLastCalledWith("workspace-a", new TextEncoder().encode("new input"), 1, 1);
   });
 
   it("rejects a snapshot from a replaced terminal provider in the same workspace", async () => {

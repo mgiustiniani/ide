@@ -4,13 +4,17 @@ import { useEffect, useState } from "react";
 
 export type JavaCleanupFileSearchPort = (query: string, generation: number) => Promise<WorkspaceFileSearchResult>;
 
+type Selection =
+  | { kind: "single"; choose(path: string): void }
+  | { kind: "multiple"; availableSlots: number; choose(paths: string[]): void };
+
 /** File discovery only; RefactorKit checks whether a selected file belongs to its project. */
-export function JavaCleanupFileSearch({ search, generation, projectPath, selectedPaths, onSelect, onClose }: {
+export function JavaCleanupFileSearch({ search, generation, projectPath, selectedPaths, selection, onClose }: {
   search: JavaCleanupFileSearchPort;
   generation: number;
   projectPath: string;
   selectedPaths: readonly string[];
-  onSelect(path: string): void;
+  selection: Selection;
   onClose(): void;
 }) {
   const [query, setQuery] = useState("");
@@ -40,7 +44,8 @@ export function JavaCleanupFileSearch({ search, generation, projectPath, selecte
     (!projectPath || path.startsWith(`${projectPath}/`)) && !selectedPaths.includes(path),
   );
   return (
-    <section aria-label="Find Java cleanup file" className="space-y-2 rounded border border-[var(--border-default)] p-2"
+    <section aria-label={selection.kind === "multiple" ? "Find Java cleanup files" : "Find Java cleanup file"}
+      className="space-y-2 rounded border border-[var(--border-default)] p-2"
       onKeyDown={(event) => {
         if (event.key === "Escape") { event.stopPropagation(); event.preventDefault(); onClose(); }
       }}>
@@ -55,13 +60,50 @@ export function JavaCleanupFileSearch({ search, generation, projectPath, selecte
       {current?.result ? <>
         {current.result.partial ? <p role="status">Some directories could not be searched.</p> : null}
         {current.result.truncated ? <p role="status">Results are limited. Refine the search to find other files.</p> : null}
-        {paths.length === 0 ? <p role="status">No additional Java files found.</p> : (
-          <ul aria-label="Java cleanup file matches" className="max-h-48 overflow-auto">
-            {paths.map((path) => <li key={path}><button type="button" className="break-all text-left" onClick={() => onSelect(path)}>{path}</button></li>)}
-          </ul>
-        )}
+        {paths.length === 0 ? <p role="status">No additional Java files found.</p> : null}
       </> : null}
+      {selection.kind === "multiple" ? (
+        <MultipleCleanupFileChoices paths={paths} selection={selection} />
+      ) : paths.length > 0 ? (
+        <ul aria-label="Java cleanup file matches" className="max-h-48 overflow-auto">
+          {paths.map((path) => <li key={path}>
+            <button type="button" className="break-all text-left" onClick={() => selection.choose(path)}>{path}</button>
+          </li>)}
+        </ul>
+      ) : null}
       <button type="button" onClick={onClose}>Close file search</button>
     </section>
   );
+}
+
+function MultipleCleanupFileChoices({ paths, selection }: {
+  paths: readonly string[];
+  selection: Extract<Selection, { kind: "multiple" }>;
+}) {
+  const [picked, setPicked] = useState<string[]>([]);
+  const full = picked.length >= selection.availableSlots;
+  const toggle = (path: string) => {
+    setPicked((current) => current.includes(path) ? current.filter((value) => value !== path)
+      : current.length < selection.availableSlots ? [...current, path] : current);
+  };
+  return <>
+    {paths.length > 0 && <ul aria-label="Java cleanup file matches" className="max-h-48 overflow-auto">
+      {paths.map((path) => <li key={path}>
+        <label className="flex items-start gap-2 break-all">
+          <input type="checkbox" aria-label={path} checked={picked.includes(path)} disabled={full && !picked.includes(path)}
+            onChange={() => toggle(path)} />
+          {path}
+        </label>
+      </li>)}
+    </ul>}
+    {picked.length > 0 && <ul aria-label="Selected cleanup files" className="max-h-32 overflow-auto">
+      {picked.map((path) => <li className="flex justify-between gap-2 break-all" key={path}>
+        <span>{path}</span>
+        <button type="button" aria-label={`Remove selected file ${path}`} onClick={() => toggle(path)}>Remove</button>
+      </li>)}
+    </ul>}
+    <button type="button" disabled={picked.length === 0 || picked.length > selection.availableSlots}
+      onClick={() => selection.choose(picked)}>Add selected files</button>
+    <span role="status" className="ml-2 text-xs">{picked.length} of {selection.availableSlots} selected</span>
+  </>;
 }

@@ -12,6 +12,11 @@ import {
 import type { JavaProjectContextController } from "./useJavaProjectContextController";
 import { javaProjectContextResponse } from "../../../../../tests/story/fixtures/java-project-context-response";
 
+const fixedProjectContextAuthority = {
+  getContextRevision: () => 0,
+  getProjectSyncRequirement: () => undefined,
+};
+
 const workspace: WorkspaceInfo = {
   id: "workspace-one",
   name: "Sample",
@@ -127,6 +132,7 @@ describe("JavaProjectModelPanel", () => {
       refusalCode: "java.context.sourceAnalysisUnqualified",
     };
     const contextController = {
+      ...fixedProjectContextAuthority,
       settings: {
         projectPath: "",
         sdkHome: "/jdk-27",
@@ -221,6 +227,7 @@ describe("JavaProjectModelPanel", () => {
     };
     const inspectSource = vi.fn();
     const contextController = {
+      ...fixedProjectContextAuthority,
       settings: {
         projectPath: "",
         sdkHome: "/jdk-27",
@@ -557,6 +564,7 @@ describe("JavaProjectModelPanel", () => {
     );
     const sourceRoot = "app/src/main/java";
     const contextController = {
+      ...fixedProjectContextAuthority,
       settings: {
         projectPath: "sample",
         sdkHome: "/jdk",
@@ -627,6 +635,7 @@ describe("JavaProjectModelPanel", () => {
     );
     const onNavigateLocation = vi.fn();
     const contextController = {
+      ...fixedProjectContextAuthority,
       settings: {
         projectPath: "/workspace/sample",
         sdkHome: "",
@@ -672,6 +681,7 @@ describe("JavaProjectModelPanel", () => {
       fingerprint: "jar:processor",
     };
     const contextController = {
+      ...fixedProjectContextAuthority,
       settings: {
         projectPath: "sample",
         sdkHome: "/jdk",
@@ -954,6 +964,7 @@ describe("JavaProjectModelPanel", () => {
     context.selectedSource = null;
 
     const contextController = {
+      ...fixedProjectContextAuthority,
       settings: {
         projectPath: "",
         sdkHome: "/jdk-21",
@@ -1068,7 +1079,7 @@ it("selects a provider-qualified Gradle module rename and hides ambiguous settin
   context.modules = [{ ...context.modules[0]!, providerId: "gradle-effective-v1", buildRoot: ".", projectPath: ":app", root: "app" }];
   context.buildEvidence = [{ path: "settings.gradle.kts", kind: "declaration-file", fingerprint: "settings" }];
   context.selectedSource = null;
-  const contextController = { settings, context, isBusy: false, error: null, message: null,
+  const contextController = { ...fixedProjectContextAuthority, settings, context, isBusy: false, error: null, message: null,
     setSettings: vi.fn(), applyLanguageSettings: vi.fn(async () => null), synchronize: vi.fn(async () => {}), cancel: vi.fn() } as unknown as JavaProjectContextController;
   const c = { ...capabilities, apiVersion: "0.2", methods: [
     { name: "project.context", stability: "experimental", requiresProject: true, writesWorkspace: false, features: { javaRefactoringsUseContextAuthority: true, managedMutationAuthority: true } },

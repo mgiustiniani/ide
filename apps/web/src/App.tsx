@@ -5,7 +5,7 @@
 // FileTree, Editor, and Terminal.
 // ---------------------------------------------------------------------------
 
-import { useEffect, useCallback, useRef } from "react";
+import { useEffect, useCallback, useRef, useState } from "react";
 import type { FileNode } from "@ide/contracts";
 import type { BottomPanelTab } from "@ide/ui";
 
@@ -117,6 +117,7 @@ export function App(): JSX.Element {
   const editorState = useEditorState();
   const terminalState = useTerminalState();
   const panelState = usePanelState();
+  const [filesExpanded, setFilesExpanded] = useState(true);
   const lastUserSelectedFilePathRef = useRef<string | null>(null);
 
   // ── Lifecycle: load initial data ─────────────────────────────────────
@@ -317,11 +318,13 @@ export function App(): JSX.Element {
         layout={panelState.layout}
         onResizeLeft={handleResizeLeft}
         onResizeBottom={handleResizeBottom}
+        onToggleLeftSidebar={handleToggleLeftSidebar}
         leftSidebar={
           <LeftSidebar
             title="Explorer"
             isVisible={panelState.layout.visibility.leftSidebar.visible}
-            onToggle={handleToggleLeftSidebar}
+            filesExpanded={filesExpanded}
+            onFilesExpandedChange={setFilesExpanded}
           >
             <FileTree
               nodes={fileTreeState.rootNodes}

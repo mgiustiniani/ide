@@ -271,6 +271,8 @@ export function useJavaDatabaseController(
         sessionCapable: false,
         canExplain: false,
         explain: undefined,
+        inspectIndexes: undefined,
+        indexCatalog: null,
         notice: null as string | null,
         connection: !switching ? legacy.connection : null,
         queryResult: !switching ? legacy.queryResult : null,

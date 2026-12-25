@@ -7,11 +7,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use tauri::Manager;
 
 use crate::app_config::now_rfc3339;
+use crate::commands::workspace_registry::with_root_activation;
 use crate::commands::xcom2_setup_monitor::{
-    discover_native_setup_products, setup_transaction_gate, NativeProductInstall,
-    Xcom2SetupMonitorState,
+    discover_native_setup_products, setup_transaction_gate_locked, NativeProductInstall,
+    SetupWorkspaceAuthority, Xcom2SetupMonitorState,
 };
 
 const SCHEMA_VERSION: u32 = 1;
@@ -23,6 +25,7 @@ const TLE_CLASSES: &str = "Development/SrcOrig/DLC_3/Classes";
 const COOKED_LINK: &str = "XComGame/CookedPCConsole";
 const GAME_COOKED: &str = "XCom2-WarOfTheChosen/XComGame/CookedPCConsole";
 const MAX_BACKUP_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_JOURNAL_BYTES: usize = 16 * 1024 * 1024;
 const MAX_TRANSACTIONS: usize = 64;
 const MAX_EVENTS: usize = 256;
 const MAX_LIST_LIMIT: usize = 64;
@@ -260,6 +263,12 @@ struct TransactionInner {
     sequence: u64,
     #[cfg(test)]
     fail_before_step: Option<usize>,
+    #[cfg(test)]
+    before_journal_read: Option<Box<dyn Fn(&Path) + Send>>,
+    #[cfg(test)]
+    after_journal_open: Option<Box<dyn Fn(&Path) + Send>>,
+    #[cfg(test)]
+    after_journal_scan: Option<Box<dyn Fn(&Path) + Send>>,
 }
 
 #[derive(Default)]
@@ -273,7 +282,12 @@ pub struct Xcom2SetupOperationalService {
 
 impl Xcom2SetupOperationalService {
     pub fn prepare(&self) -> Result<SetupTransaction, String> {
-        prepare_transaction(&self.transactions, &self.monitor)
+        prepare_transaction(
+            &self.transactions,
+            &self.monitor,
+            SetupWorkspaceAuthority::Standalone,
+            None,
+        )
     }
 
     pub fn status(&self, transaction_id: &str) -> Result<SetupTransaction, String> {
@@ -294,6 +308,7 @@ impl Xcom2SetupOperationalService {
             approval_digest,
             &self.transactions,
             &self.monitor,
+            SetupWorkspaceAuthority::Standalone,
         )
     }
 
@@ -317,48 +332,88 @@ impl Xcom2SetupOperationalService {
     }
 }
 
+#[derive(Clone)]
+struct PrepareAuthority {
+    workspace_id: String,
+    monitor_generation: u64,
+}
+
 #[tauri::command]
-pub fn prepare_xcom2_setup_transaction(
-    transactions: tauri::State<'_, Xcom2SetupTransactionState>,
-    monitor: tauri::State<'_, Xcom2SetupMonitorState>,
+pub async fn prepare_xcom2_setup_transaction<R: tauri::Runtime>(
+    workspace_id: String,
+    monitor_generation: u64,
+    app: tauri::AppHandle<R>,
 ) -> Result<SetupTransaction, String> {
-    prepare_transaction(&transactions, &monitor)
+    super::blocking::run(move || {
+        prepare_transaction(
+            &app.state::<Xcom2SetupTransactionState>(),
+            &app.state::<Xcom2SetupMonitorState>(),
+            SetupWorkspaceAuthority::Desktop,
+            Some(PrepareAuthority {
+                workspace_id,
+                monitor_generation,
+            }),
+        )
+    })
+    .await
 }
 
 fn prepare_transaction(
     transactions: &Xcom2SetupTransactionState,
     monitor: &Xcom2SetupMonitorState,
+    authority: SetupWorkspaceAuthority,
+    expected: Option<PrepareAuthority>,
 ) -> Result<SetupTransaction, String> {
-    let gate = setup_transaction_gate(monitor)?;
-    let root = gate.products[1].install_root.clone();
-    let (operations, baseline) = audit_vanilla_setup(&gate.products)?;
-    let blockers = gate.blockers;
-    let executable = gate.ready && blockers.is_empty();
-    let mut inner = transactions
-        .0
-        .lock()
-        .map_err(|_| "XCOM 2 transaction state is poisoned")?;
-    initialize(&mut inner, &root)?;
-    prepare_internal(
-        &mut inner,
-        &root,
-        gate.workspace_id,
-        gate.generation,
-        operations,
-        executable,
-        blockers,
-        Some(baseline),
-    )
+    with_root_activation(|| {
+        let gate = setup_transaction_gate_locked(monitor, authority)?;
+        if matches!(authority, SetupWorkspaceAuthority::Desktop) {
+            let expected = expected.ok_or("Workspace authority is required for XCOM setup")?;
+            if expected.workspace_id != gate.workspace_id
+                || expected.monitor_generation != gate.generation
+            {
+                return Err(
+                    "Workspace or monitor generation changed before preparation".to_string()
+                );
+            }
+        }
+        let root = gate.products[1].install_root.clone();
+        let (operations, baseline) = audit_vanilla_setup(&gate.products)?;
+        let blockers = gate.blockers;
+        let executable = gate.ready && blockers.is_empty();
+        let mut inner = transactions
+            .0
+            .lock()
+            .map_err(|_| "XCOM 2 transaction state is poisoned")?;
+        initialize(&mut inner, &root)?;
+        prepare_internal(
+            &mut inner,
+            &root,
+            gate.workspace_id,
+            gate.generation,
+            operations,
+            executable,
+            blockers,
+            Some(baseline),
+        )
+    })
 }
 
 #[tauri::command]
-pub fn apply_xcom2_setup_transaction(
+pub async fn apply_xcom2_setup_transaction<R: tauri::Runtime>(
     transaction_id: String,
     approval_digest: String,
-    transactions: tauri::State<'_, Xcom2SetupTransactionState>,
-    monitor: tauri::State<'_, Xcom2SetupMonitorState>,
+    app: tauri::AppHandle<R>,
 ) -> Result<SetupTransaction, String> {
-    apply_transaction(&transaction_id, &approval_digest, &transactions, &monitor)
+    super::blocking::run(move || {
+        apply_transaction(
+            &transaction_id,
+            &approval_digest,
+            &app.state::<Xcom2SetupTransactionState>(),
+            &app.state::<Xcom2SetupMonitorState>(),
+            SetupWorkspaceAuthority::Desktop,
+        )
+    })
+    .await
 }
 
 fn apply_transaction(
@@ -366,31 +421,37 @@ fn apply_transaction(
     approval_digest: &str,
     transactions: &Xcom2SetupTransactionState,
     monitor: &Xcom2SetupMonitorState,
+    authority: SetupWorkspaceAuthority,
 ) -> Result<SetupTransaction, String> {
-    let gate = setup_transaction_gate(monitor)?;
-    let root = gate.products[1].install_root.clone();
-    let mut inner = transactions
-        .0
-        .lock()
-        .map_err(|_| "XCOM 2 transaction state is poisoned")?;
-    initialize(&mut inner, &root)?;
-    apply_internal(
-        &mut inner,
-        &root,
-        transaction_id,
-        approval_digest,
-        &gate.workspace_id,
-        gate.generation,
-        gate.ready,
-    )
+    with_root_activation(|| {
+        let gate = setup_transaction_gate_locked(monitor, authority)?;
+        let root = gate.products[1].install_root.clone();
+        let mut inner = transactions
+            .0
+            .lock()
+            .map_err(|_| "XCOM 2 transaction state is poisoned")?;
+        initialize(&mut inner, &root)?;
+        apply_internal(
+            &mut inner,
+            &root,
+            transaction_id,
+            approval_digest,
+            &gate.workspace_id,
+            gate.generation,
+            gate.ready,
+        )
+    })
 }
 
 #[tauri::command]
-pub fn get_xcom2_setup_transaction(
+pub async fn get_xcom2_setup_transaction<R: tauri::Runtime>(
     transaction_id: String,
-    transactions: tauri::State<'_, Xcom2SetupTransactionState>,
+    app: tauri::AppHandle<R>,
 ) -> Result<SetupTransaction, String> {
-    get_transaction(&transaction_id, &transactions)
+    super::blocking::run(move || {
+        get_transaction(&transaction_id, &app.state::<Xcom2SetupTransactionState>())
+    })
+    .await
 }
 
 fn get_transaction(
@@ -411,11 +472,14 @@ fn get_transaction(
 }
 
 #[tauri::command]
-pub fn list_xcom2_setup_transactions(
+pub async fn list_xcom2_setup_transactions<R: tauri::Runtime>(
     limit: usize,
-    transactions: tauri::State<'_, Xcom2SetupTransactionState>,
+    app: tauri::AppHandle<R>,
 ) -> Result<Vec<SetupTransaction>, String> {
-    list_transactions(limit, &transactions)
+    super::blocking::run(move || {
+        list_transactions(limit, &app.state::<Xcom2SetupTransactionState>())
+    })
+    .await
 }
 
 fn list_transactions(
@@ -438,9 +502,19 @@ fn list_transactions(
 }
 
 #[tauri::command]
-pub fn cancel_xcom2_setup_transaction(
+pub async fn cancel_xcom2_setup_transaction<R: tauri::Runtime>(
     transaction_id: String,
-    transactions: tauri::State<'_, Xcom2SetupTransactionState>,
+    app: tauri::AppHandle<R>,
+) -> Result<SetupTransaction, String> {
+    super::blocking::run(move || {
+        cancel_transaction(&transaction_id, &app.state::<Xcom2SetupTransactionState>())
+    })
+    .await
+}
+
+fn cancel_transaction(
+    transaction_id: &str,
+    transactions: &Xcom2SetupTransactionState,
 ) -> Result<SetupTransaction, String> {
     let root = discover_native_setup_products()?[1].install_root.clone();
     let mut inner = transactions
@@ -448,7 +522,7 @@ pub fn cancel_xcom2_setup_transaction(
         .lock()
         .map_err(|_| "XCOM 2 transaction state is poisoned")?;
     initialize(&mut inner, &root)?;
-    let tx = transaction_mut(&mut inner, &transaction_id)?;
+    let tx = transaction_mut(&mut inner, transaction_id)?;
     match tx.state {
         TransactionState::Waiting | TransactionState::Prepared => {
             tx.state = TransactionState::Cancelled
@@ -470,11 +544,14 @@ pub fn cancel_xcom2_setup_transaction(
 }
 
 #[tauri::command]
-pub fn rollback_xcom2_setup_transaction(
+pub async fn rollback_xcom2_setup_transaction<R: tauri::Runtime>(
     transaction_id: String,
-    transactions: tauri::State<'_, Xcom2SetupTransactionState>,
+    app: tauri::AppHandle<R>,
 ) -> Result<SetupTransaction, String> {
-    rollback_transaction(&transaction_id, &transactions)
+    super::blocking::run(move || {
+        rollback_transaction(&transaction_id, &app.state::<Xcom2SetupTransactionState>())
+    })
+    .await
 }
 
 fn rollback_transaction(
@@ -491,12 +568,19 @@ fn rollback_transaction(
 }
 
 #[tauri::command]
-pub fn recover_xcom2_setup_transaction(
+pub async fn recover_xcom2_setup_transaction<R: tauri::Runtime>(
     transaction_id: String,
     strategy: String,
-    transactions: tauri::State<'_, Xcom2SetupTransactionState>,
+    app: tauri::AppHandle<R>,
 ) -> Result<SetupTransaction, String> {
-    recover_transaction(&transaction_id, &strategy, &transactions)
+    super::blocking::run(move || {
+        recover_transaction(
+            &transaction_id,
+            &strategy,
+            &app.state::<Xcom2SetupTransactionState>(),
+        )
+    })
+    .await
 }
 
 fn recover_transaction(
@@ -514,10 +598,25 @@ fn recover_transaction(
 }
 
 #[tauri::command]
-pub fn poll_xcom2_setup_transaction_events(
+pub async fn poll_xcom2_setup_transaction_events<R: tauri::Runtime>(
     after_sequence: u64,
     limit: usize,
-    transactions: tauri::State<'_, Xcom2SetupTransactionState>,
+    app: tauri::AppHandle<R>,
+) -> Result<Vec<SetupTransactionEvent>, String> {
+    super::blocking::run(move || {
+        poll_transaction_events(
+            &app.state::<Xcom2SetupTransactionState>(),
+            after_sequence,
+            limit,
+        )
+    })
+    .await
+}
+
+fn poll_transaction_events(
+    transactions: &Xcom2SetupTransactionState,
+    after_sequence: u64,
+    limit: usize,
 ) -> Result<Vec<SetupTransactionEvent>, String> {
     let root = discover_native_setup_products()?[1].install_root.clone();
     let mut inner = transactions
@@ -549,31 +648,139 @@ fn initialize(inner: &mut TransactionInner, workspace: &Path) -> Result<(), Stri
     if inner.root.as_ref() == Some(&root) {
         return Ok(());
     }
-    inner.root = Some(root.clone());
-    inner.transactions.clear();
-    inner.events.clear();
     fs::create_dir_all(transactions_dir(&root))
         .map_err(|error| format!("Cannot create transaction state: {error}"))?;
+    let state_metadata = fs::symlink_metadata(transactions_dir(&root))
+        .map_err(|error| format!("Cannot inspect transaction state: {error}"))?;
+    if !state_metadata.file_type().is_dir() {
+        return Err("Transaction state directory is not an ordinary directory".to_string());
+    }
+    let mut loaded = TransactionInner::default();
     for entry in fs::read_dir(transactions_dir(&root)).map_err(|error| error.to_string())? {
-        let path = entry
-            .map_err(|error| error.to_string())?
-            .path()
-            .join("journal.json");
-        if !path.is_file() {
-            continue;
+        let entry = entry.map_err(|error| error.to_string())?;
+        let name = entry.file_name();
+        let name = name
+            .to_str()
+            .filter(|name| valid_journal_id(name))
+            .ok_or("Transaction journal directory has an invalid identity")?;
+        let directory_metadata = fs::symlink_metadata(entry.path())
+            .map_err(|error| format!("Cannot inspect transaction directory: {error}"))?;
+        if !directory_metadata.file_type().is_dir() {
+            return Err("Transaction journal directory is not an ordinary directory".to_string());
         }
-        let bytes =
-            fs::read(&path).map_err(|error| format!("Cannot read transaction journal: {error}"))?;
+        let path = entry.path().join("journal.json");
+        let journal_metadata = fs::symlink_metadata(&path)
+            .map_err(|error| format!("Cannot inspect transaction journal: {error}"))?;
+        if !journal_metadata.file_type().is_file() {
+            return Err("Transaction journal is not an ordinary file".to_string());
+        }
+        #[cfg(test)]
+        if let Some(hook) = &inner.before_journal_read {
+            hook(&path);
+        }
+        let mut file = crate::commands::rooted_file::open_checked(
+            &transactions_dir(&root),
+            &format!("{name}/journal.json"),
+        )
+        .map_err(|error| format!("Cannot open transaction journal safely: {error}"))?;
+        let opened_metadata = file
+            .metadata()
+            .map_err(|error| format!("Cannot inspect opened transaction journal: {error}"))?;
+        if !opened_metadata.is_file()
+            || !same_metadata_snapshot(&journal_metadata, &opened_metadata)
+        {
+            return Err("Transaction journal changed while opening".to_string());
+        }
+        if opened_metadata.len() > MAX_JOURNAL_BYTES as u64 {
+            return Err("Transaction journal exceeds the maximum size".to_string());
+        }
+        #[cfg(test)]
+        if let Some(hook) = &inner.after_journal_open {
+            hook(&path);
+        }
+        let mut bytes = Vec::new();
+        Read::by_ref(&mut file)
+            .take(MAX_JOURNAL_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|error| format!("Cannot read transaction journal: {error}"))?;
+        if bytes.len() > MAX_JOURNAL_BYTES {
+            return Err("Transaction journal exceeds the maximum size".to_string());
+        }
+        let after_read = file
+            .metadata()
+            .map_err(|error| format!("Cannot inspect opened transaction journal: {error}"))?;
+        let current_journal = fs::symlink_metadata(&path)
+            .map_err(|error| format!("Cannot inspect transaction journal: {error}"))?;
+        let current_directory = fs::symlink_metadata(entry.path())
+            .map_err(|error| format!("Cannot inspect transaction directory: {error}"))?;
+        if !current_journal.file_type().is_file()
+            || !current_directory.file_type().is_dir()
+            || !same_metadata_snapshot(&opened_metadata, &after_read)
+            || !same_metadata_snapshot(&opened_metadata, &current_journal)
+            || !same_file_identity(&directory_metadata, &current_directory)
+        {
+            return Err("Transaction journal changed during reading".to_string());
+        }
         let mut tx: SetupTransaction = serde_json::from_slice(&bytes)
             .map_err(|error| format!("Invalid transaction journal: {error}"))?;
-        rehydrate_transaction(&mut tx, &root)?;
         if tx.schema_version != SCHEMA_VERSION {
             return Err("Unsupported transaction journal schema".to_string());
         }
-        inner.transactions.insert(tx.transaction_id.clone(), tx);
+        if !valid_journal_id(&tx.transaction_id) || name != tx.transaction_id {
+            return Err("Transaction journal identity does not match its directory".to_string());
+        }
+        rehydrate_transaction(&mut tx, &root)?;
+        loaded.transactions.insert(tx.transaction_id.clone(), tx);
     }
-    trim_retention(inner, &root)?;
+    #[cfg(test)]
+    if let Some(hook) = &inner.after_journal_scan {
+        hook(&transactions_dir(&root));
+    }
+    let current_state = fs::symlink_metadata(transactions_dir(&root))
+        .map_err(|error| format!("Cannot inspect transaction state: {error}"))?;
+    if !current_state.file_type().is_dir()
+        || !same_metadata_snapshot(&state_metadata, &current_state)
+    {
+        return Err("Transaction state directory changed during reading".to_string());
+    }
+    trim_retention(&mut loaded, &root)?;
+    inner.root = Some(root);
+    inner.transactions = loaded.transactions;
+    inner.events.clear();
     Ok(())
+}
+
+fn same_file_identity(before: &fs::Metadata, after: &fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        before.dev() == after.dev() && before.ino() == after.ino()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (before, after);
+        true
+    }
+}
+
+fn same_metadata_snapshot(before: &fs::Metadata, after: &fs::Metadata) -> bool {
+    same_file_identity(before, after)
+        && before.len() == after.len()
+        && before
+            .modified()
+            .ok()
+            .zip(after.modified().ok())
+            .is_some_and(|(first, second)| first == second)
+}
+
+fn valid_journal_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 255
+        && id != "."
+        && id != ".."
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._:-".contains(&byte))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1274,11 +1481,42 @@ fn atomic_write(path: &Path, content: &[u8]) -> Result<(), String> {
     sync_parent(path)
 }
 
+#[derive(Default)]
+struct JournalWriter {
+    bytes: Vec<u8>,
+    exceeded: bool,
+}
+
+impl Write for JournalWriter {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        if data.len() > MAX_JOURNAL_BYTES.saturating_sub(self.bytes.len()) {
+            self.exceeded = true;
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "Transaction journal exceeds the maximum size",
+            ));
+        }
+        self.bytes.extend_from_slice(data);
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 fn persist_transaction(root: &Path, tx: &SetupTransaction) -> Result<(), String> {
-    let bytes = serde_json::to_vec_pretty(tx).map_err(|error| error.to_string())?;
+    let mut writer = JournalWriter::default();
+    if let Err(error) = serde_json::to_writer_pretty(&mut writer, tx) {
+        return Err(if writer.exceeded {
+            "Transaction journal exceeds the maximum size".to_string()
+        } else {
+            format!("Cannot serialize transaction journal: {error}")
+        });
+    }
     atomic_write(
         &transaction_dir(root, &tx.transaction_id).join("journal.json"),
-        &bytes,
+        &writer.bytes,
     )
 }
 
@@ -1389,8 +1627,13 @@ fn trim_retention(inner: &mut TransactionInner, root: &Path) -> Result<(), Strin
         let Some(id) = removable else {
             break;
         };
+        if let Err(error) = fs::remove_dir_all(transaction_dir(root, &id)) {
+            // A partial deletion can leave the journal or backups incomplete.
+            // Do not trust the cached history until a fresh load succeeds.
+            inner.root = None;
+            return Err(format!("Cannot remove transaction journal: {error}"));
+        }
         inner.transactions.remove(&id);
-        fs::remove_dir_all(transaction_dir(root, &id)).map_err(|error| error.to_string())?;
     }
     Ok(())
 }
@@ -1685,6 +1928,641 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         (root.canonicalize().unwrap(), TransactionInner::default())
     }
+
+    #[test]
+    fn failed_journal_load_is_retried_without_publishing_partial_history() {
+        let (root, mut writer) = fixture();
+        fs::write(root.join("source"), "original").unwrap();
+        let prepared = prepare(
+            &mut writer,
+            &root,
+            vec![op(
+                OperationKind::AtomicTextPatch,
+                "source",
+                Some("modified"),
+            )],
+        );
+        let broken = transactions_dir(&root).join("broken-1");
+        fs::create_dir_all(&broken).unwrap();
+        fs::write(broken.join("journal.json"), b"not valid json").unwrap();
+        let mut reader = TransactionInner::default();
+
+        let first = initialize(&mut reader, &root);
+        let second = initialize(&mut reader, &root);
+        let unpublished = reader.root.is_none() && reader.transactions.is_empty();
+        fs::remove_dir_all(&broken).unwrap();
+        let recovered = initialize(&mut reader, &root);
+        let restored = reader.transactions.contains_key(&prepared.transaction_id);
+        let source = fs::read_to_string(root.join("source")).unwrap();
+        fs::remove_dir_all(state_dir(&root)).unwrap();
+        fs::remove_dir_all(root).unwrap();
+
+        assert!(first.is_err());
+        assert!(
+            second.is_err(),
+            "an unchanged invalid journal must fail every load"
+        );
+        assert!(
+            unpublished,
+            "a failed load must not publish partial history"
+        );
+        recovered.unwrap();
+        assert!(
+            restored,
+            "a subsequent valid load must recover the original transaction"
+        );
+        assert_eq!(source, "original");
+    }
+
+    #[test]
+    fn oversized_valid_journal_is_refused_without_publishing_history() {
+        let (root, mut writer) = fixture();
+        fs::write(root.join("source"), "original").unwrap();
+        let prepared = prepare(
+            &mut writer,
+            &root,
+            vec![op(
+                OperationKind::AtomicTextPatch,
+                "source",
+                Some("modified"),
+            )],
+        );
+        let journal = transaction_dir(&root, &prepared.transaction_id).join("journal.json");
+        let original = fs::read(&journal).unwrap();
+        let mut oversized = original.clone();
+        oversized.resize(16 * 1024 * 1024 + 1, b' ');
+        fs::write(&journal, &oversized).unwrap();
+        let mut reader = TransactionInner::default();
+
+        let first = initialize(&mut reader, &root);
+        let second = initialize(&mut reader, &root);
+        let unpublished = reader.root.is_none() && reader.transactions.is_empty();
+        let unchanged = fs::read(&journal).unwrap() == oversized;
+        fs::write(&journal, &original).unwrap();
+        let recovered = initialize(&mut reader, &root);
+        let restored = reader.transactions.contains_key(&prepared.transaction_id);
+        fs::remove_dir_all(state_dir(&root)).unwrap();
+        fs::remove_dir_all(root).unwrap();
+
+        assert!(first
+            .as_ref()
+            .is_err_and(|error| error.contains("journal exceeds")));
+        assert!(second.is_err());
+        assert!(unpublished && unchanged);
+        recovered.unwrap();
+        assert!(restored);
+    }
+
+    #[test]
+    fn valid_journal_at_the_size_limit_can_be_loaded() {
+        let (root, mut writer) = fixture();
+        fs::write(root.join("source"), "original").unwrap();
+        let prepared = prepare(
+            &mut writer,
+            &root,
+            vec![op(
+                OperationKind::AtomicTextPatch,
+                "source",
+                Some("modified"),
+            )],
+        );
+        let journal = transaction_dir(&root, &prepared.transaction_id).join("journal.json");
+        let mut bytes = fs::read(&journal).unwrap();
+        bytes.resize(16 * 1024 * 1024, b' ');
+        fs::write(&journal, &bytes).unwrap();
+        let mut reader = TransactionInner::default();
+        let result = initialize(&mut reader, &root);
+        let restored = reader.transactions.contains_key(&prepared.transaction_id);
+        let unchanged = fs::read(&journal).unwrap() == bytes;
+        fs::remove_dir_all(state_dir(&root)).unwrap();
+        fs::remove_dir_all(root).unwrap();
+
+        result.unwrap();
+        assert!(restored && unchanged);
+    }
+
+    #[test]
+    fn journal_growth_after_open_is_bounded_and_refused() {
+        let (root, mut writer) = fixture();
+        fs::write(root.join("source"), "original").unwrap();
+        let prepared = prepare(
+            &mut writer,
+            &root,
+            vec![op(
+                OperationKind::AtomicTextPatch,
+                "source",
+                Some("modified"),
+            )],
+        );
+        let journal = transaction_dir(&root, &prepared.transaction_id).join("journal.json");
+        let original = fs::read(&journal).unwrap();
+        let mut reader = TransactionInner::default();
+        reader.after_journal_open = Some(Box::new(|path| {
+            OpenOptions::new()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_len(16 * 1024 * 1024 + 1)
+                .unwrap();
+        }));
+
+        let result = initialize(&mut reader, &root);
+        let unpublished = reader.root.is_none() && reader.transactions.is_empty();
+        let retained = fs::metadata(&journal).unwrap().len();
+        fs::write(&journal, &original).unwrap();
+        reader.after_journal_open = None;
+        let recovered = initialize(&mut reader, &root);
+        let restored = reader.transactions.contains_key(&prepared.transaction_id);
+        fs::remove_dir_all(state_dir(&root)).unwrap();
+        fs::remove_dir_all(root).unwrap();
+
+        assert!(result
+            .as_ref()
+            .is_err_and(|error| error.contains("journal exceeds")));
+        assert!(unpublished);
+        assert_eq!(retained, 16 * 1024 * 1024 + 1);
+        recovered.unwrap();
+        assert!(restored);
+    }
+
+    #[test]
+    fn oversized_journal_write_preserves_the_existing_record() {
+        let (root, mut writer) = fixture();
+        fs::write(root.join("source"), "original").unwrap();
+        let mut prepared = prepare(
+            &mut writer,
+            &root,
+            vec![op(
+                OperationKind::AtomicTextPatch,
+                "source",
+                Some("modified"),
+            )],
+        );
+        let journal = transaction_dir(&root, &prepared.transaction_id).join("journal.json");
+        let original = fs::read(&journal).unwrap();
+        prepared.blockers.push("x".repeat(16 * 1024 * 1024));
+
+        let result = persist_transaction(&root, &prepared);
+        let actual = fs::read(&journal).unwrap();
+        fs::remove_dir_all(state_dir(&root)).unwrap();
+        fs::remove_dir_all(root).unwrap();
+
+        assert!(result
+            .as_ref()
+            .is_err_and(|error| error.contains("journal exceeds")));
+        assert_eq!(actual, original);
+    }
+
+    #[test]
+    fn failed_root_change_preserves_previous_history_until_the_new_root_loads() {
+        let (first_root, mut first_writer) = fixture();
+        let (second_root, mut second_writer) = fixture();
+        fs::write(first_root.join("first"), "first original").unwrap();
+        fs::write(second_root.join("second"), "second original").unwrap();
+        let first = prepare(
+            &mut first_writer,
+            &first_root,
+            vec![op(OperationKind::AtomicTextPatch, "first", Some("changed"))],
+        );
+        let second = prepare(
+            &mut second_writer,
+            &second_root,
+            vec![op(
+                OperationKind::AtomicTextPatch,
+                "second",
+                Some("changed"),
+            )],
+        );
+        let journal = transaction_dir(&second_root, &second.transaction_id).join("journal.json");
+        let original = fs::read(&journal).unwrap();
+        fs::write(&journal, b"corrupt").unwrap();
+        let mut reader = TransactionInner::default();
+        initialize(&mut reader, &first_root).unwrap();
+
+        let failed = initialize(&mut reader, &second_root);
+        let retained = reader.root.as_ref() == Some(&first_root)
+            && reader.transactions.contains_key(&first.transaction_id)
+            && !reader.transactions.contains_key(&second.transaction_id);
+        fs::write(&journal, original).unwrap();
+        let recovered = initialize(&mut reader, &second_root);
+        let switched = reader.root.as_ref() == Some(&second_root)
+            && reader.transactions.contains_key(&second.transaction_id)
+            && !reader.transactions.contains_key(&first.transaction_id);
+        fs::remove_dir_all(state_dir(&first_root)).unwrap();
+        fs::remove_dir_all(state_dir(&second_root)).unwrap();
+        fs::remove_dir_all(first_root).unwrap();
+        fs::remove_dir_all(second_root).unwrap();
+
+        assert!(failed.is_err());
+        assert!(retained);
+        recovered.unwrap();
+        assert!(switched);
+    }
+
+    #[test]
+    fn journal_identity_must_match_its_safe_directory_before_loading() {
+        let (root, mut writer) = fixture();
+        fs::write(root.join("source"), "original").unwrap();
+        let prepared = prepare(
+            &mut writer,
+            &root,
+            vec![op(
+                OperationKind::AtomicTextPatch,
+                "source",
+                Some("modified"),
+            )],
+        );
+        let journal = transaction_dir(&root, &prepared.transaction_id).join("journal.json");
+        let original = fs::read(&journal).unwrap();
+        let mut value: serde_json::Value = serde_json::from_slice(&original).unwrap();
+        value["transactionId"] = "../outside".into();
+        fs::write(&journal, serde_json::to_vec(&value).unwrap()).unwrap();
+        let mut reader = TransactionInner::default();
+        let first = initialize(&mut reader, &root);
+        let second = initialize(&mut reader, &root);
+        let unpublished = reader.root.is_none() && reader.transactions.is_empty();
+        fs::write(&journal, original).unwrap();
+        let recovered = initialize(&mut reader, &root);
+        let restored = reader.transactions.contains_key(&prepared.transaction_id);
+        let source = fs::read_to_string(root.join("source")).unwrap();
+        fs::remove_dir_all(state_dir(&root)).unwrap();
+        fs::remove_dir_all(root).unwrap();
+
+        assert!(first.is_err());
+        assert!(second.is_err());
+        assert!(unpublished);
+        recovered.unwrap();
+        assert!(restored);
+        assert_eq!(source, "original");
+    }
+
+    #[test]
+    fn interrupted_journal_directory_is_not_treated_as_empty_history() {
+        let (root, mut reader) = fixture();
+        let orphan = transactions_dir(&root).join("interrupted-1");
+        fs::create_dir_all(&orphan).unwrap();
+        let staged = orphan.join(".txn-interrupted.tmp");
+        fs::write(&staged, b"uncommitted journal").unwrap();
+
+        let first = initialize(&mut reader, &root);
+        let second = initialize(&mut reader, &root);
+        let staged_bytes = fs::read(&staged).unwrap();
+        let unpublished = reader.root.is_none() && reader.transactions.is_empty();
+        fs::remove_dir_all(state_dir(&root)).unwrap();
+        fs::remove_dir_all(root).unwrap();
+
+        assert!(first.is_err(), "an interrupted journal must not be hidden");
+        assert!(second.is_err());
+        assert!(unpublished);
+        assert_eq!(staged_bytes, b"uncommitted journal");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn linked_transaction_directory_is_not_loaded_or_removed() {
+        use std::os::unix::fs::symlink;
+
+        let (root, mut writer) = fixture();
+        fs::write(root.join("source"), "original").unwrap();
+        let prepared = prepare(
+            &mut writer,
+            &root,
+            vec![op(
+                OperationKind::AtomicTextPatch,
+                "source",
+                Some("modified"),
+            )],
+        );
+        let transaction = transaction_dir(&root, &prepared.transaction_id);
+        let journal = fs::read(transaction.join("journal.json")).unwrap();
+        let external = root.join("external");
+        fs::create_dir(&external).unwrap();
+        fs::write(external.join("journal.json"), &journal).unwrap();
+        fs::write(external.join("sentinel"), b"preserve").unwrap();
+        fs::remove_dir_all(&transaction).unwrap();
+        symlink(&external, &transaction).unwrap();
+        let mut reader = TransactionInner::default();
+
+        let result = initialize(&mut reader, &root);
+        let sentinel = fs::read(external.join("sentinel")).unwrap();
+        let unpublished = reader.root.is_none() && reader.transactions.is_empty();
+        fs::remove_file(&transaction).unwrap();
+        fs::remove_dir_all(state_dir(&root)).unwrap();
+        fs::remove_dir_all(root).unwrap();
+
+        assert!(
+            result.is_err(),
+            "linked transaction directories must be refused"
+        );
+        assert!(unpublished);
+        assert_eq!(sentinel, b"preserve");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn linked_journal_is_not_loaded_or_modified() {
+        use std::os::unix::fs::symlink;
+
+        let (root, mut writer) = fixture();
+        fs::write(root.join("source"), "original").unwrap();
+        let prepared = prepare(
+            &mut writer,
+            &root,
+            vec![op(
+                OperationKind::AtomicTextPatch,
+                "source",
+                Some("modified"),
+            )],
+        );
+        let journal = transaction_dir(&root, &prepared.transaction_id).join("journal.json");
+        let external = root.join("external-journal");
+        let original = fs::read(&journal).unwrap();
+        fs::rename(&journal, &external).unwrap();
+        symlink(&external, &journal).unwrap();
+        let mut reader = TransactionInner::default();
+
+        let result = initialize(&mut reader, &root);
+        let external_bytes = fs::read(&external).unwrap();
+        let unpublished = reader.root.is_none() && reader.transactions.is_empty();
+        fs::remove_file(&journal).unwrap();
+        fs::remove_dir_all(state_dir(&root)).unwrap();
+        fs::remove_dir_all(root).unwrap();
+
+        assert!(result.is_err(), "linked journal files must be refused");
+        assert!(unpublished);
+        assert_eq!(external_bytes, original);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn journal_swapped_to_symlink_after_inspection_is_refused() {
+        use std::os::unix::fs::symlink;
+
+        let (root, mut writer) = fixture();
+        fs::write(root.join("source"), "original").unwrap();
+        let prepared = prepare(
+            &mut writer,
+            &root,
+            vec![op(
+                OperationKind::AtomicTextPatch,
+                "source",
+                Some("modified"),
+            )],
+        );
+        let journal = transaction_dir(&root, &prepared.transaction_id).join("journal.json");
+        let external = root.join("external-journal");
+        let original = fs::read(&journal).unwrap();
+        fs::write(&external, &original).unwrap();
+        let retained = journal.with_extension("retained");
+        let target = external.clone();
+        let held = retained.clone();
+        let mut reader = TransactionInner::default();
+        reader.before_journal_read = Some(Box::new(move |path| {
+            fs::rename(path, &held).unwrap();
+            symlink(&target, path).unwrap();
+        }));
+
+        let result = initialize(&mut reader, &root);
+        let outside = fs::read(&external).unwrap();
+        let unpublished = reader.root.is_none() && reader.transactions.is_empty();
+        fs::remove_file(&journal).unwrap();
+        fs::remove_file(&retained).unwrap();
+        fs::remove_dir_all(state_dir(&root)).unwrap();
+        fs::remove_dir_all(root).unwrap();
+
+        assert!(result.is_err(), "a swapped journal must not be followed");
+        assert!(unpublished);
+        assert_eq!(outside, original);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn journal_replaced_by_regular_file_after_inspection_is_refused() {
+        let (root, mut writer) = fixture();
+        fs::write(root.join("source"), "original").unwrap();
+        let prepared = prepare(
+            &mut writer,
+            &root,
+            vec![op(
+                OperationKind::AtomicTextPatch,
+                "source",
+                Some("modified"),
+            )],
+        );
+        let journal = transaction_dir(&root, &prepared.transaction_id).join("journal.json");
+        let original = fs::read(&journal).unwrap();
+        let replacement = root.join("replacement-journal");
+        fs::write(&replacement, &original).unwrap();
+        let retained = journal.with_extension("retained");
+        let held = retained.clone();
+        let mut reader = TransactionInner::default();
+        reader.before_journal_read = Some(Box::new(move |path| {
+            fs::rename(path, &held).unwrap();
+            fs::rename(&replacement, path).unwrap();
+        }));
+
+        let result = initialize(&mut reader, &root);
+        let unpublished = reader.root.is_none() && reader.transactions.is_empty();
+        let retained_bytes = fs::read(&retained).unwrap();
+        fs::remove_dir_all(state_dir(&root)).unwrap();
+        fs::remove_dir_all(root).unwrap();
+
+        assert!(result.is_err(), "a replaced journal must not be published");
+        assert!(unpublished);
+        assert_eq!(retained_bytes, original);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn journal_replaced_after_open_is_not_published() {
+        let (root, mut writer) = fixture();
+        fs::write(root.join("source"), "original").unwrap();
+        let prepared = prepare(
+            &mut writer,
+            &root,
+            vec![op(
+                OperationKind::AtomicTextPatch,
+                "source",
+                Some("modified"),
+            )],
+        );
+        let journal = transaction_dir(&root, &prepared.transaction_id).join("journal.json");
+        let original = fs::read(&journal).unwrap();
+        let replacement = root.join("replacement-journal");
+        fs::write(&replacement, &original).unwrap();
+        let retained = journal.with_extension("retained");
+        let held = retained.clone();
+        let mut reader = TransactionInner::default();
+        reader.after_journal_open = Some(Box::new(move |path| {
+            fs::rename(path, &held).unwrap();
+            fs::rename(&replacement, path).unwrap();
+        }));
+
+        let result = initialize(&mut reader, &root);
+        let unpublished = reader.root.is_none() && reader.transactions.is_empty();
+        let retained_bytes = fs::read(&retained).unwrap();
+        fs::remove_dir_all(state_dir(&root)).unwrap();
+        fs::remove_dir_all(root).unwrap();
+
+        assert!(
+            result.is_err(),
+            "a journal replaced after opening must not be published"
+        );
+        assert!(unpublished);
+        assert_eq!(retained_bytes, original);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn transaction_directory_swapped_to_symlink_after_inspection_is_refused() {
+        use std::os::unix::fs::symlink;
+
+        let (root, mut writer) = fixture();
+        fs::write(root.join("source"), "original").unwrap();
+        let prepared = prepare(
+            &mut writer,
+            &root,
+            vec![op(
+                OperationKind::AtomicTextPatch,
+                "source",
+                Some("modified"),
+            )],
+        );
+        let transaction = transaction_dir(&root, &prepared.transaction_id);
+        let original = fs::read(transaction.join("journal.json")).unwrap();
+        let external = root.join("external");
+        fs::create_dir(&external).unwrap();
+        fs::write(external.join("journal.json"), &original).unwrap();
+        fs::write(external.join("sentinel"), b"preserve").unwrap();
+        let retained = root.join("retained-transaction");
+        let target = external.clone();
+        let held = retained.clone();
+        let mut reader = TransactionInner::default();
+        reader.before_journal_read = Some(Box::new(move |path| {
+            let directory = path.parent().unwrap();
+            fs::rename(directory, &held).unwrap();
+            symlink(&target, directory).unwrap();
+        }));
+
+        let result = initialize(&mut reader, &root);
+        let sentinel = fs::read(external.join("sentinel")).unwrap();
+        let unpublished = reader.root.is_none() && reader.transactions.is_empty();
+        fs::remove_file(&transaction).unwrap();
+        fs::remove_dir_all(state_dir(&root)).unwrap();
+        fs::remove_dir_all(root).unwrap();
+
+        assert!(
+            result.is_err(),
+            "a swapped transaction directory must not be followed"
+        );
+        assert!(unpublished);
+        assert_eq!(sentinel, b"preserve");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn transaction_directory_replaced_after_inspection_is_refused() {
+        let (root, mut writer) = fixture();
+        fs::write(root.join("source"), "original").unwrap();
+        let prepared = prepare(
+            &mut writer,
+            &root,
+            vec![op(
+                OperationKind::AtomicTextPatch,
+                "source",
+                Some("modified"),
+            )],
+        );
+        let transaction = transaction_dir(&root, &prepared.transaction_id);
+        let original = fs::read(transaction.join("journal.json")).unwrap();
+        let retained = root.join("retained-transaction");
+        let held = retained.clone();
+        let mut reader = TransactionInner::default();
+        reader.before_journal_read = Some(Box::new(move |path| {
+            let directory = path.parent().unwrap();
+            fs::rename(directory, &held).unwrap();
+            fs::create_dir(directory).unwrap();
+            fs::hard_link(held.join("journal.json"), path).unwrap();
+        }));
+
+        let result = initialize(&mut reader, &root);
+        let retained_bytes = fs::read(retained.join("journal.json")).unwrap();
+        let unpublished = reader.root.is_none() && reader.transactions.is_empty();
+        fs::remove_dir_all(state_dir(&root)).unwrap();
+        fs::remove_dir_all(root).unwrap();
+
+        assert!(
+            result.is_err(),
+            "a replaced transaction directory must not be published"
+        );
+        assert!(unpublished);
+        assert_eq!(retained_bytes, original);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn transaction_state_root_replaced_during_load_is_refused() {
+        let (root, mut writer) = fixture();
+        fs::write(root.join("source"), "original").unwrap();
+        let prepared = prepare(
+            &mut writer,
+            &root,
+            vec![op(
+                OperationKind::AtomicTextPatch,
+                "source",
+                Some("modified"),
+            )],
+        );
+        let journal = transaction_dir(&root, &prepared.transaction_id).join("journal.json");
+        let original = fs::read(&journal).unwrap();
+        let retained = state_dir(&root).join("retained-transactions");
+        let held = retained.clone();
+        let id = prepared.transaction_id.clone();
+        let mut reader = TransactionInner::default();
+        reader.before_journal_read = Some(Box::new(move |path| {
+            let transactions = path.parent().unwrap().parent().unwrap();
+            fs::rename(transactions, &held).unwrap();
+            fs::create_dir(transactions).unwrap();
+            fs::rename(held.join(&id), transactions.join(&id)).unwrap();
+        }));
+
+        let result = initialize(&mut reader, &root);
+        let retained_bytes = fs::read(&journal).unwrap();
+        let unpublished = reader.root.is_none() && reader.transactions.is_empty();
+        fs::remove_dir_all(state_dir(&root)).unwrap();
+        fs::remove_dir_all(root).unwrap();
+
+        assert!(
+            result.is_err(),
+            "a replaced transaction root must not be published"
+        );
+        assert!(unpublished);
+        assert_eq!(retained_bytes, original);
+    }
+
+    #[test]
+    fn transaction_added_after_enumeration_is_not_hidden() {
+        let (root, mut reader) = fixture();
+        let added = transactions_dir(&root).join("interrupted-1");
+        let inserted = added.clone();
+        reader.after_journal_scan = Some(Box::new(move |_| {
+            fs::create_dir(&inserted).unwrap();
+            fs::write(inserted.join(".txn-interrupted.tmp"), b"preserve").unwrap();
+        }));
+
+        let result = initialize(&mut reader, &root);
+        let unpublished = reader.root.is_none() && reader.transactions.is_empty();
+        let bytes = fs::read(added.join(".txn-interrupted.tmp")).unwrap();
+        fs::remove_dir_all(state_dir(&root)).unwrap();
+        fs::remove_dir_all(root).unwrap();
+
+        assert!(
+            result.is_err(),
+            "a transaction added during loading must not be hidden"
+        );
+        assert!(unpublished);
+        assert_eq!(bytes, b"preserve");
+    }
     fn op(kind: OperationKind, path: &str, content: Option<&str>) -> SetupOperation {
         SetupOperation {
             id: format!("op-{path}"),
@@ -1927,6 +2805,16 @@ mod tests {
             &tx2.operation_digest,
             "other",
             7,
+            true
+        )
+        .is_err());
+        assert!(apply_internal(
+            &mut inner2,
+            &root2,
+            &tx2.transaction_id,
+            &tx2.operation_digest,
+            "fixture",
+            8,
             true
         )
         .is_err());
@@ -2267,7 +3155,90 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
-    static STEAM_ENV_LOCK: Mutex<()> = Mutex::new(());
+    /// Serializes the environment-dependent setup-transaction tests. A panic while the guard is
+    /// held must not poison the lock, otherwise one failure appears as several unrelated ones.
+    fn steam_env_lock() -> crate::test_environment::EnvironmentGuard<'static> {
+        crate::test_environment::environment_lock()
+    }
+
+    #[test]
+    fn desktop_setup_commands_hold_workspace_activation_until_the_gate_returns() {
+        use std::sync::{mpsc, Arc};
+        use std::time::{Duration, Instant};
+
+        let _guard = steam_env_lock();
+        let home = std::env::temp_dir().join(format!("xcom2-lock-test-{}", unique_id()));
+        let workspace = home.join("workspace");
+        let ide_home = home.join("ide-home");
+        fs::create_dir_all(&workspace).unwrap();
+        crate::commands::workspace_registry::ensure_workspace_at(
+            &workspace,
+            &ide_home.join("workspaces.json"),
+        )
+        .unwrap();
+        let previous = ["HOME", "IDE_HOME", crate::workspace::WORKSPACE_ROOT_ENV]
+            .map(|name| (name, std::env::var_os(name)));
+        std::env::set_var("HOME", &home);
+        std::env::set_var("IDE_HOME", &ide_home);
+        std::env::set_var(crate::workspace::WORKSPACE_ROOT_ENV, &workspace);
+
+        for is_apply in [false, true] {
+            let monitor = Arc::new(Xcom2SetupMonitorState::default());
+            let transactions = Arc::new(Xcom2SetupTransactionState::default());
+            let monitor_guard = monitor.hold_for_test();
+            let worker_monitor = Arc::clone(&monitor);
+            let worker_transactions = Arc::clone(&transactions);
+            let worker = std::thread::spawn(move || {
+                if is_apply {
+                    apply_transaction(
+                        "unknown",
+                        "approval",
+                        &worker_transactions,
+                        &worker_monitor,
+                        SetupWorkspaceAuthority::Desktop,
+                    )
+                    .map(|_| ())
+                } else {
+                    prepare_transaction(
+                        &worker_transactions,
+                        &worker_monitor,
+                        SetupWorkspaceAuthority::Desktop,
+                        None,
+                    )
+                    .map(|_| ())
+                }
+            });
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while !crate::commands::workspace_registry::root_activation_is_locked() {
+                assert!(
+                    Instant::now() < deadline,
+                    "setup did not acquire the activation lock"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let (sender, receiver) = mpsc::channel();
+            let switch = std::thread::spawn(move || {
+                with_root_activation(|| {
+                    sender.send(()).unwrap();
+                    Ok(())
+                })
+                .unwrap();
+            });
+            assert!(receiver.recv_timeout(Duration::from_millis(100)).is_err());
+            drop(monitor_guard);
+            assert!(worker.join().unwrap().is_err()); // Steam is absent from the isolated home.
+            receiver.recv_timeout(Duration::from_secs(2)).unwrap();
+            switch.join().unwrap();
+        }
+
+        for (name, value) in previous {
+            match value {
+                Some(value) => std::env::set_var(name, value),
+                None => std::env::remove_var(name),
+            }
+        }
+        fs::remove_dir_all(home).unwrap();
+    }
 
     fn synthetic_steam() -> (PathBuf, [NativeProductInstall; 2]) {
         let home = std::env::temp_dir().join(format!("xcom2-steam-home-{}", unique_id()));
@@ -2321,11 +3292,238 @@ mod tests {
         (home, products)
     }
 
+    #[test]
+    fn transaction_listing_refuses_a_corrupt_journal_on_every_attempt() {
+        let _guard = steam_env_lock();
+        let (home, products) = synthetic_steam();
+        let previous = std::env::var_os("HOME");
+        std::env::set_var("HOME", &home);
+        let sdk = &products[1].install_root;
+        let broken = transactions_dir(sdk).join("broken-1");
+        fs::create_dir_all(&broken).unwrap();
+        fs::write(broken.join("journal.json"), b"corrupt").unwrap();
+        let state = Xcom2SetupTransactionState::default();
+
+        let first = list_transactions(64, &state);
+        let second = list_transactions(64, &state);
+        fs::remove_dir_all(&broken).unwrap();
+        let recovered = list_transactions(64, &state);
+        match previous {
+            Some(value) => std::env::set_var("HOME", value),
+            None => std::env::remove_var("HOME"),
+        }
+        fs::remove_dir_all(state_dir(sdk)).unwrap();
+        fs::remove_dir_all(home).unwrap();
+
+        assert!(first.is_err());
+        assert!(
+            second.is_err(),
+            "listing must not report empty history after a failed load"
+        );
+        assert!(recovered.unwrap().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn transaction_listing_refuses_a_journal_swapped_during_loading() {
+        use std::os::unix::fs::symlink;
+
+        let _guard = steam_env_lock();
+        let (home, products) = synthetic_steam();
+        let previous = std::env::var_os("HOME");
+        std::env::set_var("HOME", &home);
+        let sdk = &products[1].install_root;
+        fs::write(sdk.join("source"), "original").unwrap();
+        let mut writer = TransactionInner::default();
+        let prepared = prepare(
+            &mut writer,
+            sdk,
+            vec![op(
+                OperationKind::AtomicTextPatch,
+                "source",
+                Some("modified"),
+            )],
+        );
+        let journal = transaction_dir(sdk, &prepared.transaction_id).join("journal.json");
+        let original = fs::read(&journal).unwrap();
+        let external = home.join("external-journal");
+        fs::write(&external, &original).unwrap();
+        let retained = journal.with_extension("retained");
+        let target = external.clone();
+        let held = retained.clone();
+        let state = Xcom2SetupTransactionState::default();
+        state.0.lock().unwrap().before_journal_read = Some(Box::new(move |path| {
+            fs::rename(path, &held).unwrap();
+            symlink(&target, path).unwrap();
+        }));
+
+        let refused = list_transactions(64, &state);
+        let external_bytes = fs::read(&external).unwrap();
+        fs::remove_file(&journal).unwrap();
+        fs::rename(&retained, &journal).unwrap();
+        state.0.lock().unwrap().before_journal_read = None;
+        let recovered = list_transactions(64, &state);
+        let source = fs::read_to_string(sdk.join("source")).unwrap();
+        match previous {
+            Some(value) => std::env::set_var("HOME", value),
+            None => std::env::remove_var("HOME"),
+        }
+        fs::remove_dir_all(state_dir(sdk)).unwrap();
+        fs::remove_dir_all(home).unwrap();
+
+        assert!(refused.is_err());
+        assert_eq!(external_bytes, original);
+        assert_eq!(
+            recovered.unwrap()[0].transaction_id,
+            prepared.transaction_id
+        );
+        assert_eq!(source, "original");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn desktop_persistent_identity_and_standalone_service_preserve_setup_transactions() {
+        let _guard = steam_env_lock();
+        let (home, products) = synthetic_steam();
+        let workspace = home.join("workspace");
+        let ide_home = home.join("ide-home");
+        fs::create_dir_all(workspace.join(".ide")).unwrap();
+        fs::write(
+            workspace.join(".ide/workspace.json"),
+            serde_json::json!({
+                "id": "persistent-xcom-workspace", "path": workspace, "name": "Workspace",
+                "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        crate::commands::workspace_registry::ensure_workspace_at(
+            &workspace,
+            &ide_home.join("workspaces.json"),
+        )
+        .unwrap();
+        let previous = ["HOME", "IDE_HOME", crate::workspace::WORKSPACE_ROOT_ENV]
+            .map(|name| (name, std::env::var_os(name)));
+        std::env::set_var("HOME", &home);
+        std::env::set_var("IDE_HOME", &ide_home);
+        std::env::set_var(crate::workspace::WORKSPACE_ROOT_ENV, &workspace);
+        let sdk = &products[1].install_root;
+        let stable_time = SystemTime::now() - std::time::Duration::from_secs(16 * 60);
+        for product in &products {
+            File::options()
+                .write(true)
+                .open(&product.manifest_path)
+                .unwrap()
+                .set_times(std::fs::FileTimes::new().set_modified(stable_time))
+                .unwrap();
+        }
+        let original = fixture_states(sdk, &[DEFAULT_ENGINE, XCOM_ENGINE, EDITOR_SETTINGS]);
+
+        let transactions = Xcom2SetupTransactionState::default();
+        let monitor = Xcom2SetupMonitorState::default();
+        let gate = with_root_activation(|| {
+            setup_transaction_gate_locked(&monitor, SetupWorkspaceAuthority::Desktop)
+        })
+        .unwrap();
+        let expected = PrepareAuthority {
+            workspace_id: gate.workspace_id.clone(),
+            monitor_generation: gate.generation,
+        };
+        let stale = PrepareAuthority {
+            workspace_id: gate.workspace_id.clone(),
+            monitor_generation: gate.generation + 1,
+        };
+        assert!(prepare_transaction(
+            &transactions,
+            &monitor,
+            SetupWorkspaceAuthority::Desktop,
+            Some(stale)
+        )
+        .is_err());
+        assert!(prepare_transaction(
+            &transactions,
+            &monitor,
+            SetupWorkspaceAuthority::Desktop,
+            None
+        )
+        .is_err());
+        assert!(prepare_transaction(
+            &transactions,
+            &monitor,
+            SetupWorkspaceAuthority::Desktop,
+            Some(PrepareAuthority {
+                workspace_id: "different-workspace".into(),
+                monitor_generation: gate.generation
+            })
+        )
+        .is_err());
+        assert!(!state_dir(sdk).exists());
+        let desktop = prepare_transaction(
+            &transactions,
+            &monitor,
+            SetupWorkspaceAuthority::Desktop,
+            Some(expected),
+        )
+        .unwrap();
+        assert_eq!(desktop.workspace_id, "persistent-xcom-workspace");
+        let applied = apply_transaction(
+            &desktop.transaction_id,
+            &desktop.operation_digest,
+            &transactions,
+            &monitor,
+            SetupWorkspaceAuthority::Desktop,
+        )
+        .unwrap();
+        assert_eq!(applied.state, TransactionState::Applied);
+        assert_eq!(
+            rollback_transaction(&desktop.transaction_id, &transactions)
+                .unwrap()
+                .state,
+            TransactionState::RolledBack
+        );
+        assert_eq!(
+            fixture_states(sdk, &[DEFAULT_ENGINE, XCOM_ENGINE, EDITOR_SETTINGS]),
+            original
+        );
+
+        let cli = Xcom2SetupOperationalService::default();
+        let standalone = cli.prepare().unwrap();
+        assert_eq!(
+            standalone.workspace_id,
+            crate::commands::workspace_registry::workspace_id_for_path(&workspace)
+        );
+        assert_eq!(
+            cli.apply(&standalone.transaction_id, &standalone.operation_digest)
+                .unwrap()
+                .state,
+            TransactionState::Applied
+        );
+        assert_eq!(
+            cli.restore_vanilla(&standalone.transaction_id)
+                .unwrap()
+                .state,
+            TransactionState::RolledBack
+        );
+        assert_eq!(
+            fixture_states(sdk, &[DEFAULT_ENGINE, XCOM_ENGINE, EDITOR_SETTINGS]),
+            original
+        );
+
+        for (name, value) in previous {
+            match value {
+                Some(value) => std::env::set_var(name, value),
+                None => std::env::remove_var(name),
+            }
+        }
+        fs::remove_dir_all(state_dir(sdk)).unwrap();
+        fs::remove_dir_all(home).unwrap();
+    }
+
     #[cfg(unix)]
     #[test]
     fn vanilla_apply_rollback_prepare_apply_rollback_is_byte_and_mode_exact() {
         use std::os::unix::fs::PermissionsExt;
-        let _guard = STEAM_ENV_LOCK.lock().unwrap();
+        let _guard = steam_env_lock();
         let (home, products) = synthetic_steam();
         let previous = std::env::var_os("HOME");
         std::env::set_var("HOME", &home);
@@ -2435,8 +3633,10 @@ mod tests {
     #[ignore = "read-only audit of the locally installed Steam game and SDK"]
     fn live_prepare_audit_is_executable_and_never_applies() {
         let monitor = Xcom2SetupMonitorState::default();
-        let gate = setup_transaction_gate(&monitor)
-            .expect("live Steam products must be stable with exact build evidence");
+        let gate = with_root_activation(|| {
+            setup_transaction_gate_locked(&monitor, SetupWorkspaceAuthority::Standalone)
+        })
+        .expect("live Steam products must be stable with exact build evidence");
         let (operations, baseline) =
             audit_vanilla_setup(&gate.products).expect("live SDK must be vanilla");
         let root = &gate.products[1].install_root;
@@ -2492,5 +3692,68 @@ mod tests {
             MAX_TRANSACTIONS
         );
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn failed_retention_keeps_the_existing_transaction_in_memory() {
+        let (root, mut inner) = fixture();
+        initialize(&mut inner, &root).unwrap();
+        for _ in 0..MAX_TRANSACTIONS {
+            prepare_internal(
+                &mut inner,
+                &root,
+                "fixture".into(),
+                7,
+                vec![],
+                false,
+                vec!["blocked".into()],
+                None,
+            )
+            .unwrap();
+        }
+        let victim = inner.transactions.keys().next().unwrap().clone();
+        let directory = transaction_dir(&root, &victim);
+        let retained = root.join("retained-transaction");
+        fs::rename(&directory, &retained).unwrap();
+        fs::write(&directory, b"unrelated entry").unwrap();
+
+        let result = prepare_internal(
+            &mut inner,
+            &root,
+            "fixture".into(),
+            7,
+            vec![],
+            false,
+            vec!["blocked".into()],
+            None,
+        );
+        let still_known = inner.transactions.contains_key(&victim);
+        let invalidated = inner.root.is_none();
+        let unchanged = fs::read(&directory).unwrap() == b"unrelated entry";
+        let original_present = retained.join("journal.json").is_file();
+        let blocked_reload = initialize(&mut inner, &root);
+        fs::remove_file(&directory).unwrap();
+        fs::rename(&retained, &directory).unwrap();
+        let retry = initialize(&mut inner, &root);
+        let bounded = inner.transactions.len() == MAX_TRANSACTIONS;
+        fs::remove_dir_all(state_dir(&root)).unwrap();
+        fs::remove_dir_all(root).unwrap();
+
+        assert!(result.is_err());
+        assert!(
+            still_known,
+            "a failed deletion must not erase the in-memory transaction"
+        );
+        assert!(
+            invalidated,
+            "a failed deletion must require a fresh history load"
+        );
+        assert!(
+            blocked_reload.is_err(),
+            "incomplete history must block the next load"
+        );
+        assert!(unchanged && original_present);
+        retry.unwrap();
+        assert!(bounded);
     }
 }

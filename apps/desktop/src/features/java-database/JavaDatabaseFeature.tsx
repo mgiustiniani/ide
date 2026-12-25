@@ -8,6 +8,7 @@ export interface JavaDatabaseFeatureProps {
   generation: number;
   jdkHome: string;
   workspaceSwitching?: boolean;
+  visible?: boolean;
   onTransitionBlockReason?(reason: string | null): void;
 }
 
@@ -17,6 +18,7 @@ export function JavaDatabaseFeature({
   generation,
   jdkHome,
   workspaceSwitching = false,
+  visible = true,
   onTransitionBlockReason,
 }: JavaDatabaseFeatureProps): JSX.Element {
   const controller = useJavaDatabaseController(
@@ -34,12 +36,14 @@ export function JavaDatabaseFeature({
       resultExportPort={port}
       workspaceId={workspaceId}
       generation={generation}
+      visible={visible}
       jdkHome={jdkHome}
       onConnect={controller.connect}
       onDisconnect={controller.disconnect}
       onExecute={controller.execute}
       onExplain={controller.explain}
       onRefreshSchema={controller.refreshSchema}
+      onInspectIndexes={controller.inspectIndexes}
       onTransaction={controller.controlTransaction}
       onCancel={controller.cancel}
     />

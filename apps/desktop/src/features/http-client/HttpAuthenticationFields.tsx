@@ -10,7 +10,7 @@ export function HttpAuthenticationFields({
   onChange(value: HttpAuthentication): void;
 }) {
   const inputClass =
-    "rounded border border-[var(--border-default)] bg-[var(--surface-editor)] px-2 py-1 text-sm";
+    "ide-field px-2 py-1 text-sm";
   return (
     <section aria-label="Request authentication" className="flex shrink-0 flex-col gap-2">
       <label className="flex flex-col gap-1 text-xs">

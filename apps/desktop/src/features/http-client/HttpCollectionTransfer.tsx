@@ -21,7 +21,7 @@ interface Props {
 }
 type Review = ReturnType<typeof reviewHttpCollectionImport> & { revision: string; source: string };
 const fieldClass =
-  "w-full rounded border border-[var(--border-default)] bg-[var(--surface-primary)] p-1 text-xs";
+  "w-full ide-field p-1 text-xs";
 const buttonClass =
   "rounded border border-[var(--border-default)] px-2 py-1 text-xs disabled:opacity-50";
 

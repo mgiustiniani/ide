@@ -54,6 +54,7 @@ export function OpenApiParameterForm({
           <label>
             Format{" "}
             <select
+              className="ide-field px-2 py-1"
               aria-label={`OpenAPI format ${parameter.location} ${parameter.name}`}
               value={values[index]!.format}
               onChange={(event) => update(index, { format: event.target.value as "text" | "json" })}
@@ -64,7 +65,7 @@ export function OpenApiParameterForm({
           </label>
           <input
             aria-label={`OpenAPI value ${parameter.location} ${parameter.name}`}
-            className="min-w-40 flex-1 rounded border border-[var(--border-default)] bg-[var(--surface-primary)] p-1"
+            className="min-w-40 flex-1 ide-field p-1"
             value={values[index]!.text}
             maxLength={8192}
             disabled={!values[index]!.enabled}

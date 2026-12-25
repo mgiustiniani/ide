@@ -5,6 +5,40 @@ import { useKotlinDiagnostics } from "./useKotlinDiagnostics";
 import { kotlinBuildDraftMessage } from "./kotlinDraftOverlay";
 import { matchesJvmDraftBases } from "../editor/savedSource";
 
+it.each([false, true])("withdraws Gradle script diagnostics without the syntax scope attestation (draft %s)", async draft => {
+  const document = {
+    path: "build.gradle.kts", text: "unknownBuildDslMethod()", savedBase: "unknownBuildDslMethod()",
+    lifetime: Symbol(), version: 1, bufferDirty: draft, dirty: draft, canCheckDraft: draft,
+    companions: [],
+  };
+  let includeScope = true;
+  const result = ({ requestId, path }: { requestId: string; path: string }) => ({
+    requestId, path, diagnostics: [],
+    ...(includeScope ? { analysisMode: "syntax-only" as const } : {}),
+  });
+  const settings = { projectPath: "", sdkHome: "/jdk", mavenRepository: "",
+    activeMavenProfiles: [], inactiveMavenProfiles: [] };
+  const hook = renderHook(() => useKotlinDiagnostics({
+    document, workspaceId: "workspace", generation: 1, compilerRevision: 0,
+    draftAvailable: false, draftScriptAvailable: true, savedScriptAvailable: true,
+    settings, getCurrentDocument: () => document, isWorkspaceCurrent: () => true,
+    loadSaved: async filePath => ({ filePath, content: document.savedBase }),
+    read: async request => ({ ...result(request), otherDiagnostics: 0 }),
+    readDraft: async (request, capture) => ({
+      ...result(request), kind: "diagnostics", version: capture.version, total: 0, truncated: false,
+    }),
+  }));
+  await act(() => hook.result.current.check());
+  expect(hook.result.current.results).toHaveLength(1);
+  expect(hook.result.current.message).toBe(draft ? "No syntax diagnostics for this Gradle script draft."
+    : "No syntax diagnostics for this saved Gradle script.");
+
+  includeScope = false;
+  await act(() => hook.result.current.check());
+  expect(hook.result.current.results).toEqual([]);
+  expect(hook.result.current.unavailableReason).toBe("RefactorKit returned diagnostics for a different kind of Kotlin check.");
+});
+
 it("cancels a queued companion check when Kotlin diagnostics is closed", async () => {
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
@@ -212,7 +246,10 @@ it.each(["scripts/Example.kts", "build.gradle.kts"])(
   };
   let current = saved;
   const read = vi.fn<Parameters<typeof useKotlinDiagnostics>[0]["read"]>(
-    async request => ({ requestId: request.requestId, path: request.path, diagnostics: [], otherDiagnostics: 0 }),
+    async request => ({
+      requestId: request.requestId, path: request.path, diagnostics: [], otherDiagnostics: 0,
+      ...(path.endsWith(".gradle.kts") ? { analysisMode: "syntax-only" } : {}),
+    }),
   );
   const readDraft = vi.fn();
   const settings = { projectPath: ".", sdkHome: "/jdk", mavenRepository: "",
@@ -251,6 +288,7 @@ it("checks Gradle Kotlin DSL draft syntax without a Gradle project context", asy
   const readDraft = vi.fn<Parameters<typeof useKotlinDiagnostics>[0]["readDraft"]>(
     async ({ path, requestId }, { version }) => ({
       path, requestId, version, kind: "diagnostics", diagnostics: [], complete: true, total: 0, returned: 0, truncated: false,
+      analysisMode: "syntax-only",
     }),
   );
   const read = vi.fn();

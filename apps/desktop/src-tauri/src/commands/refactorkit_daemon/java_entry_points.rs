@@ -3,6 +3,7 @@ mod modern;
 
 use super::java_navigation::{source, valid_position, Position, ProjectContext};
 use super::java_project_context::{self as project, JavaProjectContextState};
+use super::java_read_requests::{JavaRead, JavaReadRequests};
 use super::transport::{session_call_detailed, session_call_detailed_cancellable, REQUEST_TIMEOUT};
 use crate::app_config::workspace_registry_path;
 use crate::commands::workspace_registry::{
@@ -11,11 +12,7 @@ use crate::commands::workspace_registry::{
 use crate::workspace::workspace_root;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::HashMap;
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc, Mutex,
-};
+use std::sync::atomic::Ordering;
 
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -54,37 +51,6 @@ struct Scope {
     provider_id: String,
     module_id: String,
     source_set_id: String,
-}
-type Key = (String, u64, String);
-#[derive(Default, Clone)]
-pub struct JavaEntryPointState(Arc<Mutex<HashMap<Key, Arc<AtomicBool>>>>);
-struct Registration {
-    state: JavaEntryPointState,
-    key: Key,
-    cancelled: Arc<AtomicBool>,
-}
-impl Drop for Registration {
-    fn drop(&mut self) {
-        if let Ok(mut requests) = self.state.0.lock() {
-            requests.remove(&self.key);
-        }
-    }
-}
-pub(super) fn cancel(
-    state: &JavaEntryPointState,
-    workspace_id: String,
-    generation: u64,
-    request_id: String,
-) -> Result<(), String> {
-    if let Some(flag) = state
-        .0
-        .lock()
-        .map_err(|_| "Java discovery is unavailable.")?
-        .get(&(workspace_id, generation, request_id))
-    {
-        flag.store(true, Ordering::SeqCst);
-    }
-    Ok(())
 }
 fn reply(request: &Request, status: &str, message: &str, discovery: Option<Value>) -> Value {
     json!({"workspaceId":request.workspace_id,"generation":request.generation,"requestId":request.request_id,"status":status,"message":message,"discovery":discovery})
@@ -127,7 +93,7 @@ fn advertised(capabilities: &Value, request: &Request) -> bool {
 pub(super) fn prepare(
     request: Request,
     state: &JavaProjectContextState,
-    requests: &JavaEntryPointState,
+    requests: &JavaReadRequests,
 ) -> Result<impl FnOnce() -> Result<Value, String> + Send + 'static, String> {
     if !request.valid_profile()
         || !text(&request.request_id, 128)
@@ -157,7 +123,7 @@ pub(super) fn prepare(
 pub(super) fn prepare_bound(
     request: Request,
     state: &JavaProjectContextState,
-    requests: &JavaEntryPointState,
+    requests: &JavaReadRequests,
     binding: crate::commands::workspace_registry::CurrentWorkspaceBinding,
 ) -> Result<impl FnOnce() -> Result<Value, String> + Send + 'static, String> {
     if !request.valid_profile() {
@@ -166,27 +132,12 @@ pub(super) fn prepare_bound(
     if binding.workspace_id != request.workspace_id {
         return Err("The Java workspace changed.".into());
     }
-    let key = (
+    let registration = requests.register(
+        JavaRead::EntryPoints,
         request.workspace_id.clone(),
         request.generation,
         request.request_id.clone(),
-    );
-    let cancelled = Arc::new(AtomicBool::new(false));
-    {
-        let mut pending = requests
-            .0
-            .lock()
-            .map_err(|_| "Java discovery is unavailable.")?;
-        if pending.len() >= 16 || pending.contains_key(&key) {
-            return Err("Java discovery is already pending.".into());
-        }
-        pending.insert(key.clone(), cancelled.clone());
-    }
-    let registration = Registration {
-        state: requests.clone(),
-        key,
-        cancelled,
-    };
+    )?;
     let shared = state.shared();
     Ok(move || {
         let context = &request.project_context;

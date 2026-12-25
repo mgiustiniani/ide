@@ -523,6 +523,140 @@ describe("useXcom2SetupController", () => {
     expect(controller.result.current.transactionError).toBeNull();
   });
 
+  it("keeps a native Prepare refusal visible after a successful history refresh", async () => {
+    const harness = createHarness();
+    const controller = renderController(harness);
+    await waitForInitialSnapshot(controller);
+    await loadHistory(controller);
+    harness.mocks.prepare.mockResolvedValueOnce(failure({
+      code: "stale-plan",
+      message: "The workspace changed before preparation.",
+      recoveryGuidance: ["Refresh the setup status."],
+    }));
+
+    await act(() => controller.result.current.prepare());
+
+    expect(controller.result.current.transactionError).toBe("The workspace changed before preparation.");
+    expect(controller.result.current.transactions).toEqual([]);
+    expect(controller.result.current.isTransactionLoading).toBe(false);
+  });
+
+  it("keeps a rollback refusal visible through progress updates until an explicit refresh", async () => {
+    const harness = createHarness();
+    harness.setHistory([transaction("tx-conflict", "workspace-one", { state: "applied" })]);
+    const controller = renderController(harness);
+    await waitForInitialSnapshot(controller);
+    await loadHistory(controller);
+    harness.mocks.rollback.mockResolvedValueOnce(failure({
+      code: "rollback-conflict",
+      message: "The file changed; rollback was refused.",
+      recoveryGuidance: [],
+    }));
+
+    await act(() => controller.result.current.rollback("tx-conflict"));
+    expect(controller.result.current.transactionError).toBe("The file changed; rollback was refused.");
+    await act(async () => {
+      harness.emitTransaction(progressEvent("tx-conflict", 1));
+    });
+    await waitFor(() => expect(controller.result.current.isTransactionLoading).toBe(false));
+    expect(controller.result.current.transactionError).toBe("The file changed; rollback was refused.");
+
+    await loadHistory(controller);
+    expect(controller.result.current.transactionError).toBeNull();
+  });
+
+  it("reports an action refusal and a failed subsequent history refresh", async () => {
+    const harness = createHarness();
+    const controller = renderController(harness);
+    await waitForInitialSnapshot(controller);
+    await loadHistory(controller);
+    harness.mocks.prepare.mockResolvedValueOnce(failure({
+      code: "stale-plan",
+      message: "Preparation was refused.",
+      recoveryGuidance: [],
+    }));
+    harness.mocks.listTransactions.mockResolvedValueOnce(failure({
+      code: "native-unavailable",
+      message: "History is unavailable.",
+      recoveryGuidance: [],
+    }));
+
+    await act(() => controller.result.current.prepare());
+
+    expect(controller.result.current.transactionError).toBe("Preparation was refused. History is unavailable.");
+  });
+
+  it("retains a rollback refusal when progress arrives before the action response", async () => {
+    const harness = createHarness();
+    harness.setHistory([transaction("tx-conflict", "workspace-one", { state: "applied" })]);
+    const controller = renderController(harness);
+    await waitForInitialSnapshot(controller);
+    await loadHistory(controller);
+    const pending = deferred<Xcom2SetupResult<Xcom2SetupTransactionDetail>>();
+    harness.mocks.rollback.mockReturnValueOnce(pending.promise);
+
+    let action!: Promise<void>;
+    act(() => { action = controller.result.current.rollback("tx-conflict"); });
+    await act(async () => { harness.emitTransaction(progressEvent("tx-conflict", 1)); });
+    pending.resolve(failure({
+      code: "rollback-conflict",
+      message: "The file changed; rollback was refused.",
+      recoveryGuidance: [],
+    }));
+    await act(() => action);
+
+    expect(controller.result.current.transactionError).toBe("The file changed; rollback was refused.");
+    expect(controller.result.current.isTransactionLoading).toBe(false);
+  });
+
+  it("re-reads history when progress arrives during the action's refresh", async () => {
+    const harness = createHarness();
+    const original = transaction("tx-refresh", "workspace-one", { state: "applied" });
+    harness.setHistory([original]);
+    const controller = renderController(harness);
+    await waitForInitialSnapshot(controller);
+    await loadHistory(controller);
+    const pending = deferred<Xcom2SetupResult<Xcom2SetupTransactionList>>();
+    harness.mocks.listTransactions.mockReturnValueOnce(pending.promise);
+
+    let action!: Promise<void>;
+    act(() => { action = controller.result.current.rollback("tx-refresh"); });
+    await waitFor(() => expect(harness.mocks.rollback).toHaveBeenCalledOnce());
+    await waitFor(() => expect(controller.result.current.isTransactionLoading).toBe(true));
+    const readsBeforeEvent = harness.mocks.listTransactions.mock.calls.length;
+    await act(async () => { harness.emitTransaction(progressEvent("tx-refresh", 1)); });
+    pending.resolve(ok({ transactions: [original] }));
+    await act(() => action);
+
+    expect(harness.mocks.listTransactions.mock.calls.length).toBeGreaterThan(readsBeforeEvent);
+    expect(controller.result.current.transaction?.state).toBe("rolled-back");
+    expect(controller.result.current.isTransactionLoading).toBe(false);
+  });
+
+  it("re-reads progress observed before a transaction transport error", async () => {
+    const harness = createHarness();
+    harness.setHistory([transaction("tx-transport", "workspace-one", { state: "applied" })]);
+    const controller = renderController(harness);
+    await waitForInitialSnapshot(controller);
+    await loadHistory(controller);
+    const pending = deferred<Xcom2SetupResult<Xcom2SetupTransactionDetail>>();
+    harness.mocks.rollback.mockReturnValueOnce(pending.promise);
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    let action!: Promise<void>;
+    act(() => { action = controller.result.current.rollback("tx-transport"); });
+    harness.setHistory([transaction("tx-transport", "workspace-one", { state: "rolled-back" })]);
+    const readsBeforeEvent = harness.mocks.listTransactions.mock.calls.length;
+    await act(async () => { harness.emitTransaction(progressEvent("tx-transport", 1)); });
+    pending.reject(new Error("transport interrupted"));
+    await act(() => action);
+
+    expect(harness.mocks.listTransactions.mock.calls.length).toBeGreaterThan(readsBeforeEvent);
+    expect(controller.result.current.transaction?.state).toBe("rolled-back");
+    expect(controller.result.current.transactionError).toContain("Unable to complete");
+    expect(errorSpy).toHaveBeenCalledOnce();
+  });
+
   it("denies Apply for each ineligible native state even with the exact ID and full digest", async () => {
     const ineligibleCases: Array<Partial<Xcom2SetupTransactionDetail>> = [
       { state: "planned" },

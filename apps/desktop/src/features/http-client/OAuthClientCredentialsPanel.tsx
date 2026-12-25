@@ -27,7 +27,7 @@ const EMPTY: Draft = {
   allowLoopbackHttp: false,
 };
 const inputClass =
-  "rounded border border-[var(--border-default)] bg-[var(--surface-editor)] px-2 py-1 text-sm";
+  "ide-field px-2 py-1 text-sm";
 
 /** Deliberate token acquisition and use are separate from submitting the protected API request. */
 export function OAuthClientCredentialsPanel(props: Props): JSX.Element {

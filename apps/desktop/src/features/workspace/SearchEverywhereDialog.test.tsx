@@ -3,8 +3,29 @@ import { describe, expect, it, vi } from "vitest";
 import type { JavaWorkspaceSymbolsResponse, KotlinWorkspaceSymbolResult, WorkspaceFileSearchResult } from "@ide/contracts";
 import { KotlinCompilerSettingsRequiredError, KotlinProjectJdkRequiredError } from "@ide/contracts";
 import type { CommandPaletteCommand } from "@ide/ui";
+import { useMemo, type ComponentProps } from "react";
 import type { JavaProjectTextSearchSnapshot } from "../refactorkit-java-project-model/useJavaProjectTextSearchController";
-import { SearchEverywhereDialog } from "./SearchEverywhereDialog";
+import { SearchEverywhereDialog as Dialog } from "./SearchEverywhereDialog";
+import { javaSymbolSource, projectTextSource, workspaceFileSource } from "./workbenchSearchSources";
+
+type SearchProps = Omit<ComponentProps<typeof Dialog>, "sources"> & {
+  javaSymbolSearchAvailable: boolean;
+  searchFiles: Parameters<typeof workspaceFileSource>[0];
+  onOpenFile: Parameters<typeof workspaceFileSource>[1];
+  searchJavaSymbols: Parameters<typeof javaSymbolSource>[0];
+  searchProjectText: Parameters<typeof projectTextSource>[0];
+  onNavigate: Parameters<typeof projectTextSource>[1];
+};
+
+function SearchEverywhereDialog({ javaSymbolSearchAvailable, searchFiles, onOpenFile, searchJavaSymbols,
+  searchProjectText, onNavigate, ...presentation }: SearchProps) {
+  const sources = useMemo(() => [
+    workspaceFileSource(searchFiles, onOpenFile),
+    ...(javaSymbolSearchAvailable ? [javaSymbolSource(searchJavaSymbols, onNavigate)] : []),
+    projectTextSource(searchProjectText, onNavigate),
+  ], [javaSymbolSearchAvailable, onNavigate, onOpenFile, searchFiles, searchJavaSymbols, searchProjectText]);
+  return <Dialog {...presentation} sources={sources} />;
+}
 
 const files: WorkspaceFileSearchResult = {
   files: [{ name: "Widget.java", path: "app/src/main/java/example/Widget.java" }],
@@ -79,7 +100,7 @@ const kotlinResult: KotlinWorkspaceSymbolResult = {
 };
 
 function renderSearch(
-  overrides: Partial<React.ComponentProps<typeof SearchEverywhereDialog>> = {},
+  overrides: Partial<SearchProps> = {},
 ) {
   const commands: CommandPaletteCommand[] = [
     { id: "widget.command", label: "Widget command", category: "Workbench", run: vi.fn() },
@@ -94,7 +115,6 @@ function renderSearch(
       javaSymbolSearchAvailable
       onClose={onClose}
       onNavigate={onNavigate}
-      onOpen={vi.fn()}
       onOpenFile={onOpenFile}
       open
       searchFiles={vi.fn(async () => files)}
@@ -154,9 +174,9 @@ describe("SearchEverywhereDialog", () => {
     await screen.findByRole("option", { name: /Kotlin symbol: Widget/ });
     expect(match.getAttribute("aria-selected")).toBe("true");
     expect(input.getAttribute("aria-activedescendant")).toBe(match.id);
-    fireEvent.keyDown(input, { key: "Enter" });
+    await act(async () => { fireEvent.keyDown(input, { key: "Enter" }); });
     expect(onNavigate).toHaveBeenCalledExactlyOnceWith(text.matches[0].path,
-      { kind: "point", line: 4, column: 5 }, 7);
+      { kind: "point", line: 4, column: 5 }, 7, expect.any(AbortSignal));
     expect(kotlinSymbols.open).not.toHaveBeenCalled();
   });
 
@@ -186,7 +206,7 @@ describe("SearchEverywhereDialog", () => {
     fireEvent.keyDown(input, { key: "ArrowUp" });
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onNavigate).toHaveBeenCalledExactlyOnceWith(text.matches[0].path,
-      { kind: "point", line: 4, column: 5 }, 7);
+      { kind: "point", line: 4, column: 5 }, 7, expect.any(AbortSignal));
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
   });
 
@@ -251,9 +271,83 @@ describe("SearchEverywhereDialog", () => {
           },
         },
         7,
+        expect.any(AbortSignal),
       ),
     );
     expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("keeps independent results actionable while the language server is still searching", async () => {
+    let finishJavaSearch!: (result: JavaWorkspaceSymbolsResponse) => void;
+    const searchJavaSymbols = vi.fn(() => new Promise<JavaWorkspaceSymbolsResponse>(resolve => {
+      finishJavaSearch = resolve;
+    }));
+    const { onOpenFile } = renderSearch({ commands: [], searchJavaSymbols });
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "Widget" } });
+
+    const file = await screen.findByRole("option", { name: /File: Widget\.java/ });
+    expect(screen.getByRole("option", { name: /Project text: class Widget/ })).toBeTruthy();
+    expect(screen.queryByRole("option", { name: /Java symbol: Widget/ })).toBeNull();
+    expect(file.getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onOpenFile).toHaveBeenCalledExactlyOnceWith(files.files[0].path, 7, expect.any(AbortSignal));
+
+    await act(async () => finishJavaSearch(symbols));
+    expect(file.getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("keeps an existing result selected when a higher-priority source settles later", async () => {
+    let finishFiles!: (result: WorkspaceFileSearchResult) => void;
+    const searchFiles = vi.fn(() => new Promise<WorkspaceFileSearchResult>(resolve => { finishFiles = resolve; }));
+    const { onNavigate, onOpenFile } = renderSearch({ commands: [], javaSymbolSearchAvailable: false, searchFiles });
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "Widget" } });
+    const selected = await screen.findByRole("option", { name: /Project text: class Widget/ });
+    await act(async () => finishFiles(files));
+
+    expect(screen.getByRole("option", { name: /File: Widget\.java/ })).toBeTruthy();
+    expect(selected.getAttribute("aria-selected")).toBe("true");
+    expect(input.getAttribute("aria-activedescendant")).toBe(selected.id);
+    await act(async () => { fireEvent.keyDown(input, { key: "Enter" }); });
+    expect(onNavigate).toHaveBeenCalledOnce();
+    expect(onOpenFile).not.toHaveBeenCalled();
+  });
+
+  it("reports an automatic source failure while keeping successful results from the other sources", async () => {
+    renderSearch({ searchJavaSymbols: vi.fn(async () => { throw new Error("JDT LS unavailable"); }) });
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "Widget" } });
+
+    await screen.findByText("Java symbols search unavailable: JDT LS unavailable");
+    expect(await screen.findByRole("option", { name: /File: Widget\.java/ })).toBeTruthy();
+    expect(screen.getByRole("option", { name: /Project text: class Widget/ })).toBeTruthy();
+    expect(screen.queryByRole("option", { name: /Java symbol: Widget/ })).toBeNull();
+  });
+
+  it.each(["success", "error"] as const)("ignores a retired result action's late %s after reopening", async outcome => {
+    let finish!: () => void;
+    const openFile = vi.fn((_path: string, _generation: number, _signal: AbortSignal) => new Promise<void>((resolve, reject) => {
+      finish = () => outcome === "success" ? resolve() : reject(new Error("Old open failed"));
+    }));
+    const props = {
+      commands: [], enabled: true, javaSymbolSearchAvailable: false,
+      onClose: vi.fn(), onOpenFile: openFile, onNavigate: vi.fn(), open: true,
+      searchFiles: vi.fn(async () => files), searchJavaSymbols: vi.fn(async () => symbols),
+      searchProjectText: vi.fn(async () => text), workspaceGeneration: 7,
+    } satisfies React.ComponentProps<typeof SearchEverywhereDialog>;
+    const view = render(<SearchEverywhereDialog {...props} />);
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "Widget" } });
+    fireEvent.click(await screen.findByRole("option", { name: /File: Widget\.java/ }));
+    expect(openFile).toHaveBeenCalledOnce();
+
+    view.rerender(<SearchEverywhereDialog {...props} open={false} />);
+    view.rerender(<SearchEverywhereDialog {...props} />);
+    expect(openFile.mock.calls[0][2].aborted).toBe(true);
+    await act(async () => finish());
+
+    expect(props.onClose).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect((screen.getByRole("combobox") as HTMLInputElement).value).toBe("");
   });
 
   it("does not display a file result returned for a previous workspace generation", async () => {
@@ -271,7 +365,6 @@ describe("SearchEverywhereDialog", () => {
       javaSymbolSearchAvailable: false,
       onClose: vi.fn(),
       onNavigate: vi.fn(async () => undefined),
-      onOpen: vi.fn(),
       onOpenFile: vi.fn(async () => undefined),
       open: true,
       searchFiles,
@@ -313,43 +406,5 @@ describe("SearchEverywhereDialog", () => {
     fireEvent.change(input, { target: { value: "Gadget" } });
 
     expect(firstSignal?.aborted).toBe(true);
-  });
-
-  it("opens with Ctrl/Cmd+Shift+E and leaves other text fields alone", () => {
-    const onOpen = vi.fn();
-    const onClose = vi.fn();
-    const props = {
-      commands: [],
-      enabled: true,
-      javaSymbolSearchAvailable: false,
-      onClose,
-      onNavigate: vi.fn(async () => undefined),
-      onOpen,
-      onOpenFile: vi.fn(async () => undefined),
-      open: false,
-      searchFiles: vi.fn(async () => files),
-      searchJavaSymbols: vi.fn(async () => symbols),
-      searchProjectText: vi.fn(async () => text),
-      workspaceGeneration: 7,
-    } satisfies React.ComponentProps<typeof SearchEverywhereDialog>;
-    render(<SearchEverywhereDialog {...props} />);
-
-    fireEvent.keyDown(window, { key: "e", ctrlKey: true, shiftKey: true });
-    expect(onOpen).toHaveBeenCalledOnce();
-
-    const textInput = document.createElement("input");
-    document.body.append(textInput);
-    fireEvent.keyDown(textInput, { key: "e", ctrlKey: true, shiftKey: true });
-    expect(onOpen).toHaveBeenCalledOnce();
-    textInput.remove();
-
-    const editor = document.createElement("div");
-    editor.className = "monaco-editor";
-    const editorInput = document.createElement("textarea");
-    editor.append(editorInput);
-    document.body.append(editor);
-    fireEvent.keyDown(editorInput, { key: "e", ctrlKey: true, shiftKey: true });
-    expect(onOpen).toHaveBeenCalledTimes(2);
-    editor.remove();
   });
 });

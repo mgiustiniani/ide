@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { UnifiedDiffView } from "@ide/ui";
 import { GitRebasePanel } from "./GitRebasePanel";
 import { GitBranchDeletePanel } from "./GitBranchDeletePanel";
 import { GitMergePanel } from "./GitMergePanel";
@@ -269,12 +270,12 @@ export function GitWorkspacePanel({ controller: git }: { controller: GitWorkspac
           {git.selection ? (
             <div className="space-y-2">
               <h3 className="font-semibold">{git.selection.path ?? "All staged changes"}</h3>
-              <pre
-                aria-label="Git changes review"
-                className="max-h-80 overflow-auto whitespace-pre border border-[var(--border-default)] p-2 text-xs"
-              >
-                {git.selection.text}
-              </pre>
+              <UnifiedDiffView
+                label="Git changes review"
+                text={git.selection.text}
+                plain={git.snapshot.files.some((file) => file.path === git.selection?.path && file.index === "?")}
+                className="max-h-80 border border-[var(--border-default)] p-2 text-xs"
+              />
               {!git.selection.staged && git.selection.path ? (
                 <button
                   type="button"

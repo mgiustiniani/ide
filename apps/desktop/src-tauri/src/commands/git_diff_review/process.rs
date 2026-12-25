@@ -92,7 +92,15 @@ pub(crate) fn capture_output(
     command: &mut Command,
     deadline: Instant,
 ) -> Result<GitCommandOutput, String> {
-    capture_with_stdin(command, deadline, Stdio::null())
+    capture_with_stdin(command, deadline, Stdio::null(), || false)
+}
+
+pub(crate) fn capture_output_cancelable(
+    command: &mut Command,
+    deadline: Instant,
+    cancelled: impl Fn() -> bool,
+) -> Result<GitCommandOutput, String> {
+    capture_with_stdin(command, deadline, Stdio::null(), cancelled)
 }
 
 /// A bounded Git operation can consume an already captured regular input file.
@@ -101,14 +109,18 @@ pub(crate) fn capture_output_with_input(
     deadline: Instant,
     input: std::fs::File,
 ) -> Result<GitCommandOutput, String> {
-    capture_with_stdin(command, deadline, Stdio::from(input))
+    capture_with_stdin(command, deadline, Stdio::from(input), || false)
 }
 
 fn capture_with_stdin(
     command: &mut Command,
     deadline: Instant,
     input: Stdio,
+    cancelled: impl Fn() -> bool,
 ) -> Result<GitCommandOutput, String> {
+    if cancelled() {
+        return Err("Git operation cancelled.".into());
+    }
     if Instant::now() >= deadline {
         return Err("Git review timed out.".into());
     }
@@ -131,6 +143,9 @@ fn capture_with_stdin(
         let mut stderr_bytes = 0usize;
         let mut closed = 0;
         loop {
+            if cancelled() {
+                return Err("Git operation cancelled.".into());
+            }
             let status = child.try_wait().map_err(|_| UNAVAILABLE.to_owned())?;
             if closed == 2 {
                 if let Some(status) = status {

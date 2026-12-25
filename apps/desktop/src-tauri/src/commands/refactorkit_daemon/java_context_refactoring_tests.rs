@@ -23,6 +23,38 @@ fn typed_parameter_removal_refusal_explains_effects_without_provider_text() {
 }
 
 #[test]
+fn named_module_compiler_refusal_remains_explanatory_when_provider_text_is_unavailable() {
+    let error = SessionCallError {
+        kind: SessionCallErrorKind::Rejected,
+        rpc_code: Some(-32001),
+        rpc_message: None,
+        rpc_refusal_code: Some("java.movePackage.jpmsCompilerRegression".into()),
+    };
+    let explanation = "Moving this package would introduce compiler errors in the named module";
+    assert!(rpc_error_message("refactor.preview", &error).contains(explanation));
+    assert!(!rpc_error_message("patch.rollback", &error).contains(explanation));
+}
+
+#[test]
+fn sdk_apply_classifies_only_the_exact_snapshot_rejection_as_stale() {
+    let mut error = SessionCallError {
+        kind: SessionCallErrorKind::Rejected,
+        rpc_code: Some(-32008),
+        rpc_message: None,
+        rpc_refusal_code: Some("java.context.snapshotStale".into()),
+    };
+    assert_eq!(sdk_apply_rejection_outcome(&error), "stale");
+    error.rpc_code = Some(-32001);
+    assert_eq!(sdk_apply_rejection_outcome(&error), "refused");
+    error.rpc_code = Some(-32008);
+    error.rpc_refusal_code = None;
+    error.rpc_message = Some("snapshot is stale".into());
+    assert_eq!(sdk_apply_rejection_outcome(&error), "refused");
+    error.kind = SessionCallErrorKind::Protocol;
+    assert_eq!(sdk_apply_rejection_outcome(&error), "indeterminate");
+}
+
+#[test]
 fn only_the_typed_missing_output_refusal_keeps_gradle_available_for_build() {
     let mut error = SessionCallError {
         kind: SessionCallErrorKind::Rejected,
@@ -40,6 +72,60 @@ fn only_the_typed_missing_output_refusal_keeps_gradle_available_for_build() {
     assert!(!preserve_gradle_context_after_preview_refusal(RefactoringOperation::MoveClass, &error));
     error.rpc_refusal_code = None;
     assert!(!preserve_gradle_context_after_preview_refusal(RefactoringOperation::MoveClass, &error));
+}
+
+#[test]
+fn gradle_package_destination_refusal_keeps_context_for_a_corrected_preview() {
+    let cases = [
+        (
+            RefactoringOperation::MoveClass,
+            "java.moveClass.invalidTargetPackage",
+        ),
+        (
+            RefactoringOperation::MovePackage,
+            "java.movePackage.invalidPackageName",
+        ),
+        (
+            RefactoringOperation::MovePackage,
+            "java.movePackage.targetTypeConflict",
+        ),
+    ];
+    for (operation, refusal) in cases {
+        let mut error = SessionCallError {
+            kind: SessionCallErrorKind::Rejected,
+            rpc_code: Some(-32001),
+            rpc_message: Some("Choose another destination package.".into()),
+            rpc_refusal_code: Some(refusal.into()),
+        };
+        assert!(preserve_gradle_context_after_preview_refusal(
+            operation, &error
+        ));
+        assert!(!preserve_gradle_context_after_preview_refusal(
+            RefactoringOperation::MoveSourceRoot,
+            &error
+        ));
+        error.rpc_message = None;
+        let message = rpc_error_message("refactor.preview", &error);
+        assert!(
+            message.contains(if refusal == "java.movePackage.targetTypeConflict" {
+                "already exists in the destination package"
+            } else {
+                "Invalid Java package name for the selected project"
+            })
+        );
+        error.rpc_message = Some("Project inputs changed.".into());
+        assert!(!preserve_gradle_context_after_preview_refusal(
+            operation, &error
+        ));
+        assert!(
+            rpc_error_message("refactor.preview", &error).contains("synchronize and preview again")
+        );
+        error.rpc_message = None;
+        error.rpc_code = Some(-32008);
+        assert!(!preserve_gradle_context_after_preview_refusal(
+            operation, &error
+        ));
+    }
 }
 
 #[test]
@@ -569,7 +655,7 @@ fn safe_delete_apply_requires_complete_project_reference_analysis_at_native_boun
 
     assert!(offered(&safe_delete, "safeDelete", "preview"));
     assert!(!offered(&safe_delete, "safeDelete", "apply"));
-    assert!(super::super::capability_policy::safe_delete_reference_analysis_offered(&safe_delete));
+    assert_eq!(java_safe_delete::reference_analysis_authority(&safe_delete["javaContextRefactoring"]), Some("none"));
     let normalized = super::super::capability_policy::normalize_operation_capabilities(
         safe_delete.get("javaContextRefactoring"),
     )
@@ -610,10 +696,13 @@ fn safe_delete_apply_requires_complete_project_reference_analysis_at_native_boun
     safe_delete["safeDeleteReferenceAnalysis"] = json!("java-sources-only");
     assert!(!offered(&safe_delete, "safeDelete", "apply"));
     safe_delete["safeDeleteReferenceAnalysis"] = json!("complete-project");
-    assert!(offered(&safe_delete, "safeDelete", "apply"));
+    assert!(!offered(&safe_delete, "safeDelete", "apply"));
     safe_delete["javaContextRefactoring"]["operationCapabilities"][0]["referenceAnalysis"]
         ["managedApplyAuthority"] = json!("managed-stable");
-    assert!(!super::super::capability_policy::safe_delete_reference_analysis_offered(&safe_delete));
+    assert_eq!(java_safe_delete::reference_analysis_authority(&safe_delete["javaContextRefactoring"]), None);
+    assert!(!offered(&safe_delete, "safeDelete", "apply"));
+    safe_delete["javaContextRefactoring"].as_object_mut().unwrap().remove("operationCapabilities");
+    assert!(offered(&safe_delete, "safeDelete", "apply"));
 }
 
 #[test]
@@ -753,6 +842,84 @@ fn incomplete_typed_jpql_references_are_preserved_but_disable_managed_apply() {
         .as_str()
         .unwrap()
         .contains("incomplete typed reference analysis"));
+}
+
+#[test]
+fn saved_maven_safe_delete_requires_the_advertised_authority_and_exact_plan() {
+    let f = Fixture::new();
+    fs::write(f.project.join("pom.xml"), "<project/>").unwrap();
+    fs::write(f.project.join("Example.java"), "class Example {}\n").unwrap();
+    let context = f.context();
+    let mut request = f.request(&context);
+    request.operation = RefactoringOperation::SafeDelete;
+    request.target.kind = "class".into();
+    request.target.identity = "Example".into();
+    let mut advertised = capabilities();
+    advertised["javaContextRefactoring"]["operations"] = json!(["safeDelete"]);
+    let descriptor = &mut advertised["languageKernel"]["adapters"][0]["capabilities"][0];
+    descriptor["operation"] = json!("safeDelete");
+    descriptor["evidence"] = json!("compiler");
+    advertised["javaContextRefactoring"]["operationCapabilities"] = json!([{
+        "operation":"safeDelete", "stability":"stable", "evidence":"compiler",
+        "mutationAuthority":"managed-stable", "referenceAnalysis":{
+            "schemaVersion":"java-safe-delete-reference-analysis-v1", "scope":"workspace-text-v1",
+            "resultField":"referenceAnalysis", "statusValues":["complete","incomplete"],
+            "managedApplyAuthority":"conditional-snapshot-bound", "completeProject":false,
+            "referenceClosureValues":["incomplete","maven-reactor-complete"],
+            "managedApplyRequirements":["maven-effective-v1", "complete-source-ownership", "complete-text-scan",
+                "clean-jdt-bindings", "no-generated-sources", "no-binary-resources", "no-unmodeled-inputs",
+                "no-dynamic-lookup", "sdk-bound-java-context"]
+        }
+    }]);
+
+    let mut raw = plan(&context);
+    raw["operation"] = json!("safeDelete");
+    raw["riskLevel"] = json!("HIGH");
+    raw["evidence"] = json!("JDT_BINDING");
+    raw["renderedDiff"] = json!("--- a/Example.java\n+++ /dev/null\n@@ -1 +0,0 @@\n-class Example {}\n");
+    raw["structuredDiff"] = json!([{"type":"deleteFile", "path":"Example.java"}]);
+    raw["referenceAnalysis"] = json!({
+        "schemaVersion":"java-safe-delete-reference-analysis-v1", "operation":"safeDelete",
+        "scope":"workspace-text-v1", "status":"complete", "inputCount":3, "verifiedBytes":1073,
+        "snapshotHash":context.snapshot_hash, "managedApplyAuthority":"snapshot-bound",
+        "completeProject":true, "referenceClosure":"maven-reactor-complete"
+    });
+    let normalize = |raw: &Value| normalize_preview(raw, &request, &f.project, &f.root);
+    let normalized = normalize(&raw).expect("The bounded Maven reactor review should normalize");
+    let eligible = |mut review: Value, capabilities: &Value| {
+        enforce_apply_advertisement(&mut review, capabilities, "safeDelete");
+        review["applyEligibility"]["eligible"] == true
+    };
+    assert!(eligible(normalized.clone(), &advertised));
+    assert!(!eligible(normalized.clone(), &capabilities()));
+    assert!(validate_safe_delete_reference_analysis_advertisement(&json!({}), &advertised, "safeDelete").is_err());
+
+    let mut malformed = advertised.clone();
+    malformed["javaContextRefactoring"]["operationCapabilities"][0]["referenceAnalysis"]["managedApplyRequirements"] = json!([]);
+    assert!(!eligible(normalized, &malformed));
+
+    for (field, invalid) in [
+        ("evidence", json!("STRUCTURAL_PARSE")),
+        ("affectedFiles", json!(["Example.java", "Foreign.java"])),
+        ("structuredDiff", json!([{"type":"deleteFile", "path":"Foreign.java"}])),
+        ("structuredDiff", json!([{"type":"modifyFile", "path":"Example.java"}])),
+    ] {
+        let mut bad = raw.clone();
+        bad[field] = invalid;
+        assert!(normalize(&bad).is_err(), "{field}");
+    }
+    let mut stale = raw.clone();
+    stale["referenceAnalysis"]["snapshotHash"] = json!("d".repeat(64));
+    assert!(normalize(&stale).is_err());
+
+    let mut ineligible = raw.clone();
+    ineligible["managedWriteEligibility"] = json!("INELIGIBLE");
+    assert!(!eligible(normalize(&ineligible).unwrap(), &advertised));
+
+    raw["referenceAnalysis"]["completeProject"] = json!(false);
+    raw["referenceAnalysis"]["managedApplyAuthority"] = json!("none");
+    raw["referenceAnalysis"]["referenceClosure"] = json!("incomplete");
+    assert!(!eligible(normalize(&raw).unwrap(), &advertised));
 }
 
 #[test]
@@ -1111,6 +1278,56 @@ fn batch_request(f: &Fixture) -> EnginePreviewRequest {
 }
 
 #[test]
+fn ordered_cleanup_uses_only_the_saved_file_and_exact_capability() {
+    let f = Fixture::new();
+    let context = f.context();
+    let mut request = f.request(&context);
+    request.operation = RefactoringOperation::CleanupFile;
+    let params = preview_params(&request, &f.project, Path::new("/sdk")).unwrap();
+    assert_eq!(params["operation"], "cleanupFile");
+    assert_eq!(params["arguments"], json!({"file":"Example.java"}));
+    assert_eq!(params["expectedSnapshotHash"], context.snapshot_hash);
+    assert!(params.get("symbol").is_none());
+    assert!(params.get("javaSelection").is_none());
+
+    let capability = json!({
+        "operation":"cleanupFile", "stability":"stable", "mutationAuthority":"managed-stable",
+        "evidence":"structural-parse", "features":{"formatterProfile":true}
+    });
+    let mut advertised = json!({"javaContextRefactoring":{"operationCapabilities":[capability.clone()]}});
+    assert!(ordered_cleanup_offered(&advertised));
+    assert!(authorize_cleanup_formatter_profile(&advertised, request.operation, true).is_ok());
+    advertised["javaContextRefactoring"]["operationCapabilities"]
+        .as_array_mut().unwrap().push(capability);
+    assert!(!ordered_cleanup_offered(&advertised));
+    assert!(authorize_cleanup_formatter_profile(&advertised, request.operation, true).is_err());
+}
+
+#[test]
+fn ordered_cleanup_refuses_any_plan_scope_other_than_one_edit_to_the_target() {
+    let f = Fixture::new();
+    let context = f.context();
+    let mut request = f.request(&context);
+    request.operation = RefactoringOperation::CleanupFile;
+    let mut good = plan(&context);
+    good["operation"] = json!("cleanupFile");
+    let normalized = normalize_preview(&good, &request, &f.project, &f.root).unwrap();
+    assert_eq!(normalized["affectedFiles"][0]["path"], "maven/Example.java");
+    for (field, invalid) in [
+        ("riskLevel", json!("HIGH")),
+        ("affectedFiles", json!(["Example.java", "Other.java"])),
+        ("structuredDiff", json!([{"type":"deleteFile", "path":"Example.java"}])),
+        ("structuredDiff", json!([{"type":"modifyFile", "path":"Other.java"}])),
+        ("structuredDiff", json!([{"type":"modifyFile", "path":"Example.java"},
+                                   {"type":"modifyFile", "path":"Example.java"}])),
+    ] {
+        let mut bad = good.clone();
+        bad[field] = invalid;
+        assert!(normalize_preview(&bad, &request, &f.project, &f.root).is_err(), "{field}");
+    }
+}
+
+#[test]
 fn batch_cleanup_maps_only_distinct_saved_java_files_inside_the_selected_project() {
     let f = Fixture::new();
     let mut request = batch_request(&f);
@@ -1139,11 +1356,11 @@ fn batch_cleanup_binds_an_advertised_formatter_profile_to_its_plan() {
     let operation = RefactoringOperation::BatchCleanup;
     let row = json!({"operation":"batchCleanup","features":{"formatterProfile":true}});
     let advertised = json!({"javaContextRefactoring":{"operationCapabilities":[row.clone()]}});
-    assert!(authorize_batch_formatter_profile(&advertised, operation, true).is_ok());
-    assert!(authorize_batch_formatter_profile(&json!({}), operation, true).is_err());
+    assert!(authorize_cleanup_formatter_profile(&advertised, operation, true).is_ok());
+    assert!(authorize_cleanup_formatter_profile(&json!({}), operation, true).is_err());
     let ambiguous = json!({"javaContextRefactoring":{"operationCapabilities":[row.clone(), row]}});
-    assert!(authorize_batch_formatter_profile(&ambiguous, operation, true).is_err());
-    assert!(authorize_batch_formatter_profile(&json!({}), operation, false).is_ok());
+    assert!(authorize_cleanup_formatter_profile(&ambiguous, operation, true).is_err());
+    assert!(authorize_cleanup_formatter_profile(&json!({}), operation, false).is_ok());
 
     let params =
         preview_params_with_workspace_root(&request, &f.project, &f.root, Path::new("/sdk"), None)
@@ -2575,6 +2792,42 @@ fn sdk_package_request_maps_exact_package_intent_and_rejects_target_mismatch() {
 }
 
 #[test]
+fn package_move_with_a_module_descriptor_error_is_review_only() {
+    let f = Fixture::new();
+    let context = f.context();
+    let mut request = f.request(&context);
+    request.operation = RefactoringOperation::MovePackage;
+    request.target.kind = "package".into();
+    request.target.identity = "example".into();
+    let mut raw = plan(&context);
+    raw["operation"] = json!("movePackage");
+    raw["diagnosticsAfterPreview"] = json!([{
+        "severity": "ERROR",
+        "message": "example.Service cannot be resolved to a type",
+        "file": "src/main/java/module-info.java",
+        "line": 5
+    }]);
+
+    let blocked = normalize_preview(&raw, &request, &f.project, &f.root).unwrap();
+    assert_eq!(blocked["status"], "ready");
+    assert_eq!(blocked["applyEligibility"]["eligible"], false);
+    assert_eq!(
+        blocked["diagnosticsAfterPreview"][0]["path"],
+        "maven/src/main/java/module-info.java"
+    );
+    assert_eq!(blocked["renderedDiff"], raw["renderedDiff"]);
+
+    raw["diagnosticsAfterPreview"][0]["severity"] = json!("WARNING");
+    let warning = normalize_preview(&raw, &request, &f.project, &f.root).unwrap();
+    assert_eq!(warning["applyEligibility"]["eligible"], true);
+
+    raw["diagnosticsAfterPreview"][0]["severity"] = json!("ERROR");
+    raw["diagnosticsAfterPreview"][0]["file"] = json!("src/main/java/not-module-info.java");
+    let other_file = normalize_preview(&raw, &request, &f.project, &f.root).unwrap();
+    assert_eq!(other_file["applyEligibility"]["eligible"], true);
+}
+
+#[test]
 fn truncated_provider_diff_is_readable_but_cannot_be_approved() {
     let f = Fixture::new();
     let context = f.context();
@@ -2813,11 +3066,8 @@ fn qualify_real_sdk_refactoring(qualify_rollback: bool, batch_only: bool) {
             );
         }
         if sequence == 0 {
-            fs::write(
-                f.project.join("pom.xml"),
-                format!("{}\n<!-- changed after review -->\n", inputs["pom.xml"]),
-            )
-            .unwrap();
+            let changed_pom = format!("{}\n<!-- changed after review -->\n", inputs["pom.xml"]);
+            fs::write(f.project.join("pom.xml"), &changed_pom).unwrap();
             let refusal = apply_at(
                 serde_json::from_value(apply_request.clone()).unwrap(),
                 &state,
@@ -2825,7 +3075,10 @@ fn qualify_real_sdk_refactoring(qualify_rollback: bool, batch_only: bool) {
                 &f.root,
             )
             .unwrap();
-            assert_eq!(refusal["outcome"], "refused", "{refusal}");
+            assert_eq!(refusal["outcome"], "stale", "{refusal}");
+            assert_eq!(refusal["changedFiles"], json!([]));
+            assert!(refusal.get("transactionId").is_none());
+            assert_eq!(fs::read_to_string(f.project.join("pom.xml")).unwrap(), changed_pom);
             assert_eq!(fs::read(f.project.join(path)).unwrap(), before[path]);
             fs::write(f.project.join("pom.xml"), &inputs["pom.xml"]).unwrap();
             preview = preview_at(

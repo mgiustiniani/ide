@@ -33,6 +33,36 @@ fn temp_workspace(label: &str) -> PathBuf {
     root.canonicalize().unwrap()
 }
 
+struct RegisteredTestWorkspace {
+    home: PathBuf,
+    previous_home: Option<std::ffi::OsString>,
+}
+
+impl RegisteredTestWorkspace {
+    fn new(root: &Path) -> Self {
+        let home = temp_workspace("registry-home");
+        let id = workspace_id_for_path(root);
+        fs::write(home.join("workspaces.json"), json!({
+            "version": 1,
+            "currentWorkspaceId": id,
+            "workspaces": [{"id": id, "name": "Workspace", "rootPath": root}]
+        }).to_string()).unwrap();
+        let previous_home = env::var_os("IDE_HOME");
+        env::set_var("IDE_HOME", &home);
+        Self { home, previous_home }
+    }
+}
+
+impl Drop for RegisteredTestWorkspace {
+    fn drop(&mut self) {
+        match &self.previous_home {
+            Some(value) => env::set_var("IDE_HOME", value),
+            None => env::remove_var("IDE_HOME"),
+        }
+        let _ = fs::remove_dir_all(&self.home);
+    }
+}
+
 fn preview_request() -> PreviewRequest {
     PreviewRequest {
         code: "package incoming; public class Widget {}".into(),
@@ -268,6 +298,108 @@ fn actual_capabilities() -> Value {
 }
 
 #[test]
+fn read_only_provider_does_not_require_mutation_methods() {
+    let mut advertised = actual_capabilities();
+    advertised["methods"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|method| {
+            !matches!(
+                method.get("name").and_then(Value::as_str),
+                Some(
+                    "refactor.apply"
+                        | "refactor.discard"
+                        | "patch.rollback"
+                        | "java.importExternalClass"
+                )
+            )
+        });
+    let capabilities = normalize_server_capabilities(&advertised).unwrap();
+    assert!(capabilities.language_kernel.available);
+    assert!(!capabilities.java_import_external_class.supported);
+    assert!(!capabilities.general_refactoring.supported);
+}
+
+#[test]
+fn missing_import_capability_does_not_disable_other_provider_operations() {
+    let mut advertised = actual_capabilities();
+    advertised["javaRefactor"] = json!({
+        "operations": ["rename-class", "rename-member", "rename-local-variable", "move-class", "change-method-signature", "safe-delete"],
+        "stability": "experimental", "preview": true, "apply": true, "rollback": true, "discard": true
+    });
+    advertised["javaContextRefactoring"] = json!({
+        "schemaVersion": 1, "operations": ["renameClass"], "requiresExplicitContext": true,
+        "sourceAuthority": "saved-snapshot", "rollbackAuthority": true
+    });
+    advertised["methods"].as_array_mut().unwrap().extend(
+        json!([
+            {"name": "java.refactor.preview"}, {"name": "java.refactor.apply"},
+            {"name": "java.refactor.rollback"}, {"name": "java.refactor.discard"}
+        ])
+        .as_array()
+        .unwrap()
+        .clone(),
+    );
+    let baseline = serde_json::to_value(available_managed_capabilities(
+        normalize_server_capabilities(&advertised).unwrap(),
+    ))
+    .unwrap();
+    assert_eq!(baseline["generalRefactoring"]["supported"], true);
+    assert_eq!(
+        baseline["javaContextRefactoring"]["rollbackAuthority"],
+        true
+    );
+    let mut without_import = advertised;
+    without_import["methods"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|method| {
+            method.get("name").and_then(Value::as_str) != Some("java.importExternalClass")
+        });
+    let normalized = serde_json::to_value(available_managed_capabilities(
+        normalize_server_capabilities(&without_import).unwrap(),
+    ))
+    .unwrap();
+    assert_eq!(normalized["javaImportExternalClass"]["supported"], false);
+    assert_eq!(normalized["languageKernel"], baseline["languageKernel"]);
+    assert_eq!(
+        normalized["generalRefactoring"],
+        baseline["generalRefactoring"]
+    );
+    assert_eq!(
+        normalized["javaContextRefactoring"],
+        baseline["javaContextRefactoring"]
+    );
+}
+
+#[test]
+fn import_without_comment_preservation_is_preview_only() {
+    let advertised = complete_capabilities();
+    let normalized =
+        available_managed_capabilities(normalize_server_capabilities(&advertised).unwrap());
+    assert!(normalized.java_import_external_class.preview);
+    assert!(!normalized.java_import_external_class.apply);
+    for invalid in [json!(false), json!("true"), Value::Null] {
+        let mut candidate = advertised.clone();
+        candidate["methods"][3]["features"]["preservesLeadingSourceComments"] = invalid;
+        assert!(
+            !normalize_server_capabilities(&candidate)
+                .unwrap()
+                .java_import_external_class
+                .apply
+        );
+    }
+    let mut safe = advertised;
+    safe["methods"][3]["features"]["preservesLeadingSourceComments"] = json!(true);
+    assert!(
+        normalize_server_capabilities(&safe)
+            .unwrap()
+            .java_import_external_class
+            .apply
+    );
+}
+
+#[test]
 fn capability_mapping_is_exact_for_available_and_unavailable_installations() {
     assert_eq!(
         validate_capabilities(&complete_capabilities()).unwrap(),
@@ -339,6 +471,36 @@ fn modern_method_capabilities_are_strictly_retained_while_legacy_methods_stay_ab
         .unwrap()
         .get("methods")
         .is_none());
+}
+
+#[test]
+fn complete_c_method_catalog_does_not_require_typescript_diagnostics() {
+    let advertised = json!({
+        "version": "0.8.0",
+        "apiVersion": "0.2",
+        "protocol": "json-rpc-2.0",
+        "transport": "stdio",
+        "methods": [
+            {"name": "project.open", "stability": "beta-contract", "requiresProject": false, "writesWorkspace": false},
+            {"name": "symbol.search", "stability": "beta-contract", "requiresProject": true, "writesWorkspace": false,
+                "features": {"cSavedCompilerSnapshotV1": true, "cUtf16Columns": true, "cCapturedDeclarations": true}}
+        ]
+    });
+    let metadata = normalize_server_capabilities(&advertised).unwrap();
+    assert!(!diagnostics_v2_is_authorized(&metadata));
+    let serialized = serde_json::to_value(available_managed_capabilities(metadata)).unwrap();
+    assert_eq!(serialized.get("methods"), advertised.get("methods"));
+
+    let mut incomplete = advertised.clone();
+    incomplete["methods"][1].as_object_mut().unwrap().remove("writesWorkspace");
+    assert!(normalize_server_capabilities(&incomplete).unwrap().methods.is_none());
+
+    let mut malformed = advertised;
+    malformed["methods"][1]["writesWorkspace"] = json!("false");
+    assert_eq!(
+        normalize_server_capabilities(&malformed).err().as_deref(),
+        Some(PROTOCOL_FAILED)
+    );
 }
 
 #[test]
@@ -568,11 +730,10 @@ fn provider_version_is_diagnostic_and_cannot_authorize_capabilities() {
 
             let mut incompatible = advertised;
             incompatible["methods"][3]["features"]["rollback"] = json!(false);
-            assert_eq!(
-                normalize_server_capabilities(&incompatible)
-                    .err()
-                    .as_deref(),
-                Some(UNAVAILABLE),
+            let incomplete = normalize_server_capabilities(&incompatible).unwrap();
+            assert!(incomplete.java_import_external_class.preview);
+            assert!(
+                !incomplete.java_import_external_class.apply,
                 "provider version {provider_version} must not authorize an incomplete contract"
             );
 
@@ -1017,27 +1178,48 @@ fn malformed_language_metadata_fails_closed_for_bounds_identity_vocabulary_and_s
 }
 
 #[test]
-fn incomplete_or_false_capabilities_are_rejected() {
+fn incomplete_import_is_isolated_from_other_capabilities() {
     for pointer in [
         "/methods/3/features/targetDirectory",
         "/methods/3/features/preview",
-        "/methods/3/features/apply",
         "/methods/3/features/discard",
-        "/methods/3/features/rollback",
     ] {
         let mut capabilities = complete_capabilities();
         *capabilities.pointer_mut(pointer).unwrap() = Value::Bool(false);
-        assert_eq!(
-            validate_capabilities(&capabilities),
-            Err(UNAVAILABLE.to_string())
+        assert!(
+            !normalize_server_capabilities(&capabilities)
+                .unwrap()
+                .java_import_external_class
+                .supported
         );
     }
-    let mut missing = complete_capabilities();
-    missing["methods"].as_array_mut().unwrap().remove(1);
-    assert_eq!(
-        validate_capabilities(&missing),
-        Err(UNAVAILABLE.to_string())
-    );
+    for pointer in ["/methods/3/features/apply", "/methods/3/features/rollback"] {
+        let mut capabilities = complete_capabilities();
+        capabilities["methods"][3]["features"]["preservesLeadingSourceComments"] = json!(true);
+        *capabilities.pointer_mut(pointer).unwrap() = Value::Bool(false);
+        let import = normalize_server_capabilities(&capabilities)
+            .unwrap()
+            .java_import_external_class;
+        assert!(import.preview);
+        assert!(!import.apply);
+    }
+    for (name, preview) in [
+        ("refactor.apply", true),
+        ("patch.rollback", true),
+        ("refactor.discard", false),
+    ] {
+        let mut missing = complete_capabilities();
+        missing["methods"][3]["features"]["preservesLeadingSourceComments"] = json!(true);
+        missing["methods"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|method| method["name"] != name);
+        let import = normalize_server_capabilities(&missing)
+            .unwrap()
+            .java_import_external_class;
+        assert_eq!(import.preview, preview, "{name}");
+        assert!(!import.apply, "{name}");
+    }
 }
 
 #[test]
@@ -1064,6 +1246,44 @@ fn daemon_params_are_exact_and_source_is_preview_only() {
     assert_eq!(plan_params("plan-1"), json!({"planId": "plan-1"}));
     assert_eq!(transaction_params("tx-1"), json!({"transactionId": "tx-1"}));
     assert!(transaction_params("tx-1").get("force").is_none());
+}
+
+#[test]
+fn import_preview_accepts_unlocated_diagnostics() {
+    let root = temp_workspace("import-null-diagnostic");
+    let request = preview_request();
+    let mut raw = rich_plan("preview");
+    raw["diagnosticsAfterPreview"] = json!([{
+        "severity": "error", "message": "Build model unavailable.", "path": null,
+        "line": null, "column": null, "code": "buildModel.unavailable"
+    }]);
+    let normalized = normalize_plan(raw.clone(), &root, &request).unwrap();
+    assert!(normalized["diagnosticsAfterPreview"][0]
+        .get("line")
+        .is_none());
+    assert!(normalized["diagnosticsAfterPreview"][0]
+        .get("column")
+        .is_none());
+    for invalid in [json!(0), json!(-1), json!("1")] {
+        raw["diagnosticsAfterPreview"][0]["line"] = invalid;
+        assert!(normalize_plan(raw.clone(), &root, &request).is_err());
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn import_preview_rejects_nonclipboard_provenance_url() {
+    let root = temp_workspace("import-unexpected-url");
+    let mut raw = rich_plan("preview");
+    raw["provenance"]["sourceUrl"] = json!("https://example.invalid/unexpected.java");
+    assert!(normalize_plan(raw, &root, &preview_request()).is_err());
+    let mut legacy = rich_plan("preview");
+    legacy["provenance"]["sourceUrl"] = json!("null");
+    assert!(
+        normalize_plan(legacy, &root, &preview_request()).unwrap()["provenance"]["sourceUrl"]
+            .is_null()
+    );
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -1171,6 +1391,7 @@ fn request_deserialization_and_all_correlation_guards_are_exact() {
     assert!(validate_workspace(&workspace_id_for_path(&root), 0).is_err());
 
     let guard = Guard {
+        kind: PlanKind::ExternalJavaImport,
         workspace_id: "w".into(),
         workspace_generation: 2,
         selection_generation: 3,
@@ -1239,6 +1460,7 @@ fn discard_retires_local_plan_before_any_daemon_failure() {
     manager.plans.insert(
         "plan-1".into(),
         Guard {
+            kind: PlanKind::ExternalJavaImport,
             workspace_id: "w".into(),
             workspace_generation: 1,
             selection_generation: 1,
@@ -1253,6 +1475,67 @@ fn discard_retires_local_plan_before_any_daemon_failure() {
 }
 
 #[test]
+fn import_rollback_conflict_requires_the_exact_typed_provider_refusal() {
+    let make = |kind, rpc_code, rpc_refusal_code: Option<&str>| SessionCallError {
+        kind,
+        rpc_code,
+        rpc_refusal_code: rpc_refusal_code.map(str::to_string),
+        rpc_message: None,
+    };
+    assert!(is_rollback_conflict(&make(
+        SessionCallErrorKind::Rejected, Some(-32005), Some("rollback.conflict")
+    )));
+    assert!(!is_rollback_conflict(&make(
+        SessionCallErrorKind::Rejected, Some(-32005), None
+    )));
+    assert!(!is_rollback_conflict(&make(
+        SessionCallErrorKind::Rejected, Some(-32005), Some("rollback.other")
+    )));
+    assert!(!is_rollback_conflict(&make(
+        SessionCallErrorKind::Rejected, Some(-32002), Some("rollback.conflict")
+    )));
+    assert!(!is_rollback_conflict(&make(
+        SessionCallErrorKind::Protocol, Some(-32005), Some("rollback.conflict")
+    )));
+}
+
+#[test]
+fn managed_workspace_authority_uses_the_registered_persistent_identity() {
+    let _lock = daemon_env_lock();
+    let root = temp_workspace("persistent-identity");
+    let home = root.join("test-ide-home");
+    let registry = home.join("workspaces.json");
+    fs::create_dir_all(root.join(".ide")).unwrap();
+    fs::write(root.join(".ide/workspace.json"), json!({
+        "id": "persisted-workspace-id", "path": root, "name": "Workspace",
+        "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z"
+    }).to_string()).unwrap();
+    let registered = crate::commands::workspace_registry::ensure_workspace_at(&root, &registry).unwrap();
+    assert_eq!(registered.id, "persisted-workspace-id");
+    let old_home = env::var_os("IDE_HOME");
+    let old_root = env::var_os(crate::workspace::WORKSPACE_ROOT_ENV);
+    env::set_var("IDE_HOME", &home);
+    env::set_var(crate::workspace::WORKSPACE_ROOT_ENV, &root);
+    let accepted = validate_workspace("persisted-workspace-id", 1);
+    let unrelated = validate_workspace(&workspace_id_for_path(&root), 1);
+    let zero_generation = validate_workspace("persisted-workspace-id", 0);
+    fs::write(&registry, json!({
+        "version": 1, "currentWorkspaceId": "other-workspace", "workspaces": []
+    }).to_string()).unwrap();
+    let stale = validate_workspace("persisted-workspace-id", 1);
+    fs::remove_file(&registry).unwrap();
+    let missing = validate_workspace("persisted-workspace-id", 1);
+    match old_home { Some(value) => env::set_var("IDE_HOME", value), None => env::remove_var("IDE_HOME") }
+    match old_root { Some(value) => env::set_var(crate::workspace::WORKSPACE_ROOT_ENV, value), None => env::remove_var(crate::workspace::WORKSPACE_ROOT_ENV) }
+    fs::remove_dir_all(&root).unwrap();
+    assert!(accepted.is_ok(), "a registered persistent workspace ID must be accepted");
+    assert!(unrelated.is_err(), "a path-derived ID must not replace the registered identity");
+    assert!(zero_generation.is_err());
+    assert!(stale.is_err(), "a changed registry must retire the old identity");
+    assert!(missing.is_err(), "an absent registry must not authorize a workspace");
+}
+
+#[test]
 fn reset_models_workspace_switch_and_app_exit_cleanup() {
     let state = RefactorKitDaemonState::default();
     {
@@ -1260,6 +1543,7 @@ fn reset_models_workspace_switch_and_app_exit_cleanup() {
         manager.plans.insert(
             "plan".into(),
             Guard {
+                kind: PlanKind::ExternalJavaImport,
                 workspace_id: "w".into(),
                 workspace_generation: 1,
                 selection_generation: 1,
@@ -1327,7 +1611,7 @@ fn reset_models_workspace_switch_and_app_exit_cleanup() {
 }
 
 #[cfg(unix)]
-fn daemon_env_lock() -> std::sync::MutexGuard<'static, ()> {
+fn daemon_env_lock() -> crate::test_environment::EnvironmentGuard<'static> {
     super::daemon_env_test_lock()
 }
 
@@ -1349,6 +1633,333 @@ fn fake_session(root: &Path, body: &str) -> (Session, PathBuf) {
     let session = spawn_session("fake", 1, root).unwrap();
     env::remove_var("IDE_REFACTORKIT_DAEMON");
     (session, script)
+}
+
+#[test]
+#[cfg(unix)]
+fn paired_reads_send_both_requests_and_correlate_reversed_replies() {
+    let _lock = daemon_env_lock();
+    let root = temp_workspace("paired-reads");
+    let (mut session, _) = fake_session(&root, r#"
+        read -r first
+        read -r second
+        printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":"definition"}' '{"jsonrpc":"2.0","id":1,"result":"references"}'
+        read -r control
+        printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":"ready"}'
+        read -r until_close
+    "#);
+    let reply = session_call_pair_until_shutdown(
+        &mut session, "intelligence.query", [json!({"kind":"references"}), json!({"kind":"definition"})],
+        Duration::from_secs(3), &AtomicBool::new(false),
+    ).unwrap();
+    assert_eq!(reply, [json!("references"), json!("definition")]);
+    assert_eq!(session_call(&mut session, "server.version", json!({}), Duration::from_secs(3)).unwrap(), "ready");
+    drop(session);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[cfg(unix)]
+fn cancelling_an_admitted_pair_retires_its_daemon() {
+    let _lock = daemon_env_lock();
+    let root = temp_workspace("paired-read-cancel");
+    let (mut session, _) = fake_session(&root, "read -r first; read -r second; touch admitted; read -r until_close");
+    let shutdown = AtomicBool::new(false);
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while !root.join("admitted").exists() {
+                assert!(Instant::now() < deadline, "Both reads should be admitted before cancellation");
+                thread::sleep(Duration::from_millis(5));
+            }
+            shutdown.store(true, Ordering::Release);
+        });
+        assert!(session_call_pair_until_shutdown(
+            &mut session, "intelligence.query", [json!({}), json!({})],
+            Duration::from_secs(5), &shutdown,
+        ).is_err());
+    });
+    assert!(matches!(session.child.try_wait(), Ok(Some(_))));
+    drop(session);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[cfg(unix)]
+fn duplicate_import_plan_id_retires_the_daemon_without_exposing_a_replacement() {
+    let _lock = daemon_env_lock();
+    for (existing, status) in [
+        ("active", "preview"),
+        ("active", "refused"),
+        ("consumed", "preview"),
+        ("previous-session", "preview"),
+    ] {
+        let root = temp_workspace("duplicate-import-plan");
+        let response = root.join("response.json");
+        fs::write(
+            &response,
+            format!(
+                "{}\n",
+                json!({"jsonrpc": "2.0", "id": 1, "result": rich_plan(status)})
+            ),
+        )
+        .unwrap();
+        let body = format!("read line; cat '{}'; read line", response.display());
+        let (mut session, script) = fake_session(&root, &body);
+        session.capabilities =
+            Some(normalize_server_capabilities(&complete_capabilities()).unwrap());
+        let mut manager = Manager {
+            session: Some(session),
+            ..Manager::default()
+        };
+        match existing {
+            "active" => {
+                manager.plans.insert(
+                    "plan-1".into(),
+                    Guard {
+                        kind: PlanKind::ExternalJavaImport,
+                        workspace_id: "ws-test".into(),
+                        workspace_generation: 7,
+                        selection_generation: 9,
+                        request_id: "request-1".into(),
+                    },
+                );
+            }
+            "consumed" => {
+                manager.consumed_plans.insert("plan-1".into());
+            }
+            _ => {
+                manager.seen_daemon_plan_ids.insert("plan-1".into());
+            }
+        }
+        let result = preview_external_import_in_session(
+            &mut manager,
+            &root,
+            "src/main/java/example",
+            &preview_request(),
+        );
+        assert_eq!(result.unwrap_err(), PROTOCOL_FAILED);
+        assert!(manager.session.is_none());
+        assert!(manager.plans.is_empty());
+        assert!(manager.consumed_plans.is_empty());
+        if existing == "previous-session" {
+            assert!(manager.seen_daemon_plan_ids.contains("plan-1"));
+        }
+        fs::remove_file(script).unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn daemon_replacement_cannot_reuse_a_previously_reviewed_plan_id() {
+    let _lock = daemon_env_lock();
+    let root = temp_workspace("restarted-plan");
+    let response = root.join("response.json");
+    fs::write(
+        &response,
+        format!(
+            "{}\n",
+            json!({"jsonrpc": "2.0", "id": 1, "result": rich_plan("preview")})
+        ),
+    )
+    .unwrap();
+    let body = format!("read line; cat '{}'; read line", response.display());
+    let (mut first, first_script) = fake_session(&root, &body);
+    let mut capabilities = complete_capabilities();
+    capabilities["methods"][3]["features"]["preservesLeadingSourceComments"] = json!(true);
+    first.capabilities = Some(normalize_server_capabilities(&capabilities).unwrap());
+    let mut manager = Manager {
+        session: Some(first),
+        ..Manager::default()
+    };
+    let first_preview = preview_external_import_in_session(
+        &mut manager,
+        &root,
+        "src/main/java/example",
+        &preview_request(),
+    )
+    .unwrap();
+    assert_eq!(first_preview["planId"], "plan-1");
+    assert_eq!(first_preview["applyEligibility"]["eligible"], true);
+    reset_daemon(&mut manager);
+    assert!(manager.seen_daemon_plan_ids.contains("plan-1"));
+
+    let (mut second, second_script) = fake_session(&root, &body);
+    second.capabilities = Some(normalize_server_capabilities(&capabilities).unwrap());
+    manager.session = Some(second);
+    assert_eq!(
+        preview_external_import_in_session(
+            &mut manager,
+            &root,
+            "src/main/java/example",
+            &preview_request(),
+        )
+        .unwrap_err(),
+        PROTOCOL_FAILED,
+    );
+    assert!(manager.session.is_none());
+    assert!(!manager.plans.contains_key("plan-1"));
+    reset(&mut manager);
+    assert!(manager.seen_daemon_plan_ids.contains("plan-1"));
+    fs::remove_file(first_script).unwrap();
+    fs::remove_file(second_script).unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[cfg(unix)]
+fn full_plan_identity_history_refuses_new_preview_without_retiring_live_session() {
+    let _lock = daemon_env_lock();
+    let root = temp_workspace("plan-history-limit");
+    let (mut session, script) = fake_session(&root, "read line");
+    session.capabilities = Some(normalize_server_capabilities(&complete_capabilities()).unwrap());
+    let mut manager = Manager {
+        session: Some(session),
+        ..Manager::default()
+    };
+    manager.seen_daemon_plan_ids = (0..65_536).map(|id| format!("plan-{id}")).collect();
+    let error = preview_external_import_in_session(
+        &mut manager,
+        &root,
+        "src/main/java/example",
+        &preview_request(),
+    )
+    .unwrap_err();
+    assert!(error.contains("plan limit"));
+    assert_eq!(manager.session.as_ref().unwrap().next_id, 0);
+    reset_daemon(&mut manager);
+    assert_eq!(manager.seen_daemon_plan_ids.len(), 65_536);
+    fs::remove_file(script).unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[cfg(unix)]
+fn read_only_session_can_open_and_query_without_mutation_methods() {
+    let _lock = daemon_env_lock();
+    let root = temp_workspace("read-only-session");
+    let mut capabilities = actual_capabilities();
+    capabilities["methods"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|method| {
+            !matches!(
+                method.get("name").and_then(Value::as_str),
+                Some(
+                    "refactor.apply"
+                        | "refactor.discard"
+                        | "patch.rollback"
+                        | "java.importExternalClass"
+                )
+            )
+        });
+    capabilities["methods"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"name": "symbol.search"}));
+    let caps_file = root.join("capabilities.json");
+    let open_file = root.join("opened.json");
+    fs::write(
+        &caps_file,
+        format!(
+            "{}\n",
+            json!({"jsonrpc":"2.0","id":1,"result":capabilities})
+        ),
+    )
+    .unwrap();
+    fs::write(
+        &open_file,
+        format!(
+            "{}\n",
+            json!({"jsonrpc":"2.0","id":2,"result":{"root":root}})
+        ),
+    )
+    .unwrap();
+    let body = format!(
+        "read first; cat '{}'; read second; cat '{}'; read third; printf '%s\\n' '{{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{{\"items\":[]}}}}'",
+        caps_file.display(), open_file.display()
+    );
+    let previous = env::var_os("IDE_REFACTORKIT_DAEMON");
+    let (mut preliminary, script) = fake_session(&root, &body);
+    terminate(&mut preliminary.child);
+    drop(preliminary);
+    env::set_var("IDE_REFACTORKIT_DAEMON", &script);
+    let mut manager = Manager::default();
+    ensure_session(&mut manager, "read-only", 1, &root).unwrap();
+    let metadata = manager
+        .session
+        .as_ref()
+        .unwrap()
+        .capabilities
+        .as_ref()
+        .unwrap();
+    assert!(metadata.language_kernel.available);
+    assert!(!metadata.java_import_external_class.supported);
+    assert_eq!(
+        call(&mut manager, "symbol.search", json!({}), REQUEST_TIMEOUT).unwrap(),
+        json!({"items":[]})
+    );
+    reset(&mut manager);
+    match previous {
+        Some(value) => env::set_var("IDE_REFACTORKIT_DAEMON", value),
+        None => env::remove_var("IDE_REFACTORKIT_DAEMON"),
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[cfg(unix)]
+fn unverified_import_stays_reviewable_but_cannot_apply_and_can_be_discarded() {
+    let _lock = daemon_env_lock();
+    let root = temp_workspace("import-preview-only");
+    let capture = root.join("second-request.json");
+    let response = json!({"jsonrpc": "2.0", "id": 1, "result": rich_plan("preview")});
+    let body = format!(
+        "read first; printf '%s\\n' '{}'; read second; printf '%s' \"$second\" > '{}'; printf '%s\\n' '{{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{{\"discarded\":true}}}}'",
+        response,
+        capture.display()
+    );
+    let (mut session, script) = fake_session(&root, &body);
+    session.capabilities = Some(normalize_server_capabilities(&complete_capabilities()).unwrap());
+    let mut manager = Manager {
+        session: Some(session),
+        ..Manager::default()
+    };
+    let request = preview_request();
+    let preview = preview_external_import_in_session(
+        &mut manager,
+        &root,
+        &request.target_directory,
+        &request,
+    )
+    .unwrap();
+    assert_eq!(preview["status"], "ready");
+    assert!(!preview["renderedDiff"].as_str().unwrap().is_empty());
+    assert_eq!(preview["applyEligibility"]["eligible"], false);
+    assert_eq!(
+        preview["applyEligibility"]["blockers"][0],
+        IMPORT_COMMENTS_UNVERIFIED
+    );
+    assert!(manager.plans.contains_key("plan-1"));
+    assert_eq!(
+        require_external_import_apply(&manager),
+        Err(IMPORT_COMMENTS_UNVERIFIED.to_string())
+    );
+    let discarded = call(
+        &mut manager,
+        "refactor.discard",
+        plan_params("plan-1"),
+        REQUEST_TIMEOUT,
+    )
+    .unwrap();
+    assert_eq!(discarded["discarded"], true);
+    let frame: Value = serde_json::from_slice(&fs::read(&capture).unwrap()).unwrap();
+    assert_eq!(frame["method"], "refactor.discard");
+    assert!(!root.join("src/main/java/example/Widget.java").exists());
+    reset(&mut manager);
+    fs::remove_file(script).unwrap();
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -1583,6 +2194,36 @@ fn cancellable_transport_terminates_the_owned_daemon_after_bounded_grace() {
         &cancelled,
     )
     .unwrap_err();
+
+    signal_thread.join().unwrap();
+    assert_eq!(error.kind, SessionCallErrorKind::Session);
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert!(session.child.try_wait().unwrap().is_some());
+    fs::remove_file(script).unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[cfg(unix)]
+fn longer_cancellation_grace_keeps_the_original_request_deadline() {
+    let _lock = daemon_env_lock();
+    let root = temp_workspace("cancel-original-deadline");
+    let (mut session, script) = fake_session(&root, "read query; read cancellation; sleep 30");
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let signal = cancelled.clone();
+    let signal_thread = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(75));
+        signal.store(true, Ordering::SeqCst);
+    });
+    let started = Instant::now();
+    let error = session_call_detailed_cancellable_with_grace(
+        &mut session,
+        "intelligence.query",
+        json!({"requestId": "cancel-original-deadline"}),
+        Duration::from_millis(500),
+        &cancelled,
+        Duration::from_secs(3),
+    ).unwrap_err();
 
     signal_thread.join().unwrap();
     assert_eq!(error.kind, SessionCallErrorKind::Session);
@@ -1846,6 +2487,7 @@ fn process_death_clears_all_manager_lifecycle_state() {
     manager.plans.insert(
         "plan".into(),
         Guard {
+            kind: PlanKind::ExternalJavaImport,
             workspace_id: "w".into(),
             workspace_generation: 1,
             selection_generation: 1,
@@ -1869,6 +2511,97 @@ fn process_death_clears_all_manager_lifecycle_state() {
         manager.session.is_none() && manager.plans.is_empty() && manager.transactions.is_empty()
     );
     fs::remove_file(script).unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[cfg(unix)]
+#[ignore = "requires a legacy packaged RefactorKit daemon without comment-preservation discovery"]
+fn legacy_packaged_import_is_review_only_at_the_native_boundary() {
+    let _lock = daemon_env_lock();
+    let root = temp_workspace("legacy-import-preview");
+    let _registry = RegisteredTestWorkspace::new(&root);
+    let previous_root = env::var_os(crate::workspace::WORKSPACE_ROOT_ENV);
+    env::set_var(crate::workspace::WORKSPACE_ROOT_ENV, &root);
+    let existing = root.join("src/main/java/example/Existing.java");
+    let original = b"package example;\npublic class Existing {}\n";
+    fs::write(&existing, original).unwrap();
+    fs::write(root.join("pom.xml"), "<project><modelVersion>4.0.0</modelVersion><artifactId>probe</artifactId></project>\n").unwrap();
+    let state = RefactorKitDaemonState::default();
+    let mut request = preview_request();
+    request.workspace_id = workspace_id_for_path(&root);
+    request.workspace_generation = 1;
+    request.selection_generation = 1;
+    request.code = "package example;\n\npublic final class LegacyImport {\n  public static final String REQUIREMENT = \"REQ-REFACTORKIT-JAVA-IMPORT-002\";\n}\n".into();
+    let workspace_id = request.workspace_id.clone();
+    let request_id = request.request_id.clone();
+    let plan = preview_refactorkit_external_java_import(request, &state).unwrap();
+    assert_eq!(plan["status"], "ready");
+    assert!(plan["diagnosticsAfterPreview"].as_array().unwrap().iter().any(|diagnostic| {
+        diagnostic["code"] == "buildModel.unavailable" && diagnostic.get("line").is_none()
+            && diagnostic.get("column").is_none()
+    }));
+    assert_eq!(plan["applyEligibility"]["eligible"], false);
+    let plan_id = plan["planId"].as_str().unwrap().to_string();
+    let apply = ApplyRequest {
+        plan_id: plan_id.clone(),
+        workspace_id: workspace_id.clone(),
+        workspace_generation: 1,
+        selection_generation: 1,
+        request_id: request_id.clone(),
+        approval: ApprovalEvidence {
+            approval_id: "approval-1".into(),
+            approved_plan_id: plan_id.clone(),
+            approved_at: "2026-01-01T00:00:00Z".into(),
+        },
+    };
+    assert_eq!(
+        apply_refactorkit_plan(apply, &state),
+        Err(IMPORT_COMMENTS_UNVERIFIED.to_string())
+    );
+    assert!(!root
+        .join("src/main/java/example/LegacyImport.java")
+        .exists());
+    let discard = DiscardRequest {
+        plan_id: plan_id.clone(),
+        workspace_id: workspace_id.clone(),
+        workspace_generation: 1,
+        selection_generation: 1,
+        request_id,
+    };
+    assert_eq!(
+        discard_refactorkit_plan(discard, &state).unwrap()["discarded"],
+        true
+    );
+    let mut second_request = preview_request();
+    second_request.workspace_id = workspace_id.clone();
+    second_request.workspace_generation = 1;
+    second_request.selection_generation = 1;
+    second_request.request_id = "request-2".into();
+    second_request.code = "package example;\n\npublic final class AnotherLegacyImport {\n  public static final String REQUIREMENT = \"REQ-REFACTORKIT-JAVA-IMPORT-002\";\n}\n".into();
+    let second = preview_refactorkit_external_java_import(second_request, &state).unwrap();
+    assert_eq!(second["status"], "ready");
+    assert_ne!(second["planId"].as_str().unwrap(), plan_id);
+    assert_eq!(
+        discard_refactorkit_plan(
+            DiscardRequest {
+                plan_id: second["planId"].as_str().unwrap().into(),
+                workspace_id,
+                workspace_generation: 1,
+                selection_generation: 1,
+                request_id: "request-2".into(),
+            },
+            &state
+        )
+        .unwrap()["discarded"],
+        true
+    );
+    assert_eq!(fs::read(&existing).unwrap(), original);
+    state.shutdown_all();
+    match previous_root {
+        Some(value) => env::set_var(crate::workspace::WORKSPACE_ROOT_ENV, value),
+        None => env::remove_var(crate::workspace::WORKSPACE_ROOT_ENV),
+    }
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -1925,7 +2658,7 @@ fn packaged_daemon_full_preview_discard_apply_rollback_smoke() {
         &mut manager,
         "java.importExternalClass",
         preview_params(
-            "// MIT License\npackage old.pkg;\npublic class ImportedSmoke {}\n",
+            "// MIT License\npackage old.pkg;\n/** Imported type documentation. */\npublic class ImportedSmoke {}\n",
             "src/main/java/example",
         ),
         REQUEST_TIMEOUT,
@@ -1944,7 +2677,15 @@ fn packaged_daemon_full_preview_discard_apply_rollback_smoke() {
     };
     let preview = normalize_plan(raw, &root, &request).unwrap();
     assert_eq!(preview["status"], "ready");
-    assert!(!preview["renderedDiff"].as_str().unwrap().is_empty());
+    let diff = preview["renderedDiff"].as_str().unwrap();
+    assert!(
+        diff.contains("// MIT License"),
+        "preview dropped the source license comment"
+    );
+    assert!(
+        diff.contains("Imported type documentation."),
+        "preview dropped the type documentation"
+    );
     assert!(!preview["structuredDiff"].as_array().unwrap()[0]["hunks"]
         .as_array()
         .unwrap()
@@ -1967,6 +2708,9 @@ fn packaged_daemon_full_preview_discard_apply_rollback_smoke() {
     .unwrap();
     let applied = normalize_apply(applied_raw, &root, plan_id).unwrap();
     assert!(imported.exists());
+    let imported_source = fs::read_to_string(&imported).unwrap();
+    assert!(imported_source.contains("// MIT License"));
+    assert!(imported_source.contains("Imported type documentation."));
     let transaction_id = applied["transactionId"].as_str().unwrap();
     let rollback_raw = call(
         &mut manager,
@@ -1989,7 +2733,157 @@ fn packaged_daemon_full_preview_discard_apply_rollback_smoke() {
 }
 
 #[test]
-fn command_signatures_remain_stable() {
+#[cfg(unix)]
+#[ignore = "requires a comment-preserving packaged RefactorKit daemon and JDK 21"]
+fn packaged_comment_preserving_import_uses_managed_native_apply_and_rollback() {
+    let _lock = daemon_env_lock();
+    let root = temp_workspace("packaged-comments");
+    let home = temp_workspace("packaged-comments-home");
+    fs::create_dir_all(root.join(".ide")).unwrap();
+    fs::write(root.join(".ide/workspace.json"), json!({
+        "id": "persisted-import-workspace", "path": root, "name": "Workspace",
+        "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z"
+    }).to_string()).unwrap();
+    crate::commands::workspace_registry::ensure_workspace_at(&root, &home.join("workspaces.json")).unwrap();
+    let previous_home = env::var_os("IDE_HOME");
+    env::set_var("IDE_HOME", &home);
+    let previous_root = env::var_os(crate::workspace::WORKSPACE_ROOT_ENV);
+    env::set_var(crate::workspace::WORKSPACE_ROOT_ENV, &root);
+    let source_dir = root.join("src/main/java/example");
+    let existing = source_dir.join("Existing.java");
+    let existing_bytes = b"package example;\npublic class Existing {}\n";
+    let pom = root.join("pom.xml");
+    let pom_bytes = b"<project xmlns=\"http://maven.apache.org/POM/4.0.0\"><modelVersion>4.0.0</modelVersion><groupId>example</groupId><artifactId>import-smoke</artifactId><version>1.0</version></project>\n";
+    fs::write(&existing, existing_bytes).unwrap();
+    fs::write(&pom, pom_bytes).unwrap();
+    let target = source_dir.join("CommentedImport.java");
+    let mut request = preview_request();
+    request.workspace_id = "persisted-import-workspace".into();
+    request.workspace_generation = 1;
+    request.selection_generation = 1;
+    request.request_id = "commented-import".into();
+    request.code = "// MIT License\npackage old.pkg;\n/** Preserved type documentation. */\npublic class CommentedImport {}\n".into();
+    let workspace_id = request.workspace_id.clone();
+    let request_id = request.request_id.clone();
+    let state = RefactorKitDaemonState::default();
+    let preview = preview_refactorkit_external_java_import(request, &state).unwrap();
+    assert_eq!(preview["status"], "ready");
+    assert_eq!(preview["applyEligibility"]["eligible"], true);
+    let diff = preview["renderedDiff"].as_str().unwrap();
+    assert!(diff.contains("// MIT License") && diff.contains("Preserved type documentation."));
+    assert!(!target.exists());
+    let plan_id = preview["planId"].as_str().unwrap().to_string();
+    let applied = apply_refactorkit_plan(
+        ApplyRequest {
+            plan_id: plan_id.clone(),
+            workspace_id: workspace_id.clone(),
+            workspace_generation: 1,
+            selection_generation: 1,
+            request_id: request_id.clone(),
+            approval: ApprovalEvidence {
+                approval_id: "approval-comments".into(),
+                approved_plan_id: plan_id,
+                approved_at: "2026-01-01T00:00:00Z".into(),
+            },
+        },
+        &state,
+    )
+    .unwrap();
+    let imported = fs::read_to_string(&target).unwrap();
+    assert!(
+        imported.contains("// MIT License") && imported.contains("Preserved type documentation.")
+    );
+    assert!(imported.contains("package example;"));
+    let compiled = temp_workspace("compiled-comments");
+    let java_home = env::var_os("JAVA_HOME").expect("JAVA_HOME must point to JDK 21");
+    let output = std::process::Command::new(Path::new(&java_home).join("bin/javac"))
+        .arg("-d")
+        .arg(&compiled)
+        .arg(&existing)
+        .arg(&target)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "javac failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let rollback = rollback_refactorkit_transaction(
+        RollbackRequest {
+            transaction_id: applied["transactionId"].as_str().unwrap().into(),
+            workspace_id: workspace_id.clone(),
+            workspace_generation: 1,
+            request_id: request_id.clone(),
+        },
+        &state,
+    )
+    .unwrap();
+    assert_eq!(rollback["changedFiles"], json!([{
+        "change": "delete", "path": "src/main/java/example/CommentedImport.java", "primary": false
+    }]));
+    assert_eq!(rollback["rolledBack"], true);
+    assert!(!target.exists());
+    assert_eq!(fs::read(&existing).unwrap(), existing_bytes);
+    assert_eq!(fs::read(&pom).unwrap(), pom_bytes);
+
+    let mut conflict_request = preview_request();
+    conflict_request.workspace_id = workspace_id.clone();
+    conflict_request.workspace_generation = 1;
+    conflict_request.selection_generation = 1;
+    conflict_request.request_id = "commented-import-conflict".into();
+    conflict_request.code = "// MIT License\npackage old.pkg;\n/** Preserved type documentation. */\npublic class CommentedImport {}\n".into();
+    let conflict_plan = preview_refactorkit_external_java_import(conflict_request, &state).unwrap();
+    let conflict_id = conflict_plan["planId"].as_str().unwrap().to_string();
+    let conflict_apply = apply_refactorkit_plan(ApplyRequest {
+        plan_id: conflict_id.clone(), workspace_id: workspace_id.clone(), workspace_generation: 1,
+        selection_generation: 1, request_id: "commented-import-conflict".into(),
+        approval: ApprovalEvidence { approval_id: "approval-conflict".into(), approved_plan_id: conflict_id,
+            approved_at: "2026-01-01T00:00:00Z".into() },
+    }, &state).unwrap();
+    let external_edit = b"package example;\n// external user edit\npublic class CommentedImport {}\n";
+    fs::write(&target, external_edit).unwrap();
+    {
+        let mut manager = state.0.lock().unwrap();
+        let error = session_call_detailed(
+            manager.session.as_mut().unwrap(), "patch.rollback",
+            transaction_params(conflict_apply["transactionId"].as_str().unwrap()), REQUEST_TIMEOUT,
+        ).unwrap_err();
+        assert_eq!(error.kind, SessionCallErrorKind::Rejected);
+        assert_eq!(error.rpc_code, Some(-32005));
+        assert_eq!(error.rpc_refusal_code.as_deref(), Some("rollback.conflict"));
+    }
+    let conflict = rollback_refactorkit_transaction(RollbackRequest {
+        transaction_id: conflict_apply["transactionId"].as_str().unwrap().into(), workspace_id: workspace_id.clone(),
+        workspace_generation: 1, request_id: "conflict-rollback".into(),
+    }, &state).unwrap();
+    assert_eq!(conflict["rolledBack"], false);
+    assert_eq!(conflict["diagnostics"][0]["code"], "rollback.conflict");
+    assert_eq!(fs::read(&target).unwrap(), external_edit);
+    assert_eq!(fs::read(&existing).unwrap(), existing_bytes);
+    assert_eq!(fs::read(&pom).unwrap(), pom_bytes);
+    fs::write(&target, imported).unwrap();
+    let retried = rollback_refactorkit_transaction(RollbackRequest {
+        transaction_id: conflict_apply["transactionId"].as_str().unwrap().into(), workspace_id,
+        workspace_generation: 1, request_id: "conflict-rollback-retry".into(),
+    }, &state).unwrap();
+    assert_eq!(retried["rolledBack"], true);
+    assert!(!target.exists());
+    state.shutdown_all();
+    match previous_root {
+        Some(value) => env::set_var(crate::workspace::WORKSPACE_ROOT_ENV, value),
+        None => env::remove_var(crate::workspace::WORKSPACE_ROOT_ENV),
+    }
+    match previous_home {
+        Some(value) => env::set_var("IDE_HOME", value),
+        None => env::remove_var("IDE_HOME"),
+    }
+    fs::remove_dir_all(compiled).unwrap();
+    fs::remove_dir_all(home).unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn command_entry_points_remain_typed() {
     fn capabilities_command<
         F: std::future::Future<Output = Result<RefactorKitCapabilities, String>>,
     >(
@@ -1997,14 +2891,26 @@ fn command_signatures_remain_stable() {
     ) {
     }
     capabilities_command(super::get_refactorkit_capabilities::<tauri::Wry>);
-    let _: for<'a> fn(PreviewRequest, State<'a, RefactorKitDaemonState>) -> Result<Value, String> =
-        super::preview_refactorkit_external_java_import;
-    let _: for<'a> fn(ApplyRequest, State<'a, RefactorKitDaemonState>) -> Result<Value, String> =
-        super::apply_refactorkit_plan;
-    let _: for<'a> fn(DiscardRequest, State<'a, RefactorKitDaemonState>) -> Result<Value, String> =
-        super::discard_refactorkit_plan;
-    let _: for<'a> fn(RollbackRequest, State<'a, RefactorKitDaemonState>) -> Result<Value, String> =
-        super::rollback_refactorkit_transaction;
+    fn preview_command<F: std::future::Future<Output = Result<Value, String>>>(
+        _: fn(PreviewRequest, tauri::AppHandle<tauri::Wry>) -> F,
+    ) {
+    }
+    preview_command(super::preview_refactorkit_external_java_import::<tauri::Wry>);
+    fn apply_command<F: std::future::Future<Output = Result<Value, String>>>(
+        _: fn(ApplyRequest, tauri::AppHandle<tauri::Wry>) -> F,
+    ) {
+    }
+    apply_command(super::apply_refactorkit_plan::<tauri::Wry>);
+    fn discard_command<F: std::future::Future<Output = Result<Value, String>>>(
+        _: fn(DiscardRequest, tauri::AppHandle<tauri::Wry>) -> F,
+    ) {
+    }
+    discard_command(super::discard_refactorkit_plan::<tauri::Wry>);
+    fn rollback_command<F: std::future::Future<Output = Result<Value, String>>>(
+        _: fn(RollbackRequest, tauri::AppHandle<tauri::Wry>) -> F,
+    ) {
+    }
+    rollback_command(super::rollback_refactorkit_transaction::<tauri::Wry>);
     let _: for<'a> fn(
         PreviewRefactoringRequest,
         State<'a, RefactorKitDaemonState>,
@@ -2048,6 +2954,7 @@ fn command_signatures_remain_stable() {
 #[test]
 fn facade_is_thin_and_tauri_free_below_the_inbound_boundary() {
     let facade = include_str!("../refactorkit_daemon.rs");
+    let registration = include_str!("../../lib.rs");
     // Command wrappers expose the Java editor, project, language-settings, navigation, source,
     // watch and engine endpoints while protocol and process work stay outside this boundary.
     assert_eq!(
@@ -2055,18 +2962,18 @@ fn facade_is_thin_and_tauri_free_below_the_inbound_boundary() {
             .lines()
             .filter(|line| line.trim() == "#[tauri::command]")
             .count(),
-        28
+        29
     );
     // Keep the inbound facade bounded while placing source-command adapters at the Tauri boundary.
     assert!(facade.lines().count() < 550);
     let context_commands = include_str!("java_context_commands.rs");
-    // Saved-source recovery also enters through the Java project context boundary.
+    // Saved-source recovery, dependency-cycle inspection and its cancellation enter through this boundary.
     assert_eq!(
         context_commands
             .lines()
             .filter(|line| line.trim() == "#[tauri::command]")
             .count(),
-        14
+        18
     );
     let source_commands = include_str!("java_source_commands.rs");
     assert_eq!(
@@ -2076,6 +2983,22 @@ fn facade_is_thin_and_tauri_free_below_the_inbound_boundary() {
             .count(),
         6
     );
+    for (boundary, command) in [
+        (facade, "read_refactorkit_typescript_document_symbols"),
+        (context_commands, "query_refactorkit_java_saved_symbols"),
+        (context_commands, "cancel_refactorkit_java_saved_symbols"),
+        (context_commands, "inspect_refactorkit_project_dependency_cycles"),
+        (context_commands, "cancel_refactorkit_project_dependency_cycles"),
+    ] {
+        assert!(
+            boundary.contains(&format!("fn {command}(")),
+            "missing command {command}"
+        );
+        assert!(
+            registration.contains(&format!("::{command},")),
+            "unregistered command {command}"
+        );
+    }
     for forbidden in [
         concat!("std::process::", "Command"),
         concat!("Child", "Stdin"),
@@ -2096,6 +3019,15 @@ fn facade_is_thin_and_tauri_free_below_the_inbound_boundary() {
         ("capability_policy", include_str!("capability_policy.rs")),
         ("contract", include_str!("contract.rs")),
         ("path_policy", include_str!("path_policy.rs")),
+        (
+            "saved_snapshot_document_symbols",
+            include_str!("saved_snapshot_semantic/document_symbols.rs"),
+        ),
+        ("java_saved_symbols", include_str!("java_saved_symbols.rs")),
+        (
+            "java_project_dependency_cycles",
+            include_str!("java_project_dependency_cycles.rs"),
+        ),
         (
             "saved_snapshot_semantic",
             include_str!("saved_snapshot_semantic.rs"),
@@ -2186,6 +3118,62 @@ fn rich_refactoring_plan(status: &str) -> Value {
         "staleness": {"stale": status == "stale", "reasons": if status == "stale" { json!(["changed"]) } else { json!([]) }},
         "provider": {"name": "refactorkit", "version": "0.5.0-SNAPSHOT"}
     })
+}
+
+#[test]
+#[cfg(unix)]
+fn duplicate_legacy_java_preview_cannot_replace_the_reviewed_plan() {
+    let _lock = daemon_env_lock();
+    let root = temp_workspace("duplicate-java-plan");
+    let _registry = RegisteredTestWorkspace::new(&root);
+    let previous_root = env::var_os(crate::workspace::WORKSPACE_ROOT_ENV);
+    env::set_var(crate::workspace::WORKSPACE_ROOT_ENV, &root);
+    let workspace_id = workspace_id_for_path(&root);
+    let first = root.join("first.json");
+    let second = root.join("second.json");
+    for (id, path) in [(1, &first), (2, &second)] {
+        fs::write(
+            path,
+            format!(
+                "{}\n",
+                json!({
+                    "jsonrpc": "2.0", "id": id, "result": rich_refactoring_plan("preview")
+                })
+            ),
+        )
+        .unwrap();
+    }
+    let body = format!(
+        "read line; cat '{}'; read line; cat '{}'; read line",
+        first.display(),
+        second.display()
+    );
+    let (mut session, script) = fake_session(&root, &body);
+    session.workspace_id = workspace_id.clone();
+    let state = RefactorKitDaemonState(std::sync::Mutex::new(Manager {
+        session: Some(session),
+        ..Manager::default()
+    }));
+    assert_eq!(
+        preview_refactoring(refactor_preview_request(&workspace_id), &state).unwrap()["planId"],
+        "refactor-plan-1"
+    );
+    assert_eq!(
+        preview_refactoring(refactor_preview_request(&workspace_id), &state).unwrap_err(),
+        PROTOCOL_FAILED
+    );
+    {
+        let manager = state.0.lock().unwrap();
+        assert!(manager.session.is_none());
+        assert!(manager.plans.is_empty());
+        assert!(manager.seen_daemon_plan_ids.contains("refactor-plan-1"));
+    }
+    match previous_root {
+        Some(value) => env::set_var(crate::workspace::WORKSPACE_ROOT_ENV, value),
+        None => env::remove_var(crate::workspace::WORKSPACE_ROOT_ENV),
+    }
+    fs::remove_file(script).unwrap();
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -2551,8 +3539,10 @@ fn general_refactoring_capability_is_advertised_only_when_offered() {
 
 #[test]
 fn refactoring_rollback_rejects_operation_mismatch_and_unknown_transaction() {
+    let _lock = daemon_env_lock();
     let state = RefactorKitDaemonState::default();
     let root = canonical_workspace().unwrap();
+    let _registry = RegisteredTestWorkspace::new(&root);
     let workspace_id = workspace_id_for_path(&root);
     {
         let mut manager = state.0.lock().unwrap();
@@ -2638,7 +3628,7 @@ fn install_fixture_daemon(
             .as_nanos()
     ));
     let body = format!(
-        "#!/bin/sh\nwhile read line; do\n  id=$(printf '%s' \"$line\" | sed -n 's/.*\"id\":\\([0-9]\\+\\)[^0-9].*/\\1/p')\n  case \"$id\" in\n    1) cat '{caps_path}' ;;\n    2) printf '%s\\n' '{open}' ;;\n    3) cat '{preview_path}' ;;\n    4) printf '%s\\n' '{discard}' ;;\n    5) sed 's/\"id\":3/\"id\":5/' '{preview_path}' ;;\n    6) cat '{apply_path}' ;;\n    7) cat '{rollback_path}' ;;\n  esac\n done\n",
+        "#!/bin/sh\nwhile read line; do\n  id=$(printf '%s' \"$line\" | sed -n 's/.*\"id\":\\([0-9]\\+\\)[^0-9].*/\\1/p')\n  case \"$id\" in\n    1) cat '{caps_path}' ;;\n    2) printf '%s\\n' '{open}' ;;\n    3) cat '{preview_path}' ;;\n    4) printf '%s\\n' '{discard}' ;;\n    5) sed -e 's/\"id\":3/\"id\":5/' -e 's/refactor-plan-1/refactor-plan-2/g' '{preview_path}' ;;\n    6) cat '{apply_path}' ;;\n    7) cat '{rollback_path}' ;;\n  esac\n done\n",
         caps_path = caps_path,
         preview_path = preview_path,
         apply_path = apply_path,
@@ -2661,6 +3651,7 @@ fn general_refactoring_preview_discard_apply_rollback_flow_with_fixture_peer() {
     let _lock = daemon_env_lock();
     let root = temp_workspace("refactor-flow");
     let workspace_root = canonical_workspace().unwrap();
+    let _registry = RegisteredTestWorkspace::new(&workspace_root);
     let workspace_id = workspace_id_for_path(&workspace_root);
 
     let caps = json!({
@@ -2671,7 +3662,7 @@ fn general_refactoring_preview_discard_apply_rollback_flow_with_fixture_peer() {
                 {"name": "refactor.apply"}, {"name": "refactor.discard"}, {"name": "patch.rollback"},
                 {"name": "java.importExternalClass", "stability": "experimental", "features": {
                     "targetDirectory": true, "preview": true, "apply": true,
-                    "discard": true, "rollback": true}},
+                    "discard": true, "rollback": true, "preservesLeadingSourceComments": true}},
                 {"name": "java.refactor.preview"}, {"name": "java.refactor.apply"},
                 {"name": "java.refactor.rollback"}, {"name": "java.refactor.discard"}
             ],
@@ -2705,7 +3696,7 @@ fn general_refactoring_preview_discard_apply_rollback_flow_with_fixture_peer() {
     });
     let apply = json!({
         "id": 6, "jsonrpc": "2.0", "result": {
-            "planId": "refactor-plan-1", "operation": "rename-class", "outcome": "applied",
+            "planId": "refactor-plan-2", "operation": "rename-class", "outcome": "applied",
             "changedFiles": [{"change": "edit", "path": "src/main/java/example/Widget.java", "primary": true}],
             "primaryFile": "src/main/java/example/Widget.java", "diagnostics": [],
             "transactionId": "refactor-tx-1",
@@ -2735,6 +3726,96 @@ fn general_refactoring_preview_discard_apply_rollback_flow_with_fixture_peer() {
     assert_eq!(previewed["authority"]["workspaceId"], workspace_id.clone());
     assert_eq!(previewed["selectionGeneration"], 1);
 
+    let wrong_route = discard_refactorkit_plan(
+        DiscardRequest {
+            plan_id: "refactor-plan-1".into(),
+            workspace_id: workspace_id.clone(),
+            workspace_generation: 1,
+            selection_generation: 1,
+            request_id: "refactor-request-1".into(),
+        },
+        &state,
+    );
+    assert_eq!(
+        wrong_route.unwrap_err(),
+        "RefactorKit plan operation mismatch."
+    );
+
+    let approval = || ApprovalEvidence {
+        approval_id: "approval-1".into(),
+        approved_plan_id: "refactor-plan-1".into(),
+        approved_at: "2026-07-13T00:00:00Z".into(),
+    };
+    assert_eq!(
+        apply_refactorkit_plan(
+            ApplyRequest {
+                plan_id: "refactor-plan-1".into(),
+                workspace_id: workspace_id.clone(),
+                workspace_generation: 1,
+                selection_generation: 1,
+                request_id: "refactor-request-1".into(),
+                approval: approval(),
+            },
+            &state,
+        )
+        .unwrap_err(),
+        "RefactorKit plan operation mismatch."
+    );
+
+    // Model an import plan using the same peer: neither Java command may consume it.
+    state
+        .0
+        .lock()
+        .unwrap()
+        .plans
+        .get_mut("refactor-plan-1")
+        .unwrap()
+        .kind = PlanKind::ExternalJavaImport;
+    assert_eq!(
+        apply_refactoring(
+            ApplyRefactoringRequest {
+                plan_id: "refactor-plan-1".into(),
+                operation: RefactoringOperation::RenameClass,
+                target: refactor_target(),
+                authority: WorkspaceAuthority {
+                    workspace_id: workspace_id.clone(),
+                    workspace_generation: 1,
+                },
+                selection_generation: 1,
+                request_id: "refactor-request-1".into(),
+                approval: approval(),
+            },
+            &state,
+        )
+        .unwrap_err(),
+        "RefactorKit plan operation mismatch."
+    );
+    assert_eq!(
+        discard_refactoring(
+            DiscardRequest {
+                plan_id: "refactor-plan-1".into(),
+                workspace_id: workspace_id.clone(),
+                workspace_generation: 1,
+                selection_generation: 1,
+                request_id: "refactor-request-1".into(),
+            },
+            &state,
+        )
+        .unwrap_err(),
+        "RefactorKit plan operation mismatch."
+    );
+    state
+        .0
+        .lock()
+        .unwrap()
+        .plans
+        .get_mut("refactor-plan-1")
+        .unwrap()
+        .kind = PlanKind::JavaRefactoring {
+        operation: RefactoringOperation::RenameClass,
+        target: refactor_target(),
+    };
+
     let discarded = discard_refactoring(
         DiscardRequest {
             plan_id: "refactor-plan-1".into(),
@@ -2748,14 +3829,82 @@ fn general_refactoring_preview_discard_apply_rollback_flow_with_fixture_peer() {
     .unwrap();
     assert_eq!(discarded["discarded"], true);
 
-    let previewed2 = preview_refactoring(refactor_preview_request(&workspace_id), &state).unwrap();
+    let mut second_preview = refactor_preview_request(&workspace_id);
+    second_preview.target.selection = Some(RefactoringSelection { start: 2, end: 4 });
+    let reviewed_target = second_preview.target.clone();
+    let previewed2 = preview_refactoring(second_preview, &state).unwrap();
     assert_eq!(previewed2["status"], "ready");
+    let request_counter = state.0.lock().unwrap().session.as_ref().unwrap().next_id;
+
+    let apply_request = |operation, target| ApplyRefactoringRequest {
+        plan_id: "refactor-plan-2".into(),
+        operation,
+        target,
+        authority: WorkspaceAuthority {
+            workspace_id: workspace_id.clone(),
+            workspace_generation: 1,
+        },
+        selection_generation: 1,
+        request_id: "refactor-request-1".into(),
+        approval: ApprovalEvidence {
+            approval_id: "approval-1".into(),
+            approved_plan_id: "refactor-plan-2".into(),
+            approved_at: "2026-07-13T00:00:00Z".into(),
+        },
+    };
+    let mut targets = Vec::new();
+    let mut target = reviewed_target.clone();
+    target.identity = "example.OtherWidget".into();
+    targets.push(target);
+    let mut target = reviewed_target.clone();
+    target.path = "src/main/java/example/OtherWidget.java".into();
+    targets.push(target);
+    let mut target = reviewed_target.clone();
+    target.kind = "member".into();
+    targets.push(target);
+    let mut target = reviewed_target.clone();
+    target.selection = Some(RefactoringSelection { start: 3, end: 4 });
+    targets.push(target);
+    let mut target = reviewed_target.clone();
+    target.selection = Some(RefactoringSelection { start: 2, end: 5 });
+    targets.push(target);
+    let mut target = reviewed_target.clone();
+    target.selection = None;
+    targets.push(target);
+    for target in targets {
+        let error = apply_refactoring(
+            apply_request(RefactoringOperation::RenameClass, target),
+            &state,
+        )
+        .unwrap_err();
+        assert_eq!(error, "RefactorKit plan target mismatch.");
+    }
+    assert_eq!(
+        apply_refactoring(
+            apply_request(RefactoringOperation::MoveClass, reviewed_target.clone()),
+            &state,
+        )
+        .unwrap_err(),
+        "RefactorKit plan operation mismatch."
+    );
+    assert_eq!(
+        state.0.lock().unwrap().session.as_ref().unwrap().next_id,
+        request_counter
+    );
+
+    // Exhausting preview history must not block an already reviewed Apply or rollback.
+    state
+        .0
+        .lock()
+        .unwrap()
+        .seen_daemon_plan_ids
+        .extend((0..65_536).map(|id| format!("historical-plan-{id}")));
 
     let applied = apply_refactoring(
         ApplyRefactoringRequest {
-            plan_id: "refactor-plan-1".into(),
+            plan_id: "refactor-plan-2".into(),
             operation: RefactoringOperation::RenameClass,
-            target: refactor_target(),
+            target: reviewed_target,
             authority: WorkspaceAuthority {
                 workspace_id: workspace_id.clone(),
                 workspace_generation: 1,
@@ -2764,7 +3913,7 @@ fn general_refactoring_preview_discard_apply_rollback_flow_with_fixture_peer() {
             request_id: "refactor-request-1".into(),
             approval: ApprovalEvidence {
                 approval_id: "approval-1".into(),
-                approved_plan_id: "refactor-plan-1".into(),
+                approved_plan_id: "refactor-plan-2".into(),
                 approved_at: "2026-07-13T00:00:00Z".into(),
             },
         },

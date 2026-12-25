@@ -1,8 +1,9 @@
 import type { FileNode } from "@ide/contracts";
 import { useCallback } from "react";
+import type { WorkspaceContextSnapshot } from "../workspace/useWorkspaceController";
 
 export interface FileExplorerTreeCommands {
-  toggleFolder(filePath: string): Promise<void>;
+  toggleFolder(filePath: string, isCurrent: () => boolean): Promise<void>;
 }
 
 export interface FileExplorerEditorCommands {
@@ -13,6 +14,7 @@ export interface UseFileExplorerControllerDependencies {
   fileTree: FileExplorerTreeCommands;
   editor: FileExplorerEditorCommands;
   getSelectedDirectoryPath: () => string | null;
+  getWorkspaceContext: () => WorkspaceContextSnapshot;
 }
 
 /** Coordinates explorer folder expansion and empty-editor file creation. */
@@ -20,12 +22,19 @@ export function useFileExplorerController({
   fileTree,
   editor,
   getSelectedDirectoryPath,
+  getWorkspaceContext,
 }: UseFileExplorerControllerDependencies) {
+  const { workspaceId, generation, isSwitching } = getWorkspaceContext();
   const toggleFolder = useCallback(
     async (node: FileNode): Promise<void> => {
-      if (node.type === "folder") await fileTree.toggleFolder(node.path);
+      const current = () => {
+        const workspace = getWorkspaceContext();
+        return !!workspaceId && !isSwitching && !workspace.isSwitching &&
+          workspace.workspaceId === workspaceId && workspace.generation === generation;
+      };
+      if (node.type === "folder" && current()) await fileTree.toggleFolder(node.path, current);
     },
-    [fileTree],
+    [fileTree, getWorkspaceContext, workspaceId, generation, isSwitching],
   );
 
   const createFile = useCallback(

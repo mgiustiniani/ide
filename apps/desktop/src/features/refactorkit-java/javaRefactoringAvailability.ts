@@ -48,6 +48,7 @@ export const JAVA_REFACTORING_OPERATIONS: readonly RefactoringOperation[] = [
   "safe-delete",
   "format-file",
   "organize-imports",
+  "cleanup-file",
   "batch-cleanup",
 ];
 
@@ -108,6 +109,7 @@ export function javaRefactoringTargetKind(
     case "move-source-root":
       return "source-root";
     case "batch-cleanup":
+    case "cleanup-file":
     case "format-file":
     case "organize-imports":
     case "extract-constant":
@@ -157,6 +159,7 @@ export function availableJavaRefactoringOperations(
     return JAVA_REFACTORING_OPERATIONS.filter(
       (operation) =>
         operation !== "batch-cleanup" &&
+        operation !== "cleanup-file" &&
         operation !== "create-maven-module" &&
         operation !== "create-gradle-module" && operation !== "rename-gradle-module" &&
         operation !== "move-package" &&
@@ -196,7 +199,7 @@ export function availableJavaRefactoringOperations(
       ((operation === "create-gradle-module" || operation === "rename-gradle-module") &&
         options.partialGradleProjectContextAvailable === true);
     if (!operationContextAvailable) return false;
-    if (operation === "batch-cleanup")
+    if (operation === "batch-cleanup" || operation === "cleanup-file")
       return options.dirtyPaths.length === 0 && javaContextRefactoringOffered(capabilities, operation, "preview");
     if (JAVA_SAVED_EXTRACTION_OPERATIONS.has(operation))
       return options.editorSelection &&
@@ -284,6 +287,7 @@ export function applicableJavaRefactoringOperations(
     if (
       !JAVA_SAVED_EXTRACTION_OPERATIONS.has(operation) &&
       operation !== "batch-cleanup" &&
+      operation !== "cleanup-file" &&
       operation !== "create-maven-module" &&
       operation !== "create-gradle-module" && operation !== "rename-gradle-module" &&
       operation !== "extract-interface" &&

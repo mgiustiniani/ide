@@ -9,7 +9,7 @@ import React from "react";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 const testHarness = vi.hoisted(() => {
   const harness: any = {};
@@ -195,12 +195,13 @@ describe("App", () => {
 
   it("should render the App component without crashing", async () => {
     await renderApp();
-    expect(await screen.findByText("Explorer")).toBeDefined();
+    expect(await screen.findByRole("main", { name: "Editor area" })).toBeDefined();
   });
 
   it("should render the file tree area with Explorer label", async () => {
     await renderApp();
-    expect(await screen.findByText("Explorer")).toBeDefined();
+    const sidebar = await screen.findByRole("tabpanel", { name: "Explorer" });
+    expect(within(sidebar).getByText("Explorer")).toBeDefined();
   });
 
   it("should render with dark theme class", async () => {
@@ -215,6 +216,25 @@ describe("App", () => {
     expect(await screen.findByText("src")).toBeDefined();
     expect(await screen.findByText("packages")).toBeDefined();
     expect(await screen.findByText("public")).toBeDefined();
+  });
+
+  it("reopens the browser sidebar through Explorer after collapsing it", async () => {
+    await renderApp();
+    await screen.findByText("packages");
+    fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
+    expect(screen.queryByText("packages")).toBeNull();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Explorer" }));
+
+    expect(screen.getByText("packages")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "File Explorer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Expand sidebar" }));
+    const files = screen.getByRole("button", { name: "File Explorer" });
+    expect(files.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Explorer" }));
+    fireEvent.click(files);
+    expect(screen.getByText("packages")).toBeDefined();
   });
 
   it("renders Terminal as the only generic web bottom tool with core metadata", async () => {
@@ -258,7 +278,7 @@ describe("App", () => {
     await renderApp();
     expect(await screen.findByText("No document open")).toBeDefined();
     expect(screen.getByText("Location: Workspace root")).toBeDefined();
-    expect(screen.getByText("No recent files")).toBeDefined();
+    expect(screen.queryByRole("heading", { name: "Open Recent" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Browse…" })).toBeNull();
     expect(screen.queryByText("Opening editor…")).toBeNull();
   });

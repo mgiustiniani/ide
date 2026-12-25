@@ -18,6 +18,7 @@ const harness = vi.hoisted(() => {
   const render = vi.fn();
   return {
     composition,
+    contributeEditorLanguage: vi.fn(() => true),
     selectSourceRepository,
     selectDestinationParent,
     renderPreview,
@@ -39,6 +40,10 @@ vi.mock("@ide/tauri-adapters", () => ({
   createTauriXcom2ProjectFoundryRendererComposition: harness.createRendererComposition,
 }));
 
+vi.mock("@ide/ui/monaco/bootstrap", () => ({
+  contributeEditorLanguage: harness.contributeEditorLanguage,
+}));
+
 vi.mock("../App", () => ({
   App: vi.fn(() => null),
 }));
@@ -51,6 +56,9 @@ describe("desktop main", () => {
   it("injects callable Apply with every corrected native renderer facet without entering native operations", async () => {
     await import("../main");
 
+    expect(harness.contributeEditorLanguage).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ id: "unrealscript" }),
+    );
     expect(harness.createRendererComposition).toHaveBeenCalledOnce();
     expect(harness.createRoot).toHaveBeenCalledWith(document.getElementById("root"));
     expect(harness.render).toHaveBeenCalledOnce();

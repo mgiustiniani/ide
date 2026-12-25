@@ -1,0 +1,10 @@
+{
+  "productName": "IDE MongoDB",
+  "build": {
+    "features": ["mongodb-metadata"],
+    "beforeBuildCommand": "node ../../scripts/build-mongodb-appimage.mjs"
+  },
+  "bundle": {
+    "externalBin": ["target/mongodb-sidecar/ide-mongodb-metadata-worker"]
+  }
+}

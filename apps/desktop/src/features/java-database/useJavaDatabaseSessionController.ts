@@ -1,25 +1,43 @@
 import type {
   JavaDatabaseEstimatedPlanResult,
   JavaDatabaseConnectionResult,
+  JavaDatabaseIndexesResult,
   JavaDatabaseParameter,
   JavaDatabaseQueryResult,
   JavaDatabaseCancelRequest,
   JavaDatabaseSessionScope,
   JavaDatabaseSessionState,
+  JavaDatabaseTableIdentity,
   JavaDatabaseTransactionAction,
 } from "@ide/contracts";
 import type { JavaDatabasePort } from "@ide/web-core/ports";
+import { hasJavaDatabasePendingWork, isJavaDatabaseIndexTable, JDBC_SAVEPOINT_LIMIT } from "@ide/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { JavaDatabaseConnectionDraft } from "./useJavaDatabaseController";
 
-type Busy =
-  "connect" | "refresh" | "query" | "transaction" | "disconnect" | "workspace" | "cancel" | null;
+export type JavaDatabaseBusy =
+  | "connect"
+  | "refresh"
+  | "indexes"
+  | "query"
+  | "transaction"
+  | "disconnect"
+  | "workspace"
+  | "cancel"
+  | "startup-cleanup"
+  | null;
+type OpeningAttempt = {
+  requestId: string;
+  workspaceId: string;
+  retirement: "not-requested" | "unconfirmed" | "confirmed";
+};
 interface State {
-  busy: Busy;
+  busy: JavaDatabaseBusy;
   preserveQueryDraft: boolean;
   error: string | null;
   notice: string | null;
   connection: JavaDatabaseConnectionResult | null;
+  indexCatalog: JavaDatabaseIndexesResult | null;
   queryResult: JavaDatabaseQueryResult | JavaDatabaseEstimatedPlanResult | null;
   session: JavaDatabaseSessionState | null;
 }
@@ -29,6 +47,7 @@ const empty: State = {
   error: null,
   notice: null,
   connection: null,
+  indexCatalog: null,
   queryResult: null,
   session: null,
 };
@@ -36,7 +55,7 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 export function databaseTransitionReason(busy: boolean, session: JavaDatabaseSessionState | null) {
   if (busy)
     return "Wait for the database operation to finish before closing the IDE or switching workspaces.";
-  if (session && !session.autoCommit && session.statementsSinceBoundary > 0)
+  if (session && hasJavaDatabasePendingWork(session))
     return "Commit, roll back, or explicitly disconnect the database before closing the IDE or switching workspaces.";
   return null;
 }
@@ -60,11 +79,8 @@ export function useJavaDatabaseSessionController(
     session: JavaDatabaseSessionState;
   } | null>(null);
   const busy = useRef(false);
-  const stopping = useRef(false);
-  const opening = useRef<Pick<
-    JavaDatabaseSessionScope,
-    "workspaceId" | "generation" | "requestId"
-  > | null>(null);
+  const stopping = useRef<JavaDatabaseCancelRequest | null>(null);
+  const opening = useRef<OpeningAttempt | null>(null);
   const alive = useRef(true);
   const sequence = useRef(0);
   const operation = useRef(0);
@@ -116,10 +132,10 @@ export function useJavaDatabaseSessionController(
     [publishGuard],
   );
   const begin = useCallback(
-    (kind: Busy) => {
+    (kind: JavaDatabaseBusy) => {
       busy.current = true;
       publishGuard();
-      setState((s) => ({ ...s, busy: kind, error: null, notice: null }));
+      setState((s) => ({ ...s, busy: kind, error: null, notice: null, indexCatalog: null }));
       return ++operation.current;
     },
     [publishGuard],
@@ -185,6 +201,7 @@ export function useJavaDatabaseSessionController(
       stateWorkspace.current = workspaceId;
       active.current = null;
       opening.current = null;
+      stopping.current = null;
       operation.current++;
       busy.current = false;
       publishGuard();
@@ -239,6 +256,7 @@ export function useJavaDatabaseSessionController(
         stateWorkspace.current !== owner.workspaceId ||
         owner.switching ||
         busy.current ||
+        opening.current ||
         active.current
       )
         return;
@@ -250,13 +268,26 @@ export function useJavaDatabaseSessionController(
         jdkHome,
         requestId: "database-connect-" + Date.now() + "-" + ++sequence.current,
       };
-      opening.current = {
+      const attempt: OpeningAttempt = {
         workspaceId: request.workspaceId,
-        generation: request.generation,
         requestId: request.requestId,
+        retirement: "not-requested",
       };
+      opening.current = attempt;
       try {
         const result = await port.connectSession(request);
+        if (
+          result.workspaceId !== request.workspaceId ||
+          result.generation !== request.generation ||
+          result.requestId !== request.requestId
+        )
+          throw new Error("The database metadata does not match the selected workspace.");
+        // A pending Stop owns retirement through the original request, even if Connect replies.
+        if (
+          attempt.retirement === "confirmed" ||
+          (attempt.retirement === "unconfirmed" && opening.current === attempt && alive.current)
+        )
+          return;
         if (
           task !== operation.current ||
           !alive.current ||
@@ -272,12 +303,6 @@ export function useJavaDatabaseSessionController(
           });
           return;
         }
-        if (
-          result.workspaceId !== request.workspaceId ||
-          result.generation !== request.generation ||
-          result.requestId !== request.requestId
-        )
-          throw new Error("The database metadata does not match the selected workspace.");
         active.current = {
           scope: {
             workspaceId: request.workspaceId,
@@ -297,7 +322,8 @@ export function useJavaDatabaseSessionController(
         )
           setState({ ...empty, preserveQueryDraft: true, error: message(error) });
       } finally {
-        if (opening.current?.requestId === request.requestId) opening.current = null;
+        if (opening.current === attempt && attempt.retirement === "not-requested")
+          opening.current = null;
         finish(task);
       }
     },
@@ -312,11 +338,8 @@ export function useJavaDatabaseSessionController(
     ) => {
       if (!active.current || !usableSession() || busy.current || current.current.port !== port)
         return;
-      if (
-        estimatedPlan &&
-        (!port.explainSession || metadata.current?.estimatedPlanDialect !== "h2")
-      )
-        return;
+      const planDialect = metadata.current?.estimatedPlanDialect;
+      if (estimatedPlan && (!port.explainSession || !planDialect)) return;
       const request = scope();
       const task = begin("query");
       if (!active.current.session.autoCommit)
@@ -338,6 +361,9 @@ export function useJavaDatabaseSessionController(
           ? await port.explainSession!(input)
           : await port.executeSession!(input);
         if (current.current.port !== port || !matches(request, task)) return;
+        if (estimatedPlan && (!("planDialect" in result) || result.planDialect !== planDialect)) {
+          throw new Error("The estimated plan does not match the SQL dialect advertised by this connection.");
+        }
         updateSession(result.session);
         setState((s) => ({ ...s, queryResult: result }));
       } catch (error) {
@@ -374,13 +400,38 @@ export function useJavaDatabaseSessionController(
     }
   }, [begin, finish, matches, port, recover, scope, updateSession, usableSession]);
 
+  const inspectIndexes = useCallback(async ({ catalog, schema, name }: JavaDatabaseTableIdentity) => {
+    if (!port.inspectIndexes || !usableSession() || busy.current || current.current.port !== port) return;
+    const table = { catalog, schema, name };
+    if (!isJavaDatabaseIndexTable(table) || !metadata.current?.tables.some(item =>
+      item.catalog === catalog && item.schema === schema && item.name === name)) return;
+    const request = scope();
+    const task = begin("indexes");
+    try {
+      const result = await port.inspectIndexes({ ...request, table });
+      if (current.current.port !== port || !matches(request, task)) return;
+      updateSession(result.session);
+      setState(s => ({ ...s, indexCatalog: result }));
+    } catch (error) {
+      await recover(request, error, task);
+    } finally {
+      finish(task);
+    }
+  }, [begin, finish, matches, port, recover, scope, updateSession, usableSession]);
+
   const controlTransaction = useCallback(
-    async (action: JavaDatabaseTransactionAction) => {
+    async (action: JavaDatabaseTransactionAction, savepointId?: number) => {
       if (!active.current || !usableSession() || busy.current) return;
+      const { session } = active.current;
+      if (action === "savepoint" && (session.autoCommit || session.savepoints === undefined ||
+        session.savepoints.length >= JDBC_SAVEPOINT_LIMIT)) return;
+      if ((action === "rollback-to" || action === "release") &&
+        (session.autoCommit || savepointId === undefined || !session.savepoints?.includes(savepointId))) return;
       const request = scope();
       const task = begin("transaction");
       try {
-        const result = await port.controlSession!({ ...request, action });
+        const result = await port.controlSession!({ ...request, action,
+          ...(savepointId === undefined ? {} : { savepointId }) });
         if (!matches(request, task)) return;
         updateSession(result.session);
         const notices = {
@@ -389,6 +440,9 @@ export function useJavaDatabaseSessionController(
           rollback: "Rollback confirmed. Auto-commit remains off.",
           "auto-commit": "Auto-commit enabled.",
           status: "Database session is connected.",
+          savepoint: "Savepoint created.",
+          "rollback-to": "Rolled back to the selected savepoint. Auto-commit remains off.",
+          release: "Savepoint released. Auto-commit remains off.",
         };
         setState((s) => ({ ...s, notice: notices[action] }));
       } catch (error) {
@@ -436,7 +490,7 @@ export function useJavaDatabaseSessionController(
       return;
     const owner = current.current;
     const connection = active.current;
-    const startup = opening.current;
+    const startup = connection ? null : opening.current;
     if (
       !owner.workspaceId ||
       (!connection && !startup) ||
@@ -452,15 +506,17 @@ export function useJavaDatabaseSessionController(
         ? { sessionId: connection.session.sessionId }
         : { connectionRequestId: startup!.requestId }),
     };
-    stopping.current = true;
+    if (startup) startup.retirement = "unconfirmed";
+    stopping.current = request;
     const task = begin("cancel");
     const isCurrent = () =>
       alive.current &&
       task === operation.current &&
       current.current.workspaceId === owner.workspaceId &&
-      current.current.generation === owner.generation;
+      (startup ? opening.current === startup : current.current.generation === owner.generation);
     try {
       await port.cancelSession(request);
+      if (startup) startup.retirement = "confirmed";
       if (!isCurrent()) return;
       active.current = null;
       opening.current = null;
@@ -484,11 +540,19 @@ export function useJavaDatabaseSessionController(
           task,
         );
       } else {
-        setState((s) => ({ ...s, error: "Stop was not confirmed. " + message(error) }));
+        setState((s) => ({
+          ...s,
+          busy: "startup-cleanup",
+          preserveQueryDraft: true,
+          error:
+            "Stop was not confirmed. Retry Stop before connecting or switching workspaces. " +
+            message(error),
+        }));
       }
     } finally {
-      stopping.current = false;
-      finish(task);
+      if (stopping.current === request) stopping.current = null;
+      if (!startup || opening.current !== startup || startup.retirement === "confirmed")
+        finish(task);
     }
   }, [begin, finish, port, recover, state.busy]);
 
@@ -500,12 +564,14 @@ export function useJavaDatabaseSessionController(
   );
   const visible = ownedView && !switching && !resuming;
   const retainedDraft = ownedView && Boolean(state.connection) && (switching || resuming);
+  const pendingConnectionDraft = ownedView && opening.current !== null;
   return {
     ...(ownedView ? state : empty),
     connection: visible ? state.connection : null,
+    indexCatalog: visible ? state.indexCatalog : null,
     queryResult: visible ? state.queryResult : null,
     preserveQueryDraft: ownedView && (state.preserveQueryDraft || retainedDraft),
-    preserveConnectionDraft: retainedDraft,
+    preserveConnectionDraft: retainedDraft || pendingConnectionDraft,
     busy: switching || resuming ? ("workspace" as const) : ownedView ? state.busy : null,
     sessionCapable: true,
     workspaceAvailable: workspaceId !== null && !switching && ownedView,
@@ -513,18 +579,19 @@ export function useJavaDatabaseSessionController(
       port.cancelSession &&
       visible &&
       state.busy &&
-      ["connect", "refresh", "query", "transaction"].includes(state.busy),
+      ["connect", "refresh", "indexes", "query", "transaction", "startup-cleanup"].includes(state.busy),
     ),
     canExplain: Boolean(
       visible &&
       usableSession() &&
       port.explainSession &&
-      state.connection?.estimatedPlanDialect === "h2",
+      state.connection?.estimatedPlanDialect,
     ),
     connect,
     execute,
     explain,
     refreshSchema,
+    inspectIndexes: port.inspectIndexes ? inspectIndexes : undefined,
     controlTransaction,
     disconnect,
     cancel,

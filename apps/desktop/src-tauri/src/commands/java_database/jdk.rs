@@ -1,7 +1,7 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use super::executable_name;
+use crate::commands::jdk;
 
 pub(super) fn resolve_jdk_home(requested: &str) -> Result<PathBuf, String> {
     let ide = std::env::var_os("IDE_JAVA_HOME");
@@ -16,40 +16,22 @@ fn resolve_from(
     java: Option<&OsStr>,
     path: Option<&OsStr>,
 ) -> Result<PathBuf, String> {
-    let mut candidates = Vec::new();
     if !requested.trim().is_empty() {
-        candidates.push(PathBuf::from(requested));
+        resolve_home(Path::new(requested))
     } else {
-        candidates.extend([ide, java].into_iter().flatten().map(PathBuf::from));
-        if let Some(path) = path {
-            candidates.extend(std::env::split_paths(path).filter_map(path_jdk_home));
-        }
+        jdk::homes([ide, java], path).find_map(|home| resolve_home(&home))
     }
-    candidates
-        .into_iter()
-        .filter_map(|candidate| candidate.canonicalize().ok())
-        .find(|home| is_jdk(home))
-        .ok_or_else(|| "A full JDK with java and javac is required for JDBC database tools.".into())
+    .ok_or_else(|| "A full JDK with java and javac is required for JDBC database tools.".into())
 }
 
-fn path_jdk_home(directory: PathBuf) -> Option<PathBuf> {
-    let java = directory
-        .join(executable_name("java"))
-        .canonicalize()
-        .ok()?;
-    if !java.is_file() {
-        return None;
-    }
-    Some(java.parent()?.parent()?.to_path_buf())
-}
-
-fn is_jdk(home: &Path) -> bool {
-    home.join("bin").join(executable_name("java")).is_file()
-        && home.join("bin").join(executable_name("javac")).is_file()
+fn resolve_home(home: &Path) -> Option<PathBuf> {
+    let home = home.canonicalize().ok()?;
+    jdk::has_java_tools(&home).then_some(home)
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::executable_name;
     use super::*;
     use std::fs;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -119,6 +101,18 @@ mod tests {
         fs::create_dir(&aliases).unwrap();
         std::os::unix::fs::symlink(jdk.join("bin/java"), aliases.join("java")).unwrap();
         let path = std::env::join_paths([aliases]).unwrap();
+        assert_eq!(resolve_from("", None, None, Some(&path)).unwrap(), jdk);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn path_java_in_a_private_jre_resolves_its_jdk8_home() {
+        let fixture = Fixture::new();
+        let jdk = fixture.runtime("jdk8", true);
+        let jre_bin = jdk.join("jre/bin");
+        fs::create_dir_all(&jre_bin).unwrap();
+        fs::write(jre_bin.join("java"), b"").unwrap();
+        let path = std::env::join_paths([jre_bin]).unwrap();
         assert_eq!(resolve_from("", None, None, Some(&path)).unwrap(), jdk);
     }
 }

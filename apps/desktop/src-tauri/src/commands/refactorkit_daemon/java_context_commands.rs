@@ -53,6 +53,39 @@ pub async fn query_refactorkit_java_project_context(
 }
 
 #[tauri::command]
+pub async fn inspect_refactorkit_project_dependency_cycles(
+    window: tauri::WebviewWindow,
+    request: super::java_project_dependency_cycles::Request,
+    state: State<'_, JavaProjectContextState>,
+    requests: State<'_, super::JavaReadRequests>,
+    on_registered: Option<tauri::ipc::JavaScriptChannelId>,
+) -> Result<Value, String> {
+    if window.label() != "main" {
+        return Err("Dependency-cycle inspection requires the main workspace window.".into());
+    }
+    let inspect = super::java_project_dependency_cycles::prepare(request, &state, &requests)?;
+    if let Some(channel) = on_registered {
+        channel.channel_on::<_, ()>(window.as_ref().clone()).send(())
+            .map_err(|_| "The dependency-cycle inspection view closed.")?;
+    }
+    super::super::blocking::run(inspect).await
+}
+
+#[tauri::command]
+pub fn cancel_refactorkit_project_dependency_cycles(
+    window: tauri::WebviewWindow,
+    workspace_id: String,
+    generation: u64,
+    request_id: String,
+    requests: State<'_, super::JavaReadRequests>,
+) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("Dependency-cycle inspection requires the main workspace window.".into());
+    }
+    requests.cancel(super::java_read_requests::JavaRead::DependencyCycles, workspace_id, generation, request_id)
+}
+
+#[tauri::command]
 pub async fn recover_refactorkit_java_saved_sources<R: tauri::Runtime>(
     window: tauri::WebviewWindow<R>,
     app: tauri::AppHandle<R>,
@@ -233,7 +266,7 @@ pub async fn query_refactorkit_java_entry_points(
     window: tauri::WebviewWindow,
     request: super::java_entry_points::Request,
     state: State<'_, JavaProjectContextState>,
-    requests: State<'_, super::JavaEntryPointState>,
+    requests: State<'_, super::JavaReadRequests>,
 ) -> Result<Value, String> {
     if window.label() != "main" { return Err("Main-class discovery requires the main workspace window.".into()); }
     tauri::async_runtime::spawn_blocking(super::java_entry_points::prepare(request,&state,&requests)?)
@@ -246,8 +279,32 @@ pub fn cancel_refactorkit_java_entry_points(
     workspace_id: String,
     generation: u64,
     request_id: String,
-    requests: State<'_, super::JavaEntryPointState>,
+    requests: State<'_, super::JavaReadRequests>,
 ) -> Result<(), String> {
     if window.label() != "main" { return Err("Main-class discovery requires the main workspace window.".into()); }
-    super::java_entry_points::cancel(&requests,workspace_id,generation,request_id)
+    requests.cancel(super::java_read_requests::JavaRead::EntryPoints, workspace_id, generation, request_id)
+}
+
+#[tauri::command]
+pub async fn query_refactorkit_java_saved_symbols(
+    window: tauri::WebviewWindow,
+    request: super::java_saved_symbols::Request,
+    state: State<'_, JavaProjectContextState>,
+    requests: State<'_, super::JavaReadRequests>,
+) -> Result<Value, String> {
+    if window.label() != "main" { return Err("Java symbol search requires the main workspace window.".into()); }
+    tauri::async_runtime::spawn_blocking(super::java_saved_symbols::prepare(request, &state, &requests)?)
+        .await.map_err(|_| "Java symbol search ended safely.".to_string())?
+}
+
+#[tauri::command]
+pub fn cancel_refactorkit_java_saved_symbols(
+    window: tauri::WebviewWindow,
+    workspace_id: String,
+    generation: u64,
+    request_id: String,
+    requests: State<'_, super::JavaReadRequests>,
+) -> Result<(), String> {
+    if window.label() != "main" { return Err("Java symbol search requires the main workspace window.".into()); }
+    requests.cancel(super::java_read_requests::JavaRead::SavedSymbols, workspace_id, generation, request_id)
 }

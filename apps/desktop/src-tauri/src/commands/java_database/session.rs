@@ -1,4 +1,7 @@
 //! A workspace owns one JDBC worker and one physical connection until explicit close.
+mod savepoints;
+pub mod indexes;
+
 use super::*;
 use serde_json::Value;
 use std::{
@@ -31,6 +34,7 @@ pub struct Control {
     #[serde(flatten)]
     scope: Scope,
     action: String,
+    savepoint_id: Option<u32>,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -46,6 +50,38 @@ struct WorkerState {
     supports_transactions: bool,
     ddl_causes_commit: bool,
     statements_since_boundary: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    savepoints: Option<Vec<u32>>,
+}
+impl WorkerState {
+    fn has_pending_work(&self) -> bool {
+        self.statements_since_boundary > 0
+            || self.savepoints.as_ref().is_some_and(|ids| !ids.is_empty())
+    }
+
+    fn check_operation(&self, operation: &str) -> Result<(), String> {
+        match operation {
+            "auto-commit" if self.has_pending_work() => {
+                Err("Commit or roll back before enabling auto-commit.".into())
+            }
+            "begin" if !self.auto_commit || !self.supports_transactions => {
+                Err("This connection cannot begin another manual transaction.".into())
+            }
+            "commit" | "rollback" if self.auto_commit => {
+                Err("Begin a manual transaction first.".into())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn valid(&self) -> bool {
+        self.statements_since_boundary <= 1_000_000
+            && self.savepoints.as_ref().is_none_or(|ids| {
+                self.supports_transactions
+                    && (!self.auto_commit || ids.is_empty())
+                    && savepoints::valid_ids(ids)
+            })
+    }
 }
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -97,6 +133,8 @@ pub struct ControlResult {
     scope: Scope,
     session: Info,
     outcome: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    savepoint_id: Option<u32>,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -177,7 +215,7 @@ impl Handle {
         }
         if self
             .info()
-            .is_ok_and(|info| !info.state.auto_commit && info.state.statements_since_boundary > 0)
+            .is_ok_and(|info| !info.state.auto_commit && info.state.has_pending_work())
         {
             return Some("Commit or roll back the database transaction before switching workspace or closing the IDE.".into());
         }
@@ -343,24 +381,19 @@ impl JavaDatabaseSessionState {
     fn reserve(&self, scope: &Scope, operation: &str) -> Result<Arc<Handle>, String> {
         super::super::workspace_registry::with_root_activation(|| {
             let handle = self.handle(scope)?;
-            let info = handle.info()?;
-            if operation == "auto-commit" && info.state.statements_since_boundary > 0 {
-                return Err("Commit or roll back before enabling auto-commit.".into());
-            }
-            if operation == "begin"
-                && (!info.state.auto_commit || !info.state.supports_transactions)
-            {
-                return Err("This connection cannot begin another manual transaction.".into());
-            }
-            if matches!(operation, "commit" | "rollback") && info.state.auto_commit {
-                return Err("Begin a manual transaction first.".into());
-            }
             if handle
                 .busy
                 .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
                 .is_err()
             {
                 return Err("Another database operation is running.".into());
+            }
+            if let Err(error) = handle
+                .info()
+                .and_then(|info| info.state.check_operation(operation))
+            {
+                handle.busy.store(false, Ordering::Release);
+                return Err(error);
             }
             if matches!(operation, "execute" | "explain") {
                 if let Ok(mut info) = handle.info.lock() {
@@ -471,7 +504,7 @@ impl Transport {
                         .map_err(|_| "The JDBC session returned invalid result data.")?;
                     if reply.sequence != sequence
                         || reply.result.is_some() == reply.error.is_some()
-                        || reply.session.statements_since_boundary > 1_000_000
+                        || !reply.session.valid()
                     {
                         return Err("The JDBC session response does not match its request.".into());
                     }
@@ -582,8 +615,9 @@ fn start_transport(
             "-Xmx256m",
             "-XX:MaxMetaspaceSize=128m",
             "-Dfile.encoding=UTF-8",
-            "-cp",
         ])
+        .arg(temporary.jvm_temp_directory())
+        .arg("-cp")
         .arg(class_path)
         .args(["IdeDatabaseBridge", "session"]);
     restrict_process_environment(&mut command, authorized, &temporary.path);
@@ -1070,13 +1104,30 @@ fn plan_result(
     let bridge: BridgePlanResult = serde_json::from_value(value)
         .map_err(|_| "The JDBC session returned malformed estimated-plan data.")?;
     let result = query_result(scope, bridge.query, info, elapsed)?;
-    if result.query.update_count.is_some()
-        || result.query.columns.len() != 1
-        || result.query.rows.len() != 1
-        || result.query.rows[0].len() != 1
-        || result.query.rows[0][0].is_none()
-        || result.query.columns[0].name != "PLAN"
-    {
+    let columns = result
+        .query
+        .columns
+        .iter()
+        .map(|column| column.name.as_str());
+    let rows = &result.query.rows;
+    let is_plan = match bridge.plan_dialect {
+        EstimatedPlanDialect::H2 => {
+            columns.eq(["PLAN"])
+                && matches!(rows.as_slice(), [row] if matches!(row.as_slice(), [Some(_)]))
+        }
+        EstimatedPlanDialect::Sqlite => {
+            columns.eq(["id", "parent", "notused", "detail"])
+                && rows
+                    .iter()
+                    .all(|row| matches!(row.as_slice(), [Some(_), Some(_), Some(_), Some(_)]))
+        }
+        EstimatedPlanDialect::Postgresql => {
+            columns.eq(["QUERY PLAN"])
+                && !rows.is_empty()
+                && rows.iter().all(|row| matches!(row.as_slice(), [Some(_)]))
+        }
+    };
+    if result.query.update_count.is_some() || !is_plan {
         return Err("The JDBC provider did not return an estimated query plan.".into());
     }
     Ok(PlanResult {
@@ -1129,12 +1180,7 @@ pub async fn control_java_database_session(
 ) -> Result<ControlResult, String> {
     validate_scope(&window, &request.scope)?;
     let state = state.inner().clone();
-    if !matches!(
-        request.action.as_str(),
-        "begin" | "commit" | "rollback" | "auto-commit" | "status"
-    ) {
-        return Err("Unsupported JDBC transaction action.".into());
-    }
+    let action = savepoints::Action::parse(&request.action, request.savepoint_id)?;
     super::super::blocking::run(move || {
         if request.action == "status" {
             return super::super::workspace_registry::with_root_activation(|| {
@@ -1143,18 +1189,40 @@ pub async fn control_java_database_session(
                     scope: request.scope,
                     session,
                     outcome: "status".into(),
+                    savepoint_id: None,
                 })
             });
         }
         let handle = state.reserve(&request.scope, &request.action)?;
-        let (value, session) = handle.request(&request.action, vec![])?;
-        let expected = match request.action.as_str() {
-            "begin" => "transaction-started",
-            "commit" => "committed",
-            "rollback" => "rolled-back",
-            _ => "auto-commit-enabled",
+        let prepared = match action
+            .map(|action| handle.info().and_then(|info| action.prepare(info.state)))
+            .transpose()
+        {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                handle.busy.store(false, Ordering::Release);
+                return Err(error);
+            }
         };
-        if value.get("outcome").and_then(Value::as_str) != Some(expected) {
+        let fields = prepared
+            .as_ref()
+            .map_or_else(Vec::new, savepoints::Prepared::fields);
+        let (value, session) = handle.request(&request.action, fields)?;
+        let expected = action.map_or_else(
+            || match request.action.as_str() {
+                "begin" => "transaction-started",
+                "commit" => "committed",
+                "rollback" => "rolled-back",
+                _ => "auto-commit-enabled",
+            },
+            savepoints::Action::outcome,
+        );
+        let savepoint_id = prepared
+            .as_ref()
+            .and_then(|prepared| prepared.confirm(&value, &session.state));
+        if value.get("outcome").and_then(Value::as_str) != Some(expected)
+            || (prepared.is_some() && savepoint_id.is_none())
+        {
             state.retire(&handle.id);
             return Err(
                 "The JDBC transaction outcome was not confirmed; the connection was closed.".into(),
@@ -1167,6 +1235,7 @@ pub async fn control_java_database_session(
             scope: request.scope,
             session,
             outcome: expected.into(),
+            savepoint_id,
         })
     })
     .await
@@ -1221,7 +1290,7 @@ pub async fn close_java_database_session(
             let checked = handle.info().and_then(|info| {
                 if !request.allow_rollback
                     && !info.state.auto_commit
-                    && info.state.statements_since_boundary > 0
+                    && info.state.has_pending_work()
                 {
                     Err("Commit or roll back before discarding this JDBC session.".into())
                 } else {
@@ -1365,10 +1434,19 @@ mod tests {
         JavaDatabaseConnectionInput,
         impl Fn() -> AuthorizedRequest,
     ) {
+        context_with_driver("IDE_STORY_JAVA_DATABASE_DRIVER_PATH")
+    }
+    fn context_with_driver(
+        driver_variable: &str,
+    ) -> (
+        Fixture,
+        JavaDatabaseConnectionInput,
+        impl Fn() -> AuthorizedRequest,
+    ) {
         let home = PathBuf::from(std::env::var("IDE_DATABASE_TEST_JDK_HOME").unwrap())
             .canonicalize()
             .unwrap();
-        let driver = PathBuf::from(std::env::var("IDE_STORY_JAVA_DATABASE_DRIVER_PATH").unwrap());
+        let driver = PathBuf::from(std::env::var(driver_variable).unwrap());
         let mut nonce = [0; 16];
         getrandom::fill(&mut nonce).unwrap();
         let fixture = Fixture(
@@ -1449,6 +1527,19 @@ mod tests {
         state.retire(&handle.id);
         value
     }
+
+    fn estimate(
+        state: &JavaDatabaseSessionState,
+        scope: &Scope,
+        statement: &str,
+        parameters: Option<&[JavaDatabaseParameter]>,
+    ) -> Result<PlanResult, String> {
+        validate_sql(statement)?;
+        validate_parameters(parameters)?;
+        let handle = state.reserve(scope, "explain")?;
+        let (value, info) = handle.request("explain", query_fields(statement, parameters))?;
+        plan_result(scope.clone(), value, info, Duration::ZERO)
+    }
     #[test]
     #[ignore = "requires IDE_DATABASE_TEST_JDK_HOME and IDE_STORY_JAVA_DATABASE_DRIVER_PATH (H2 2.4.240)"]
     fn completed_opening_can_be_stopped_by_its_original_request_without_touching_another() {
@@ -1496,6 +1587,45 @@ mod tests {
         assert!(frame(&mut std::io::Cursor::new(b"incomplete")).is_err());
         assert_eq!(frame(&mut std::io::Cursor::new(b"{}\n")).unwrap(), b"{}\n");
     }
+
+    #[test]
+    fn sqlite_plan_accepts_an_empty_result_and_requires_complete_steps() {
+        let scope = Scope {
+            workspace_id: "ws-test".into(),
+            generation: 1,
+            request_id: "estimate".into(),
+            session_id: "sqlite-session".into(),
+        };
+        let info = Info {
+            session_id: scope.session_id.clone(),
+            state: WorkerState {
+                auto_commit: true,
+                supports_transactions: true,
+                ddl_causes_commit: false,
+                statements_since_boundary: 0,
+                savepoints: None,
+            },
+        };
+        let columns = ["id", "parent", "notused", "detail"]
+            .map(|name| serde_json::json!({"name": name, "typeName": "TEXT"}));
+        let plan = |rows| {
+            plan_result(
+                scope.clone(),
+                serde_json::json!({
+                    "planDialect": "sqlite", "query": {
+                        "columns": columns, "rows": rows, "updateCount": null, "rowsTruncated": false,
+                    },
+                }),
+                info.clone(),
+                Duration::ZERO,
+            )
+        };
+        assert!(plan(serde_json::json!([])).is_ok());
+        assert!(plan(serde_json::json!([["2", "0", "32", "SCAN notes"]])).is_ok());
+        assert!(plan(serde_json::json!([[]])).is_err());
+        assert!(plan(serde_json::json!([["2", "0", "32", null]])).is_err());
+    }
+
     #[test]
     #[ignore = "requires IDE_DATABASE_TEST_JDK_HOME and IDE_STORY_JAVA_DATABASE_DRIVER_PATH (H2 2.4.240)"]
     fn real_jdbc_estimated_plans_preserve_data_parameters_and_manual_work() {
@@ -1513,11 +1643,7 @@ mod tests {
         let estimate = |statement: &str,
                         parameters: Option<&[JavaDatabaseParameter]>|
          -> Result<PlanResult, String> {
-            validate_sql(statement)?;
-            validate_parameters(parameters)?;
-            let handle = state.reserve(&scope, "explain")?;
-            let (value, info) = handle.request("explain", query_fields(statement, parameters))?;
-            plan_result(scope.clone(), value, info, Duration::ZERO)
+            self::estimate(&state, &scope, statement, parameters)
         };
         let parameters = [JavaDatabaseParameter {
             kind: JavaDatabaseParameterType::Integer,
@@ -1576,6 +1702,141 @@ mod tests {
         let (closed, _) = handle.request("close", vec![]).unwrap();
         assert_eq!(closed["rollbackConfirmed"], true);
         state.retire(&scope.session_id);
+    }
+
+    #[test]
+    #[ignore = "requires IDE_DATABASE_TEST_JDK_HOME and IDE_STORY_SQLITE_JDBC_DRIVER_PATH"]
+    fn real_sqlite_jdbc_plans_preserve_manual_work_and_refuse_non_plan_statements() {
+        let (fixture, mut request, authorized) =
+            context_with_driver("IDE_STORY_SQLITE_JDBC_DRIVER_PATH");
+        request.jdbc_url = format!("jdbc:sqlite:{}", fixture.0.join("notes.sqlite").display());
+        request.username.clear();
+        let mut scope = Scope {
+            workspace_id: request.workspace_id.clone(),
+            generation: request.generation,
+            request_id: "sqlite-plan".into(),
+            session_id: String::new(),
+        };
+        let state = JavaDatabaseSessionState::default();
+        let (handle, initial) = state.open(authorized(), request).unwrap();
+        let (metadata, _) = initial
+            .recv_timeout(Duration::from_secs(55))
+            .unwrap()
+            .unwrap();
+        let metadata: BridgeConnectionResult = serde_json::from_value(metadata).unwrap();
+        assert_eq!(
+            metadata.estimated_plan_dialect,
+            Some(EstimatedPlanDialect::Sqlite)
+        );
+        #[cfg(target_os = "linux")]
+        let native_library_directory = fs::read_dir(std::env::temp_dir())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(&format!("ide-jdbc-{}-", std::process::id()))
+            })
+            .map(|entry| entry.path())
+            .find(|path| {
+                fs::read_dir(path)
+                    .unwrap()
+                    .filter_map(Result::ok)
+                    .any(|entry| {
+                        entry
+                            .file_name()
+                            .to_string_lossy()
+                            .ends_with("-libsqlitejdbc.so")
+                    })
+            })
+            .expect(
+                "the SQLite JDBC native library must be extracted into an owned bridge directory",
+            );
+        scope.session_id = handle.id.clone();
+        sql(
+            &state,
+            &scope,
+            "CREATE TABLE notes(id INTEGER PRIMARY KEY, label TEXT)",
+        )
+        .unwrap();
+        let reader = state.reserve(&scope, "inspect").unwrap();
+        let (metadata, _) = reader.request("inspect", vec![]).unwrap();
+        let schema: BridgeConnectionResult = serde_json::from_value(metadata).unwrap();
+        let table = schema
+            .tables
+            .iter()
+            .find(|table| table.name == "notes")
+            .unwrap();
+        assert_eq!(table.catalog, None);
+        assert_eq!(table.schema, None);
+        assert_eq!(
+            table
+                .columns
+                .iter()
+                .map(|column| column.name.as_str())
+                .collect::<Vec<_>>(),
+            ["id", "label"]
+        );
+        sql(&state, &scope, "INSERT INTO notes VALUES(1, 'original')").unwrap();
+        control(&state, &scope, "begin");
+        sql(&state, &scope, "INSERT INTO notes VALUES(2, 'pending')").unwrap();
+        let parameters = [JavaDatabaseParameter {
+            kind: JavaDatabaseParameterType::Integer,
+            value: "2".into(),
+        }];
+        let plan = estimate(
+            &state,
+            &scope,
+            "DELETE FROM notes WHERE id = ?",
+            Some(&parameters),
+        )
+        .unwrap();
+        assert_eq!(plan.plan_dialect, EstimatedPlanDialect::Sqlite);
+        assert_eq!(plan.result.session.session_id, scope.session_id);
+        assert!(!plan.result.session.state.auto_commit);
+        assert_eq!(plan.result.session.state.statements_since_boundary, 2);
+        assert!(plan.result.query.rows[0][3]
+            .as_deref()
+            .unwrap()
+            .contains("INTEGER PRIMARY KEY"));
+        for statement in [
+            "SELECT 'I''m; literal' AS [semi;column]; /* trailing ; */",
+            "SELECT 1 AS `semi;column` -- a comment;\rstill a comment",
+            "SELECT label AS [semi;column] FROM notes",
+            "INSERT INTO notes VALUES(3, 'planned')",
+        ] {
+            estimate(&state, &scope, statement, None).unwrap();
+        }
+        for statement in [
+            "SELECT 1; DELETE FROM notes",
+            "SELECT 1; /* comment with /* */ DELETE FROM notes",
+            "PRAGMA journal_mode = WAL",
+            "EXPLAIN QUERY PLAN SELECT 1",
+            "SELECT label FROM notes WHERE id = $id",
+            "SELECT 1 AS [unclosed",
+            "SELECT label FROM notes WHERE id = ?",
+        ] {
+            assert!(
+                estimate(&state, &scope, statement, None).is_err(),
+                "must refuse {statement}"
+            );
+        }
+        assert_eq!(
+            sql(&state, &scope, "SELECT label FROM notes ORDER BY id")
+                .unwrap()
+                .rows,
+            vec![vec![Some("original".into())], vec![Some("pending".into())]]
+        );
+        assert!(state.transition_allowed().is_err());
+        control(&state, &scope, "rollback");
+        assert_eq!(
+            sql(&state, &scope, "SELECT label FROM notes").unwrap().rows,
+            vec![vec![Some("original".into())]]
+        );
+        close(&state, &scope);
+        #[cfg(target_os = "linux")]
+        assert!(!native_library_directory.exists());
     }
 
     #[test]
