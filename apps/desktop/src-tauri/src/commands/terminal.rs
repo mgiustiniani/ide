@@ -274,6 +274,28 @@ pub async fn get_workspace_terminal_capabilities<R: Runtime>(
     .await
 }
 #[tauri::command]
+pub async fn reattach_workspace_terminals<R: Runtime>(
+    window: tauri::WebviewWindow<R>,
+    request: Context,
+) -> Result<Vec<Snapshot>, String> {
+    super::blocking::run(move || {
+        with_root_activation(|| {
+            let binding = authorize(&window, &request)?;
+            #[cfg(target_os = "linux")]
+            return window
+                .state::<WorkspaceTerminalState>()
+                .sessions
+                .reattach(binding, &request);
+            #[cfg(not(target_os = "linux"))]
+            {
+                let _ = (binding, request);
+                Ok(Vec::new())
+            }
+        })
+    })
+    .await
+}
+#[tauri::command]
 pub async fn start_workspace_terminal<R: Runtime>(
     window: tauri::WebviewWindow<R>,
     request: StartRequest,

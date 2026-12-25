@@ -953,4 +953,67 @@ describe("interactive workspace terminal transport", () => {
     })();
     expect(new TextDecoder().decode(replay.data)).toBe("after gap");
   });
+
+  it("reattaches live sessions before claiming capabilities and keeps trust disabled until confirmed", async () => {
+    const order: string[] = [];
+    const port: WorkspaceTerminalPort = {
+      reattach: vi.fn(async (context) => {
+        order.push("reattach");
+        return [
+          snapshot(
+            { ...context, sessionId: "agent-1", cursor: 0 },
+            {
+              sessionId: "agent-1",
+              harness: "pi",
+              reset: true,
+              dataBase64: bytes("restored"),
+              firstCursor: 0,
+              nextCursor: 8,
+              endCursor: 8,
+            },
+          ),
+        ];
+      }),
+      capabilities: vi.fn(async (context) => {
+        order.push("capabilities");
+        return {
+          ...context,
+          available: true,
+          defaultShell: "/bin/bash",
+          harnesses: [{ id: "pi", label: "Pi" }],
+          reason: null,
+        };
+      }),
+      start: vi.fn(),
+      read: vi.fn(async (request) =>
+        snapshot(request, {
+          harness: "pi",
+          firstCursor: request.cursor,
+          nextCursor: request.cursor,
+          endCursor: request.cursor,
+        }),
+      ),
+      write: vi.fn(),
+      resize: vi.fn(),
+      stop: vi.fn(),
+      close: vi.fn().mockResolvedValue(undefined),
+    };
+    const controller = new WorkspaceTerminalController(port);
+    controllers.push(controller);
+    controller.setContext({ workspaceId: "workspace-1", generation: 1 });
+    await tick();
+    expect(order).toEqual(["reattach", "capabilities"]);
+    expect(controller.getState().trusted).toBe(false);
+    expect(controller.getState().activeSessionId).toBe("agent-1");
+    expect(controller.getState().sessions).toHaveLength(1);
+    let replay: any;
+    controller.getState().sessions[0].feed.subscribe((event) => {
+      replay = event;
+    })();
+    expect(new TextDecoder().decode(replay.data)).toBe("restored");
+    await vi.advanceTimersByTimeAsync(100);
+    expect(port.read).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId: "agent-1", cursor: 8 }),
+    );
+  });
 });

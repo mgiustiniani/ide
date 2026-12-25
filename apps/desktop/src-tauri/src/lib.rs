@@ -195,6 +195,7 @@ pub fn run() {
             commands::editor_recovery::remove_editor_recovery,
             commands::editor_recovery::stop_editor_recovery,
             commands::terminal::get_workspace_terminal_capabilities,
+            commands::terminal::reattach_workspace_terminals,
             commands::terminal::get_workspace_terminal_models,
             #[cfg(target_os = "linux")]
             commands::terminal::conversation_history::read_agent_conversation_history,
