@@ -1,9 +1,11 @@
 # Project Overview
 
-See [ARC42](ARC42.md) for the single maintained project description:
+See [arc42](docs/arc42/arc42-template.adoc) for the architecture documentation and the [User Manual](docs/usermanual/index.adoc) for end-user workflows:
 
-- [Goals and roadmap](ARC42.md#section-1-introduction--goals)
-- [Building blocks](ARC42.md#section-5-building-block-view)
-- [Architectural decisions](ARC42.md#section-9-architectural-decisions)
-- [Verification scope](ARC42.md#section-10-quality-requirements)
-- [Remaining work and risks](ARC42.md#section-11-risks-and-technical-debt)
+- [Introduction and goals](docs/arc42/src/01_introduction_and_goals.adoc)
+- [Product roadmap (Appendix B)](docs/roadmap.md)
+- [Building blocks](docs/arc42/src/05_building_block_view.adoc)
+- [Architectural decisions](docs/arc42/src/09_architecture_decisions.adoc)
+- [Quality requirements](docs/arc42/src/10_quality_requirements.adoc)
+- [Verification evidence (Appendix D)](docs/arc42/verification/index.md)
+- [Remaining risks and technical debt](docs/arc42/src/11_technical_risks.adoc)

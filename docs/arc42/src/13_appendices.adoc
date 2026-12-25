@@ -1,0 +1,38 @@
+ifndef::imagesdir[:imagesdir: ../images]
+
+[[section-appendices]]
+== Appendices
+
+Every supporting document outside the 12 core arc42 sections is indexed here.
+The **sole exception** is the link:../../usermanual/index.adoc[User Manual],
+which is linked directly from link:../../../README.md[README.md] alongside this
+architecture documentation.
+
+[cols="1,3,5",options="header"]
+|===
+|Appendix |Document |Purpose
+
+|Appendix A
+|link:../appendix-requirements.adoc[Executable Requirements]
+|Index of Cucumber `.feature` requirement identifiers and feature sources.
+
+|Appendix B
+|link:../../roadmap.md[Product Roadmap & RefactorKit Backlog]
+|Delivery milestones (M0–M8), adoption backlog, qualification projects, immediate order, and language gaps.
+
+|Appendix C
+|link:../../runbooks/packaging-and-verification.md[Packaging, Build & Verification Runbook]
+|AppImage installation/replacement, external runtime selection, build commands, and M0 regression gates.
+
+|Appendix D
+|link:../verification/index.md[Verification Evidence]
+|Qualification matrix and per-domain evidence records across Linux X11, KWin Wayland, and external providers.
+
+|Appendix E
+|link:../../process/definition-of-done.md[Process & Definition of Done]
+|Mandatory completion criteria, change acceptance rules, and documentation governance.
+
+|Appendix F
+|link:../../runtime-reference.md[Detailed Runtime & Workflow Reference]
+|Complete behavioral contracts, guards, and edge cases preserved from the former monolithic runtime view.
+|===

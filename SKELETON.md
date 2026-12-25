@@ -1,5 +1,5 @@
 # Repository Structure
 
-The maintained package/responsibility description is in [ARC42 section 5](ARC42.md#section-5-building-block-view). Development commands are in [section 7](ARC42.md#72-development-and-verification-commands).
+The maintained package/responsibility description is in [arc42 Chapter 5](docs/arc42/src/05_building_block_view.adoc). Development and packaging commands are in [Appendix C: Packaging, Build & Verification Runbook](docs/runbooks/packaging-and-verification.md).
 
 This page is a navigation link, not a second architecture description.

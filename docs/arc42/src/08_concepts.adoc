@@ -1,0 +1,38 @@
+ifndef::imagesdir[:imagesdir: ../images]
+
+[[section-concepts]]
+== Cross-cutting Concepts
+
+=== Authority and Security
+
+* Caller identity derives from the actual Tauri WebView; workspace-scoped operations resolve against the active registered root.
+* Java execution commands are restricted to the main window. Project trust acknowledges executable code and build plugins — it is **not** an OS sandbox.
+* User and provider text is rendered as untrusted content; semantic Markdown disables HTML.
+* Software checksums used for download integrity, file revisions, and transaction digests remain enforced.
+
+=== State, Errors, and Cancellation
+
+* Monotonic workspace generations and request correlation IDs keep results bound to the active editor state and retire stale work.
+* Capabilities are probed before offering operations. Failures surface in status/console views and save alerts; console output is bounded with explicit truncation reporting.
+
+=== Authority for Semantic Changes
+
+* RefactorKit resolves semantic targets and supplies transformation plans; preview-only or refused operations leave Apply unavailable (link:../../adr/0017-refactorkit-first-refactoring-and-shared-change-coordination.md[ADR 0017]).
+* Approved plans recheck workspace, source, and provider revisions and serialize conflicting writes before applying. Editor-owned drafts and saved-source transactions each maintain their own recovery path.
+
+=== Application Appearance, Layout, and Keymap
+
+The desktop workbench shares semantic light/dark CSS tokens across Monaco,
+xterm.js terminals, and unified patch views. Tool windows are organized around
+activities (`Files`, `Navigation`, `Structure`, `Run`, `Project`, `Git`,
+`Search`, `XCOM 2`), with an independent right **Agent** dock and persistent
+panel dimensions. Desktop **Settings → Keymap** offers Default and IntelliJ IDEA
+(Windows/Linux) presets.
+
+.Desktop workbench layout wireframe showing activity rail, sidebar, editor, Agent dock, and bottom tool window
+image::desktop-workbench-layout.svg[Desktop workbench layout wireframe,width=640]
+
+For end-user configuration instructions, see the
+link:../../usermanual/index.adoc[User Manual]. Documentation governance, change
+acceptance, and the mandatory Definition of Done live in
+link:../../process/definition-of-done.md[Appendix E: Process & Definition of Done].

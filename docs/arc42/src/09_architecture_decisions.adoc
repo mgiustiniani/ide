@@ -1,0 +1,181 @@
+ifndef::imagesdir[:imagesdir: ../images]
+
+[[section-design-decisions]]
+== Architecture Decisions
+
+Each architectural decision lives in a single file under `docs/adr/` explaining
+its context, decision, and consequences. This chapter is the authoritative index.
+
+[cols="1,5,2",options="header"]
+|===
+|ADR |Title |Status
+
+|link:../../adr/0001-web-first-reusable-frontend-architecture.md[0001]
+|Web-First Reusable Frontend Architecture
+|Accepted
+
+|link:../../adr/0002-ports-adapters-pattern-hexagonal-architecture.md[0002]
+|Ports & Adapters Pattern (Hexagonal Architecture)
+|Accepted
+
+|link:../../adr/0003-three-panel-layout-with-dynamic-accessible-bottom-tool-window-host.md[0003]
+|Desktop Tool Window Layout and Resizing
+|Accepted
+
+|link:../../adr/0004-package-isolation-boundaries-pnpm-workspace.md[0004]
+|Package Isolation Boundaries (pnpm Workspace)
+|Accepted
+
+|link:../../adr/0005-hybrid-java-intelligence-with-jdt-ls-and-refactorkit.md[0005]
+|Hybrid Java Intelligence with JDT LS and RefactorKit
+|Accepted
+
+|link:../../adr/0006-lazy-local-monaco-only-editor.md[0006]
+|Lazy Local Monaco-Only Editor
+|Accepted
+
+|link:../../adr/0007-machine-settings-and-evidence-activated-xcom-project-contributions.md[0007]
+|Machine Settings and Evidence-Activated XCOM Project Contributions
+|Accepted
+
+|link:../../adr/0008-global-tooling-settings-and-evidence-activated-project-contributions.md[0008]
+|Global Tooling Settings and Evidence-Activated Project Contributions
+|Accepted
+
+|link:../../adr/0009-durable-digest-approved-xcom-setup-transactions.md[0009]
+|Durable Digest-Approved XCOM Setup Transactions
+|Accepted
+
+|link:../../adr/0010-deterministic-project-foundry-v1-for-xcom-2.md[0010]
+|Deterministic Project Foundry v1 for XCOM 2
+|Accepted
+
+|link:../../adr/0011-option-b-refactorkit-070-snapshot-exceptions-for-saved-snapshot-typescript-capabilities.md[0011]
+|Option-B RefactorKit 0.7.0-SNAPSHOT Exceptions for Saved-Snapshot TypeScript Capabilities
+|Accepted
+
+|link:../../adr/0012-native-activation-evidence-authority-for-xcom-2-build-recipe-inspection.md[0012]
+|Native Activation-Evidence Authority for XCOM 2 Build-Recipe Inspection
+|Accepted
+
+|link:../../adr/0013-workspace-scoped-native-pi-tui-through-backend-owned-ptys.md[0013]
+|Workspace-Scoped Native Pi TUI Through Backend-Owned PTYs
+|Accepted
+
+|link:../../adr/0014-read-only-git-diff-review-behind-web-core-frontend-ports.md[0014]
+|Read-Only Git Diff Review Behind Web-Core Frontend Ports
+|Accepted
+
+|link:../../adr/0015-refactorkit-as-a-product-feature-approved-change.md[0015]
+|RefactorKit as a Product Feature (Approved Change)
+|Accepted
+
+|link:../../adr/0016-java-execution-through-jdk-and-build-tool-adapters.md[0016]
+|Java Execution Through JDK and Build-tool Adapters
+|Accepted
+
+|link:../../adr/0017-refactorkit-first-refactoring-and-shared-change-coordination.md[0017]
+|RefactorKit-First Refactoring and Shared Change Coordination
+|Accepted
+
+|link:../../adr/0018-workspace-scoped-editor-recovery-and-checkpoint-history.md[0018]
+|Workspace-scoped Editor Recovery and Checkpoint History
+|Accepted
+
+|link:../../adr/0019-passive-active-file-disk-change-detection.md[0019]
+|Passive Active-file Disk Change Detection
+|Accepted
+
+|link:../../adr/0020-initial-workspace-readiness-independent-of-optional-providers.md[0020]
+|Initial Workspace Readiness Independent of Optional Providers
+|Accepted
+
+|link:../../adr/0021-structured-java-debugging-through-an-owned-jdi-process.md[0021]
+|Structured Java Debugging through an Owned JDI Process
+|Accepted
+
+|link:../../adr/0022-workspace-owned-interactive-shells-through-native-ptys.md[0022]
+|Workspace-owned Interactive Shells through Native PTYs
+|Accepted
+
+|link:../../adr/0023-session-scoped-maven-settings-for-jdt-ls.md[0023]
+|Session-scoped Maven Settings for JDT LS
+|Accepted
+
+|link:../../adr/0024-jdt-ls-project-metadata-and-build-ownership.md[0024]
+|JDT LS Project Metadata and Build Ownership
+|Accepted
+
+|link:../../adr/0025-session-scoped-java-application-input.md[0025]
+|Session-scoped Java Application Input
+|Accepted
+
+|link:../../adr/0026-explicit-local-git-mutations-behind-a-separate-port.md[0026]
+|Explicit Local Git Mutations Behind a Separate Port
+|Accepted
+
+|link:../../adr/0027-editor-reconciliation-around-git-branch-switches.md[0027]
+|Editor Reconciliation Around Git Branch Switches
+|Accepted
+
+|link:../../adr/0028-native-save-dialog-authority-for-external-http-collection-exports.md[0028]
+|Native Save Dialog Authority for External HTTP Collection Exports
+|Accepted
+
+|link:../../adr/0029-reviewed-local-merges-through-git.md[0029]
+|Reviewed Local Merges Through Git
+|Accepted
+
+|link:../../adr/0030-reviewed-linear-local-rebase.md[0030]
+|Reviewed Linear Local Rebase
+|Accepted
+
+|link:../../adr/0031-native-export-of-captured-jdbc-results.md[0031]
+|Native Export of Captured JDBC Results
+|Accepted
+
+|link:../../adr/0032-explicit-oauth-client-credentials-and-protected-request-policy.md[0032]
+|Explicit OAuth Client Credentials and Protected Request Policy
+|Accepted
+
+|link:../../adr/0033-native-pkce-and-loopback-authority-for-browser-authorization.md[0033]
+|Native PKCE and Loopback Authority for Browser Authorization
+|Accepted
+
+|link:../../adr/0034-reviewed-local-branch-deletion-with-expected-reference-identities.md[0034]
+|Reviewed Local Branch Deletion with Expected Reference Identities
+|Accepted
+
+|link:../../adr/0035-pinned-jdt-source-correction-for-compact-compilation-units.md[0035]
+|Pinned JDT Source Correction for Compact Compilation Units
+|Accepted
+
+|link:../../adr/0036-session-scoped-local-model-configuration-for-pi.md[0036]
+|Session-Scoped Local Model Configuration for Pi
+|Accepted
+
+|link:../../adr/0037-native-workspace-activation-retires-database-access.md[0037]
+|Native Workspace Activation Retires Database Access
+|Accepted
+
+|link:../../adr/0038-postgresql-plan-estimation-through-pgjdbc.md[0038]
+|PostgreSQL Plan Estimation Through PgJDBC
+|Accepted
+
+|link:../../adr/0039-native-folder-selection-before-workspace-activation.md[0039]
+|Native Folder Selection Before Workspace Activation
+|Accepted
+
+|link:../../adr/0040-activity-groups-for-language-tools.md[0040]
+|Activity Groups for Language Tools
+|Accepted
+
+|link:../../adr/0041-pin-the-linux-appimage-runtime.md[0041]
+|Pin the Linux AppImage Runtime
+|Accepted
+
+|link:../../adr/0042-stage-repository-clones-before-workspace-activation.md[0042]
+|Stage repository clones before workspace activation
+|Accepted
+
+|===

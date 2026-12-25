@@ -1,0 +1,86 @@
+ifndef::imagesdir[:imagesdir: ../images]
+
+[[section-technical-risks]]
+== Risks and Technical Debt
+
+=== Open Architectural Risks
+
+[cols="1,3,2,1,4,2",options="header"]
+|===
+|# |Risk |Impact |Priority |Current Protection & Mitigation |Reference
+
+|R1
+|Workspace startup failures and native process retirement
+|Unusable workspace or orphaned child processes
+|High
+|Non-blocking optional probes; bounded process groups on Linux. Broader descendant/pipe cleanup and intermittent startup causes remain open.
+|link:../verification/desktop-workspace.md[Desktop evidence]
+
+|R2
+|Loss or exposure of editor recovery data
+|Lost unacknowledged drafts or sensitive local source text
+|High
+|Private bounded checkpoints refuse stale adoption. Power loss, journal corruption, workspace-wide limits, and non-Linux OS remain open.
+|link:../verification/desktop-workspace.md[Desktop evidence]
+
+|R3
+|Incomplete compiler and project metadata
+|Wrong source, target, or test selection
+|Medium
+|Refuses incomplete/ambiguous Maven/Gradle mappings and unsupported preview levels. Broader reactor/generated-root shapes remain open.
+|link:../verification/jvm-execution.md[JVM evidence]
+
+|R4
+|Provider compatibility and semantic completeness
+|Retired capabilities or ineligible plans across engine releases
+|Medium
+|Capability discovery and snapshot checks gate operations. Bounded CLI parsing and transport-budget discovery remain open.
+|link:../verification/java-intelligence-and-refactoring.md[Java evidence]
+
+|R5
+|Debugger ownership and source provenance
+|Attaching to stale bytecode or stopping the wrong process
+|Medium
+|Debugger owns launched process or connection; source fingerprints validate mappings. Remote targets and broader HotSwap remain open.
+|link:../verification/jvm-execution.md[JVM evidence]
+
+|R6
+|Desktop shell process scope
+|Buffered output loss or work outside IDE ownership
+|Low
+|Bounded transcripts; renderer reload closes general shells. Non-Linux process ownership remains open.
+|link:../verification/agents-and-xcom.md[Agent evidence]
+
+|R7
+|External service and database scope
+|Mistaking partial provider support for full compatibility
+|Medium
+|Explicit capability discovery and consent per scope. Full OAuth refresh, encrypted credential storage, and schema migrations remain open.
+|link:../verification/http-and-databases.md[HTTP/DB evidence]
+
+|R8
+|Distribution, CI, and cross-OS release readiness
+|Locally working builds failing on other runtimes or installers
+|High
+|Linux glibc ABI and AppImage install checks implemented. Hosted CI verification, branch protection, signing, and macOS/Windows GUI acceptance remain open.
+|link:../../runbooks/packaging-and-verification.md[Runbook]
+|===
+
+=== Technical Debt and Known Limitations
+
+[cols="2,5",options="header"]
+|===
+|Item |Details
+
+|Oversized modules
+|Decomposition priorities: desktop composition root, native Java language service, Kotlin structure handling, RefactorKit adapters, and local key browser session owner.
+
+|Rust test isolation
+|Workspace, terminal, and metadata registries share process state/env vars, requiring `--test-threads=1` in the M0 core runner.
+
+|Gradle & Maven test metadata
+|Gradle 9.6.1 JUnit discovery differs from 9.8.1 on package-private helpers; some Maven reactor modules return partial annotation-processor facts.
+
+|Third-party license inventory
+|`apps/desktop/src-tauri/THIRD_PARTY_LICENSES.md` is partial and does not yet cover the full distribution.
+|===

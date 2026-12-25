@@ -1,0 +1,123 @@
+ifndef::imagesdir[:imagesdir: ../images]
+
+[[section-building-block-view]]
+== Building Block View
+
+=== Level 1 — Containers
+
+The editable C4 container and component model lives in
+link:../../c4/workspace.dsl[docs/c4/workspace.dsl].
+
+* link:../../c4/containers.md[C4 Containers Diagram]
+* link:../../c4/components.md[C4 Desktop and Native Components Diagram]
+
+NOTE: TODO (PDF export): export container and component PNGs from `docs/c4/workspace.dsl` to `docs/c4/images/` and embed them here.
+
+[cols="2,4,3",options="header"]
+|===
+|Container |Provides |Requires
+
+|Browser application (`apps/web`)
+|Shared editing and browser-supported workbench features; reports desktop-only capabilities as unavailable.
+|Browser APIs through `packages/browser-adapters`.
+
+|Desktop WebView (`apps/desktop/src`)
+|Workbench layout, editor state, and feature controllers.
+|Typed native ports via `packages/tauri-adapters` over Tauri IPC.
+
+|Rust backend (`apps/desktop/src-tauri`)
+|Authorized workspace filesystem access, request-identity enforcement, and ownership of child processes and providers.
+|OS file/process APIs and configured external tools.
+
+|JDI Debugger Helper
+|Structured debugger state and actions over an owned launched JVM or attached JDWP socket.
+|Selected full JDK with `jdk.jdi`.
+
+|Private JDBC Bridge
+|Private stdio protocol for explicit SQL statements and transactions on one authorized connection.
+|Selected JDK, JDBC driver, database endpoint.
+
+|Optional MongoDB Read Worker
+|Bounded metadata or document reads over a private stdio protocol (optional Linux package).
+|MongoDB driver and authorized loopback endpoint.
+|===
+
+=== Level 2 — Shared Frontend Packages
+
+[cols="3,5",options="header"]
+|===
+|Package |Responsibility
+
+|`packages/contracts`
+|Types crossing application and adapter boundaries.
+
+|`packages/web-core`
+|Application ports, reusable state, and use-case controllers (no Tauri imports).
+
+|`packages/ui`
+|Reusable layouts, Monaco editor surface, terminal views, and shared controls (no Tauri imports).
+
+|`packages/browser-adapters`
+|Browser-safe port implementations and honest unavailability responses.
+
+|`packages/tauri-adapters`
+|Typed Tauri IPC adapters with strict payload and correlation validation.
+|===
+
+=== Level 2 — Domain Subsystems
+
+==== Java Tooling
+See link:../../c4/java-intelligence-components.md[C4 Java Intelligence Components]
+and planned candidates in link:../../c4/planned-java-extensions.md[C4 Planned Java Extensions].
+
+[cols="3,5",options="header"]
+|===
+|Component |Responsibility
+
+|Java Language Controller & native JDT LS service
+|Synchronize document versions, diagnostics, completion, hover, signatures, and semantic tokens.
+
+|RefactorKit project context & navigation
+|Bind cursor reads and module metadata to RefactorKit's project model, source, and compiler context.
+
+|Refactoring review & transaction services
+|Correlate previews to captured targets; coordinate editor-owned draft edits or provider-owned saved-source Apply/rollback.
+
+|Java execution controller & native session
+|Verify execution permission and selected target; invoke JDK, Maven, or Gradle; own output streams, coverage, JFR, and debugger lifecycle.
+|===
+
+==== Agent Workbench and Runtime Adapters
+See link:../../c4/agent-workbench-components.md[C4 Agent Workbench Components].
+
+[cols="2,6",options="header"]
+|===
+|Surface |Lifecycle and Authority
+
+|Dedicated Pi activity
+|Rust owns the workspace PTY and process; docked and detached views attach to it. Pi owns tools, history, and model selection.
+
+|Workbench terminal
+|Workspace terminal service owns process and bounded transcript; harness contribution supplies discovery and launch config.
+
+|Structured conversation
+|Workbench owns view and draft; native service admits/retires requests; Codex App Server owns saved history and read-only turns.
+
+|Local inference
+|Per-launch configuration points Pi at an independently operated loopback Synapse-LIE service.
+|===
+
+==== Database and Protocol Engines
+See link:../../c4/database-components.md[C4 Database Components].
+The Database Workbench isolates provider paradigms (JDBC, Redis/Valkey key-value,
+optional MongoDB read worker) behind a shared provider catalog and per-provider
+transition guards. The Rust backend owns worker lifecycles and retires
+connections when workspace authority changes.
+
+==== First-party XCOM 2 Tooling
+See link:../../c4/xcom2-components.md[C4 XCOM Integration Components]
+and planned candidates in link:../../c4/planned-xcom2-extensions.md[C4 Planned XCOM Extensions].
+XCOM 2 is bundled as first-party, evidence-activated machine and project tooling
+(Project Foundry, WOTC SDK setup transactions with exact-digest external
+approval, and lexical UnrealScript syntax highlighting) — not a generic plugin
+runtime.

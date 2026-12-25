@@ -1,0 +1,32 @@
+ifndef::imagesdir[:imagesdir: ../images]
+
+[[section-deployment-view]]
+== Deployment View
+
+=== Packaging Targets and Topology
+
+The `0.1.0-alpha` prerelease targets:
+
+* **Linux x86-64:** AppImage (primary qualified desktop target, built on Ubuntu 24.04 with glibc 2.39 ABI check and pinned AppImage Type 2 runtime; see link:../../adr/0041-pin-the-linux-appimage-runtime.md[ADR 0041]).
+* **macOS arm64:** DMG (ad-hoc signed; compilation verified, GUI acceptance pending).
+* **Windows x64:** NSIS installer (default WebView2 mode; compilation verified, GUI acceptance pending).
+
+See link:../../c4/deployment-linux-appimage.md[C4 Linux AppImage Deployment]
+for the mapping of WebView, Rust core, and Java tooling processes onto a
+developer workstation.
+
+NOTE: TODO (PDF export): export the deployment diagram PNG from `docs/c4/workspace.dsl` to `docs/c4/images/` and embed it here.
+
+=== External Runtime Dependencies
+
+Monaco is bundled locally. External runtimes are discovered at runtime and are
+not automatically redistributed:
+
+* **JDK / JDT LS:** `IDE_JAVA_HOME`, `JAVA_HOME`, then absolute `PATH` entries; JDT LS runtime can be configured independently in Settings.
+* **RefactorKit:** absolute `PATH` entries, then standard user directory, or an explicit extracted runtime directory in Settings.
+* **Build tools & agents:** Maven, Gradle (or project wrappers), Git, Pi, Codex, and optional standalone Synapse-LIE, Redis, Valkey, or MongoDB services.
+* **Optional MongoDB read worker:** built behind the `mongodb-metadata` Cargo feature and staged separately from the standard AppImage.
+
+Step-by-step installation (`--install-appimage`, `--replace-appimage`), build
+container setup, and M0 regression gate commands live in
+link:../../runbooks/packaging-and-verification.md[Appendix C: Packaging, Build & Verification Runbook].
