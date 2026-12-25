@@ -114,7 +114,7 @@ fn reserve_session_id(
 }
 struct Session {
     binding: CurrentWorkspaceBinding,
-    context: Context,
+    context: Mutex<Context>,
     id: String,
     shell: String,
     harness: Option<super::TerminalHarness>,
@@ -300,16 +300,31 @@ fn size(cols: u16, rows: u16) -> Result<PtySize, String> {
     })
 }
 impl Session {
+    fn current_context(&self) -> Result<Context, String> {
+        self.context
+            .lock()
+            .map(|ctx| ctx.clone())
+            .map_err(|_| "Terminal session context is unavailable.".into())
+    }
+    fn rebind_context(&self, next: Context) -> Result<(), String> {
+        let mut ctx = self
+            .context
+            .lock()
+            .map_err(|_| "Terminal session context is unavailable.")?;
+        *ctx = next;
+        Ok(())
+    }
     fn snapshot(&self, cursor: u64) -> Result<Snapshot, String> {
+        let context = self.current_context()?;
         let state = self
             .runtime
             .lock()
             .map_err(|_| "Terminal state is unavailable.")?;
         let output = state.output.chunk_at(cursor)?;
         Ok(Snapshot {
-            workspace_id: self.context.workspace_id.clone(),
-            generation: self.context.generation,
-            client_id: self.context.client_id.clone(),
+            workspace_id: context.workspace_id,
+            generation: context.generation,
+            client_id: context.client_id,
             session_id: self.id.clone(),
             state: state.state.clone(),
             pid: self.owner.pid as u32,
@@ -470,6 +485,54 @@ impl Sessions {
         Ok(())
     }
 
+    pub(super) fn reattach(
+        &self,
+        binding: CurrentWorkspaceBinding,
+        context: &Context,
+    ) -> Result<Vec<Snapshot>, String> {
+        let mut registry = self
+            .0
+            .lock()
+            .map_err(|_| "Terminal sessions are unavailable.")?;
+        let same_workspace = registry
+            .owner
+            .as_ref()
+            .is_some_and(|(root, _)| *root == binding);
+        if !same_workspace {
+            for session in registry.sessions.values() {
+                session.stop()?;
+            }
+            registry.sessions.clear();
+            registry.used_launch_ids.clear();
+            registry.harnesses.clear();
+            registry.owner = Some((binding, context.clone()));
+            return Ok(Vec::new());
+        }
+        let already_owner = registry
+            .owner
+            .as_ref()
+            .is_some_and(|(root, owner)| *root == binding && owner == context);
+        registry.owner = Some((binding.clone(), context.clone()));
+        let mut ids: Vec<String> = registry.sessions.keys().cloned().collect();
+        ids.sort();
+        let mut snapshots = Vec::with_capacity(ids.len());
+        for id in ids {
+            let Some(session) = registry.sessions.get(&id) else {
+                continue;
+            };
+            if session.binding != binding {
+                continue;
+            }
+            if !already_owner {
+                session.rebind_context(context.clone())?;
+            }
+            let mut snap = session.snapshot(0)?;
+            snap.reset = true;
+            snapshots.push(snap);
+        }
+        Ok(snapshots)
+    }
+
     pub(super) fn start(
         &self,
         binding: CurrentWorkspaceBinding,
@@ -586,7 +649,7 @@ impl Sessions {
         };
         let session = Arc::new(Session {
             binding,
-            context: request.context,
+            context: Mutex::new(request.context),
             id: id.clone(),
             shell,
             harness: request.harness,
@@ -632,7 +695,7 @@ impl Sessions {
             None => reserve_session_id(&mut registry, &id, true, Some(&request.recovery_id))?,
         }
         if let Some(session) = registry.sessions.get(&id) {
-            if session.binding != *binding || session.context != request.context {
+            if session.binding != *binding || session.current_context()? != request.context {
                 return Err("Terminal launch recovery is unavailable.".into());
             }
             session.stop()?;
@@ -653,9 +716,10 @@ impl Sessions {
             .sessions
             .get(&request.session_id)
             .ok_or("This terminal session is unavailable.")?;
+        let session_context = session.current_context()?;
         if session.binding != *binding
-            || session.context.workspace_id != request.context.workspace_id
-            || session.context != request.context
+            || session_context.workspace_id != request.context.workspace_id
+            || session_context != request.context
         {
             return Err("The terminal request belongs to a stale workspace session.".into());
         }
@@ -733,10 +797,11 @@ impl Sessions {
         } else {
             accepted as usize
         };
+        let session_context = session.current_context()?;
         Ok(WriteResult {
-            workspace_id: session.context.workspace_id.clone(),
-            generation: session.context.generation,
-            client_id: session.context.client_id.clone(),
+            workspace_id: session_context.workspace_id,
+            generation: session_context.generation,
+            client_id: session_context.client_id,
             session_id: session.id.clone(),
             accepted_bytes,
         })
@@ -1520,5 +1585,76 @@ mod tests {
         .unwrap();
         gone(second.pid as i32);
         gone(background);
+    }
+
+    #[test]
+    fn reattach_preserves_same_workspace_and_retires_old_client() {
+        let fixture = Fixture::new();
+        let started = fixture.start();
+        fixture.input(&started.session_id, "printf 'REATTACH_%s\\n' OK\r");
+        fixture.wait_text(&started.session_id, "REATTACH_OK");
+
+        let reloaded = Context {
+            workspace_id: fixture.binding.workspace_id.clone(),
+            generation: 1,
+            client_id: "reloaded-client".into(),
+        };
+        let restored = fixture
+            .sessions
+            .reattach(fixture.binding.clone(), &reloaded)
+            .unwrap();
+        assert_eq!(restored.len(), 1);
+        assert_eq!(restored[0].session_id, started.session_id);
+        assert_eq!(restored[0].client_id, "reloaded-client");
+        assert!(restored[0].reset);
+        let text = String::from_utf8_lossy(&STANDARD.decode(&restored[0].data_base64).unwrap())
+            .into_owned();
+        assert!(text.contains("REATTACH_OK"), "unexpected replay: {text:?}");
+
+        // Old client authority is immediately retired.
+        assert!(
+            fixture
+                .sessions
+                .read(&fixture.binding, &fixture.request(&started.session_id))
+                .is_err()
+        );
+
+        // New client can read the live session.
+        let next = fixture
+            .sessions
+            .read(
+                &fixture.binding,
+                &SessionRequest {
+                    context: reloaded.clone(),
+                    session_id: started.session_id.clone(),
+                    cursor: restored[0].next_cursor,
+                },
+            )
+            .unwrap();
+        assert_eq!(next.state, "running");
+
+        // Reattaching from a different workspace stops and clears old sessions.
+        let other_dir = fixture.root.join("other-ws");
+        fs::create_dir_all(&other_dir).unwrap();
+        let other_reg = other_dir.join("registry.json");
+        fs::write(
+            &other_reg,
+            serde_json::to_vec(&serde_json::json!({
+                "version": 1,
+                "currentWorkspaceId": "other-ws",
+                "workspaces": [{ "id": "other-ws", "name": "Other", "rootPath": other_dir }]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let other = current_workspace_binding_at(&other_dir, &other_reg).unwrap();
+        let other_ctx = Context {
+            workspace_id: "other-ws".into(),
+            generation: 1,
+            client_id: "other-client".into(),
+        };
+        let empty = fixture.sessions.reattach(other, &other_ctx).unwrap();
+        assert!(empty.is_empty());
+        gone(started.pid as i32);
     }
 }

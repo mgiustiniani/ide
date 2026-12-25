@@ -214,24 +214,52 @@ export class WorkspaceTerminalController {
     for (const record of previous)
       void this.port.close(this.request(record)).catch(() => undefined);
     if (!context) return;
-    void this.readCapabilities(context)
-      .then((capabilities) => {
-        if (!this.current(epoch)) return;
-        this.publish({ capabilities, pending: false, error: null });
-      })
-      .catch((error: unknown) => {
-        if (this.current(epoch))
-          this.publish({
-            pending: false,
-            capabilities: {
-              ...context,
-              available: false,
-              defaultShell: null,
-              reason: message(error),
-            },
-            error: null,
-          });
-      });
+    void this.initializeContext(context, epoch);
+  }
+  private async initializeContext(context: WorkspaceTerminalContext, epoch: number) {
+    try {
+      if (this.port.reattach) {
+        try {
+          const restored = await this.port.reattach(context);
+          if (!this.current(epoch)) return;
+          for (const snapshot of restored) {
+            if (
+              snapshot.workspaceId !== context.workspaceId ||
+              snapshot.generation !== context.generation ||
+              snapshot.clientId !== context.clientId ||
+              this.records.has(snapshot.sessionId) ||
+              this.records.size >= WORKSPACE_TERMINAL_SESSION_LIMIT
+            )
+              continue;
+            const record = this.createRecord(snapshot, snapshot.harness);
+            this.records.set(snapshot.sessionId, record);
+          }
+          if (this.records.size > 0) {
+            this.publish({
+              activeSessionId: this.records.keys().next().value ?? null,
+            });
+            this.schedule();
+          }
+        } catch {
+          // If reattach is unavailable, proceed with fresh capabilities claim.
+        }
+      }
+      const capabilities = await this.readCapabilities(context);
+      if (!this.current(epoch)) return;
+      this.publish({ capabilities, pending: false, error: null });
+    } catch (error: unknown) {
+      if (this.current(epoch))
+        this.publish({
+          pending: false,
+          capabilities: {
+            ...context,
+            available: false,
+            defaultShell: null,
+            reason: message(error),
+          },
+          error: null,
+        });
+    }
   }
   private async readCapabilities(context: WorkspaceTerminalContext, mode?: "refresh") {
     const capabilities = await (mode ? this.port.capabilities(context, mode) : this.port.capabilities(context));

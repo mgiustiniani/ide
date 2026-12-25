@@ -129,6 +129,20 @@ export class TauriTerminalAdapter implements WorkspaceTerminalPort {
       throw new Error("Invalid terminal capabilities.");
     return data as unknown as WorkspaceTerminalCapabilities;
   }
+  async reattach(context: WorkspaceTerminalContext): Promise<WorkspaceTerminalSnapshot[]> {
+    const raw = await invokeTauri<unknown>("reattach_workspace_terminals", { request: context });
+    if (!Array.isArray(raw) || raw.length > 8)
+      throw new Error("Invalid reattached terminal session list.");
+    const seen = new Set<string>();
+    const snapshots = raw.map((item) => {
+      const snap = snapshot(item, context);
+      if (seen.has(snap.sessionId)) throw new Error("Duplicate reattached terminal session.");
+      seen.add(snap.sessionId);
+      this.sessions.add(sessionKey(snap));
+      return snap;
+    });
+    return snapshots;
+  }
   async models(context: WorkspaceTerminalContext, port: number): Promise<readonly string[]> {
     if (!integer(port, 1, 65_535)) throw new Error("Enter a valid local server port.");
     const result = correlated(await invokeTauri("get_workspace_terminal_models", { request: { context, port } }), context);

@@ -12,6 +12,8 @@ import type {
 export interface WorkspaceTerminalPort {
   /** Refresh can inspect only the already attached terminal service. */
   capabilities(context: WorkspaceTerminalContext, mode?: "refresh"): Promise<WorkspaceTerminalCapabilities>;
+  /** Reattaches live sessions owned by the same workspace after a renderer reload. */
+  reattach?(context: WorkspaceTerminalContext): Promise<WorkspaceTerminalSnapshot[]>;
   models?(context: WorkspaceTerminalContext, port: number): Promise<readonly string[]>;
   conversationHistory?(context: WorkspaceTerminalContext, authorityRevision: number, harness: string,
     discoveryId: string, conversationId?: string): Promise<AgentConversationHistory>;

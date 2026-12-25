@@ -53,7 +53,7 @@ link:../../c4/runtime-java-coverage.md[Java coverage],
 link:../../c4/runtime-java-class-reload.md[Java debugger attachment and class reload]
 
 |Interactive workspace terminals
-|Backend-owned PTYs stream bounded ANSI output, enforce attachment generations, and retire processes on workspace/app shutdown.
+|Backend-owned PTYs stream bounded ANSI output, enforce attachment generations, reattach live sessions with transcript replay on same-workspace renderer reload (while revoking stale clients and terminating sessions on workspace switch), and retire processes on app shutdown.
 |link:../../c4/runtime-workspace-terminal.md[Workspace terminal]
 
 |Agent conversations
