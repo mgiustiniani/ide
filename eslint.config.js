@@ -85,7 +85,12 @@ export default tseslint.config(
     },
   },
   {
-    files: ["packages/{ui,web-core}/src/**/*.{ts,tsx}", "apps/web/src/**/*.{ts,tsx}"],
+    files: [
+      "packages/{ui,web-core}/src/**/*.{ts,tsx}",
+      "apps/web/src/**/*.{ts,tsx}",
+      "apps/desktop/src/features/kotlin/**/*.{ts,tsx}",
+      "apps/desktop/src/features/refactorkit-java/**/*.{ts,tsx}",
+    ],
     ignores: typeScriptFixtureFiles,
     rules: {
       "no-restricted-imports": ["error", nativeIpcImports],
@@ -121,9 +126,10 @@ export default tseslint.config(
       "no-restricted-imports": ["error", {
         paths: nativeIpcImports.paths,
         patterns: [
-          { group: [...nativeIpcImports.patterns, "**/WorkspaceTerminalController", "**/WorkspaceTerminalHarnessLauncher", "**/pi-workspace-agent/**"] },
+          { group: [...nativeIpcImports.patterns, "**/WorkspaceTerminalController", "**/WorkspaceTerminalHarnessLauncher",
+            "**/WorkspaceTerminalHarnessSessions", "**/pi-workspace-agent/**"] },
           { group: ["@ide/contracts", "@ide/web-core/ports"], importNamePattern: "^(Pi|PI_)",
-            message: "Use the provider-neutral harness launch capability." },
+            message: "Use the provider-neutral harness ports." },
         ],
       }],
     },

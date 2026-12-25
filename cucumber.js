@@ -109,6 +109,44 @@ const desktopFileOpenNativeGui = {
   worldParameters: targets.desktopTauriWebdriver,
 };
 
+const desktopFileOpenAppImageNativeGui = {
+  ...desktopFileOpenNativeGui,
+  worldParameters: targets.desktopTauriAppImageWebdriver,
+};
+const workspaceSwitcherAppImageNativeGui = {
+  ...desktopFileOpenAppImageNativeGui,
+  tags: "@REQ-DESKTOP-FILE-OPEN-001 and @native-workspace-switcher and @desktop and @native-gui",
+};
+
+const workspaceFolderOpenAppImageNativeGui = {
+  ...common,
+  tags: "@REQ-IDE-WORKSPACE-FOLDER-OPEN-001 and @desktop and @native-gui",
+  worldParameters: targets.desktopTauriAppImageWebdriver,
+};
+
+const workspaceCloneAppImageNativeGui = {
+  ...common,
+  tags: "@REQ-IDE-WORKSPACE-CLONE-001 and @desktop and @native-gui",
+  worldParameters: targets.desktopTauriAppImageWebdriver,
+};
+
+const xcom2UnrealScriptEditorNativeGui = {
+  ...common,
+  tags: "@REQ-XCOM2-UNREALSCRIPT-EDITOR-001 and @desktop and @native-gui",
+  worldParameters: targets.desktopTauriWebdriver,
+};
+
+const xcom2UnrealScriptEditorAppImageNativeGui = {
+  ...xcom2UnrealScriptEditorNativeGui,
+  worldParameters: targets.desktopTauriAppImageWebdriver,
+};
+
+const editorPathIdentityAppImageNativeGui = {
+  ...common,
+  tags: "@REQ-IDE-EDITOR-PATH-IDENTITY-001 and @desktop and @native-gui",
+  worldParameters: targets.desktopTauriAppImageWebdriver,
+};
+
 const javaSourceFileCreationNativeGui = {
   ...common,
   tags: "@REQ-IDE-JAVA-FILE-CREATION-NATIVE-001 and @desktop and @native-gui and not @web",
@@ -161,7 +199,7 @@ const javaFailsafeReactorAppImageNativeGui = {
 };
 const workspaceTerminalNativeGui = {
   ...common,
-  tags: "@REQ-IDE-WORKSPACE-TERMINAL-001 and @desktop and @native-gui and not @native-codex-terminal and not @native-terminal-launch-recovery and not @native-agent-workbench and not @web",
+  tags: "@REQ-IDE-WORKSPACE-TERMINAL-001 and @desktop and @native-gui and not @native-codex-terminal and not @native-terminal-launch-recovery and not @native-agent-workbench and not @native-agent-conversation-history and not @native-agent-conversation-follow-up and not @native-agent-conversation-start and not @native-multiple-harnesses and not @native-local-model-terminal and not @native-local-model-presets and not @web",
   worldParameters: targets.desktopTauriWebdriver,
 };
 const workspaceTerminalAppImageNativeGui = {
@@ -175,6 +213,42 @@ const workspaceTerminalRecoveryAppImageNativeGui = {
 const workspaceAgentWorkbenchAppImageNativeGui = {
   ...workspaceTerminalAppImageNativeGui,
   tags: "@REQ-IDE-WORKSPACE-TERMINAL-001 and @native-agent-workbench and @desktop and @native-gui and not @web",
+};
+const workspaceAgentConversationHistoryAppImageNativeGui = {
+  ...workspaceAgentWorkbenchAppImageNativeGui,
+  tags: "@REQ-IDE-WORKSPACE-TERMINAL-001 and @native-agent-conversation-history and @desktop and @native-gui and not @web",
+};
+const workspaceAgentConversationFollowUpAppImageNativeGui = {
+  ...workspaceAgentWorkbenchAppImageNativeGui,
+  tags: "@REQ-IDE-WORKSPACE-TERMINAL-001 and @native-agent-conversation-follow-up and @desktop and @native-gui and not @web",
+};
+const workspaceAgentConversationStartAppImageNativeGui = {
+  ...workspaceAgentWorkbenchAppImageNativeGui,
+  tags: "@REQ-IDE-WORKSPACE-TERMINAL-001 and @native-agent-conversation-start and @desktop and @native-gui and not @web",
+};
+const workspaceMultipleHarnessesAppImageNativeGui = {
+  ...workspaceAgentWorkbenchAppImageNativeGui,
+  tags: "@REQ-IDE-WORKSPACE-TERMINAL-001 and @native-multiple-harnesses and @desktop and @native-gui and not @web",
+};
+const workspaceLocalModelTerminalAppImageNativeGui = {
+  ...workspaceTerminalAppImageNativeGui,
+  tags: "@REQ-IDE-WORKSPACE-TERMINAL-001 and @native-local-model-terminal",
+};
+const workspaceLocalModelPresetsAppImageNativeGui = {
+  ...workspaceLocalModelTerminalAppImageNativeGui,
+  tags: "@REQ-IDE-WORKSPACE-TERMINAL-001 and @native-local-model-presets",
+};
+const desktopAppearanceAppImageNativeGui = {
+  ...workspaceTerminalAppImageNativeGui,
+  tags: "@REQ-IDE-APPEARANCE-001 and @desktop and @native-gui",
+};
+const desktopPanelLayoutPreferencesAppImageNativeGui = {
+  ...workspaceTerminalAppImageNativeGui,
+  tags: "@REQ-IDE-LAYOUT-PREFERENCES-001 and @desktop and @native-gui",
+};
+const desktopWorkbenchKeymapAppImageNativeGui = {
+  ...workspaceTerminalAppImageNativeGui,
+  tags: "@REQ-IDE-WORKBENCH-KEYMAP-001 and @desktop and @native-gui",
 };
 const workspaceCodexTerminalAppImageNativeGui = {
   ...workspaceTerminalNativeGui,
@@ -340,6 +414,16 @@ const editorDiskComparisonNativeGui = {
   tags: "@REQ-IDE-EDITOR-DISK-COMPARISON-001 and not @native-editor-disk-format-race and @desktop and @native-gui and not @web",
   worldParameters: targets.desktopTauriWebdriver,
 };
+const editorBufferReviewAppImageNativeGui = {
+  ...common,
+  tags: `(${editorDiskComparisonNativeGui.tags}) or (${editorRecoveryNativeGui.tags})`,
+  worldParameters: targets.desktopTauriAppImageWebdriver,
+};
+const editorAppImageReplacementNativeGui = {
+  ...common,
+  tags: "@REQ-IDE-EDITOR-RECOVERY-001 and @native-appimage-replacement and @desktop and @native-gui and not @web",
+  worldParameters: targets.desktopTauriAppImageWebdriver,
+};
 const editorDiskComparisonFormatRaceNativeGui = {
   ...common,
   tags: "@REQ-IDE-EDITOR-DISK-COMPARISON-001 and @native-editor-disk-format-race and @desktop and @native-gui and not @web",
@@ -372,18 +456,46 @@ const editorRecoveryFailuresNativeGui = {
 
 const refactorKitJavaImportNativeGui = {
   ...common,
-  tags: "@REQ-REFACTORKIT-JAVA-IMPORT-002 and @desktop and @native-gui and not @web",
+  tags: "@REQ-REFACTORKIT-JAVA-IMPORT-002 and @desktop and @native-gui and not @web and not @native-import-real-legacy and not @native-import-real-comments",
+  worldParameters: targets.desktopTauriWebdriver,
+};
+
+const refactorKitLegacyJavaImportNativeGui = {
+  ...common,
+  tags: "@REQ-REFACTORKIT-JAVA-IMPORT-002 and @native-import-real-legacy and @desktop and @native-gui and not @web",
+  worldParameters: targets.desktopTauriWebdriver,
+};
+
+const refactorKitCommentJavaImportNativeGui = {
+  ...common,
+  tags: "@REQ-REFACTORKIT-JAVA-IMPORT-002 and @native-import-real-comments and @desktop and @native-gui and not @web",
   worldParameters: targets.desktopTauriWebdriver,
 };
 
 const javaCursorNavigationNativeGui = {
   ...common,
-  tags: "@REQ-IDE-JAVA-CURSOR-NAVIGATION-NATIVE-001 and @desktop and @native-gui and not @web",
+  tags: "@REQ-IDE-JAVA-CURSOR-NAVIGATION-NATIVE-001 and not @native-java-closed-overlay-navigation and not @native-java-overlay-definition-cancellation and @desktop and @native-gui and not @web",
   worldParameters: targets.desktopTauriWebdriver,
 };
 const javaCursorNavigationAppImageNativeGui = {
   ...javaCursorNavigationNativeGui,
   worldParameters: targets.desktopTauriAppImageWebdriver,
+};
+const javaSavedSymbolsAppImageNativeGui = {
+  ...javaCursorNavigationAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-SAVED-SYMBOLS-001 and @desktop and @native-gui and not (@native-java-gradle-saved-symbols or @web)",
+};
+const javaGradleSavedSymbolsAppImageNativeGui = {
+  ...javaCursorNavigationAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-SAVED-SYMBOLS-001 and @native-java-gradle-saved-symbols and @desktop and @native-gui and not @web",
+};
+const javaClosedOverlayNavigationAppImageNativeGui = {
+  ...javaCursorNavigationAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-CURSOR-NAVIGATION-NATIVE-001 and @native-java-closed-overlay-navigation and @desktop and @native-gui and not @web",
+};
+const javaOverlayDefinitionCancellationAppImageNativeGui = {
+  ...javaCursorNavigationAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-CURSOR-NAVIGATION-NATIVE-001 and @native-java-overlay-definition-cancellation and @desktop and @native-gui and not @web",
 };
 const javaLanguageResponsivenessNativeGui = {
   ...common,
@@ -494,6 +606,19 @@ const javaProjectContextNativeGui = {
   ...common,
   tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-java-project-context-inspection and @desktop and @native-gui and not @web",
   worldParameters: targets.desktopTauriWebdriver,
+};
+const javaDependencyCyclesAppImageNativeGui = {
+  ...common,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-java-dependency-cycles and @desktop and @native-gui and not @web",
+  worldParameters: targets.desktopTauriAppImageWebdriver,
+};
+const javaDependencyCycleCancellationAppImageNativeGui = {
+  ...javaDependencyCyclesAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-java-dependency-cycle-cancel and @desktop and @native-gui and not @web",
+};
+const javaModuleRelationshipsAppImageNativeGui = {
+  ...javaDependencyCyclesAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001 and @native-java-module-relationships and @desktop and @native-gui and not @web",
 };
 const javaGradleProjectModelNativeGui = {
   ...common,
@@ -662,12 +787,49 @@ const javaProjectTextSearchNativeGui = {
 };
 const typeScriptSymbolNavigationNativeGui = {
   ...common,
-  tags: "(@REQ-REFACTORKIT-TS-001 or @REQ-REFACTORKIT-TS-002) and @native-ts-symbols and @desktop and @native-gui and not @web",
+  tags: "(@REQ-REFACTORKIT-TS-001 or @REQ-REFACTORKIT-TS-002 or @REQ-REFACTORKIT-TS-003) and @native-ts-symbols and @desktop and @native-gui and not @web",
   worldParameters: targets.desktopTauriWebdriver,
 };
 const typeScriptSymbolNavigationAppImageNativeGui = {
   ...typeScriptSymbolNavigationNativeGui,
   worldParameters: targets.desktopTauriAppImageWebdriver,
+};
+const cSymbolNavigationNativeGui = {
+  ...common,
+  tags: "@REQ-IDE-C-SYMBOL-NAVIGATION-001 and @native-c-symbols and @desktop and @native-gui and not (@native-c-independent-method-catalog or @native-c-cursor or @native-c-cursor-refusal or @native-c-cursor-parallel or @native-mixed-c-typescript or @web)",
+  worldParameters: targets.desktopTauriWebdriver,
+};
+const cSymbolNavigationAppImageNativeGui = {
+  ...cSymbolNavigationNativeGui,
+  worldParameters: targets.desktopTauriAppImageWebdriver,
+};
+const cIndependentMethodCatalogAppImageNativeGui = {
+  ...cSymbolNavigationAppImageNativeGui,
+  tags: "@REQ-IDE-C-SYMBOL-NAVIGATION-001 and @native-c-independent-method-catalog and @desktop and @native-gui and not @web",
+};
+const cCursorNavigationAppImageNativeGui = {
+  ...cSymbolNavigationAppImageNativeGui,
+  tags: "@REQ-IDE-C-SYMBOL-NAVIGATION-001 and @native-c-cursor and @desktop and @native-gui and not @web",
+};
+const cCursorFeedbackAppImageNativeGui = {
+  ...cSymbolNavigationAppImageNativeGui,
+  tags: "@REQ-IDE-C-SYMBOL-NAVIGATION-001 and @native-c-cursor-refusal and @desktop and @native-gui and not @web",
+};
+const cParallelReferenceFamilyAppImageNativeGui = {
+  ...cSymbolNavigationAppImageNativeGui,
+  tags: "@REQ-IDE-C-SYMBOL-NAVIGATION-001 and @native-c-cursor-parallel and @desktop and @native-gui and not @web",
+};
+const mixedCTypeScriptNavigationAppImageNativeGui = {
+  ...cSymbolNavigationAppImageNativeGui,
+  tags: "@REQ-IDE-C-SYMBOL-NAVIGATION-001 and @native-mixed-c-typescript and @desktop and @native-gui and not @web",
+};
+const cLegacyRenameAppImageNativeGui = {
+  ...cSymbolNavigationAppImageNativeGui,
+  tags: "@REQ-IDE-C-MANAGED-RENAME-001 and @native-c-rename-legacy and @desktop and @native-gui and not @web",
+};
+const cManagedRenameAppImageNativeGui = {
+  ...cSymbolNavigationAppImageNativeGui,
+  tags: "@REQ-IDE-C-MANAGED-RENAME-001 and @native-c-rename-authorized and @desktop and @native-gui and not @web",
 };
 
 const javaEntryPointsNativeGui = {
@@ -2503,11 +2665,27 @@ const javaSdkFormatterProfileNativeGui = {
   tags: "@REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001 and @native-java-sdk-formatter-profile and @desktop and @native-gui and not @web",
   worldParameters: targets.desktopTauriWebdriver,
 };
+const javaSavedFileRefactoringAppImageNativeGui = {
+  ...javaSdkFormatterProfileNativeGui,
+  worldParameters: targets.desktopTauriAppImageWebdriver,
+};
 const javaCleanupAppImageNativeGui = {
   ...common,
   tags: [javaSdkFormatterProfileNativeGui, javaBatchCleanupNativeGui, javaGradleBatchCleanupNativeGui]
     .map(({ tags }) => `(${tags})`).join(" or "),
   worldParameters: targets.desktopTauriAppImageWebdriver,
+};
+const javaCleanupGroupSelectionAppImageNativeGui = {
+  ...javaCleanupAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001 and @native-java-batch-group-selection and @desktop and @native-gui and not @web",
+};
+const javaOrderedCleanupAppImageNativeGui = {
+  ...javaCleanupAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001 and @native-java-ordered-cleanup and @desktop and @native-gui and not @web",
+};
+const javaOrderedCleanupProjectStyleAppImageNativeGui = {
+  ...javaCleanupAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001 and @native-java-ordered-cleanup-project-style and @desktop and @native-gui and not @web",
 };
 
 const javaBatchFormatterProfileAppImageNativeGui = {
@@ -2536,6 +2714,10 @@ const javaInlineRefactoringsNativeGui = {
 const javaInlineRefactoringsAppImageNativeGui = {
   ...javaInlineRefactoringsNativeGui,
   worldParameters: targets.desktopTauriAppImageWebdriver,
+};
+const javaGradleInlineMethodAppImageNativeGui = {
+  ...javaInlineRefactoringsAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001 and @native-java-gradle-inline-method and @desktop and @native-gui and not @web",
 };
 const javaInlineMethodUpgradeAppImageNativeGui = {
   ...common,
@@ -2629,6 +2811,11 @@ const javaRefactorKitLspNativeGui = {
   ...common,
   tags: "@REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001 and @native-java-lsp-refactoring and @desktop and @native-gui and not @web",
   worldParameters: targets.desktopTauriWebdriver,
+};
+const javaLspFieldReviewAppImageNativeGui = {
+  ...common,
+  tags: "@REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001 and @native-java-lsp-field-review and @desktop and @native-gui and not @web",
+  worldParameters: targets.desktopTauriAppImageWebdriver,
 };
 
 const javaExtractInterfaceNativeGui = {
@@ -2729,6 +2916,10 @@ const httpRequestFilesNativeGui = {
   tags: "@REQ-IDE-HTTP-CLIENT-001 and @http-request-files and @desktop and @native-gui and not @web",
   worldParameters: targets.desktopTauriWebdriver,
 };
+const httpRequestFilesAppImageNativeGui = {
+  ...httpRequestFilesNativeGui,
+  worldParameters: targets.desktopTauriAppImageWebdriver,
+};
 const httpOAuthAuthorizationNativeGui = {
   ...common,
   tags: "@REQ-IDE-HTTP-CLIENT-001 and @http-oauth-browser and @desktop and @native-gui and not @web",
@@ -2738,6 +2929,11 @@ const httpClientNativeGui = {
   ...common,
   tags: "@REQ-IDE-HTTP-CLIENT-001 and @http-client-native and not @http-request-files and not @http-oauth-browser and @desktop and @native-gui and not @web",
   worldParameters: targets.desktopTauriWebdriver,
+};
+const httpClientWorkbenchAppImageNativeGui = {
+  ...httpClientNativeGui,
+  tags: "@REQ-IDE-HTTP-CLIENT-001 and @http-workbench-continuity and @desktop and @native-gui and not @web",
+  worldParameters: targets.desktopTauriAppImageWebdriver,
 };
 const javaProjectContextGitBranchNativeGui = {
   ...common,
@@ -2779,15 +2975,39 @@ const javaDatabasePlansNativeGui = {
   tags: "@REQ-IDE-JAVA-DATABASE-001 and @native-java-database-plans and @desktop and @native-gui and not @web",
   worldParameters: targets.desktopTauriWebdriver,
 };
+const javaDatabasePlansAppImageNativeGui = {
+  ...javaDatabasePlansNativeGui,
+  worldParameters: targets.desktopTauriAppImageWebdriver,
+};
+const javaSqliteDatabasePlansAppImageNativeGui = {
+  ...javaDatabasePlansAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-DATABASE-001 and @native-java-sqlite-plans and @desktop and @native-gui and not @web",
+};
+const javaPostgresqlDatabasePlansAppImageNativeGui = {
+  ...javaDatabasePlansAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-DATABASE-001 and @native-java-postgresql-plans and @desktop and @native-gui and not @web",
+};
+const javaDatabaseSavepointsAppImageNativeGui = {
+  ...javaDatabasePlansAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-DATABASE-001 and @native-java-database-savepoints and @desktop and @native-gui and not @web",
+};
+const javaDatabaseIndexesAppImageNativeGui = {
+  ...javaDatabasePlansAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-DATABASE-001 and @native-java-database-indexes and @desktop and @native-gui and not @web",
+};
 const javaDatabaseNativeGui = {
   ...common,
-  tags: "@REQ-IDE-JAVA-DATABASE-001 and @java-database-native and not @native-java-database-plans and not @local-valkey-key-browser and @desktop and @native-gui and not @web",
+  tags: "@REQ-IDE-JAVA-DATABASE-001 and @java-database-native and not @native-java-database-plans and not @native-java-sqlite-plans and not @native-java-postgresql-plans and not @native-java-database-savepoints and not @native-java-database-indexes and not @local-valkey-key-browser and @desktop and @native-gui and not @web",
   worldParameters: targets.desktopTauriWebdriver,
 };
 const javaDatabaseWorkbenchAppImageNativeGui = {
   ...common,
   tags: "@REQ-IDE-JAVA-DATABASE-001 and @database-workbench-catalog and @desktop and @native-gui and not @web",
   worldParameters: targets.desktopTauriAppImageWebdriver,
+};
+const javaDatabaseStopAppImageNativeGui = {
+  ...javaDatabaseWorkbenchAppImageNativeGui,
+  tags: `${javaDatabaseWorkbenchAppImageNativeGui.tags} and @database-workbench-stop`,
 };
 const localKeyBrowserAppImageNativeGui = {
   ...common,
@@ -2797,6 +3017,11 @@ const localKeyBrowserAppImageNativeGui = {
 const localRedisBrowserAppImageNativeGui = {
   ...common,
   tags: "@REQ-IDE-DATABASE-KEY-VALUE-001 and @local-redis-key-browser and @desktop and @native-gui and not @web",
+  worldParameters: targets.desktopTauriAppImageWebdriver,
+};
+const localMongoBrowserAppImageNativeGui = {
+  ...common,
+  tags: "@local-mongo-browser and @desktop and @native-gui and not @web",
   worldParameters: targets.desktopTauriAppImageWebdriver,
 };
 const javaDatabaseTransactionAppImageNativeGui = {
@@ -2828,6 +3053,21 @@ const javaProjectModelPackageMoveAppImageNativeGui = {
   ].map(({ tags }) => `(${tags})`).join(" or "),
   worldParameters: targets.desktopTauriAppImageWebdriver,
 };
+const javaNamedModulePackageMoveAppImageNativeGui = {
+  ...common,
+  tags: "@REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001 and @native-java-jpms-package-move and @desktop and @native-gui and not @web",
+  worldParameters: targets.desktopTauriAppImageWebdriver,
+};
+const javaNamedModulePackageReviewOnlyAppImageNativeGui = {
+  ...common,
+  tags: "@REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001 and @native-java-jpms-package-review-only and @desktop and @native-gui and not @web",
+  worldParameters: targets.desktopTauriAppImageWebdriver,
+};
+const javaNamedModulePackageCompilerRefusalAppImageNativeGui = {
+  ...common,
+  tags: "@REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001 and @native-java-jpms-compiler-refusal and @desktop and @native-gui and not @web",
+  worldParameters: targets.desktopTauriAppImageWebdriver,
+};
 const javaGradleProjectModelClassRefactoringNativeGui = {
   ...common,
   tags: "@REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001 and @native-java-gradle-project-model-class-refactoring and @desktop and @native-gui and not @web",
@@ -2837,6 +3077,10 @@ const javaProjectModelClassRefactoringAppImageNativeGui = {
   ...common,
   tags: `(${javaProjectModelClassRefactoringNativeGui.tags}) or (${javaGradleProjectModelClassRefactoringNativeGui.tags})`,
   worldParameters: targets.desktopTauriAppImageWebdriver,
+};
+const javaSafeDeleteTabReconciliationAppImageNativeGui = {
+  ...javaProjectModelClassRefactoringAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001 and @native-java-safe-delete-tab-reconciliation and @desktop and @native-gui and not @web",
 };
 const javaGradleCrossModuleClassMoveAppImageNativeGui = {
   ...common,
@@ -2885,6 +3129,22 @@ const javaDraftLocalRenameAppImageNativeGui = {
 const javaSignatureInspectionAppImageNativeGui = {
   ...javaDraftLocalRenameAppImageNativeGui,
   tags: "@REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001 and @native-java-signature-inspection and @desktop and @native-gui and not @web",
+};
+const javaStaticMemberCompletionAppImageNativeGui = {
+  ...javaSignatureInspectionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-STATIC-COMPLETION-001 and @maven and @desktop and @native-gui and not @web",
+};
+const javaGradleStaticMemberCompletionAppImageNativeGui = {
+  ...javaStaticMemberCompletionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-STATIC-COMPLETION-001 and @gradle and @desktop and @native-gui and not @web",
+};
+const javaEditorAssistanceSwitchingAppImageNativeGui = {
+  ...javaStaticMemberCompletionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-STATIC-COMPLETION-001 and @native-java-assistance-switching and @desktop and @native-gui and not @web",
+};
+const javaMavenStaticCompletionRecoveryAppImageNativeGui = {
+  ...javaStaticMemberCompletionAppImageNativeGui,
+  tags: "@REQ-IDE-JAVA-STATIC-COMPLETION-001 and @native-java-maven-completion-recovery and @desktop and @native-gui and not @web",
 };
 const javaOpenSignatureInspectionAppImageNativeGui = {
   ...javaSignatureInspectionAppImageNativeGui,
@@ -2994,6 +3254,11 @@ const javaPreviewCompatibilityNativeGui = {
 const javaJdtlsRuntimePreferenceNativeGui = {
   ...javaLanguageIntelligenceNativeGui,
   tags: "@REQ-IDE-JAVA-LANGUAGE-001 and @native-java-jdtls-runtime-preference and @desktop and @native-gui and not @web",
+};
+const javaJdtlsCompatiblePathAppImageNativeGui = {
+  ...javaLanguageIntelligenceNativeGui,
+  tags: "@REQ-IDE-JAVA-LANGUAGE-001 and @native-java-jdtls-compatible-path and @desktop and @native-gui and not @web",
+  worldParameters: targets.desktopTauriAppImageWebdriver,
 };
 
 const javaLanguageIntelligenceCoreNativeGui = {
@@ -3132,13 +3397,19 @@ const piWorkspaceAgentAppImageNativeGui = {
 
 const piRealAgentAppImageNativeGui = {
   ...common,
-  tags: "@REQ-PI-WORKSPACE-AGENT-001 and @native-real-pi and not @native-synthetic-lie",
+  tags: "@REQ-PI-WORKSPACE-AGENT-001 and @native-real-pi and not @native-synthetic-lie and not @native-inference-lie",
   worldParameters: targets.desktopTauriAppImageWebdriver,
 };
 
 const piSyntheticLieAppImageNativeGui = {
   ...common,
   tags: "@REQ-PI-WORKSPACE-AGENT-001 and @native-synthetic-lie",
+  worldParameters: targets.desktopTauriAppImageWebdriver,
+};
+
+const piInferenceLieAppImageNativeGui = {
+  ...common,
+  tags: "@REQ-PI-WORKSPACE-AGENT-001 and @native-inference-lie",
   worldParameters: targets.desktopTauriAppImageWebdriver,
 };
 
@@ -3206,10 +3477,19 @@ export {
   implementedDesktopTauriWebdriver,
   desktopTauriWebdriver,
   desktopFileOpenNativeGui,
+  desktopFileOpenAppImageNativeGui,
+  workspaceSwitcherAppImageNativeGui,
+  workspaceFolderOpenAppImageNativeGui,
+  workspaceCloneAppImageNativeGui,
+  xcom2UnrealScriptEditorNativeGui,
+  xcom2UnrealScriptEditorAppImageNativeGui,
+  editorPathIdentityAppImageNativeGui,
   javaSourceFileCreationNativeGui,
   javaLargePackageAppImageNativeGui,
   desktopStartupResponsivenessNativeGui,
   editorRecoveryNativeGui,
+  editorBufferReviewAppImageNativeGui,
+  editorAppImageReplacementNativeGui,
   editorDiskComparisonNativeGui,
   editorDiskComparisonFormatRaceNativeGui,
   editorDiskComparisonFormatRaceAppImageNativeGui,
@@ -3231,6 +3511,15 @@ export {
   workspaceTerminalAppImageNativeGui,
   workspaceTerminalRecoveryAppImageNativeGui,
   workspaceAgentWorkbenchAppImageNativeGui,
+  workspaceAgentConversationHistoryAppImageNativeGui,
+  workspaceAgentConversationFollowUpAppImageNativeGui,
+  workspaceAgentConversationStartAppImageNativeGui,
+  workspaceMultipleHarnessesAppImageNativeGui,
+  workspaceLocalModelTerminalAppImageNativeGui,
+  workspaceLocalModelPresetsAppImageNativeGui,
+  desktopAppearanceAppImageNativeGui,
+  desktopPanelLayoutPreferencesAppImageNativeGui,
+  desktopWorkbenchKeymapAppImageNativeGui,
   workspaceCodexTerminalAppImageNativeGui,
   javaJdiDebuggerNativeGui,
   javaJdiDebuggerAppImageNativeGui,
@@ -3260,6 +3549,10 @@ export {
   javaCompilerAndSourceCreationAppImageNativeGui,
   javaCursorNavigationNativeGui,
   javaCursorNavigationAppImageNativeGui,
+  javaSavedSymbolsAppImageNativeGui,
+  javaGradleSavedSymbolsAppImageNativeGui,
+  javaClosedOverlayNavigationAppImageNativeGui,
+  javaOverlayDefinitionCancellationAppImageNativeGui,
   javaCodeActionsNativeGui,
   javaOnTypeFormattingNativeGui,
   javaJavadocNativeGui,
@@ -3277,6 +3570,9 @@ export {
   javaModularLibraryNavigationNativeGui,
   javaPlatformSourceNativeGui,
   javaProjectContextNativeGui,
+  javaDependencyCyclesAppImageNativeGui,
+  javaDependencyCycleCancellationAppImageNativeGui,
+  javaModuleRelationshipsAppImageNativeGui,
   javaReferenceBackendNativeGui,
   javaReferenceBackendAppImageNativeGui,
   javaCompactSourceNativeGui,
@@ -3318,6 +3614,15 @@ export {
   javaProjectTextSearchNativeGui,
   typeScriptSymbolNavigationNativeGui,
   typeScriptSymbolNavigationAppImageNativeGui,
+  cSymbolNavigationNativeGui,
+  cSymbolNavigationAppImageNativeGui,
+  cIndependentMethodCatalogAppImageNativeGui,
+  cCursorNavigationAppImageNativeGui,
+  cCursorFeedbackAppImageNativeGui,
+  cParallelReferenceFamilyAppImageNativeGui,
+  mixedCTypeScriptNavigationAppImageNativeGui,
+  cLegacyRenameAppImageNativeGui,
+  cManagedRenameAppImageNativeGui,
   javaEntryPointsNativeGui,
   javaDeclaredProjectNativeGui,
   javaDeclaredProjectTestsNativeGui,
@@ -3745,12 +4050,17 @@ export {
   javaJpqlManagedAppImageNativeGui,
   javaJpqlNamedQueryAppImageNativeGui,
   javaSdkFormatterProfileNativeGui,
+  javaSavedFileRefactoringAppImageNativeGui,
   javaCleanupAppImageNativeGui,
+  javaCleanupGroupSelectionAppImageNativeGui,
+  javaOrderedCleanupAppImageNativeGui,
+  javaOrderedCleanupProjectStyleAppImageNativeGui,
   javaBatchFormatterProfileAppImageNativeGui,
   javaExtractMethodNativeGui,
   javaExtractVariableNativeGui,
   javaInlineRefactoringsNativeGui,
   javaInlineRefactoringsAppImageNativeGui,
+  javaGradleInlineMethodAppImageNativeGui,
   javaInlineMethodUpgradeAppImageNativeGui,
   javaParameterObjectAppImageNativeGui,
   javaExtractDelegateAppImageNativeGui,
@@ -3766,6 +4076,7 @@ export {
   javaMakeStaticNativeGui,
   javaMakePublicNativeGui,
   javaRefactorKitLspNativeGui,
+  javaLspFieldReviewAppImageNativeGui,
   javaExtractInterfaceNativeGui,
   javaExtractSuperclassNativeGui,
   javaMoveMemberNativeGui,
@@ -3782,6 +4093,7 @@ export {
   javaDraftImportsRenameNativeGui,
   javaProjectModelClassRefactoringNativeGui,
   httpClientNativeGui,
+  httpClientWorkbenchAppImageNativeGui,
   httpOAuthAuthorizationNativeGui,
   gitWorkspaceNativeGui,
   gitHistoryNativeGui,
@@ -3791,18 +4103,30 @@ export {
   javaProjectContextGitRebaseNativeGui,
   javaGradleProjectContextGitRebaseNativeGui,
   httpRequestFilesNativeGui,
+  httpRequestFilesAppImageNativeGui,
   javaDatabaseNativeGui,
   javaDatabaseWorkbenchAppImageNativeGui,
+  javaDatabaseStopAppImageNativeGui,
   localKeyBrowserAppImageNativeGui,
   localRedisBrowserAppImageNativeGui,
+  localMongoBrowserAppImageNativeGui,
   javaDatabaseTransactionAppImageNativeGui,
   javaDatabasePlansNativeGui,
+  javaDatabasePlansAppImageNativeGui,
+  javaSqliteDatabasePlansAppImageNativeGui,
+  javaPostgresqlDatabasePlansAppImageNativeGui,
+  javaDatabaseSavepointsAppImageNativeGui,
+  javaDatabaseIndexesAppImageNativeGui,
   javaProjectModelPackageMoveNativeGui,
   javaProjectModelPackageMoveCommandPaletteNativeGui,
   javaGradleProjectModelPackageMoveNativeGui,
   javaProjectModelPackageMoveAppImageNativeGui,
+  javaNamedModulePackageMoveAppImageNativeGui,
+  javaNamedModulePackageReviewOnlyAppImageNativeGui,
+  javaNamedModulePackageCompilerRefusalAppImageNativeGui,
   javaGradleProjectModelClassRefactoringNativeGui,
   javaProjectModelClassRefactoringAppImageNativeGui,
+  javaSafeDeleteTabReconciliationAppImageNativeGui,
   javaGradleCrossModuleClassMoveAppImageNativeGui,
   javaReferenceDevelopmentAppImageNativeGui,
   javaGradleClassMoveRecoveryAppImageNativeGui,
@@ -3815,11 +4139,17 @@ export {
   javaUnifiedRenameAppImageNativeGui,
   javaUnifiedRenameRaceAppImageNativeGui,
   javaSignatureInspectionAppImageNativeGui,
+  javaStaticMemberCompletionAppImageNativeGui,
+  javaGradleStaticMemberCompletionAppImageNativeGui,
+  javaEditorAssistanceSwitchingAppImageNativeGui,
+  javaMavenStaticCompletionRecoveryAppImageNativeGui,
   javaOpenSignatureInspectionAppImageNativeGui,
   javaDraftMemberRenameAppImageNativeGui,
   javaMethodRefactoringAppImageNativeGui,
   javaGradleExtractMethodAppImageNativeGui,
   refactorKitJavaImportNativeGui,
+  refactorKitLegacyJavaImportNativeGui,
+  refactorKitCommentJavaImportNativeGui,
   desktopLayoutNativeGui,
   xcom2MachineSettingsTauriHarness,
   xcom2ProjectFoundryTauriHarness,
@@ -3831,6 +4161,7 @@ export {
   javaPreviewCompatibilityNativeGui,
   java27PreviewImportNativeGui,
   javaJdtlsRuntimePreferenceNativeGui,
+  javaJdtlsCompatiblePathAppImageNativeGui,
   javaLanguageIntelligenceCoreNativeGui,
   javaLanguageIntelligenceAppImageNativeGui,
   javaApplicationInputAppImageNativeGui,
@@ -3845,6 +4176,7 @@ export {
   piWorkspaceAgentAppImageNativeGui,
   piRealAgentAppImageNativeGui,
   piSyntheticLieAppImageNativeGui,
+  piInferenceLieAppImageNativeGui,
   idePackagingTauriHarness,
   xcom2ProjectFoundryApplyTauriHarness,
   xcom2ProjectFoundryDestinationConflictTauriHarness,
