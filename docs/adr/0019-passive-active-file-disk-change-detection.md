@@ -1,0 +1,11 @@
+# ADR 0019 — Passive Active-file Disk Change Detection
+
+**Status:** Accepted.
+
+**Context:** Revision-checked saves prevent many overwrites but only explain an external change after a Save attempt. Git, Pi and other tools can change or delete files while a person is editing them. Automatic reload would silently discard drafts or adopt a new save baseline.
+
+**Decision:** Detect disk revision differences through an optional editor-port operation that returns status only. Poll the active file followed by one rotating background tab while the document is visible, serialize inspections, and recheck on focus. Limit each cycle to two inspections, with the next cycle scheduled two seconds after completion. Retain each observation for its open-tab lifetime and present background notices with explicit tab selection for review. Bind results to the current workspace/generation, open-tab lifetime and adapter save-baseline epoch. Native code authorizes the actual main window and registered root, runs bounded hashing off the UI thread and admits only one inspection worker. Never reload, save, acknowledge a new save revision or restore a checkpoint because of detection. Existing explicit comparison/adoption and revision-protected saving retain that authority.
+
+**Alternatives:** A recursive filesystem watcher costs resources and requires separate rename, overflow and lifecycle handling. Timestamp/length-only checks miss same-size content changes. Reading full source text into the renderer for every probe expands the boundary unnecessarily. Silent auto-reload is inconsistent with preserving unsaved edits.
+
+**Consequences:** The scope covers open workspace-relative regular files, not a workspace event stream. Rotating one background tab per cycle bounds work but makes detection latency grow with the number of open tabs and filesystem response time. Polling can miss transient changes and pauses while hidden. Oversized, linked, inaccessible or unstable files report unavailable. Cooperative worker time checks do not interrupt a stalled filesystem call; single-worker admission still prevents unbounded work. Detection is advisory, not a lock, merge facility or replacement for save-conflict checks. Only focused native acceptance can establish the corresponding GUI behavior; it does not establish installer or cross-platform support.

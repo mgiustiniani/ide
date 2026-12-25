@@ -1,0 +1,19 @@
+# ADR 0017 — RefactorKit-First Refactoring and Shared Change Coordination
+
+**Status:** Accepted.
+
+**Context:** A production IDE needs consistent semantic identity, write permission, buffer synchronization and recovery across editor, framework and agent workflows. Independent transformation engines would split those responsibilities. Existing RefactorKit commands have different levels of stability and mutation authority.
+
+**Decision:** Make RefactorKit the primary semantic authority for code intelligence and refactoring. Reuse qualified operations first and develop missing transformation and project-analysis capabilities upstream. Route IDE-mediated refactoring entry points through shared version-bound selection, preview and review, exact-plan Apply, editor reconciliation and provider-supported recovery. LSP actions and agent suggestions can initiate that workflow. Existing qualified JDT LS workflows remain transitional where equivalent RefactorKit support lacks evidence, including bounded open-buffer Java rename. Qualify replacement for each affected target and buffer state before retiring the corresponding provider path. Ordinary typing, templates and version-checked completion insertion stay under editor authority.
+
+**Whole-file changes:** Formatting and import organization use the existing review and transaction boundary. Their target is the exact saved workspace-relative compilation-unit path; inventing a member selector would add false semantic identity. Admission requires the individual managed Java capability and its CLI command. Preserve supported operation subsets, so adding a new IDE action does not invalidate older providers or grant them an unadvertised operation. A missing patch remains a refusal until the provider can distinguish a verified unchanged result from an unsupported target. Keep confirmed applied-file changes with the transaction so rollback can refresh restored editor buffers even when the provider's rollback response omits those paths.
+
+**Provider lifecycle:** CLI plans and transactions are independent of the daemon's retained state. A daemon capability probe or process restart in the same workspace must not retire a reviewed CLI change or its rollback authority. Workspace shutdown retires both, and each CLI operation still validates workspace authority and the exact reviewed artifact before writing.
+
+**Boundaries:** Compiler/language-server and build-tool adapters may supply live diagnostics or project metadata. RefactorKit remains responsible for its canonical semantic model and transformation safety. Build/test/run/debug, database query execution and deployment remain separate services. Proposal-only, refused or context-incomplete capabilities stay non-writable; command presence or user review alone cannot promote them.
+
+**Alternatives:** Implementing a second IDE AST/refactoring engine duplicates responsibility. Applying arbitrary LSP workspace edits or agent patches as semantic refactorings bypasses the common safety workflow. Reusing advertised CLI flags without qualifying their metadata, results and recovery confuses possible invocation with product support.
+
+**Consequences:** Upstream engine readiness is an explicit roadmap dependency. Framework/resource references, unsaved overlays, mixed-language operations and advanced refactorings need individually qualified contracts. Missing capabilities produce clear limitations, not automated textual fallbacks. External agent or Git writes remain concurrent changes requiring snapshot invalidation; this decision does not claim control over all external tools. Delivery priorities and acceptance criteria are maintained only in ARC42 section 1.4.
+
+Implementation and verification are recorded in the [runtime view](../runtime-reference.md) and [verification scope](../arc42/verification/index.md).

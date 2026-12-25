@@ -1,6 +1,6 @@
 # HTTP Client Runtime
 
-Implemented desktop interaction. Behavior, bounds and limitations: [ARC42 section 6.9](../../ARC42.md#69-http-client).
+Implemented desktop interaction. Behavior, bounds and limitations: [ARC42 section 6.9](../runtime-reference.md).
 
 ```mermaid
 sequenceDiagram

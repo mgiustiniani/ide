@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 580" role="img" aria-labelledby="title description">
+  <title id="title">Desktop workbench wireframe</title>
+  <desc id="description">A toolbar with workspace actions above the workbench. A full-height activity rail and a left tool window with File Explorer above Workspace Explorer sit beside the editor and optional Agent dock. The bottom tool window spans the editor and Agent. The status bar sits below the workbench.</desc>
+  <style>
+    text { font-family: system-ui, sans-serif; fill: #253244; font-size: 15px; }
+    .label { font-size: 17px; font-weight: 650; }
+    .caption { fill: #45566d; font-size: 14px; }
+    .rail-label { font-size: 11px; text-anchor: middle; }
+    .frame { stroke: #8d99a9; stroke-width: 1.5; }
+    .divider { fill: none; stroke: #8d99a9; stroke-width: 1.5; }
+  </style>
+
+  <rect x="12" y="12" width="936" height="556" rx="8" fill="#f7f8fa" class="frame"/>
+  <path d="M12 61H948V534H12Z" fill="#edf0f5"/>
+  <path d="M72 61H272V534H72Z" fill="#f9fafb"/>
+  <path d="M272 61H948V386H272Z" fill="#ffffff"/>
+  <path d="M722 61H948V386H722Z" fill="#f3f5f8"/>
+  <path d="M272 386H948V534H272Z" fill="#f9fafb"/>
+  <path d="M12 61H948M12 534H948M72 61V534M272 61V534M722 61V386M272 386H948" class="divider"/>
+
+  <text x="33" y="43" class="label">Toolbar</text>
+  <rect x="725" y="22" width="202" height="28" rx="4" fill="#ffffff" class="frame"/>
+  <text x="739" y="41" class="caption">Workspace actions</text>
+  <rect x="17" y="71" width="50" height="30" rx="4" fill="#dce9fc"/>
+  <rect x="17" y="75" width="2" height="22" rx="1" fill="#2563eb"/>
+  <text x="42" y="90" class="rail-label">Files</text>
+  <text x="42" y="124" class="rail-label">Search</text>
+  <text x="42" y="157" class="rail-label">Git</text>
+  <text x="42" y="190" class="rail-label">Structure</text>
+  <text x="42" y="223" class="rail-label">Navigation</text>
+  <text x="42" y="256" class="rail-label">Run</text>
+  <text x="42" y="289" class="rail-label">Project</text>
+  <path d="M17 496H67" class="divider"/>
+  <text x="42" y="520" class="rail-label">Agent</text>
+
+  <text x="93" y="95" class="label">Files</text>
+  <text x="93" y="125" class="caption">File Explorer</text>
+  <path d="M93 153H220M108 180H204M108 207H229M123 234H203M93 261H184" stroke="#b2bdca" stroke-width="5" stroke-linecap="round"/>
+  <path d="M72 366H272" class="divider"/>
+  <text x="93" y="395" class="caption">Workspace Explorer</text>
+  <rect x="84" y="410" width="172" height="30" rx="4" fill="#dce9fc"/>
+  <text x="93" y="430" class="caption">Current workspace</text>
+  <text x="93" y="462" class="caption">Other workspaces</text>
+
+  <rect x="292" y="77" width="166" height="34" rx="4" fill="#edf0f5" class="frame"/>
+  <text x="306" y="99">Editor tabs</text>
+  <text x="292" y="146" class="label">Editor</text>
+  <path d="M295 175H466M314 200H555M314 225H478M332 250H601M314 275H507M295 300H394" stroke="#b2bdca" stroke-width="5" stroke-linecap="round"/>
+
+  <text x="743" y="95" class="label">AI Workbench</text>
+  <text x="743" y="121" class="caption">Optional Agent dock</text>
+  <rect x="743" y="144" width="183" height="215" rx="4" fill="#ffffff" class="frame"/>
+
+  <text x="292" y="420" class="label">Bottom tool window</text>
+  <text x="292" y="448" class="caption">Terminal, Problems, HTTP, Database</text>
+  <path d="M295 478H481M295 501H592" stroke="#b2bdca" stroke-width="5" stroke-linecap="round"/>
+  <text x="33" y="556" class="caption">Status bar</text>
+</svg>

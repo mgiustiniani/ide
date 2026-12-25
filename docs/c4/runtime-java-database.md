@@ -1,6 +1,6 @@
 # Java Database Runtime Interaction
 
-This sequence describes the implemented desktop JDBC session. Connecting, executing SQL, estimating a plan and changing transaction state each require an explicit action.
+This sequence describes the implemented desktop JDBC session. Connecting, reading table indexes, executing SQL, estimating a plan and changing transaction state each require an explicit action.
 
 ```mermaid
 sequenceDiagram
@@ -27,12 +27,36 @@ sequenceDiagram
     Adapter-->>Controller: Validate limits and identity
     Controller-->>Panel: Show schema and auto-commit state
 
+    opt Inspect indexes for a table in the schema view
+        Developer->>Panel: Choose Inspect indexes on the table
+        Panel->>Controller: Select the captured table
+        Controller->>Adapter: Submit the table and session identity
+        Adapter->>Rust: Correlated index metadata command
+        Rust->>JDK: Reserve the existing worker for a metadata read
+        JDK->>Driver: Read JDBC index metadata for the captured table
+        Driver-->>JDK: Return ordered index columns and supported metadata
+        JDK-->>Rust: Bounded index metadata
+        Rust-->>Adapter: Verify table and active session
+        Adapter-->>Controller: Verify response identity
+        Controller-->>Panel: Show indexes while preserving SQL, result and transaction
+    end
+
     Developer->>Panel: Begin transaction
     Panel->>Controller: Disable auto-commit explicitly
     Controller->>Rust: Scoped transaction command through adapter
     Rust->>JDK: Reserve worker and request begin
     JDK->>Driver: setAutoCommit(false) on existing connection
     JDK-->>Panel: Confirm manual mode through native adapter/controller
+
+    opt Savepoint support on the current JDBC connection
+        Developer->>Panel: Create a savepoint or confirm an action on a selected one
+        Panel->>Controller: Submit the current session and selected savepoint identity
+        Controller->>Rust: Scoped transaction command through adapter
+        Rust->>JDK: Reserve the worker and check the current savepoint list
+        JDK->>Driver: Create, roll back to or release the JDBC savepoint
+        JDK-->>Rust: Report outcome and remaining savepoints
+        Rust-->>Panel: Confirm the matching identity and retain manual-transaction protection
+    end
 
     Developer->>Panel: Open schema suggestions for a captured SQL selection
     Panel->>Panel: Filter captured current-catalog metadata and quote identifiers
@@ -56,10 +80,16 @@ sequenceDiagram
         Developer->>Panel: Review SQL and bindings; Estimate plan
         Controller->>Rust: Dedicated estimated-plan request through adapter
         Rust->>JDK: Reserve same worker; send SQL and bindings
-        JDK->>Driver: Verify supported H2 provider and live REGULAR mode
+        JDK->>Driver: Verify the supported H2, SQLite or PostgreSQL driver and connection settings
         JDK->>JDK: Admit one statement and refuse ANALYZE or multiple submissions
-        JDK->>Driver: Prepare EXPLAIN PLAN FOR with typed bindings
+        opt PostgreSQL manual transaction
+            JDK->>Driver: Create a private savepoint for estimation
+        end
+        JDK->>Driver: Prepare the dialect's estimate command with typed bindings
         Driver->>DB: Request estimated plan on existing connection
+        opt PostgreSQL manual transaction
+            JDK->>Driver: Roll back to and release the private savepoint
+        end
         JDK-->>Panel: Correlated bounded plan and current session state
         Note over Panel,DB: Keep SQL, bindings and manual work; no fallback to ordinary execution
     end
@@ -84,6 +114,11 @@ sequenceDiagram
     opt Stop during startup or a running operation
         Developer->>Panel: Stop and disconnect
         Controller->>Rust: Stop captured session or connection request
+        opt Startup Stop cannot be confirmed
+            Controller-->>Panel: Keep the original request pending and block transitions
+            Developer->>Panel: Retry Stop
+            Controller->>Rust: Stop the same connection request
+        end
         Rust->>JDK: Request process termination, then enforce bounded exit
         Rust-->>Panel: Confirm worker exit; database outcome unknown
         Panel->>Panel: Keep SQL/parameters for review; clear credentials
@@ -97,6 +132,6 @@ sequenceDiagram
     Rust-->>Panel: Confirm disconnect or report unknown outcome
 ```
 
-The panel remains mounted across bottom tool-window changes. Workspace/close guards refuse transitions while the worker is busy or submitted manual work remains. Cleanup cannot silently authorize rollback of pending work. The native workspace activation check runs before root authority changes; a request's UI generation is correlation data, while the native activation generation and workspace binding determine session ownership.
+The panel remains mounted across bottom tool-window changes. Workspace and close guards refuse transitions while the worker is busy or the manual transaction has submitted work or a live savepoint. Cleanup requires explicit consent to roll back pending work. The native workspace activation check runs before root authority changes. The request's UI generation correlates the reply, and the native activation generation and workspace binding determine session ownership.
 
-The statement counter is conservative and includes reads, estimated-plan requests and failed attempts. It is not a database change detector. DDL may cause an implicit commit, according to the driver's metadata. Stop, a timeout, transport failure or failed transaction control closes the session without claiming a confirmed database outcome. Stop attempts bounded orderly process termination before forcing exit; database durability settings still apply. A stop that arrives before its queued connection request is handled prevents that request from opening a worker. Late SQL/startup replies cannot replace the stopped state. The person must check database state before retrying. Limits, lifecycle behavior, verification scope and unavailable workflows are maintained in [ARC42 section 6.10](../../ARC42.md#610-database-workbench).
+The statement counter is conservative and includes reads, estimated-plan requests and failed attempts. DDL may cause an implicit commit, according to the driver's metadata. A driver refusal during rollback to or release of a savepoint clears the available savepoints and leaves the full transaction controls available if the connection remains usable. Stop, a timeout, transport failure or a failed full transaction boundary closes the session and leaves the database outcome unconfirmed. Stop attempts bounded orderly process termination before forcing exit; database durability settings still apply. A stop that arrives before its queued connection request is handled prevents that request from opening a worker. Late SQL/startup replies cannot replace the stopped state. The person must check database state before retrying. Limits, lifecycle behavior, verification scope and unavailable workflows are maintained in [ARC42 section 6.10](../runtime-reference.md).
