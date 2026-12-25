@@ -182,4 +182,8 @@ its context, decision, and consequences. This chapter is the authoritative index
 |Native Git worktree listing and agent activity status
 |Accepted
 
+|link:../../adr/0044-reattach-live-workspace-terminals-on-renderer-reload.adoc[0044]
+|Reattach live workspace terminals on renderer reload
+|Accepted
+
 |===

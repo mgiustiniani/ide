@@ -93,7 +93,7 @@ NOTE: TODO (Screenshot): capture `images/07-git-review.png`, `images/08-http-cli
 Toggle **Agent** on the right side of the workbench to:
 
 * Attach to the workspace-scoped **Pi** terminal session (docked or detached).
-* Launch discovered terminal agents inside bounded workspace PTYs and monitor live observed activity (`Working`, `Idle`, `Exited`, `Stopped`, `Failed`, plus background `Finished` badges).
+* Launch discovered terminal agents inside bounded workspace PTYs and monitor live observed activity (`Working`, `Idle`, `Exited`, `Stopped`, `Failed`, plus background `Finished` badges). On Linux, live terminal and agent sessions reattach automatically after a renderer reload within the same workspace with replay of the retained transcript; re-enable trust before sending new input or starting new processes.
 * Browse saved **Codex App Server** conversations and send authorized read-only turns.
 * Configure a per-launch loopback **Synapse-LIE** model profile for Pi.
 

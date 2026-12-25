@@ -1,0 +1,35 @@
+= ADR 0044 — Reattach Live Workspace Terminals on Renderer Reload
+
+**Status:** Accepted.
+
+== Context
+
+Previously, `linux::Sessions::claim` stopped and cleared all PTY sessions
+whenever a renderer's random `client_id` changed — including after a renderer
+reload within the exact same workspace. Replacing Herdr's persistent session
+experience requires surviving UI reloads without weakening workspace-switch
+isolation or stale-client revocation.
+
+== Decision
+
+1. Make `Session.context` internally mutable (`Mutex<Context>`) and add
+   `linux::Sessions::reattach(binding, context)` exposed via the Tauri command
+   `reattach_workspace_terminals`.
+2. When the requesting context matches the **same authorized workspace
+   binding**, `reattach` keeps live sessions running, rotates `registry.owner`
+   and every session's `context` to the new `client_id` (immediately rejecting
+   stale pre-reload requests), and returns bounded replay snapshots (`reset:
+   true`, from cursor `0`).
+3. When the workspace differs or no owner exists, `reattach` stops and clears
+   all prior sessions before assigning ownership.
+4. `WorkspaceTerminalController.setContext` invokes optional `port.reattach`
+   before `port.capabilities`, preserving `trusted: false` until the user
+   explicitly re-trusts input/launches in the reloaded renderer.
+
+== Consequences
+
+* Live shells and agent PTYs survive renderer reloads in the same workspace
+  with bounded output replay and immediate polling resumption.
+* Cross-workspace switches continue to terminate prior sessions cleanly.
+* Explicit `dispose()` / workspace switches and full desktop application
+  exits still shut down owned processes as before.
