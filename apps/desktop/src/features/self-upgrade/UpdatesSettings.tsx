@@ -8,19 +8,21 @@ const STORAGE_KEY = "ide:self-upgrade:preferences";
 interface StoredPreferences {
   channel: ReleaseChannel;
   manifestSource: string;
+  allowInsecureLanHttp: boolean;
 }
 
 function loadPreferences(): StoredPreferences {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { channel: "preview", manifestSource: "" };
+    if (!raw) return { channel: "preview", manifestSource: "", allowInsecureLanHttp: false };
     const parsed = JSON.parse(raw) as Partial<StoredPreferences>;
     return {
       channel: parsed.channel === "stable" ? "stable" : "preview",
       manifestSource: typeof parsed.manifestSource === "string" ? parsed.manifestSource : "",
+      allowInsecureLanHttp: parsed.allowInsecureLanHttp === true,
     };
   } catch {
-    return { channel: "preview", manifestSource: "" };
+    return { channel: "preview", manifestSource: "", allowInsecureLanHttp: false };
   }
 }
 
@@ -36,6 +38,7 @@ export function UpdatesSettings({ port }: { port: SelfUpgradePort }) {
   const initial = loadPreferences();
   const [channel, setChannel] = useState<ReleaseChannel>(initial.channel);
   const [manifestSource, setManifestSource] = useState(initial.manifestSource);
+  const [allowInsecureLanHttp, setAllowInsecureLanHttp] = useState(initial.allowInsecureLanHttp);
   const [checking, setChecking] = useState(false);
   const [result, setResult] = useState<UpdateCheckResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -46,7 +49,7 @@ export function UpdatesSettings({ port }: { port: SelfUpgradePort }) {
       setError("Enter an absolute manifest file path or an HTTPS URL.");
       return;
     }
-    savePreferences({ channel, manifestSource: trimmed });
+    savePreferences({ channel, manifestSource: trimmed, allowInsecureLanHttp });
     setChecking(true);
     setError(null);
     setResult(null);
@@ -54,6 +57,7 @@ export function UpdatesSettings({ port }: { port: SelfUpgradePort }) {
       const checked = await port.checkForUpdate({
         channel,
         manifestSource: trimmed,
+        allowInsecureLanHttp,
       });
       setResult(checked);
     } catch (reason) {
@@ -108,7 +112,7 @@ export function UpdatesSettings({ port }: { port: SelfUpgradePort }) {
           <input
             type="text"
             aria-label="Manifest URL or local path"
-            placeholder="https://updates.example.invalid/channels/preview.json"
+            placeholder="http://192.168.5.161:<port>/channels/preview.json"
             value={manifestSource}
             disabled={checking}
             onChange={(event) => setManifestSource(event.target.value)}
@@ -116,6 +120,17 @@ export function UpdatesSettings({ port }: { port: SelfUpgradePort }) {
           />
         </label>
       </div>
+
+      <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
+        <input
+          type="checkbox"
+          checked={allowInsecureLanHttp}
+          disabled={checking}
+          onChange={(event) => setAllowInsecureLanHttp(event.target.checked)}
+        />
+        Allow plain HTTP for private LAN IP addresses only (e.g. 192.168.x.x); public HTTP remains
+        blocked. Always verify SHA-256 / signature before applying.
+      </label>
 
       <div className="flex flex-wrap items-center gap-2">
         <Button

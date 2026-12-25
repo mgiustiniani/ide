@@ -21,9 +21,11 @@ export interface ReleaseManifest {
 }
 
 export interface UpdateCheckRequest {
-  /** Absolute local path or HTTPS (or loopback HTTP) URL to a channel manifest JSON. */
+  /** Absolute local path, HTTPS URL, loopback HTTP URL, or (with opt-in) private LAN HTTP URL. */
   manifestSource: string;
   channel: ReleaseChannel;
+  /** Explicit opt-in allowing plain HTTP only for private LAN IP ranges (RFC 1918 / ULA / link-local). */
+  allowInsecureLanHttp?: boolean;
 }
 
 export interface UpdateCheckResult {
