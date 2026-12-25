@@ -49,6 +49,7 @@ it("checks a manifest explicitly and displays digest, signature presence, and ap
   expect(port.checkForUpdate).toHaveBeenCalledWith({
     channel: "preview",
     manifestSource: "/tmp/releases/channels/preview.json",
+    allowInsecureLanHttp: false,
   });
   expect(screen.getByRole("status").textContent).toContain("Update available: 0.2.0-preview");
   expect(screen.getByText(/Present \(verify with your PKI hook/)).toBeDefined();

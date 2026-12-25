@@ -53,6 +53,8 @@ pub struct ReleaseManifest {
 pub struct UpdateCheckRequest {
     pub manifest_source: String,
     pub channel: ReleaseChannel,
+    #[serde(default)]
+    pub allow_insecure_lan_http: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -80,12 +82,24 @@ fn is_loopback_host(url: &Url) -> bool {
     }
 }
 
+fn is_private_lan_ip(url: &Url) -> bool {
+    match url.host() {
+        Some(url::Host::Ipv4(ip)) => ip.is_private() || ip.is_link_local() || ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => {
+            ip.is_loopback()
+                || (ip.segments()[0] & 0xfe00) == 0xfc00
+                || (ip.segments()[0] & 0xffc0) == 0xfe80
+        }
+        _ => false,
+    }
+}
+
 enum ManifestSource {
     LocalPath(String),
     HttpUrl(Url),
 }
 
-fn classify_source(raw: &str) -> Result<ManifestSource, String> {
+fn classify_source(raw: &str, allow_insecure_lan_http: bool) -> Result<ManifestSource, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.len() > 4096 || trimmed.contains('\0') {
         return Err("Provide an absolute manifest file path or an HTTPS URL.".into());
@@ -99,8 +113,18 @@ fn classify_source(raw: &str) -> Result<ManifestSource, String> {
         match url.scheme() {
             "https" => Ok(ManifestSource::HttpUrl(url)),
             "http" if is_loopback_host(&url) => Ok(ManifestSource::HttpUrl(url)),
-            "http" => Err("Remote HTTP manifest URLs are rejected; use HTTPS or loopback HTTP.".into()),
-            _ => Err("Unsupported manifest URL scheme; use HTTPS, loopback HTTP, or an absolute file path.".into()),
+            "http" if allow_insecure_lan_http && is_private_lan_ip(&url) => {
+                Ok(ManifestSource::HttpUrl(url))
+            }
+            "http" if allow_insecure_lan_http => Err(
+                "Plain HTTP is allowed only for loopback or private LAN IP addresses (e.g. 192.168.x.x)."
+                    .into(),
+            ),
+            "http" => Err(
+                "Remote HTTP manifest URLs require HTTPS, or enable the private LAN HTTP opt-in for RFC 1918 addresses."
+                    .into(),
+            ),
+            _ => Err("Unsupported manifest URL scheme; use HTTPS, loopback HTTP, private LAN HTTP (opt-in), or an absolute file path.".into()),
         }
     } else if Path::new(trimmed).is_absolute() {
         Ok(ManifestSource::LocalPath(trimmed.to_owned()))
@@ -217,7 +241,7 @@ pub async fn check_for_ide_update(
     request: UpdateCheckRequest,
 ) -> Result<UpdateCheckResult, String> {
     let source_text = request.manifest_source.trim().to_owned();
-    let source = classify_source(&source_text)?;
+    let source = classify_source(&source_text, request.allow_insecure_lan_http)?;
     let bytes = match source {
         ManifestSource::LocalPath(path) => {
             super::blocking::run(move || read_local_manifest(&path)).await?
@@ -252,13 +276,17 @@ mod tests {
 
     #[test]
     fn validates_sources_and_rejects_remote_plaintext_http() {
-        assert!(classify_source("/tmp/preview.json").is_ok());
-        assert!(classify_source("https://updates.example.invalid/channels/stable.json").is_ok());
-        assert!(classify_source("http://127.0.0.1:8080/channels/preview.json").is_ok());
-        assert!(classify_source("http://updates.example.invalid/channels/stable.json").is_err());
-        assert!(classify_source("file:///tmp/preview.json").is_err());
-        assert!(classify_source("relative/preview.json").is_err());
-        assert!(classify_source("https://user:pass@updates.example.invalid/a.json").is_err());
+        assert!(classify_source("/tmp/preview.json", false).is_ok());
+        assert!(classify_source("https://updates.example.invalid/channels/stable.json", false).is_ok());
+        assert!(classify_source("http://127.0.0.1:8080/channels/preview.json", false).is_ok());
+        assert!(classify_source("http://192.168.5.161:8080/channels/preview.json", false).is_err());
+        assert!(classify_source("http://192.168.5.161:8080/channels/preview.json", true).is_ok());
+        assert!(classify_source("http://10.0.0.5/channels/preview.json", true).is_ok());
+        assert!(classify_source("http://8.8.8.8/channels/stable.json", true).is_err());
+        assert!(classify_source("http://updates.example.invalid/channels/stable.json", true).is_err());
+        assert!(classify_source("file:///tmp/preview.json", true).is_err());
+        assert!(classify_source("relative/preview.json", true).is_err());
+        assert!(classify_source("https://user:pass@updates.example.invalid/a.json", true).is_err());
     }
 
     #[test]

@@ -33,7 +33,9 @@ unsigned artifacts.
 * Live S3 upload and PKI signature endpoints remain explicit opt-in parameters;
   nothing simulates a remote server when offline.
 * An in-IDE **Settings → Updates** read-only check (`check_for_ide_update`)
-  validates schema v1 manifests from an explicit local path, HTTPS URL, or
-  loopback HTTP URL without performing background downloads or in-place
+  validates schema v1 manifests from an explicit local path, HTTPS URL,
+  loopback HTTP URL, or (only with explicit `allowInsecureLanHttp` opt-in) a
+  private LAN IP (`RFC 1918`, link-local, or IPv6 ULA; public plaintext HTTP
+  remains rejected) without performing background downloads or in-place
   replacement. Applying the AppImage remains an explicit `apply-update.mjs --apply`
   step after closing the IDE.

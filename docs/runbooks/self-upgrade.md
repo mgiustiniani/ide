@@ -7,7 +7,7 @@
 ## Components Used
 
 - **Builder:** `scripts/ubuntu24-appimage.Containerfile` (`podman`) + `scripts/check-linux-package-glibc.mjs`
-- **In-IDE check:** **Settings → Updates** invokes the read-only `check_for_ide_update` command against an explicit local manifest path, HTTPS URL, or loopback HTTP URL, displaying digest, `glibcMax`, and signature presence without performing background downloads.
+- **In-IDE check:** **Settings → Updates** invokes the read-only `check_for_ide_update` command against an explicit local manifest path, HTTPS URL, loopback HTTP URL, or (with the explicit private-LAN opt-in checkbox) an RFC 1918 HTTP address such as `http://192.168.5.161:<port>/channels/preview.json`, displaying digest, `glibcMax`, and signature presence without performing background downloads. Public plaintext HTTP remains blocked.
 - **Storage (`magrathea/objectstorage`):** S3-compatible bucket storing immutable versioned AppImage binaries and channel manifests
 - **Signing (`magrathea/pki`):** optional external signer hook producing detached manifest signatures
 - **Channel pointer (`magrathea/registry` semantics):** atomic `channels/preview.json` and `channels/stable.json` updates
