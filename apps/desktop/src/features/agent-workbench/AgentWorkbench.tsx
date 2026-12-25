@@ -5,6 +5,7 @@ import { Button } from "@ide/ui";
 import type { AgentHarnessLaunchPort, AgentHarnessLaunchSnapshot, AgentHarnessSessionsPort } from "@ide/web-core/ports";
 import { AgentHarnessSessionList } from "./AgentHarnessSessionList";
 import { AgentHarnessConversations } from "./AgentHarnessConversations";
+import { LocalModelHealthIndicator } from "./LocalModelHealthIndicator";
 import { LocalModelLaunchForm } from "./LocalModelLaunchForm";
 import type { LocalModelPresetStore } from "./localModelPresets";
 
@@ -159,6 +160,7 @@ export function AgentWorkbench({ launcher, sessions, localModelProfiles, workspa
   }
 
   const showConfiguration = ready && configuration && configurationIsCurrent(configuration, state);
+  const localModelHarness = harnesses.find((item) => item.configuration === "local-model");
   return (
     <section aria-label="AI Workbench" className="flex h-full min-h-0 flex-col">
       <div aria-label="Terminal agents" className="border-b border-[var(--border-default)] bg-[var(--surface-header)] p-2 text-xs">
@@ -198,6 +200,22 @@ export function AgentWorkbench({ launcher, sessions, localModelProfiles, workspa
               ))}
             </div>
           )}
+        {ready && state.availability === "available" && state.authorized && localModelHarness && launcher.discoverModels ? (
+          <LocalModelHealthIndicator
+            disabled={Boolean(state.refreshing)}
+            inspect={async (port) => {
+              const snapshot = launcher.getSnapshot();
+              if (!launcher.discoverModels || !current() || !sameAuthority(state, snapshot)) {
+                throw new Error("The workspace state changed. Retry the endpoint check.");
+              }
+              const models = await launcher.discoverModels(localModelHarness.id, port, snapshot);
+              if (!current() || !sameAuthority(state, launcher.getSnapshot())) {
+                throw new Error("The workspace state changed. Retry the endpoint check.");
+              }
+              return models;
+            }}
+          />
+        ) : null}
         {showConfiguration && configuration && launcher.discoverModels && <LocalModelLaunchForm
           key={configuration.id}
           canDiscover={!state.refreshing}
