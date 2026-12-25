@@ -98,7 +98,7 @@ See link:../../c4/agent-workbench-components.md[C4 Agent Workbench Components].
 |Rust owns the workspace PTY and process; docked and detached views attach to it. Pi owns tools, history, and model selection.
 
 |Workbench terminal
-|Workspace terminal service owns process and bounded transcript; harness contribution supplies discovery and launch config.
+|Workspace terminal service owns process and bounded transcript; harness contribution supplies discovery and launch config. Retained agent sessions expose observed `working`/`idle`/`exited`/`stopped`/`failed` activity and unseen background exits.
 
 |Structured conversation
 |Workbench owns view and draft; native service admits/retires requests; Codex App Server owns saved history and read-only turns.
