@@ -63,7 +63,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends --yes \
-            build-essential curl file patchelf wget \
+            build-essential curl desktop-file-utils file patchelf wget \
             libayatana-appindicator3-dev librsvg2-dev libssl-dev \
             libwebkit2gtk-4.1-dev libxdo-dev
 
@@ -76,11 +76,44 @@ jobs:
       - name: Install JavaScript dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Prepare the pinned Linux AppImage runtime
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          runtime="$RUNNER_TEMP/ide-appimage-runtime-x86_64"
+          node scripts/linux-appimage-runtime.mjs prepare "$runtime"
+          printf 'LDAI_RUNTIME_FILE=%s\n' "$runtime" >> "$GITHUB_ENV"
+
       - name: Build the release package
         env:
           APPLE_SIGNING_IDENTITY: ${{ matrix.signing-identity }}
           APPIMAGE_EXTRACT_AND_RUN: '1'
         run: pnpm --filter @ide/desktop tauri build --ci --target ${{ matrix.target }} --bundles ${{ matrix.bundle }} -- --locked
+
+      - name: Verify the Linux release package ABI and user installation
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          RUST_TARGET: ${{ matrix.target }}
+        run: |
+          shopt -s nullglob
+          packages=("apps/desktop/src-tauri/target/$RUST_TARGET/release/bundle/appimage/"*.AppImage)
+          if [[ ${#packages[@]} -ne 1 ]]; then
+            echo 'Expected exactly one AppImage from the Linux build.' >&2
+            exit 1
+          fi
+          package=$(realpath "${packages[0]}")
+          node scripts/linux-appimage-runtime.mjs verify "$LDAI_RUNTIME_FILE" "$package"
+          inspection=$(mktemp -d)
+          trap 'rm -rf -- "$inspection"' EXIT
+          (cd "$inspection" && "$package" --appimage-extract > /dev/null)
+          pnpm verify:linux-package:glibc "$inspection/squashfs-root" 2.39
+          test -x "$inspection/squashfs-root/usr/bin/xcom2-setup"
+          export XDG_DATA_HOME="$inspection/user data"
+          export APPIMAGE_EXTRACT_AND_RUN=1
+          (cd "$inspection" && "$package" --install-appimage)
+          cmp -- "$package" "$XDG_DATA_HOME/paranoid-ide-appimage/Paranoid IDE.AppImage"
+          desktop-file-validate "$XDG_DATA_HOME/applications/com.ide.desktop.desktop"
 
       - name: Upload the release package
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

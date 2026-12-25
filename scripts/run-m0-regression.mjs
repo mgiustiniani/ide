@@ -47,12 +47,17 @@ export function regressionPlan(suite = "core") {
     {
       name: "rust",
       command: "cargo",
+      // The library tests share process-wide workspace, terminal and metadata-supervisor
+      // registries. They run serially so a shared mutex cannot poison another test's result;
+      // see ARC42 section 11.
       arguments: [
         "test",
         "--manifest-path",
         "apps/desktop/src-tauri/Cargo.toml",
         "--locked",
         "--lib",
+        "--",
+        "--test-threads=1",
       ],
       timeoutMs: 600_000,
     },

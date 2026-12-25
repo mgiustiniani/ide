@@ -39,12 +39,21 @@ const supportedProfiles = new Set([
   "implementedDesktopTauriWebdriver",
   "desktopTauriWebdriver",
   "desktopFileOpenNativeGui",
+  "desktopFileOpenAppImageNativeGui",
+  "workspaceSwitcherAppImageNativeGui",
+  "workspaceFolderOpenAppImageNativeGui",
+  "workspaceCloneAppImageNativeGui",
+  "xcom2UnrealScriptEditorNativeGui",
+  "xcom2UnrealScriptEditorAppImageNativeGui",
+  "editorPathIdentityAppImageNativeGui",
   "javaSourceFileCreationNativeGui",
   "javaLargePackageAppImageNativeGui",
   "javaCompilerAndSourceCreationAppImageNativeGui",
   "desktopStartupResponsivenessNativeGui",
   "editorRecoveryNativeGui",
   "editorDiskComparisonNativeGui",
+  "editorBufferReviewAppImageNativeGui",
+  "editorAppImageReplacementNativeGui",
   "editorDiskComparisonFormatRaceNativeGui",
   "editorDiskComparisonFormatRaceAppImageNativeGui",
   "editorExternalChangesNativeGui",
@@ -65,6 +74,15 @@ const supportedProfiles = new Set([
   "workspaceTerminalAppImageNativeGui",
   "workspaceTerminalRecoveryAppImageNativeGui",
   "workspaceAgentWorkbenchAppImageNativeGui",
+  "workspaceAgentConversationHistoryAppImageNativeGui",
+  "workspaceAgentConversationFollowUpAppImageNativeGui",
+  "workspaceAgentConversationStartAppImageNativeGui",
+  "workspaceMultipleHarnessesAppImageNativeGui",
+  "workspaceLocalModelTerminalAppImageNativeGui",
+  "workspaceLocalModelPresetsAppImageNativeGui",
+  "desktopAppearanceAppImageNativeGui",
+  "desktopPanelLayoutPreferencesAppImageNativeGui",
+  "desktopWorkbenchKeymapAppImageNativeGui",
   "workspaceCodexTerminalAppImageNativeGui",
   "javaJdiDebuggerNativeGui",
   "javaJdiDebuggerAppImageNativeGui",
@@ -93,6 +111,10 @@ const supportedProfiles = new Set([
   "javaApplicationInputNativeGui",
   "javaCursorNavigationNativeGui",
   "javaCursorNavigationAppImageNativeGui",
+  "javaSavedSymbolsAppImageNativeGui",
+  "javaGradleSavedSymbolsAppImageNativeGui",
+  "javaClosedOverlayNavigationAppImageNativeGui",
+  "javaOverlayDefinitionCancellationAppImageNativeGui",
   "javaCodeActionsNativeGui",
   "javaOnTypeFormattingNativeGui",
   "javaJavadocNativeGui",
@@ -108,12 +130,16 @@ const supportedProfiles = new Set([
   "javaLocalRenameNativeGui",
   "javaLanguageIntelligenceNativeGui",
   "javaJdtlsRuntimePreferenceNativeGui",
+  "javaJdtlsCompatiblePathAppImageNativeGui",
   "javaSearchEverywhereNativeGui",
   "javaTemplatesNativeGui",
   "javaLibraryNavigationNativeGui",
   "javaModularLibraryNavigationNativeGui",
   "javaPlatformSourceNativeGui",
   "javaProjectContextNativeGui",
+  "javaDependencyCyclesAppImageNativeGui",
+  "javaDependencyCycleCancellationAppImageNativeGui",
+  "javaModuleRelationshipsAppImageNativeGui",
   "javaReferenceBackendNativeGui",
   "javaReferenceBackendAppImageNativeGui",
   "javaCompactSourceNativeGui",
@@ -168,6 +194,15 @@ const supportedProfiles = new Set([
   "javaProjectTextSearchNativeGui",
   "typeScriptSymbolNavigationNativeGui",
   "typeScriptSymbolNavigationAppImageNativeGui",
+  "cSymbolNavigationNativeGui",
+  "cSymbolNavigationAppImageNativeGui",
+  "cIndependentMethodCatalogAppImageNativeGui",
+  "cCursorNavigationAppImageNativeGui",
+  "cCursorFeedbackAppImageNativeGui",
+  "cParallelReferenceFamilyAppImageNativeGui",
+  "mixedCTypeScriptNavigationAppImageNativeGui",
+  "cLegacyRenameAppImageNativeGui",
+  "cManagedRenameAppImageNativeGui",
   "javaEntryPointsNativeGui",
   "javaDeclaredProjectNativeGui",
   "javaDeclaredProjectTestsNativeGui",
@@ -582,12 +617,17 @@ const supportedProfiles = new Set([
   "javaJpqlManagedAppImageNativeGui",
   "javaJpqlNamedQueryAppImageNativeGui",
   "javaSdkFormatterProfileNativeGui",
+  "javaSavedFileRefactoringAppImageNativeGui",
   "javaCleanupAppImageNativeGui",
+  "javaCleanupGroupSelectionAppImageNativeGui",
+  "javaOrderedCleanupAppImageNativeGui",
+  "javaOrderedCleanupProjectStyleAppImageNativeGui",
   "javaBatchFormatterProfileAppImageNativeGui",
   "javaExtractMethodNativeGui",
   "javaExtractVariableNativeGui",
   "javaInlineRefactoringsNativeGui",
   "javaInlineRefactoringsAppImageNativeGui",
+  "javaGradleInlineMethodAppImageNativeGui",
   "javaInlineMethodUpgradeAppImageNativeGui",
   "javaParameterObjectAppImageNativeGui",
   "javaExtractDelegateAppImageNativeGui",
@@ -603,6 +643,7 @@ const supportedProfiles = new Set([
   "javaMakeStaticNativeGui",
   "javaMakePublicNativeGui",
   "javaRefactorKitLspNativeGui",
+  "javaLspFieldReviewAppImageNativeGui",
   "javaExtractInterfaceNativeGui",
   "javaExtractSuperclassNativeGui",
   "javaMoveMemberNativeGui",
@@ -620,6 +661,10 @@ const supportedProfiles = new Set([
   "javaUnifiedRenameAppImageNativeGui",
   "javaUnifiedRenameRaceAppImageNativeGui",
   "javaSignatureInspectionAppImageNativeGui",
+  "javaStaticMemberCompletionAppImageNativeGui",
+  "javaGradleStaticMemberCompletionAppImageNativeGui",
+  "javaEditorAssistanceSwitchingAppImageNativeGui",
+  "javaMavenStaticCompletionRecoveryAppImageNativeGui",
   "javaOpenSignatureInspectionAppImageNativeGui",
   "javaDraftRefactoringAppImageNativeGui",
   "javaDraftMemberRenameAppImageNativeGui",
@@ -629,6 +674,7 @@ const supportedProfiles = new Set([
   "javaDraftImportsRenameNativeGui",
   "javaProjectModelClassRefactoringNativeGui",
   "httpClientNativeGui",
+  "httpClientWorkbenchAppImageNativeGui",
   "httpOAuthAuthorizationNativeGui",
   "gitWorkspaceNativeGui",
   "gitHistoryNativeGui",
@@ -638,18 +684,30 @@ const supportedProfiles = new Set([
   "javaProjectContextGitRebaseNativeGui",
   "javaGradleProjectContextGitRebaseNativeGui",
   "httpRequestFilesNativeGui",
+  "httpRequestFilesAppImageNativeGui",
   "javaDatabaseNativeGui",
   "javaDatabaseWorkbenchAppImageNativeGui",
+  "javaDatabaseStopAppImageNativeGui",
   "localKeyBrowserAppImageNativeGui",
   "localRedisBrowserAppImageNativeGui",
+  "localMongoBrowserAppImageNativeGui",
   "javaDatabaseTransactionAppImageNativeGui",
   "javaDatabasePlansNativeGui",
+  "javaDatabasePlansAppImageNativeGui",
+  "javaSqliteDatabasePlansAppImageNativeGui",
+  "javaPostgresqlDatabasePlansAppImageNativeGui",
+  "javaDatabaseSavepointsAppImageNativeGui",
+  "javaDatabaseIndexesAppImageNativeGui",
   "javaProjectModelPackageMoveNativeGui",
   "javaProjectModelPackageMoveCommandPaletteNativeGui",
   "javaGradleProjectModelPackageMoveNativeGui",
   "javaProjectModelPackageMoveAppImageNativeGui",
+  "javaNamedModulePackageMoveAppImageNativeGui",
+  "javaNamedModulePackageReviewOnlyAppImageNativeGui",
+  "javaNamedModulePackageCompilerRefusalAppImageNativeGui",
   "javaGradleProjectModelClassRefactoringNativeGui",
   "javaProjectModelClassRefactoringAppImageNativeGui",
+  "javaSafeDeleteTabReconciliationAppImageNativeGui",
   "javaGradleCrossModuleClassMoveAppImageNativeGui",
   "javaReferenceDevelopmentAppImageNativeGui",
   "javaGradleClassMoveRecoveryAppImageNativeGui",
@@ -657,11 +715,14 @@ const supportedProfiles = new Set([
   "javaProjectModelSourceRootRefactoringAppImageNativeGui",
   "javaDraftRecoveryNativeGui",
   "refactorKitJavaImportNativeGui",
+  "refactorKitLegacyJavaImportNativeGui",
+  "refactorKitCommentJavaImportNativeGui",
   "desktopLayoutNativeGui",
   "piWorkspaceAgentNativeGui",
   "piWorkspaceAgentAppImageNativeGui",
   "piRealAgentAppImageNativeGui",
   "piSyntheticLieAppImageNativeGui",
+  "piInferenceLieAppImageNativeGui",
   "xcom2MachineSettingsMissingSteamNativeGui",
   "xcom2ModuleActivationNativeGui",
   "xcom2ModuleConfigurationActivationNativeGui",
@@ -736,9 +797,25 @@ const waylandClipboardPrerequisites = [
 
 // The value states whether the profile uses the Wayland clipboard tools.
 export const waylandAppImageProfiles = new Map([
+  ["desktopFileOpenAppImageNativeGui", false],
+  ["workspaceSwitcherAppImageNativeGui", false],
+  ["workspaceFolderOpenAppImageNativeGui", false],
+  ["workspaceCloneAppImageNativeGui", false],
+  ["xcom2UnrealScriptEditorAppImageNativeGui", false],
+  ["editorPathIdentityAppImageNativeGui", false],
+  ["javaDatabaseWorkbenchAppImageNativeGui", true],
+  ["httpRequestFilesAppImageNativeGui", true],
+  ["httpClientWorkbenchAppImageNativeGui", false],
+  ["javaDatabasePlansAppImageNativeGui", false],
+  ["javaSqliteDatabasePlansAppImageNativeGui", false],
+  ["javaPostgresqlDatabasePlansAppImageNativeGui", false],
+  ["javaDatabaseSavepointsAppImageNativeGui", false],
+  ["javaDatabaseIndexesAppImageNativeGui", true],
+  ["javaDatabaseStopAppImageNativeGui", false],
   ["javaDatabaseTransactionAppImageNativeGui", false],
   ["localKeyBrowserAppImageNativeGui", false],
   ["localRedisBrowserAppImageNativeGui", false],
+  ["localMongoBrowserAppImageNativeGui", false],
   ["kotlinJvmScaffoldNativeGui", true],
   ["kotlinJvmScaffoldRunNativeGui", true],
   ["kotlinJvmScaffoldRunAppImageNativeGui", true],
@@ -1089,7 +1166,14 @@ export const waylandAppImageProfiles = new Map([
   ["kotlinFormatSelectionAppImageNativeGui", true],
   ["javaFailsafeReactorAppImageNativeGui", true],
   ["javaCursorNavigationAppImageNativeGui", false],
+  ["javaSavedSymbolsAppImageNativeGui", false],
+  ["javaGradleSavedSymbolsAppImageNativeGui", false],
+  ["javaClosedOverlayNavigationAppImageNativeGui", false],
+  ["javaOverlayDefinitionCancellationAppImageNativeGui", false],
   ["javaLanguageIntelligenceAppImageNativeGui", true],
+  ["javaLanguageResponsivenessAppImageNativeGui", true],
+  ["javaSearchEverywhereNativeGui", true],
+  ["javaJdtlsCompatiblePathAppImageNativeGui", true],
   ["javaJdiDebuggerAppImageNativeGui", true],
   ["javaFlightRecorderAppImageNativeGui", true],
   ["javaSelectedTestDebuggerAppImageNativeGui", true],
@@ -1101,6 +1185,7 @@ export const waylandAppImageProfiles = new Map([
   ["javaGradleCompositeExecutionAppImageNativeGui", true],
   ["javaGradleCrossModuleClassMoveAppImageNativeGui", true],
   ["javaProjectModelClassRefactoringAppImageNativeGui", true],
+  ["javaSafeDeleteTabReconciliationAppImageNativeGui", true],
   ["javaGradleClassMoveRecoveryAppImageNativeGui", true],
   ["javaProjectCoverageAppImageNativeGui", true],
   ["javaProjectTestWorkflowsAppImageNativeGui", true],
@@ -1112,21 +1197,50 @@ export const waylandAppImageProfiles = new Map([
   ["javaUnifiedRenameAppImageNativeGui", true],
   ["javaUnifiedRenameRaceAppImageNativeGui", true],
   ["javaSignatureInspectionAppImageNativeGui", true],
+  ["javaStaticMemberCompletionAppImageNativeGui", true],
+  ["javaGradleStaticMemberCompletionAppImageNativeGui", true],
+  ["javaEditorAssistanceSwitchingAppImageNativeGui", true],
+  ["javaMavenStaticCompletionRecoveryAppImageNativeGui", true],
   ["javaOpenSignatureInspectionAppImageNativeGui", true],
   ["workspaceCodexTerminalAppImageNativeGui", true],
   ["workspaceAgentWorkbenchAppImageNativeGui", false],
+  ["workspaceAgentConversationHistoryAppImageNativeGui", false],
+  ["workspaceAgentConversationFollowUpAppImageNativeGui", false],
+  ["workspaceAgentConversationStartAppImageNativeGui", false],
+  ["workspaceMultipleHarnessesAppImageNativeGui", false],
+  ["workspaceLocalModelTerminalAppImageNativeGui", false],
+  ["workspaceLocalModelPresetsAppImageNativeGui", false],
+  ["desktopAppearanceAppImageNativeGui", false],
+  ["desktopPanelLayoutPreferencesAppImageNativeGui", false],
+  ["desktopWorkbenchKeymapAppImageNativeGui", false],
   ["editorDiskComparisonFormatRaceAppImageNativeGui", true],
+  ["editorBufferReviewAppImageNativeGui", true],
+  ["editorAppImageReplacementNativeGui", true],
   ["typeScriptSymbolNavigationAppImageNativeGui", true],
+  ["cSymbolNavigationAppImageNativeGui", true],
+  ["cIndependentMethodCatalogAppImageNativeGui", true],
+  ["cCursorNavigationAppImageNativeGui", true],
+  ["cCursorFeedbackAppImageNativeGui", true],
+  ["cParallelReferenceFamilyAppImageNativeGui", true],
+  ["mixedCTypeScriptNavigationAppImageNativeGui", true],
+  ["cLegacyRenameAppImageNativeGui", true],
+  ["cManagedRenameAppImageNativeGui", true],
   ["piRealAgentAppImageNativeGui", false],
   ["piSyntheticLieAppImageNativeGui", false],
+  ["piInferenceLieAppImageNativeGui", false],
   ["javaDraftMemberRenameAppImageNativeGui", true],
   ["javaGradleDraftRecoveryAppImageNativeGui", true],
   ["javaMethodRefactoringAppImageNativeGui", true],
   ["javaExtractExpressionAppImageNativeGui", true],
   ["javaInlineRefactoringsAppImageNativeGui", true],
+  ["javaGradleInlineMethodAppImageNativeGui", true],
   ["javaLargePackageAppImageNativeGui", false],
   ["javaConditionalDebuggerAppImageNativeGui", true],
   ["javaCleanupAppImageNativeGui", true],
+  ["javaCleanupGroupSelectionAppImageNativeGui", true],
+  ["javaOrderedCleanupAppImageNativeGui", true],
+  ["javaOrderedCleanupProjectStyleAppImageNativeGui", true],
+  ["javaSavedFileRefactoringAppImageNativeGui", true],
   ["javaBatchFormatterProfileAppImageNativeGui", true],
   ["javaInlineMethodUpgradeAppImageNativeGui", true],
   ["javaParameterObjectAppImageNativeGui", true],
@@ -1153,10 +1267,17 @@ export const waylandAppImageProfiles = new Map([
   ["javaCoverageAppImageNativeGui", false],
   ["javaReferenceDevelopmentAppImageNativeGui", true],
   ["javaReferenceBackendAppImageNativeGui", true],
+  ["javaDependencyCyclesAppImageNativeGui", true],
+  ["javaDependencyCycleCancellationAppImageNativeGui", true],
+  ["javaModuleRelationshipsAppImageNativeGui", true],
+  ["javaLspFieldReviewAppImageNativeGui", true],
   ["javaSpringBootStarterAppImageNativeGui", true],
   ["javaSpringBootGradleStarterAppImageNativeGui", true],
   ["javaProjectModelSourceRootRefactoringAppImageNativeGui", true],
   ["javaProjectModelPackageMoveAppImageNativeGui", true],
+  ["javaNamedModulePackageMoveAppImageNativeGui", true],
+  ["javaNamedModulePackageReviewOnlyAppImageNativeGui", true],
+  ["javaNamedModulePackageCompilerRefusalAppImageNativeGui", true],
 ]);
 
 export class NativeDesktopStoryError extends Error {
@@ -1387,6 +1508,7 @@ export async function createNativeDesktopSandbox({
   delete sandboxEnvironment.WAYLAND_DISPLAY;
   delete sandboxEnvironment.IDE_STORY_NATIVE_GUI_DISPLAY_BACKEND;
   delete sandboxEnvironment.DBUS_SESSION_BUS_ADDRESS;
+  delete sandboxEnvironment.AT_SPI_BUS_ADDRESS;
   delete sandboxEnvironment.IDE_REFACTORKIT_DAEMON;
   delete sandboxEnvironment.IDE_ALLOW_REFACTORKIT_DAEMON_OVERRIDE;
   delete sandboxEnvironment.IDE_STORY_NATIVE_GUI_PYTHON_PATH;
@@ -1758,7 +1880,7 @@ export async function runNativeDesktopStory(
     artifactKind = "release-no-bundle",
     displayBackend = "x11",
     buildTimeoutMs = NATIVE_DESKTOP_BUILD_TIMEOUT_MS,
-    executionTimeoutMs = profile === "javaReferenceBackendNativeGui" ? 300_000 : profile === "typeScriptSymbolNavigationNativeGui" ? 180_000 : profile === "javaGradleCompactSourceNativeGui" || profile === "java26ProjectContextNativeGui" || profile === "javaSelectedTestDebuggerNativeGui" || profile === "javaFailedTestDebuggerNativeGui" || profile === "javaFrameworkTestDebuggerNativeGui" || profile === "javaGradleCompositeExecutionNativeGui"
+    executionTimeoutMs = profile === "javaReferenceBackendNativeGui" ? 300_000 : profile === "typeScriptSymbolNavigationNativeGui" ? 180_000 : profile === "cSymbolNavigationNativeGui" || profile === "javaGradleCompactSourceNativeGui" || profile === "java26ProjectContextNativeGui" || profile === "javaSelectedTestDebuggerNativeGui" || profile === "javaFailedTestDebuggerNativeGui" || profile === "javaFrameworkTestDebuggerNativeGui" || profile === "javaGradleCompositeExecutionNativeGui"
       ? 360_000
       : profile === "javaProjectModelSourceRootRefactoringNativeGui" ||
     profile === "javaGradleProjectModelPackageMoveNativeGui" ||
@@ -1915,7 +2037,7 @@ export async function runNativeDesktopStory(
       ? {
           profile,
           hasScenarios: discovered,
-          includesNativeJavaImport: discovered && profile === "refactorKitJavaImportNativeGui",
+          includesNativeJavaImport: discovered && ["refactorKitJavaImportNativeGui", "refactorKitLegacyJavaImportNativeGui", "refactorKitCommentJavaImportNativeGui"].includes(profile),
           scenarios: [],
         }
       : discovered;
@@ -1948,6 +2070,24 @@ export async function runNativeDesktopStory(
     await assertExecutable(browser, "OAuth fixture Chromium executable");
   }
 
+  if (profile === "localMongoBrowserAppImageNativeGui") {
+    const mongod = environment.IDE_TEST_MONGOD;
+    if (!mongod || !path.isAbsolute(mongod)) {
+      throw new NativeDesktopStoryPrerequisiteError("Set IDE_TEST_MONGOD to the dedicated MongoDB server executable.");
+    }
+    await assertExecutable(mongod, "MongoDB fixture server");
+  }
+
+  if (displayBackend === "wayland" && profile === "javaLanguageResponsivenessAppImageNativeGui") {
+    const keyboard = environment.IDE_STORY_NATIVE_WAYLAND_KEYBOARD_PATH;
+    if (!keyboard || !path.isAbsolute(keyboard)) {
+      throw new NativeDesktopStoryPrerequisiteError(
+        "Run scripts/run-native-wayland-clipboard-story.sh with --profile javaLanguageResponsivenessAppImageNativeGui to use the isolated KWin input client.",
+      );
+    }
+    await assertExecutable(keyboard, "isolated KWin input client");
+  }
+
   const application = await buildApplication({
     signal,
     environment,
@@ -1963,13 +2103,38 @@ export async function runNativeDesktopStory(
     } : {}),
   });
   const sandbox = await createSandbox({ environment });
+  const tracesJavaRefactoring = selection.scenarios.some(({ tags }) =>
+    tags.includes("@native-java-move-member") ||
+    tags.includes("@native-java-batch-cleanup") ||
+    tags.includes("@native-java-gradle-batch-cleanup") ||
+    tags.includes("@native-java-batch-group-selection") ||
+    tags.includes("@native-java-ordered-cleanup") ||
+    tags.includes("@native-java-ordered-cleanup-project-style") ||
+    tags.includes("@native-java-batch-formatter-profile"));
   const runtimeEnvironment = {
     ...createRuntimeEnvironment(sandbox.environment, prerequisites),
     IDE_STORY_NATIVE_GUI_PACKAGED_APPLICATION: packagedApplication ? "1" : "0",
     IDE_STORY_NATIVE_GUI_ARTIFACT_KIND: artifactKind,
-    ...(["javaDatabaseWorkbenchAppImageNativeGui", "javaDatabaseTransactionAppImageNativeGui"].includes(profile)
+    // Isolated native choosers cannot activate AT-SPI through the host's user systemd instance.
+    ...(profile === "workspaceCloneAppImageNativeGui" || displayBackend === "wayland" && [
+      "workspaceFolderOpenAppImageNativeGui",
+      "workspaceSwitcherAppImageNativeGui",
+      "javaDatabaseWorkbenchAppImageNativeGui",
+      "javaDatabasePlansAppImageNativeGui",
+      "javaSqliteDatabasePlansAppImageNativeGui",
+      "javaPostgresqlDatabasePlansAppImageNativeGui",
+      "javaDatabaseSavepointsAppImageNativeGui",
+      "javaDatabaseIndexesAppImageNativeGui",
+    ].includes(profile)
+      ? { ATSPI_DBUS_IMPLEMENTATION: "dbus-daemon", LC_ALL: "C.UTF-8" } : {}),
+    ...([
+      "javaDatabaseWorkbenchAppImageNativeGui",
+      "javaDatabaseTransactionAppImageNativeGui",
+      "javaDatabaseStopAppImageNativeGui",
+      "javaDatabaseIndexesAppImageNativeGui",
+    ].includes(profile)
       ? { IDE_STORY_JDBC_PATH_ONLY: "1" } : {}),
-    ...(profile === "kotlinDependencyGenericReceiverAppImageNativeGui" ||
+    ...(tracesJavaRefactoring || profile === "kotlinDependencyGenericReceiverAppImageNativeGui" ||
       profile === "kotlinImportBinaryStaticFunctionsAppImageNativeGui" ? { IDE_JAVA_CONTEXT_TRACE: "1" } : {}),
     ...(packagedApplication ? { APPIMAGE_EXTRACT_AND_RUN: "1" } : {}),
   };

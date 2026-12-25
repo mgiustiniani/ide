@@ -53,11 +53,29 @@ try {
   const desktopTauriWebdriver = discover("implementedDesktopTauriWebdriver");
   const idePackagingTauriHarness = discover("idePackagingTauriHarness");
   const javaImportNativeGui = discover("refactorKitJavaImportNativeGui");
+  const javaImportLegacyNativeGui = discover("refactorKitLegacyJavaImportNativeGui");
+  const javaImportCommentNativeGui = discover("refactorKitCommentJavaImportNativeGui");
   const javaSourceFileCreationNativeGui = discover("javaSourceFileCreationNativeGui");
+  const desktopFileOpenAppImageNativeGui = discover("desktopFileOpenAppImageNativeGui");
+  const workspaceSwitcherAppImageNativeGui = discover("workspaceSwitcherAppImageNativeGui");
+  const httpClientWorkbenchAppImageNativeGui = discover("httpClientWorkbenchAppImageNativeGui");
   const desktopLayoutNativeGui = discover("desktopLayoutNativeGui");
   const piWorkspaceAgentNativeGui = discover("piWorkspaceAgentNativeGui");
   const piRealAgentAppImageNativeGui = discover("piRealAgentAppImageNativeGui");
   const piSyntheticLieAppImageNativeGui = discover("piSyntheticLieAppImageNativeGui");
+  const piInferenceLieAppImageNativeGui = discover("piInferenceLieAppImageNativeGui");
+  const workspaceLocalModelTerminalAppImageNativeGui = discover("workspaceLocalModelTerminalAppImageNativeGui");
+  const workspaceLocalModelPresetsAppImageNativeGui = discover("workspaceLocalModelPresetsAppImageNativeGui");
+  const desktopAppearanceAppImageNativeGui = discover("desktopAppearanceAppImageNativeGui");
+  const desktopPanelLayoutPreferencesAppImageNativeGui = discover("desktopPanelLayoutPreferencesAppImageNativeGui");
+  const desktopWorkbenchKeymapAppImageNativeGui = discover("desktopWorkbenchKeymapAppImageNativeGui");
+  const javaSavedFileRefactoringAppImageNativeGui = discover("javaSavedFileRefactoringAppImageNativeGui");
+  const javaCleanupGroupSelectionAppImageNativeGui = discover("javaCleanupGroupSelectionAppImageNativeGui");
+  const javaOrderedCleanupAppImageNativeGui = discover("javaOrderedCleanupAppImageNativeGui");
+  const javaOrderedCleanupProjectStyleAppImageNativeGui = discover("javaOrderedCleanupProjectStyleAppImageNativeGui");
+  const javaStaticMemberCompletionAppImageNativeGui = discover("javaStaticMemberCompletionAppImageNativeGui");
+  const javaGradleStaticMemberCompletionAppImageNativeGui = discover("javaGradleStaticMemberCompletionAppImageNativeGui");
+  const javaEditorAssistanceSwitchingAppImageNativeGui = discover("javaEditorAssistanceSwitchingAppImageNativeGui");
   const xcom2MachineSettingsMissingSteamNativeGui = discover(
     "xcom2MachineSettingsMissingSteamNativeGui",
   );
@@ -129,12 +147,30 @@ try {
   assertWorldParameters("idePackagingTauriHarness", idePackagingTauriHarnessEvidence, failures);
   assertWorldParameters("desktopTauriWebdriver", desktopTauriWebdriverEvidence, failures);
   assertWorldParameters("desktopFileOpenNativeGui", desktopTauriWebdriverEvidence, failures);
+  assertWorldParameters("desktopFileOpenAppImageNativeGui", desktopTauriAppImageWebdriverEvidence, failures);
+  assertWorldParameters("workspaceSwitcherAppImageNativeGui", desktopTauriAppImageWebdriverEvidence, failures);
+  assertWorldParameters("httpClientWorkbenchAppImageNativeGui", desktopTauriAppImageWebdriverEvidence, failures);
   assertWorldParameters("javaSourceFileCreationNativeGui", desktopTauriWebdriverEvidence, failures);
   assertWorldParameters("refactorKitJavaImportNativeGui", desktopTauriWebdriverEvidence, failures);
+  assertWorldParameters("refactorKitLegacyJavaImportNativeGui", desktopTauriWebdriverEvidence, failures);
+  assertWorldParameters("refactorKitCommentJavaImportNativeGui", desktopTauriWebdriverEvidence, failures);
   assertWorldParameters("desktopLayoutNativeGui", desktopTauriWebdriverEvidence, failures);
   assertWorldParameters("piWorkspaceAgentNativeGui", desktopTauriWebdriverEvidence, failures);
   assertWorldParameters("piRealAgentAppImageNativeGui", desktopTauriAppImageWebdriverEvidence, failures);
   assertWorldParameters("piSyntheticLieAppImageNativeGui", desktopTauriAppImageWebdriverEvidence, failures);
+  assertWorldParameters("piInferenceLieAppImageNativeGui", desktopTauriAppImageWebdriverEvidence, failures);
+  assertWorldParameters("workspaceLocalModelTerminalAppImageNativeGui", desktopTauriAppImageWebdriverEvidence, failures);
+  assertWorldParameters("workspaceLocalModelPresetsAppImageNativeGui", desktopTauriAppImageWebdriverEvidence, failures);
+  assertWorldParameters("desktopAppearanceAppImageNativeGui", desktopTauriAppImageWebdriverEvidence, failures);
+  assertWorldParameters("desktopPanelLayoutPreferencesAppImageNativeGui", desktopTauriAppImageWebdriverEvidence, failures);
+  assertWorldParameters("desktopWorkbenchKeymapAppImageNativeGui", desktopTauriAppImageWebdriverEvidence, failures);
+  assertWorldParameters("javaSavedFileRefactoringAppImageNativeGui", desktopTauriAppImageWebdriverEvidence, failures);
+  assertWorldParameters("javaCleanupGroupSelectionAppImageNativeGui", desktopTauriAppImageWebdriverEvidence, failures);
+  assertWorldParameters("javaOrderedCleanupAppImageNativeGui", desktopTauriAppImageWebdriverEvidence, failures);
+  assertWorldParameters("javaOrderedCleanupProjectStyleAppImageNativeGui", desktopTauriAppImageWebdriverEvidence, failures);
+  assertWorldParameters("javaStaticMemberCompletionAppImageNativeGui", desktopTauriAppImageWebdriverEvidence, failures);
+  assertWorldParameters("javaGradleStaticMemberCompletionAppImageNativeGui", desktopTauriAppImageWebdriverEvidence, failures);
+  assertWorldParameters("javaEditorAssistanceSwitchingAppImageNativeGui", desktopTauriAppImageWebdriverEvidence, failures);
   assertWorldParameters(
     "xcom2MachineSettingsMissingSteamNativeGui",
     desktopTauriWebdriverEvidence,
@@ -186,7 +222,19 @@ try {
   compareProfileSelection(
     "refactorKitJavaImportNativeGui",
     javaImportNativeGui,
-    declared.filter(({ tags }) => tags.has("@REQ-REFACTORKIT-JAVA-IMPORT-002")),
+    declared.filter(({ tags }) => tags.has("@REQ-REFACTORKIT-JAVA-IMPORT-002") && !tags.has("@native-import-real-legacy") && !tags.has("@native-import-real-comments")),
+    failures,
+  );
+  compareProfileSelection(
+    "refactorKitLegacyJavaImportNativeGui",
+    javaImportLegacyNativeGui,
+    declared.filter(({ tags }) => tags.has("@REQ-REFACTORKIT-JAVA-IMPORT-002") && tags.has("@native-import-real-legacy")),
+    failures,
+  );
+  compareProfileSelection(
+    "refactorKitCommentJavaImportNativeGui",
+    javaImportCommentNativeGui,
+    declared.filter(({ tags }) => tags.has("@REQ-REFACTORKIT-JAVA-IMPORT-002") && tags.has("@native-import-real-comments")),
     failures,
   );
   compareProfileSelection(
@@ -211,13 +259,114 @@ try {
   compareProfileSelection(
     "piRealAgentAppImageNativeGui",
     piRealAgentAppImageNativeGui,
-    declared.filter(({ tags }) => tags.has("@REQ-PI-WORKSPACE-AGENT-001") && tags.has("@native-real-pi") && !tags.has("@native-synthetic-lie")),
+    declared.filter(({ tags }) => tags.has("@REQ-PI-WORKSPACE-AGENT-001") && tags.has("@native-real-pi") &&
+      !tags.has("@native-synthetic-lie") && !tags.has("@native-inference-lie")),
     failures,
   );
   compareProfileSelection(
     "piSyntheticLieAppImageNativeGui",
     piSyntheticLieAppImageNativeGui,
     declared.filter(({ tags }) => tags.has("@REQ-PI-WORKSPACE-AGENT-001") && tags.has("@native-synthetic-lie")),
+    failures,
+  );
+  compareProfileSelection(
+    "piInferenceLieAppImageNativeGui",
+    piInferenceLieAppImageNativeGui,
+    declared.filter(({ tags }) => tags.has("@REQ-PI-WORKSPACE-AGENT-001") && tags.has("@native-inference-lie")),
+    failures,
+  );
+  compareProfileSelection(
+    "workspaceLocalModelTerminalAppImageNativeGui",
+    workspaceLocalModelTerminalAppImageNativeGui,
+    declared.filter(({ tags }) => tags.has("@REQ-IDE-WORKSPACE-TERMINAL-001") && tags.has("@native-local-model-terminal")),
+    failures,
+  );
+  compareProfileSelection(
+    "workspaceLocalModelPresetsAppImageNativeGui",
+    workspaceLocalModelPresetsAppImageNativeGui,
+    declared.filter(({ tags }) => tags.has("@REQ-IDE-WORKSPACE-TERMINAL-001") && tags.has("@native-local-model-presets")),
+    failures,
+  );
+  compareProfileSelection(
+    "desktopFileOpenAppImageNativeGui",
+    desktopFileOpenAppImageNativeGui,
+    declared.filter(({ tags }) => tags.has("@REQ-DESKTOP-FILE-OPEN-001") && tags.has("@implemented-and-validated")),
+    failures,
+  );
+  compareProfileSelection(
+    "workspaceSwitcherAppImageNativeGui",
+    workspaceSwitcherAppImageNativeGui,
+    declared.filter(({ tags }) => tags.has("@REQ-DESKTOP-FILE-OPEN-001") && tags.has("@native-workspace-switcher")),
+    failures,
+  );
+  compareProfileSelection(
+    "httpClientWorkbenchAppImageNativeGui",
+    httpClientWorkbenchAppImageNativeGui,
+    declared.filter(({ tags }) => tags.has("@REQ-IDE-HTTP-CLIENT-001") && tags.has("@http-workbench-continuity")),
+    failures,
+  );
+  compareProfileSelection(
+    "desktopAppearanceAppImageNativeGui",
+    desktopAppearanceAppImageNativeGui,
+    declared.filter(({ tags }) => tags.has("@REQ-IDE-APPEARANCE-001")),
+    failures,
+  );
+  compareProfileSelection(
+    "desktopPanelLayoutPreferencesAppImageNativeGui",
+    desktopPanelLayoutPreferencesAppImageNativeGui,
+    declared.filter(({ tags }) => tags.has("@REQ-IDE-LAYOUT-PREFERENCES-001")),
+    failures,
+  );
+  compareProfileSelection(
+    "desktopWorkbenchKeymapAppImageNativeGui",
+    desktopWorkbenchKeymapAppImageNativeGui,
+    declared.filter(({ tags }) => tags.has("@REQ-IDE-WORKBENCH-KEYMAP-001")),
+    failures,
+  );
+  compareProfileSelection(
+    "javaStaticMemberCompletionAppImageNativeGui",
+    javaStaticMemberCompletionAppImageNativeGui,
+    declared.filter(({ tags }) => tags.has("@REQ-IDE-JAVA-STATIC-COMPLETION-001") && tags.has("@maven")),
+    failures,
+  );
+  compareProfileSelection(
+    "javaGradleStaticMemberCompletionAppImageNativeGui",
+    javaGradleStaticMemberCompletionAppImageNativeGui,
+    declared.filter(({ tags }) => tags.has("@REQ-IDE-JAVA-STATIC-COMPLETION-001") && tags.has("@gradle")),
+    failures,
+  );
+  compareProfileSelection(
+    "javaEditorAssistanceSwitchingAppImageNativeGui",
+    javaEditorAssistanceSwitchingAppImageNativeGui,
+    declared.filter(({ tags }) => tags.has("@REQ-IDE-JAVA-STATIC-COMPLETION-001") && tags.has("@native-java-assistance-switching")),
+    failures,
+  );
+  compareProfileSelection(
+    "javaOrderedCleanupProjectStyleAppImageNativeGui",
+    javaOrderedCleanupProjectStyleAppImageNativeGui,
+    declared.filter(({ tags }) =>
+      tags.has("@REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001") && tags.has("@native-java-ordered-cleanup-project-style")),
+    failures,
+  );
+  compareProfileSelection(
+    "javaOrderedCleanupAppImageNativeGui",
+    javaOrderedCleanupAppImageNativeGui,
+    declared.filter(({ tags }) =>
+      tags.has("@REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001") && tags.has("@native-java-ordered-cleanup")),
+    failures,
+  );
+  compareProfileSelection(
+    "javaCleanupGroupSelectionAppImageNativeGui",
+    javaCleanupGroupSelectionAppImageNativeGui,
+    declared.filter(({ tags }) =>
+      tags.has("@REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001") && tags.has("@native-java-batch-group-selection")),
+    failures,
+  );
+  compareProfileSelection(
+    "javaSavedFileRefactoringAppImageNativeGui",
+    javaSavedFileRefactoringAppImageNativeGui,
+    declared.filter(({ tags }) =>
+      tags.has("@REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001") && tags.has("@native-java-sdk-formatter-profile")),
     failures,
   );
   compareProfileSelection(

@@ -16,15 +16,12 @@ const repositoryRoot = path.resolve(fileURLToPath(new URL("..", import.meta.url)
 const { version } = JSON.parse(
   readFileSync(new URL("../apps/desktop/src-tauri/tauri.conf.json", import.meta.url), "utf8"),
 );
-const applicationPath = path.join(
-  repositoryRoot,
-  `apps/desktop/src-tauri/target/release/bundle/appimage/IDE_${version}_amd64.AppImage`,
-);
 const { values } = parseArgs({
   options: {
     wayland: { type: "boolean", default: false },
     profile: { type: "string" },
     "reuse-appimage": { type: "string" },
+    "previous-appimage": { type: "string" },
   },
 });
 const { wayland } = values;
@@ -32,21 +29,71 @@ const defaultProfile = wayland
   ? "javaCursorNavigationAppImageNativeGui"
   : "javaLanguageIntelligenceAppImageNativeGui";
 const profile = values.profile ?? defaultProfile;
+const mongoConfig = profile === "localMongoBrowserAppImageNativeGui"
+  ? "src-tauri/tauri.mongodb.linux.conf.json" : undefined;
+const nativeTarget = path.join(repositoryRoot, "apps/desktop/src-tauri/target");
+// Tauri clears the bundle output when assembling a new package.
+const bundleTarget = mongoConfig ? path.join(nativeTarget, "mongodb-appimage") : nativeTarget;
+const productName = mongoConfig
+  ? JSON.parse(readFileSync(new URL("../apps/desktop/src-tauri/tauri.mongodb.linux.conf.json", import.meta.url), "utf8")).productName
+  : "IDE";
+const applicationPath = path.join(
+  bundleTarget,
+  `release/bundle/appimage/${productName}_${version}_amd64.AppImage`,
+);
 const manifestPath = values["reuse-appimage"];
+const previousManifest = values["previous-appimage"];
+const replacesAppImage = profile === "editorAppImageReplacementNativeGui";
 const executionTimeouts = new Map([
+  ["desktopFileOpenAppImageNativeGui", 180_000],
+  ["workspaceSwitcherAppImageNativeGui", 180_000],
+  ["workspaceFolderOpenAppImageNativeGui", 240_000],
+  ["workspaceCloneAppImageNativeGui", 300_000],
+  ["refactorKitCommentJavaImportNativeGui", 180_000],
+  ["xcom2UnrealScriptEditorAppImageNativeGui", 180_000],
+  ["editorPathIdentityAppImageNativeGui", 180_000],
   ["typeScriptSymbolNavigationAppImageNativeGui", 180_000],
+  ["cSymbolNavigationAppImageNativeGui", 360_000],
+  ["cIndependentMethodCatalogAppImageNativeGui", 180_000],
+  ["cCursorNavigationAppImageNativeGui", 360_000],
+  ["cCursorFeedbackAppImageNativeGui", 180_000],
+  ["cParallelReferenceFamilyAppImageNativeGui", 360_000],
+  ["mixedCTypeScriptNavigationAppImageNativeGui", 360_000],
+  ["cLegacyRenameAppImageNativeGui", 240_000],
+  ["cManagedRenameAppImageNativeGui", 420_000],
   ["piWorkspaceAgentAppImageNativeGui", 360_000],
   ["piRealAgentAppImageNativeGui", 180_000],
   ["piSyntheticLieAppImageNativeGui", 180_000],
+  ["piInferenceLieAppImageNativeGui", 540_000],
   ["javaDatabaseWorkbenchAppImageNativeGui", 420_000],
+  ["httpRequestFilesAppImageNativeGui", 180_000],
+  ["javaDatabasePlansAppImageNativeGui", 300_000],
+  ["javaSqliteDatabasePlansAppImageNativeGui", 300_000],
+  ["javaPostgresqlDatabasePlansAppImageNativeGui", 300_000],
+  ["javaDatabaseSavepointsAppImageNativeGui", 420_000],
+  ["javaDatabaseIndexesAppImageNativeGui", 420_000],
+  ["javaDatabaseStopAppImageNativeGui", 180_000],
   ["localKeyBrowserAppImageNativeGui", 180_000],
   ["localRedisBrowserAppImageNativeGui", 180_000],
+  ["localMongoBrowserAppImageNativeGui", 180_000],
   ["javaDatabaseTransactionAppImageNativeGui", 420_000],
+  ["httpClientWorkbenchAppImageNativeGui", 180_000],
   ["workspaceTerminalAppImageNativeGui", 360_000],
   ["editorDiskComparisonFormatRaceAppImageNativeGui", 300_000],
+  ["editorBufferReviewAppImageNativeGui", 300_000],
+  ["editorAppImageReplacementNativeGui", 300_000],
   ["javaLanguageResponsivenessAppImageNativeGui", 300_000],
   ["workspaceTerminalRecoveryAppImageNativeGui", 180_000],
   ["workspaceAgentWorkbenchAppImageNativeGui", 180_000],
+  ["workspaceAgentConversationHistoryAppImageNativeGui", 180_000],
+  ["workspaceAgentConversationFollowUpAppImageNativeGui", 200_000],
+  ["workspaceAgentConversationStartAppImageNativeGui", 200_000],
+  ["workspaceMultipleHarnessesAppImageNativeGui", 180_000],
+  ["workspaceLocalModelTerminalAppImageNativeGui", 540_000],
+  ["workspaceLocalModelPresetsAppImageNativeGui", 540_000],
+  ["desktopAppearanceAppImageNativeGui", 240_000],
+  ["desktopPanelLayoutPreferencesAppImageNativeGui", 240_000],
+  ["desktopWorkbenchKeymapAppImageNativeGui", 260_000],
   ["workspaceCodexTerminalAppImageNativeGui", 180_000],
   ["java8MavenRunAppImageNativeGui", 90_000],
   ["javaPlainJdkTestNgAppImageNativeGui", 120_000],
@@ -55,7 +102,12 @@ const executionTimeouts = new Map([
   ["javaConditionalDebuggerAppImageNativeGui", 360_000],
   ["javaFlightRecorderAppImageNativeGui", 420_000],
   ["javaLanguageIntelligenceAppImageNativeGui", 180_000],
+  ["javaJdtlsCompatiblePathAppImageNativeGui", 180_000],
   ["javaCursorNavigationAppImageNativeGui", 240_000],
+  ["javaSavedSymbolsAppImageNativeGui", 240_000],
+  ["javaGradleSavedSymbolsAppImageNativeGui", 320_000],
+  ["javaClosedOverlayNavigationAppImageNativeGui", 240_000],
+  ["javaOverlayDefinitionCancellationAppImageNativeGui", 240_000],
   ["javaApplicationInputAppImageNativeGui", 240_000],
   ["javaCompilerAndSourceCreationAppImageNativeGui", 600_000],
   ["javaGradleCompositeExecutionAppImageNativeGui", 780_000],
@@ -405,7 +457,11 @@ const executionTimeouts = new Map([
   ["kotlinDiagnosticPriorityAppImageNativeGui", 420_000],
   ["kotlinLegacyClasspathAppImageNativeGui", 180_000],
   ["javaProjectModelClassRefactoringAppImageNativeGui", 540_000],
+  ["javaSafeDeleteTabReconciliationAppImageNativeGui", 240_000],
   ["javaProjectModelPackageMoveAppImageNativeGui", 480_000],
+  ["javaNamedModulePackageMoveAppImageNativeGui", 240_000],
+  ["javaNamedModulePackageReviewOnlyAppImageNativeGui", 180_000],
+  ["javaNamedModulePackageCompilerRefusalAppImageNativeGui", 180_000],
   ["javaGradleCrossModuleClassMoveAppImageNativeGui", 360_000],
   ["javaProjectModelSourceRootRefactoringAppImageNativeGui", 360_000],
   ["javaReferenceDevelopmentAppImageNativeGui", 660_000],
@@ -429,13 +485,26 @@ const executionTimeouts = new Map([
   ["javaUnifiedRenameRaceAppImageNativeGui", 300_000],
   ["workspaceCodexTerminalAppImageNativeGui", 300_000],
   ["javaSignatureInspectionAppImageNativeGui", 300_000],
+  ["javaStaticMemberCompletionAppImageNativeGui", 300_000],
+  ["javaGradleStaticMemberCompletionAppImageNativeGui", 340_000],
+  ["javaEditorAssistanceSwitchingAppImageNativeGui", 300_000],
+  ["javaMavenStaticCompletionRecoveryAppImageNativeGui", 340_000],
   ["javaOpenSignatureInspectionAppImageNativeGui", 300_000],
   ["javaGradleDraftRecoveryAppImageNativeGui", 660_000],
   ["javaMethodRefactoringAppImageNativeGui", 1_080_000],
   ["javaExtractExpressionAppImageNativeGui", 540_000],
   ["javaInlineRefactoringsAppImageNativeGui", 540_000],
+  ["javaGradleInlineMethodAppImageNativeGui", 480_000],
+  ["javaDependencyCyclesAppImageNativeGui", 420_000],
+  ["javaDependencyCycleCancellationAppImageNativeGui", 210_000],
+  ["javaModuleRelationshipsAppImageNativeGui", 420_000],
+  ["javaLspFieldReviewAppImageNativeGui", 420_000],
   ["javaLargePackageAppImageNativeGui", 150_000],
   ["javaCleanupAppImageNativeGui", 660_000],
+  ["javaCleanupGroupSelectionAppImageNativeGui", 540_000],
+  ["javaOrderedCleanupAppImageNativeGui", 540_000],
+  ["javaOrderedCleanupProjectStyleAppImageNativeGui", 540_000],
+  ["javaSavedFileRefactoringAppImageNativeGui", 360_000],
   ["javaBatchFormatterProfileAppImageNativeGui", 660_000],
   ["javaInlineMethodUpgradeAppImageNativeGui", 360_000],
   ["javaParameterObjectAppImageNativeGui", 240_000],
@@ -473,10 +542,19 @@ if (!executionTimeouts.has(profile))
   throw new Error("Choose a supported Java AppImage profile with --profile.");
 if (wayland && !waylandAppImageProfiles.has(profile))
   throw new Error("Choose a Java AppImage profile with Wayland support.");
+if (replacesAppImage && (!previousManifest || !manifestPath))
+  throw new Error("AppImage replacement requires both --previous-appimage and --reuse-appimage manifests.");
+if (!replacesAppImage && previousManifest)
+  throw new Error("--previous-appimage requires the editorAppImageReplacementNativeGui profile.");
+
+const replacementEnvironment = replacesAppImage
+  ? await readAppImageReplacement(previousManifest, manifestPath)
+  : {};
 
 await withNativeDesktopCancellation((signal) => runNativeDesktopStory(profile, {
   applicationPath,
   signal,
+  environment: { ...process.env, ...replacementEnvironment },
   artifactKind: "appimage",
   displayBackend: wayland ? "wayland" : "x11",
   buildTimeoutMs: 15 * 60 * 1000,
@@ -484,6 +562,9 @@ await withNativeDesktopCancellation((signal) => runNativeDesktopStory(profile, {
   buildApplication: (options) => manifestPath !== undefined ? reuseNativeAppImage(manifestPath) :
     buildNativeDesktopApplication({
       ...options,
+      environment: mongoConfig
+        ? { ...options.environment, CARGO_TARGET_DIR: bundleTarget }
+        : options.environment,
       applicationPath,
       timeoutMs: 15 * 60 * 1000,
       buildCommand: {
@@ -494,10 +575,26 @@ await withNativeDesktopCancellation((signal) => runNativeDesktopStory(profile, {
           "tauri",
           "build",
           "--verbose",
+          ...(mongoConfig ? ["--config", mongoConfig] : []),
           "--bundles",
           "appimage",
           "--ci",
+          ...(mongoConfig ? ["--", "--locked"] : []),
         ],
       },
     }),
 }));
+
+async function readAppImageReplacement(previousManifest, replacementManifest) {
+  const [previous, replacement] = await Promise.all([
+    reuseNativeAppImage(previousManifest),
+    reuseNativeAppImage(replacementManifest),
+  ]);
+  if (previous.sha256 === replacement.sha256)
+    throw new Error("AppImage replacement requires two different artifacts.");
+  return {
+    IDE_STORY_PREVIOUS_APPIMAGE_PATH: previous.path,
+    IDE_STORY_PREVIOUS_APPIMAGE_SHA256: previous.sha256,
+    IDE_STORY_REPLACEMENT_APPIMAGE_SHA256: replacement.sha256,
+  };
+}

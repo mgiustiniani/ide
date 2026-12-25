@@ -31,6 +31,10 @@ blob-report/
 # Local IDE, agent, and RefactorKit runtime state
 .ide/
 .refactorkit/
+.telemetry/
+.delegation-telemetry/
+.pi-telemetry/
+.quality-gate/
 
 # Environment and secret-bearing local files
 .env
