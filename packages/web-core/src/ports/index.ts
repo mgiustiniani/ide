@@ -12,7 +12,7 @@ export type { AiAgentPort, PiRpcAgentPort } from "./ai-agent-port";
 export type { AgentTerminalPort, AgentTerminalUnsubscribe } from "./agent-terminal-port";
 export type { AgentHarnessLaunchPort, AgentHarnessLaunchSnapshot } from "./agent-harness-launch-port";
 export type {
-  AgentHarnessSession, AgentHarnessSessionAction, AgentHarnessSessionsPort, AgentHarnessSessionsSnapshot,
+  AgentHarnessSession, AgentHarnessSessionAction, AgentHarnessSessionActivity, AgentHarnessSessionsPort, AgentHarnessSessionsSnapshot,
 } from "./agent-harness-sessions-port";
 export type { DetachedAgentNavigationPort, DetachedAgentNavigationRequest, DetachedAgentNavigationResult, DetachedAgentRange } from "./detached-agent-navigation-port";
 export type { PiWorkspaceAgentPort, PiWorkspaceAgentUnsubscribe } from "./pi-workspace-agent-port";

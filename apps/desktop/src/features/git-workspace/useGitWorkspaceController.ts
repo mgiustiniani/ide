@@ -27,6 +27,8 @@ interface Dependencies {
   isDirty(path: string): boolean;
   canMutate(): boolean;
   openFile(path: string): Promise<boolean>;
+  registeredWorkspaces?: ReadonlyArray<{ id: string; rootPath: string }>;
+  openWorkspaceById?(workspaceId: string): void | Promise<void>;
   openBlameLocation?(
     path: string,
     line: number,
@@ -253,6 +255,120 @@ export function useGitWorkspaceController(dependencies: Dependencies) {
       }
     }
   }, [scope, current, update]);
+  const addWorktree = useCallback(
+    async (path: string, branch: string, createBranch: boolean) => {
+      const port = latest.current.port;
+      const activation = scope.worktrees?.activation ?? scope.snapshot?.activation;
+      if (
+        !current(scope) ||
+        !scope.trusted ||
+        !port?.addWorktree ||
+        activation === undefined ||
+        scope.busy ||
+        writing.current ||
+        !latest.current.canMutate()
+      )
+        return false;
+      const request = ++sequence.current;
+      writing.current = true;
+      latest.current.onTransitionBlockReason(BLOCK);
+      scope.busy = "Creating Git worktree…";
+      scope.error = null;
+      scope.status = null;
+      update();
+      try {
+        const response = await port.addWorktree({
+          workspacePath: scope.root!,
+          trusted: true,
+          activation,
+          path: path.trim(),
+          branch: branch.trim(),
+          createBranch,
+        });
+        if (!current(scope) || sequence.current !== request || !scope.trusted) return false;
+        scope.worktrees = response;
+        scope.status = `Created worktree ${path.trim()}. Use Open Folder… to register it as a workspace.`;
+        return true;
+      } catch (error) {
+        if (current(scope) && sequence.current === request) {
+          scope.error = errorMessage(error);
+        }
+        return false;
+      } finally {
+        writing.current = false;
+        latest.current.onTransitionBlockReason(null);
+        if (liveScope.current === scope && sequence.current === request) {
+          scope.busy = null;
+          update();
+        }
+      }
+    },
+    [scope, current, update],
+  );
+  const removeWorktree = useCallback(
+    async (worktreePath: string) => {
+      const port = latest.current.port;
+      const activation = scope.worktrees?.activation ?? scope.snapshot?.activation;
+      if (
+        !current(scope) ||
+        !scope.trusted ||
+        !port?.removeWorktree ||
+        activation === undefined ||
+        scope.busy ||
+        writing.current ||
+        !latest.current.canMutate()
+      )
+        return false;
+      const request = ++sequence.current;
+      writing.current = true;
+      latest.current.onTransitionBlockReason(BLOCK);
+      scope.busy = "Removing Git worktree…";
+      scope.error = null;
+      scope.status = null;
+      update();
+      try {
+        const response = await port.removeWorktree({
+          workspacePath: scope.root!,
+          trusted: true,
+          activation,
+          worktreePath,
+        });
+        if (!current(scope) || sequence.current !== request || !scope.trusted) return false;
+        scope.worktrees = response;
+        scope.status = `Removed worktree ${worktreePath}.`;
+        return true;
+      } catch (error) {
+        if (current(scope) && sequence.current === request) {
+          scope.error = errorMessage(error);
+        }
+        return false;
+      } finally {
+        writing.current = false;
+        latest.current.onTransitionBlockReason(null);
+        if (liveScope.current === scope && sequence.current === request) {
+          scope.busy = null;
+          update();
+        }
+      }
+    },
+    [scope, current, update],
+  );
+  const registeredWorkspaceIdForWorktree = useCallback((worktreePath: string) => {
+    const normalized = worktreePath.replace(/\/+$/, "");
+    const match = latest.current.registeredWorkspaces?.find(
+      (item) => item.rootPath.replace(/\/+$/, "") === normalized,
+    );
+    return match?.id ?? null;
+  }, []);
+  const openWorktree = useCallback(
+    async (worktreePath: string) => {
+      const id = registeredWorkspaceIdForWorktree(worktreePath);
+      if (!id || !latest.current.openWorkspaceById) return false;
+      await latest.current.openWorkspaceById(id);
+      return true;
+    },
+    [registeredWorkspaceIdForWorktree],
+  );
   const loadHistory = useCallback(
     async (path: string | null = null, offset = 0) => {
       const snapshot = scope.snapshot,
@@ -1078,8 +1194,16 @@ export function useGitWorkspaceController(dependencies: Dependencies) {
     loadHistory,
     reviewCommit,
     supportsWorktrees: Boolean(dependencies.port?.worktrees),
+    supportsWorktreeMutations: Boolean(
+      dependencies.port?.addWorktree && dependencies.port?.removeWorktree,
+    ),
     worktrees: available ? scope.worktrees : null,
     loadWorktrees,
+    addWorktree,
+    removeWorktree,
+    openWorktree,
+    registeredWorkspaceIdForWorktree,
+    canOpenWorktree: Boolean(dependencies.openWorkspaceById),
     supportsBlame: Boolean(dependencies.port?.blame),
     activeFilePath:
       dependencies.activeFilePath && isNormalizedWorkspaceRelativePath(dependencies.activeFilePath)

@@ -1,4 +1,5 @@
 import type {
+  GitWorkspaceAddWorktreeRequest,
   GitWorkspaceBranchDeletePlan,
   GitWorkspaceBranchDeletePlanRequest,
   GitWorkspaceHistory,
@@ -8,6 +9,7 @@ import type {
   GitWorkspaceBlame,
   GitWorkspaceBlameRequest,
   GitWorkspaceMutationRequest,
+  GitWorkspaceRemoveWorktreeRequest,
   GitWorkspaceRequest,
   GitWorkspaceRebasePlan,
   GitWorkspaceRebasePlanRequest,
@@ -27,6 +29,10 @@ export interface GitWorkspacePort {
   rebasePlan?(request: GitWorkspaceRebasePlanRequest): Promise<GitWorkspaceRebasePlan>;
   blame?(request: GitWorkspaceBlameRequest): Promise<GitWorkspaceBlame>;
   worktrees?(request: GitWorkspaceRequest): Promise<GitWorkspaceWorktreesSnapshot>;
+  addWorktree?(request: GitWorkspaceAddWorktreeRequest): Promise<GitWorkspaceWorktreesSnapshot>;
+  removeWorktree?(
+    request: GitWorkspaceRemoveWorktreeRequest,
+  ): Promise<GitWorkspaceWorktreesSnapshot>;
   inspect(request: GitWorkspaceRequest): Promise<GitWorkspaceSnapshot>;
   review(request: GitWorkspaceReviewRequest): Promise<GitWorkspaceReview>;
   mutate(request: GitWorkspaceMutationRequest): Promise<GitWorkspaceSnapshot>;

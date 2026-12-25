@@ -88,7 +88,7 @@ NOTE: TODO (Screenshot): capture `images/06-java-run-and-jdi-debug.png` showing 
 
 == Local Git, HTTP Client, and Database Workbench
 
-* **Git:** inspect diffs, history, and linked **Worktrees**, stage/unstage, commit, switch branches, review local merges, run linear rebases, and delete local branches. Unsaved editor buffers are never silently overwritten.
+* **Git:** inspect diffs, history, and linked **Worktrees** (list, create a new linked worktree under a validated workspace-relative path, open registered worktrees via the guarded workspace switcher, and remove clean non-current worktrees with explicit confirmation and no `--force`), stage/unstage, commit, switch branches, review local merges, run linear rebases, and delete local branches. Unsaved editor buffers are never silently overwritten.
 * **HTTP Client:** send explicit HTTP/HTTPS requests, import bounded OpenAPI definitions, and authorize browser OAuth via native PKCE loopback callback.
 * **Database Workbench:** connect explicitly to JDBC databases (SQL console, indexes, estimated plans for H2/SQLite/PostgreSQL, captured-result export), browse local read-only Redis/Valkey keys, or inspect local MongoDB metadata and documents (optional Linux package).
 

@@ -80,6 +80,6 @@ link:../../c4/runtime-java-class-reload.md[Java debugger attachment and class re
 link:../../c4/runtime-local-database-browsers.md[Local key and document browsers]
 
 |Local Git source control
-|Read-only reviews, linked worktree enumeration (`git worktree list --porcelain -z`), and explicit local mutations (stage, commit, branch, merge, linear rebase, delete) reconcile editor tabs around saved files.
+|Read-only reviews, linked worktree management (enumerate, guarded create with `git worktree add`, non-force remove, and open registered worktrees through the guarded workspace switcher), and explicit local mutations (stage, commit, branch, merge, linear rebase, delete) reconcile editor tabs around saved files.
 |link:../../c4/runtime-git-source-control.md[Git source control]
 |===
