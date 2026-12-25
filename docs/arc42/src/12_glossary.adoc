@@ -1,0 +1,108 @@
+ifndef::imagesdir[:imagesdir: ../images]
+
+[[section-glossary]]
+== Glossary
+
+[cols="2,5",options="header"]
+|===
+|Term |Definition
+
+|ACP
+|Agent Client Protocol for communication between editors and coding agents.
+
+|Adapter
+|Platform- or tool-specific implementation of a port.
+
+|ADR
+|Architecture Decision Record capturing status, context, decision, and consequences.
+
+|AT-SPI
+|Assistive Technology Service Provider Interface used on Linux for accessibility inspection.
+
+|ABI
+|Application Binary Interface between compiled binaries and the operating system (e.g., glibc symbol versions).
+
+|BDD
+|Behavior-Driven Development; expressed here through Cucumber `.feature` scenarios.
+
+|C4 model
+|Hierarchical notation for software systems, containers, components, dynamic interactions, and deployment.
+
+|DAP
+|Debug Adapter Protocol connecting debuggers to editor clients.
+
+|GIO
+|GLib library used on Linux to resolve and launch registered desktop entries.
+
+|IPC
+|Inter-Process Communication (Tauri IPC bridges the WebView and Rust backend).
+
+|JaCoCo
+|Java Code Coverage agent and reporting tool for bytecode, branch, and line coverage.
+
+|JDI / JDWP / jdb
+|Java Debug Interface, Java Debug Wire Protocol, and JDK command-line debugger.
+
+|JDBC
+|Java Database Connectivity API for relational database metadata and SQL execution.
+
+|JFR
+|Java Flight Recorder, the JDK's low-overhead JVM event recording facility.
+
+|JPA
+|Jakarta Persistence API for object/relational mapping.
+
+|JPMS
+|Java Platform Module System (`module-info.java` descriptors).
+
+|Language server / LSP
+|External process and Language Server Protocol providing editor document intelligence.
+
+|MCP
+|Model Context Protocol for exposing tools and context to compatible clients.
+
+|Mutation authority
+|An admitted provider operation's permission to produce applicable source changes; preview output alone does not grant it.
+
+|NDJSON
+|Newline-delimited JSON transport carrying one JSON object per line.
+
+|OAuth 2.0 / PKCE
+|Authorization framework and Proof Key for Code Exchange (S256 challenge) binding an authorization code to a native verifier.
+
+|pidfd
+|Linux process file descriptor pinning a process identity for safe signalling.
+
+|Port
+|Provider-neutral interface consumed by application logic.
+
+|PTY
+|Pseudoterminal connecting an interactive shell or agent process to the UI.
+
+|RESP
+|Redis Serialization Protocol used by the local Redis and Valkey adapter.
+
+|Semantic target
+|Declaration or reference resolved via language bindings rather than plain text matching.
+
+|Snapshot / editor overlay
+|Consistent source/project state, optionally including unsaved buffers without writing working-tree files.
+
+|Workspace generation
+|Monotonic version identifier used to reject stale results from previous workspace activations.
+|===
+
+=== Published References
+
+* https://arc42.org/overview[arc42 documentation template]
+* https://c4model.com/[C4 model]
+* https://cognitect.com/blog/2011/11/15/documenting-architecture-decisions[Architecture decision records — Michael Nygard]
+* https://microsoft.github.io/language-server-protocol/[Language Server Protocol]
+* https://microsoft.github.io/debug-adapter-protocol/[Debug Adapter Protocol]
+* https://github.com/eclipse-jdtls/eclipse.jdt.ls[Eclipse JDT LS]
+* https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jdi/module-summary.html[Java Debug Interface]
+* https://docs.oracle.com/en/java/javase/21/docs/specs/jdwp/jdwp-spec.html[JDWP Specification]
+* https://docs.oracle.com/en/java/javase/21/docs/specs/man/jdb.html[JDK jdb Manual]
+* https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html[Maven Lifecycle]
+* https://docs.gradle.org/current/userguide/tooling_api.html[Gradle Tooling API]
+* https://jakarta.ee/specifications/persistence/[Jakarta Persistence Specifications]

@@ -1,49 +1,28 @@
 # Java Coverage Runtime
 
-Implemented behavior and limitations: [ARC42 section 6.3](../../ARC42.md#63-java-execution).
-This interaction measures the selected build-tool test execution. Its source-file and line counters describe compiled production code. Synchronized Gradle coverage resolves project dependencies from the selected test source set and generates their reports in a second Gradle invocation after the test process exits; direct and nested included builds share the execution data and JaCoCo classpath from that run. Source navigation and editor decorations are limited to a unique main source path from the captured Java Project context and source buffers that were open and remain unchanged for this run. Generated-source association is unavailable.
+This interaction measures compiled production code from the selected build-tool test execution. Synchronized Gradle coverage reports on the app and its project dependencies after the test process exits. Direct and nested included builds share the execution data and JaCoCo classpath from that run. Editor links require an unchanged captured buffer and a verified source association. [Coverage behavior and limits](../arc42/arc42-template.adoc) · [Verification](../arc42/verification/jvm-execution.md#coverage-history-and-thresholds)
+
+## Measure tests and import reports
+
+This view follows a completed native coverage request. The test runner supplies the test outcome. Only an admitted JaCoCo report supplies counters. [Structurizr view `JavaCoverageMeasurement`](workspace.dsl)
 
 ```mermaid
 sequenceDiagram
-    actor Developer
-    participant UI as Java Run controller
-    participant Editor as Editor save port
-    participant Context as Captured Java Project context
-    participant Native as Owned Java execution
-    participant Tools as Maven or Gradle and JaCoCo
-    participant Reports as Coverage report import
-    Developer->>UI: Run tests with coverage
-    UI->>UI: Require workspace trust and valid settings
-    UI->>Editor: Save dirty buffers and capture open Java source buffers
-    UI->>Native: Start coverage with captured configuration
-    Native->>Native: Validate workspace and own private execution artifacts
-    Native-->>UI: Starting session; coverage collecting
-    Native->>Tools: Run selected tests with owned JaCoCo agent settings
-    Tools-->>Native: Real test output and exit status
-    alt Maven
-        Native->>Tools: Run the JaCoCo report goal after tests, including failures
-    else Manual Gradle project execution
-        Native->>Tools: Run finalized Gradle report tasks after tests, including failures
-    else Synchronized Gradle project context
-        Native->>Native: Capture resolved build and project identities
-        Native->>Tools: Run the aggregate report task after the test process, including failures
-    end
-    Tools-->>Reports: Generated XML and execution session identifier
-    Native->>Reports: Collect measurements for this execution
-    Reports->>Reports: Check correlation, regular files, XML and size limits
-    Reports-->>Native: Ready, partial or unavailable counters and source lines
-    Native-->>UI: Test outcome and measured coverage remain separate
-    opt Complete measurements, available context and unchanged captured buffers
-        UI->>Context: Match package and filename in declared main source roots
-        Context-->>UI: Unique captured source path or unavailable mapping
-        UI->>Editor: Open a measured line and decorate the unchanged active source
-        Editor-->>Developer: Show covered, uncovered and partial lines
-        Note over UI,Editor: Ambiguous roots, unopen sources or buffer changes leave measurements without source links or decorations.
-    end
-    UI-->>Developer: Counters, measured lines and explicit limitations
-    opt Stop or workspace revocation
-        UI->>Native: Stop the owned execution
-        Native->>Tools: Terminate owned processes
-        Native-->>UI: Stopped; complete coverage unavailable
-    end
+
+  actor 1 as Developer<br />[Person]
+  participant 7 as Desktop App<br />[Container: React, Vite, Tauri WebView]
+  participant 111 as Rust Backend<br />[Container: Rust, Tauri]
+  participant 178 as Maven and Gradle<br />[Software System]
+  participant 171 as OS File System<br />[Software System]
+
+  1->>7: Grants workspace trust and requests test coverage
+  7->>111: Submits the saved launch configuration and selected test scope<br />[Tauri IPC]
+  111->>178: Runs the selected tests with an owned JaCoCo session<br />[Process argv/stdout]
+  178-->>111: Returns the test outcome and writes test execution data<br />[Process argv/stdout]
+  111->>178: Obtains production report XML for this session<br />[Process argv/stdout]
+  111->>171: Reads bounded JaCoCo reports with the current session identifier
+  111->>7: Returns the test result and the coverage import outcome<br />[Tauri IPC]
+  7-->>1: Shows counters and the separate threshold result and retains an eligible history summary
 ```
+
+When Stop or workspace retirement interrupts the test, the native service terminates its owned processes and leaves complete coverage unavailable. The editor can use an individually verified report entry for a source link. Thresholds and comparisons require complete counters. [Report, source and threshold rules](../arc42/arc42-template.adoc)

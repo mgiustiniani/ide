@@ -1,6 +1,41 @@
-# Java Class Reload Runtime
+# Java Debugger Attachment and Class Reload
 
-Implemented behavior and limits: [ARC42 section 6.3](../../ARC42.md#63-java-execution). Rationale: [ADR 0021](../../ADR.md#adr-0021--structured-java-debugging-through-an-owned-jdi-process).
+These implemented interactions describe debugger ownership and class redefinition. [Runtime behavior and limits](../arc42/arc42-template.adoc) · [Decision](../adr/0021-structured-java-debugging-through-an-owned-jdi-process.md)
+
+## Attach and inspect an external JVM
+
+The debugger owns the connection and verifies the local file used for source locations. The external JVM continues independently and retains its application output. A local file match does not establish the origin of loaded bytecode. [Structurizr view `JavaAttachDebugSession`](workspace.dsl)
+
+```mermaid
+sequenceDiagram
+
+  actor 1 as Developer<br />[Person]
+  participant 7 as Desktop App<br />[Container: React, Vite, Tauri WebView]
+  participant 111 as Rust Backend<br />[Container: Rust, Tauri]
+  participant 171 as OS File System<br />[Software System]
+  participant 165 as JDI Debugger Helper<br />[Container: Java, JDI]
+  participant 169 as Externally Started Java VM<br />[Software System]
+
+  1->>7: Grants workspace trust and requests Attach for a JDWP host and port
+  7->>111: Submits the endpoint and current workspace authority<br />[Tauri IPC]
+  111->>171: Captures bounded saved Java sources under the selected project
+  111->>165: Starts the owned debugger helper with the selected JDK<br />[Private transfer and typed result]
+  165->>169: Opens a debugger connection to the existing JVM<br />[JDI SocketAttach/JDWP]
+  165->>111: Reports the connected runtime state<br />[Bounded typed state]
+  1->>7: Selects a suspended frame or adds a source breakpoint
+  7->>111: Requests source or breakpoint inspection for the current session<br />[Tauri IPC]
+  111->>171: Checks the uniquely mapped local file against its captured contents
+  111->>165: Sends an admitted breakpoint request for the captured source<br />[Private transfer and typed result]
+  165->>169: Checks the executable location and installs the requested breakpoint<br />[JDI SocketAttach/JDWP]
+  165->>111: Reports the actual breakpoint state<br />[Bounded typed state]
+  111->>7: Shows the verified local location and runtime state<br />[Tauri IPC]
+  1->>7: Selects Detach
+  7->>111: Requests retirement of the current attachment<br />[Tauri IPC]
+  111->>165: Closes the owned debugger session<br />[Private transfer and typed result]
+  165->>169: Disposes the connection and leaves the target running<br />[JDI SocketAttach/JDWP]
+```
+
+## Review and reload compiled classes
 
 ```mermaid
 sequenceDiagram

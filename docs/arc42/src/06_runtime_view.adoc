@@ -1,0 +1,75 @@
+ifndef::imagesdir[:imagesdir: ../images]
+
+[[section-runtime-view]]
+== Runtime View
+
+This section summarizes the architecturally significant runtime interactions
+between the building blocks in <<section-building-block-view>> and indexes the
+C4 dynamic views generated from link:../../c4/workspace.dsl[docs/c4/workspace.dsl].
+
+For complete workflow details, guards, and edge cases, see
+link:../../runtime-reference.md[Appendix F: Detailed Runtime & Workflow Reference].
+For user-facing instructions, see the link:../../usermanual/index.adoc[User Manual].
+
+NOTE: TODO (PDF export): export C4 dynamic diagram PNGs to `docs/c4/images/` and embed key scenarios inline.
+
+=== Critical Runtime Scenarios
+
+[cols="2,4,3",options="header"]
+|===
+|Scenario |Architectural Flow |C4 Dynamic View
+
+|Startup and workspace opening
+|Backend authorizes root and advances workspace generation; file tree and editor become ready before optional provider probes finish. Open Folder and staged Clone require explicit activation.
+|link:../../c4/runtime-workspace-folder-opening.md[Workspace folder opening]
+
+|Workspace search and commands
+|Bounded search and command palette dispatch against the active workspace generation.
+|link:../../c4/runtime-workbench-search.md[Workspace search]
+
+|Java cursor navigation
+|Capture saved or draft source + selected project context; reject stale responses before revealing locations.
+|link:../../c4/runtime-java-cursor-navigation.md[Java cursor navigation]
+
+|Kotlin draft call hierarchy
+|Bind unsaved Kotlin draft queries to the provider-verified project context.
+|link:../../c4/runtime-kotlin-draft-call-hierarchy.md[Kotlin draft call hierarchy]
+
+|Java language service (diagnostics, formatting, inlay hints)
+|Version-checked LSP synchronization between Monaco, native JDT LS service, and guarded editor commits.
+|link:../../c4/runtime-java-diagnostics.md[Java diagnostics],
+link:../../c4/runtime-java-formatting.md[Java formatting],
+link:../../c4/runtime-java-inlay-hints.md[Java inlay hints]
+
+|Reviewed refactoring (saved-source & editor-owned)
+|Preview binds to exact source/project/provider revisions; Apply rechecks authority and serializes writes; reconciliation reloads clean tabs and preserves dirty drafts.
+|link:../../c4/runtime-java-refactorkit-lsp.md[Java RefactorKit editor review],
+link:../../c4/runtime-java-managed-refactoring.md[Managed saved-source Java refactoring]
+
+|Java execution, coverage, and debugging
+|Trusted invocations run in owned JDK/Maven/Gradle processes; coverage, JFR, JDI debugging, attach, and class reload isolate their own lifecycles and source checks.
+|link:../../c4/runtime-java-project-execution.md[Java project source-set execution],
+link:../../c4/runtime-java-coverage.md[Java coverage],
+link:../../c4/runtime-java-class-reload.md[Java debugger attachment and class reload]
+
+|Interactive workspace terminals
+|Backend-owned PTYs stream bounded ANSI output, enforce attachment generations, and retire processes on workspace/app shutdown.
+|link:../../c4/runtime-workspace-terminal.md[Workspace terminal]
+
+|Agent conversations
+|Workbench dispatches authorized read-only turns to Codex App Server and preserves drafts independently of dock visibility.
+|link:../../c4/runtime-agent-conversation.md[Agent conversation]
+
+|HTTP client and OAuth loopback
+|Explicit requests execute with bounded responses; browser OAuth uses native PKCE and a temporary loopback listener.
+|link:../../c4/runtime-http-client.md[HTTP client]
+
+|Database workbenches
+|JDBC bridge executes explicit SQL and estimated plans; Redis/Valkey/MongoDB loopback browsers enforce per-scope consent and retire sockets on workspace change.
+|link:../../c4/runtime-java-database.md[Java database],
+link:../../c4/runtime-local-database-browsers.md[Local key and document browsers]
+
+|Local Git source control
+|Read-only reviews and explicit local mutations (stage, commit, branch, merge, linear rebase, delete) reconcile editor tabs around saved files.
+|link:../../c4/runtime-git-source-control.md[Git source control]
+|===

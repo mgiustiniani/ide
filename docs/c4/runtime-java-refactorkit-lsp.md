@@ -1,27 +1,15 @@
-# RefactorKit Java LSP Refactoring Runtime
+# RefactorKit Java Draft Review and Transactions
 
-Implemented behavior and limitations: [ARC42 section 6.4](../../ARC42.md#64-refactoring-and-agent-flows).
+The RefactorKit language server proposes versioned edits. The IDE applies the reviewed edit to captured buffers and writes source only when the developer saves. The [managed saved-source flow](runtime-java-managed-refactoring.md) has separate transaction ownership. [Runtime scope](../arc42/arc42-template.adoc) · [Verification](../arc42/verification/java-intelligence-and-refactoring.md#java-draft-review-and-transport)
 
-Capability discovery and preview use a short-lived RefactorKit LSP process. The desktop selects operations from the server's advertised capabilities. Preview requests bind the workspace generation, synchronized project root, source path, Java editor overlays and document versions. The native client starts analysis at that selected project root, passes the selected project JDK, and uses the host Java runtime configured for the application to launch the server. It maps Java documents and proposed edits between project-relative and workspace-relative paths, and excludes open Java documents outside the selected project. The native client accepts only explicitly client-managed, version-checked edits for the requested operation and project. Before applying a reviewed proposal, the desktop rechecks the workspace generation, selected project root, project JDK and captured buffer versions; a valid Apply changes editor buffers only. A proposed superclass file becomes a dirty editor tab and is written only after a separate Save action.
-
-One Linux release/no-bundle native GUI scenario using a source-built RefactorKit LSP qualifies Change Visibility: Apply updates the editor buffer only, offline Maven `verify` passes on a copy using the selected JDK 21, the saved source remains unchanged, and discarding the draft restores a clean buffer. This does not qualify other LSP operations, packaged applications or other operating systems. The default cached RefactorKit 0.7.0 bundle does not advertise these commands, so this LSP path is unavailable with that bundle. Provider command coverage and desktop-side tests do not establish package behavior.
-
-An opt-in Rust integration test invokes the production stdio client against a source-built RefactorKit LSP server. It verifies initialization and command discovery, requests a bounded `changeVisibility` proposal for a Java 17 Maven fixture, checks the normalized versioned edit, and confirms that the saved Java source remains unchanged. Run it with explicit server and project-JDK paths:
-
-```sh
-IDE_REAL_REFACTORKIT_LSP=/path/to/refactorkit-lsp IDE_REAL_JAVA_HOME=/path/to/jdk \
-  cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --lib \
-  commands::refactorkit_lsp::tests::real_lsp_change_visibility_uses_native_transport_and_preserves_saved_source \
-  -- --ignored --exact --test-threads=1
-```
-
-This test covers the Rust transport and provider response on one bounded fixture; it does not exercise the desktop UI or packaged-provider discovery.
+## Apply a client-managed LSP proposal
 
 ```mermaid
 sequenceDiagram
     actor Developer
     participant Monaco as Monaco Java editor
     participant App as Desktop application
+    participant Project as Java Project controller
     participant Adapter as Tauri refactoring adapter
     participant Native as Native RefactorKit LSP client
     participant LSP as RefactorKit LSP server
@@ -36,12 +24,25 @@ sequenceDiagram
     Native-->>Adapter: Available operations or explicit unavailability
     Adapter-->>App: Capability-gated Java actions
 
+    opt Advertised field review requires fresh project context
+        Developer->>App: Search for the field review in Commands
+        App-->>Developer: Offer Java Project synchronization
+        Developer->>App: Select the synchronization command
+        App->>Project: Synchronize saved project inputs
+        Project-->>App: Verified context or a refusal
+    end
+
     Developer->>Monaco: Request a Java refactoring
     Monaco->>App: Active source, cursor or selection
-    App->>App: Capture editor buffers; retain Java overlays and versions
+    App->>App: Bind the current project context and capture versioned Java buffers
     App->>Adapter: Preview request for current workspace generation
     Adapter->>Native: Operation, selected project root and JDK, Java documents
     Native->>Native: Verify workspace identity, generation, project root, paths and versions
+    Native->>Native: Measure each serialized document notification
+    break A document notification exceeds the provider's request limit
+        Native-->>Adapter: Refusal naming the oversized Java file
+        Adapter-->>App: Show the refusal and preserve all drafts
+    end
     Native->>LSP: Start process and initialize with selected Java project root
     loop Each saved Java document in selected project
         Native->>LSP: textDocument/didOpen with captured version and buffer text
@@ -54,10 +55,11 @@ sequenceDiagram
     Adapter-->>App: Preview for the captured documents
     App->>App: Stage exact before/after transaction without mutation
     App-->>Developer: Review proposed editor changes
+    Note over Developer,App: Escape dismisses the review and retires any pending reply
 
     Developer->>App: Apply to editor buffers
-    App->>App: Recheck workspace generation, project root, project JDK and every captured buffer
-    App->>Monaco: Commit the reviewed edits to unsaved buffers
+    App->>App: Recheck workspace generation, project context, JDK and every captured buffer
+    App->>Monaco: Commit the reviewed edits to unsaved buffers together
     opt Extract Superclass proposes CreateFile
         App->>Monaco: Open generated Java source as a dirty tab
         Note over Monaco,Disk: No workspace file is written by Apply
@@ -66,4 +68,31 @@ sequenceDiagram
         Disk-->>App: Save succeeds or reports a destination conflict
         App->>App: Refresh the file tree after successful first save
     end
+```
+
+## Commit a durable editor transaction
+
+The daemon prepares and confirms the journaled transaction. Its scoped file phase preserves saved source bytes during approved moves. The editor commits the captured draft text under its own guard. A lost acknowledgement leaves recovery available for a known transaction. [Transaction and recovery rules](../arc42/arc42-template.adoc) · [Structurizr view `JavaDurableDraftTransaction`](workspace.dsl)
+
+```mermaid
+sequenceDiagram
+
+  actor 1 as Developer<br />[Person]
+  participant 7 as Desktop App<br />[Container: React, Vite, Tauri WebView]
+  participant 111 as Rust Backend<br />[Container: Rust, Tauri]
+  participant 181 as RefactorKit Engine<br />[Software System]
+  participant 171 as OS File System<br />[Software System]
+
+  1->>7: Approves the reviewed draft change for the captured buffers
+  7->>111: Acquires the editor guard and submits the approved plan and current documents<br />[Tauri IPC]
+  111->>181: Prepares the exact retained editor plan<br />[CLI, NDJSON and LSP over stdio]
+  181-->>111: Returns the journaled transaction and versioned workspace edits<br />[CLI, NDJSON and LSP over stdio]
+  111->>7: Returns the prepared editor transformation<br />[Tauri IPC]
+  7->>111: Stages the edits and requests the guarded file phase<br />[Tauri IPC]
+  111->>171: Moves approved paths without overwriting existing files or saving draft text
+  111->>7: Acknowledges exact file effects and saved revisions<br />[Tauri IPC]
+  7->>111: Commits editor buffers and submits their actual text and versions for confirmation<br />[Tauri IPC]
+  111->>181: Confirms the resulting document state against the journal<br />[CLI, NDJSON and LSP over stdio]
+  181-->>111: Returns the correlated transaction outcome<br />[CLI, NDJSON and LSP over stdio]
+  111->>7: Returns the confirmed result for the current editor transaction<br />[Tauri IPC]
 ```

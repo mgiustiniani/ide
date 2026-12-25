@@ -1,0 +1,13 @@
+# ADR 0028 — Native Save Dialog Authority for External HTTP Collection Exports
+
+**Status:** Accepted.
+
+**Context:** Sharing saved HTTP collections requires a destination outside the current workspace. Collections can contain explicit credentials in saved headers or environment values. A workspace-relative export command must retain its existing confinement; accepting an arbitrary absolute path in that command would broaden its filesystem authority.
+
+**Decision:** Add a separate HTTP-port action that opens the native save dialog in the main desktop window. Its request contains the workspace identity, renderer generation, request identity and expected saved-library revision, but no destination. The native command selects the path, without granting the renderer general filesystem access to it. Only one export chooser can remain open at a time. Cancel returns no export and writes no collection file.
+
+Check the native workspace binding, activation and saved-library revision before opening the chooser and again after the person selects a destination. Do not hold the workspace-activation or library-storage lock while the chooser is open. Canonicalize the selected existing parent directory, require a local UTF-8 JSON filename and publish only a new file through the shared create-only export publisher. The publisher uses a private temporary file and an atomic hard-link publication; existing files, links and concurrent creators are refused. Filesystems without the required publication support receive an explicit failure. Existing source files and editor buffers are never replaced by export. Renderer controllers suppress results after workspace, generation or port retirement.
+
+**Alternatives:** Extending the existing workspace-relative command to accept absolute paths would allow a caller to choose an external destination without native confirmation. An overwrite mode would require a separate conflict and editor-reconciliation workflow. Adding a general external-filesystem write port is unnecessary for this bounded transfer action.
+
+**Consequences:** Saved request templates and environment values remain plain JSON and require care when shared; manual authentication-helper values, current drafts, responses and workspace identities remain excluded. Selected-path export is a desktop capability. Atomic publication requires a supporting writable filesystem, and directory-sync or cleanup failures can report that a complete export was created without claiming durability or successful cleanup. Browser behavior, installers and other operating systems require separate qualification. This action does not send HTTP traffic or change the saved collection library.

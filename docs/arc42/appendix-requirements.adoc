@@ -1,6 +1,6 @@
 = Appendix A: Executable Requirements
 
-This appendix indexes executable requirement sources. The architecture, product roadmap, current behavior, and verification limits are maintained in link:../../ARC42.md[ARC42]. It is not a second roadmap or an execution transcript.
+This appendix indexes executable requirement sources. The architecture, product roadmap, current behavior, and verification limits are maintained in link:arc42-template.adoc[ARC42]. It is not a second roadmap or an execution transcript.
 
 == Reading the index
 
@@ -10,269 +10,204 @@ Declared tags are not proof of native GUI, external provider, packaging, or oper
 
 == Requirement Sources
 
-[cols="3,5,1,3",options="header"]
+[cols="3,6",options="header"]
 |===
-|Requirement |Feature source |Scenarios |Declared status
+|Requirement |Feature source
 
 |`REQ-IDE-REFACTORKIT-ENGINE-INTEGRATION-001`
 |link:../../features/refactorkit/engine-integration.feature[`features/refactorkit/engine-integration.feature`]
-|5
-|`@not-implemented`
 
 |`REQ-IDE-JAVA-BUILD-RUN-DEBUG-001`
 |link:../../features/refactorkit/java-build-run.feature[`features/refactorkit/java-build-run.feature`]
-|6
-|`@partial`
 
 |`REQ-REFACTORKIT-JAVA-IMPORT-001`
 |link:../../features/refactorkit/java-clipboard-import.feature[`features/refactorkit/java-clipboard-import.feature`]
-|1
-|`@implemented-not-e2e-validated`
 
 |`REQ-IDE-JAVA-NAVIGATION-001`
 |link:../../features/refactorkit/java-navigation.feature[`features/refactorkit/java-navigation.feature`]
-|5
-|`@partial`
 
 |`REQ-IDE-JAVA-CURSOR-NAVIGATION-NATIVE-001`
 |link:../../features/refactorkit/native-java-cursor-navigation.feature[`features/refactorkit/native-java-cursor-navigation.feature`]
-|1
-|`@partial`
+
+|`REQ-IDE-JAVA-SAVED-SYMBOLS-001`
+|link:../../features/refactorkit/native-java-saved-symbols.feature[`features/refactorkit/native-java-saved-symbols.feature`]
 
 |`REQ-IDE-JAVA-LIBRARY-NAVIGATION-NATIVE-001`
 |link:../../features/refactorkit/native-java-library-navigation.feature[`features/refactorkit/native-java-library-navigation.feature`]
-|4
-|`@partial`
 
 |`REQ-IDE-JAVA-PROJECT-MODEL-001`
 |link:../../features/refactorkit/java-project-model.feature[`features/refactorkit/java-project-model.feature`]
-|6
-|`@partial`
 
 |`REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001`
 |link:../../features/refactorkit/native-java-project-context.feature[`features/refactorkit/native-java-project-context.feature`]
-|82
-|`@partial`
 
 |`REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001`
 |link:../../features/refactorkit/native-java-sdk-refactoring.feature[`features/refactorkit/native-java-sdk-refactoring.feature`]
-|1
-|`@partial`
+
+|`REQ-IDE-JAVA-STATIC-COMPLETION-001`
+|link:../../features/refactorkit/native-java-static-completion.feature[`features/refactorkit/native-java-static-completion.feature`]
 
 |`REQ-IDE-REFACTORKIT-JAVA-REFACTORING-001`
 |link:../../features/refactorkit/java-refactoring.feature[`features/refactorkit/java-refactoring.feature`]
-|6
-|`@not-implemented`
 
 |`REQ-IDE-KOTLIN-LANGUAGE-001`
 |link:../../features/refactorkit/kotlin-language.feature[`features/refactorkit/kotlin-language.feature`]
-|2 (3 cases)
-|`@partial`
 
 |`REQ-IDE-KOTLIN-EDITOR-NATIVE-001`
 |link:../../features/refactorkit/native-kotlin-editor.feature[`features/refactorkit/native-kotlin-editor.feature`]
-|3
-|`@partial`
 
 |`REQ-REFACTORKIT-JAVA-IMPORT-002`
 |link:../../features/refactorkit/native-java-clipboard-import.feature[`features/refactorkit/native-java-clipboard-import.feature`]
-|1
-|`@implemented-and-validated`
 
 |`REQ-REFACTORKIT-TS-001`
 |link:../../features/refactorkit/typescript-compiler-diagnostics.feature[`features/refactorkit/typescript-compiler-diagnostics.feature`]
-|1
-|`@implemented-not-e2e-validated`
 
 |`REQ-REFACTORKIT-TS-002`
 |link:../../features/refactorkit/typescript-javascript-symbol-definition.feature[`features/refactorkit/typescript-javascript-symbol-definition.feature`]
-|1
-|`@implemented-not-e2e-validated`
+
+|`REQ-REFACTORKIT-TS-003`
+|link:../../features/refactorkit/typescript-javascript-symbol-definition.feature[`features/refactorkit/typescript-javascript-symbol-definition.feature`]
+
+|`REQ-IDE-C-SYMBOL-NAVIGATION-001`
+|link:../../features/refactorkit/native-c-symbol-navigation.feature[`features/refactorkit/native-c-symbol-navigation.feature`]
+
+|`REQ-IDE-C-MANAGED-RENAME-001`
+|link:../../features/refactorkit/native-c-managed-rename.feature[`features/refactorkit/native-c-managed-rename.feature`]
 
 |`REQ-LAYOUT-WEB-001`
 |link:../../features/workspace/application-content-layout.feature[`features/workspace/application-content-layout.feature`]
-|1
-|`@implemented-and-validated`
 
 |`REQ-LAYOUT-DESKTOP-001`
 |link:../../features/workspace/application-content-layout.feature[`features/workspace/application-content-layout.feature`]
-|1
-|`@implemented-and-validated`
+
+|`REQ-IDE-LAYOUT-PREFERENCES-001`
+|link:../../features/workspace/native-panel-layout-preferences.feature[`features/workspace/native-panel-layout-preferences.feature`]
+
+|`REQ-IDE-APPEARANCE-001`
+|link:../../features/workspace/native-appearance.feature[`features/workspace/native-appearance.feature`]
+
+|`REQ-IDE-WORKBENCH-KEYMAP-001`
+|link:../../features/workspace/native-workbench-keymap.feature[`features/workspace/native-workbench-keymap.feature`]
 
 |`REQ-IDE-DOC-SYNTAX-SPLIT-001`
 |link:../../features/workspace/document-editing-split.feature[`features/workspace/document-editing-split.feature`]
-|4
-|`@implemented-not-e2e-validated`
 
 |`REQ-IDE-GIT-DIFF-REVIEW-001`
 |link:../../features/workspace/git-diff-review.feature[`features/workspace/git-diff-review.feature`]
-|1
-|`@implemented-and-validated`
 
 |`REQ-IDE-GIT-DIFF-REVIEW-002`
 |link:../../features/workspace/git-diff-review.feature[`features/workspace/git-diff-review.feature`]
-|1
-|`@implemented-and-validated`
 
 |`REQ-IDE-GIT-DIFF-REVIEW-003`
 |link:../../features/workspace/git-diff-review.feature[`features/workspace/git-diff-review.feature`]
-|1
-|`@implemented-and-validated`
 
 |`REQ-IDE-GIT-DIFF-REVIEW-004`
 |link:../../features/workspace/git-diff-review.feature[`features/workspace/git-diff-review.feature`]
-|1
-|`@implemented-and-validated`
 
 |`REQ-IDE-PACKAGING-001`
 |link:../../features/workspace/ide-packaging.feature[`features/workspace/ide-packaging.feature`]
-|1
-|`@implemented-and-validated`
 
 |`REQ-IDE-JAVA-LANGUAGE-001`
 |link:../../features/workspace/java-language-service.feature[`features/workspace/java-language-service.feature`]
-|8
-|`@partial`
+
+|`REQ-IDE-EDITOR-PATH-IDENTITY-001`
+|link:../../features/workspace/editor-path-identity.feature[`features/workspace/editor-path-identity.feature`]
 
 |`REQ-DESKTOP-FILE-OPEN-001`
 |link:../../features/workspace/native-desktop-file-opening.feature[`features/workspace/native-desktop-file-opening.feature`]
-|1
-|`@implemented-and-validated`
+
+|`REQ-IDE-WORKSPACE-FOLDER-OPEN-001`
+|link:../../features/workspace/native-workspace-folder-opening.feature[`features/workspace/native-workspace-folder-opening.feature`]
+
+|`REQ-IDE-WORKSPACE-CLONE-001`
+|link:../../features/workspace/native-workspace-clone.feature[`features/workspace/native-workspace-clone.feature`]
 
 |`REQ-IDE-JAVA-FILE-CREATION-NATIVE-001`
 |link:../../features/workspace/native-java-source-file-creation.feature[`features/workspace/native-java-source-file-creation.feature`]
-|2
-|`@partial`
 
 |`REQ-IDE-EDITOR-CLOSE-GUARDS-001`
 |link:../../features/workspace/native-editor-close-guards.feature[`features/workspace/native-editor-close-guards.feature`]
-|2
-|`@partial`
 
 |`REQ-IDE-WORKSPACE-TERMINAL-001`
 |link:../../features/workspace/native-workspace-terminal.feature[`features/workspace/native-workspace-terminal.feature`]
-|1
-|`@partial`
 
 |`REQ-IDE-GIT-SOURCE-CONTROL-001`
 |link:../../features/workspace/git-source-control.feature[`features/workspace/git-source-control.feature`]
-|3
-|`@partial`
 
 |`REQ-IDE-HTTP-CLIENT-001`
 |link:../../features/workspace/native-http-client.feature[`features/workspace/native-http-client.feature`]
-|5
-|`@partial`
 
 |`REQ-IDE-DATABASE-KEY-VALUE-001`
 |link:../../features/workspace/native-key-value-database.feature[`features/workspace/native-key-value-database.feature`]
-|1
-|`@partial`
 
 |`REQ-IDE-DATABASE-MONGODB-001`
 |link:../../features/workspace/mongodb-metadata-worker.feature[`features/workspace/mongodb-metadata-worker.feature`]
-|4
-|`@partial`
+
+|`REQ-IDE-DATABASE-MONGODB-002`
+|link:../../features/workspace/mongodb-metadata-presentation.feature[`features/workspace/mongodb-metadata-presentation.feature`]
 
 |`REQ-IDE-JAVA-DATABASE-001`
 |link:../../features/workspace/native-java-database.feature[`features/workspace/native-java-database.feature`]
-|5
-|`@partial`
 
 |`REQ-IDE-JAVA-EXECUTION-NATIVE-001`
 |link:../../features/workspace/native-java-execution.feature[`features/workspace/native-java-execution.feature`]
-|11
-|`@partial`
 
 |`REQ-IDE-JAVA-FILE-OPERATIONS-NATIVE-001`
 |link:../../features/workspace/native-java-file-operations.feature[`features/workspace/native-java-file-operations.feature`]
-|2
-|`@partial`
 
 |`REQ-IDE-JAVA-CODE-ACTIONS-NATIVE-001`
 |link:../../features/workspace/native-java-code-actions.feature[`features/workspace/native-java-code-actions.feature`]
-|18
-|`@partial`
 
 |`REQ-IDE-EDITOR-DISK-COMPARISON-001`
 |link:../../features/workspace/native-editor-disk-comparison.feature[`features/workspace/native-editor-disk-comparison.feature`]
-|2
-|`@partial`
 
 |`REQ-IDE-EDITOR-EXTERNAL-CHANGES-001`
 |link:../../features/workspace/native-editor-external-changes.feature[`features/workspace/native-editor-external-changes.feature`]
-|1
-|`@partial`
 
 |`REQ-IDE-EDITOR-RECOVERY-001`
 |link:../../features/workspace/native-editor-recovery.feature[`features/workspace/native-editor-recovery.feature`]
-|6
-|`@partial`
 
 |`REQ-IDE-STARTUP-RESPONSIVENESS-NATIVE-001`
 |link:../../features/workspace/native-startup-responsiveness.feature[`features/workspace/native-startup-responsiveness.feature`]
-|1
-|`@partial`
 
 |`REQ-PI-WORKSPACE-AGENT-001`
 |link:../../features/workspace/pi-native-agent.feature[`features/workspace/pi-native-agent.feature`]
-|1
-|`@implemented-and-validated`
 
 |`REQ-WEB-001`
 |link:../../features/workspace/startup-tooling.feature[`features/workspace/startup-tooling.feature`]
-|2
-|`@implemented-and-validated`
+
+|`REQ-XCOM2-UNREALSCRIPT-EDITOR-001`
+|link:../../features/xcom2/unrealscript-editor.feature[`features/xcom2/unrealscript-editor.feature`]
 
 |`REQ-XCOM2-MACHINE-SETTINGS-MISSING-STEAM-001`
 |link:../../features/xcom2/machine-settings-missing-steam.feature[`features/xcom2/machine-settings-missing-steam.feature`]
-|1
-|`@implemented-and-validated`
 
 |`REQ-XCOM2-MACHINE-SETTINGS-001`
 |link:../../features/xcom2/machine-settings-runtime.feature[`features/xcom2/machine-settings-runtime.feature`]
-|1
-|`@implemented-not-e2e-validated`
 
 |`REQ-XCOM2-MODULE-ACTIVATION-001`
 |link:../../features/xcom2/module-activation.feature[`features/xcom2/module-activation.feature`]
-|1
-|`@implemented-and-validated`
 
 |`REQ-XCOM2-MODULE-CONFIGURATION-ACTIVATION-001`
 |link:../../features/xcom2/module-configuration-activation.feature[`features/xcom2/module-configuration-activation.feature`]
-|1
-|`@implemented-and-validated`
 
 |`REQ-XCOM2-MODULE-CONFIGURATION-DIAGNOSTICS-001`
 |link:../../features/xcom2/module-configuration-diagnostics.feature[`features/xcom2/module-configuration-diagnostics.feature`]
-|1
-|`@implemented-and-validated`
 
 |`REQ-XCOM2-PROJECT-BUILD-RECIPE-001`
 |link:../../features/xcom2/project-build-recipe.feature[`features/xcom2/project-build-recipe.feature`]
-|1
-|`@implemented-not-e2e-validated`
 
 |`REQ-XCOM2-PROJECT-FOUNDRY-001`
 |link:../../features/xcom2/project-foundry.feature[`features/xcom2/project-foundry.feature`]
-|1
-|`@implemented-not-e2e-validated`
 
 |`REQ-XCOM2-PROJECT-FOUNDRY-002`
 |link:../../features/xcom2/project-foundry.feature[`features/xcom2/project-foundry.feature`]
-|1
-|`@implemented-not-e2e-validated`
 
 |`REQ-XCOM2-PROJECT-FOUNDRY-003`
 |link:../../features/xcom2/project-foundry.feature[`features/xcom2/project-foundry.feature`]
-|1
-|`@implemented-not-e2e-validated`
 
 |`REQ-XCOM2-PROJECT-FOUNDRY-004`
 |link:../../features/xcom2/project-foundry.feature[`features/xcom2/project-foundry.feature`]
-|1
-|`@implemented-not-e2e-validated`
 |===
 
 == Supporting Verification

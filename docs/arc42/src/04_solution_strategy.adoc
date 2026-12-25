@@ -1,0 +1,47 @@
+ifndef::imagesdir[:imagesdir: ../images]
+
+[[section-solution-strategy]]
+== Solution Strategy
+
+The table below maps the top quality goals from
+<<section-introduction-and-goals>> to the primary architectural strategies and
+recorded decisions.
+
+[cols="2,4,2",options="header"]
+|===
+|Quality Goal |Architectural Strategy |Key ADRs
+
+|Data safety
+|Revision-checked atomic saves, passive external-change detection, workspace-scoped checkpoint recovery, and guarded rollback before overwriting dirty buffers.
+|link:../../adr/0018-workspace-scoped-editor-recovery-and-checkpoint-history.md[ADR 0018],
+link:../../adr/0019-passive-active-file-disk-change-detection.md[ADR 0019]
+
+|Context integrity
+|Monotonic workspace generation and request/session correlation tokens checked at both frontend controllers and native Rust commands.
+|link:../../adr/0020-initial-workspace-readiness-independent-of-optional-providers.md[ADR 0020],
+link:../../adr/0037-native-workspace-activation-retires-database-access.md[ADR 0037]
+
+|Honesty & fail-closed behavior
+|Capability probing before offering actions; explicit refusal when overlays, plans, or providers are unavailable; separate approval for trust, database migrations, and SDK writes.
+|link:../../adr/0017-refactorkit-first-refactoring-and-shared-change-coordination.md[ADR 0017],
+link:../../adr/0032-explicit-oauth-client-credentials-and-protected-request-policy.md[ADR 0032]
+
+|Boundary isolation
+|Hexagonal ports-and-adapters architecture in a pnpm workspace; browser and desktop share React/Monaco UI while privileged OS operations stay behind Tauri commands in Rust.
+|link:../../adr/0001-web-first-reusable-frontend-architecture.md[ADR 0001],
+link:../../adr/0002-ports-adapters-pattern-hexagonal-architecture.md[ADR 0002],
+link:../../adr/0004-package-isolation-boundaries-pnpm-workspace.md[ADR 0004]
+
+|Responsiveness & real-tool execution
+|Non-blocking native startup independent of optional providers; owned child processes for JDT LS, RefactorKit, JDK/JDI debugging, JDBC bridge, MongoDB read worker, and PTY shells.
+|link:../../adr/0005-hybrid-java-intelligence-with-jdt-ls-and-refactorkit.md[ADR 0005],
+link:../../adr/0016-java-execution-through-jdk-and-build-tool-adapters.md[ADR 0016],
+link:../../adr/0021-structured-java-debugging-through-an-owned-jdi-process.md[ADR 0021],
+link:../../adr/0022-workspace-owned-interactive-shells-through-native-ptys.md[ADR 0022]
+
+|Accessibility & layout consistency
+|Single Monaco editor bundled locally, three-panel layout with accessible bottom tool host, activity grouping, shared semantic light/dark tokens, and configurable keymap.
+|link:../../adr/0003-three-panel-layout-with-dynamic-accessible-bottom-tool-window-host.md[ADR 0003],
+link:../../adr/0006-lazy-local-monaco-only-editor.md[ADR 0006],
+link:../../adr/0040-activity-groups-for-language-tools.md[ADR 0040]
+|===

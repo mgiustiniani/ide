@@ -1,0 +1,87 @@
+ifndef::imagesdir[:imagesdir: ../images]
+
+[[section-quality-scenarios]]
+== Quality Requirements
+
+=== Quality Tree
+
+Structured along https://iso25000.com/index.php/en/iso-25000-standards/iso-25010[ISO/IEC 25010]
+quality characteristics derived from the top goals in <<section-introduction-and-goals>>:
+
+[cols="2,3,4",options="header"]
+|===
+|Characteristic |Sub-characteristic |IDE Quality Focus
+
+|Reliability
+|Fault tolerance & recoverability
+|Preserve unsaved edits, offer recovery for acknowledged checkpoints, avoid silent overwrites.
+
+|Functional suitability
+|Correctness & honesty
+|Bind results to exact workspace/document versions; refuse stale plans and unavailable capabilities.
+
+|Security
+|Access control & untrusted input
+|Derive WebView caller identity natively, restrict execution commands to main window, sanitize rendered Markdown.
+
+|Maintainability
+|Modularity & testability
+|Enforce ports-and-adapters boundaries automatically; verify behavior through real tools and production paths.
+
+|Performance efficiency
+|Time behavior (responsiveness)
+|Keep initial workspace editing responsive while optional providers probe asynchronously.
+
+|Usability / Accessibility
+|Operability & visual contrast
+|Keyboard-navigable layout, persistent panel sizes, configurable keymap, accessible contrast in light/dark themes.
+|===
+
+=== Quality Scenarios
+
+[cols="2,3,3,2",options="header"]
+|===
+|Category |Stimulus & Environment |Expected Response |Measure
+
+|Reliability
+|A rollback request would overwrite a dirty editor buffer.
+|The IDE refuses rollback and preserves the exact draft and saved file.
+|0 silent overwrites; exact byte equality retained.
+
+|Reliability
+|The native desktop process terminates after acknowledging a draft checkpoint.
+|Reopening the workspace offers the acknowledged draft for explicit recovery while preserving the saved file.
+|100% of acknowledged checkpoints offered on reopen.
+
+|Functional correctness
+|A saved source or project output changes after a provider captured inputs.
+|The IDE rejects the stale result or plan; no stale edit reaches disk or buffer.
+|0 stale edits applied; fresh review required.
+
+|Honesty / Error handling
+|An open companion document exceeds the provider's JSON request limit.
+|The IDE refuses locally before launching the review server and preserves drafts; retry succeeds after closing the companion.
+|0 invalid server launches; drafts unchanged.
+
+|Performance / Responsiveness
+|An optional provider is intentionally delayed after workspace activation.
+|File tree and editor become usable before the delayed probe finishes; provider shows its own pending/failed state.
+|Explorer ready within the native 15-second startup deadline.
+
+|Maintainability
+|A change introduces a direct Tauri import into UI, web core, or browser code.
+|ESLint and the platform-boundary test reject the change.
+|0 direct Tauri imports outside adapters and desktop composition.
+
+|Usability / Accessibility
+|Developer toggles Agent, switches activity, resizes panels via keyboard or pointer, and switches themes.
+|Focus remains predictable, layout persists across restart, drafts remain intact, and contrast meets WCAG 2.2 AA guidelines.
+|4.5:1 text contrast; 3:1 control/focus contrast in light and dark themes.
+|===
+
+Detailed verification status and fixture evidence live in
+link:../verification/index.md[Appendix D: Verification Evidence]. Regression
+gate commands live in
+link:../../runbooks/packaging-and-verification.md[Appendix C: Packaging, Build & Verification Runbook].
+The mandatory completion policy lives in
+link:../../process/definition-of-done.md[Appendix E: Process & Definition of Done].

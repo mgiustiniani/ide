@@ -1,6 +1,6 @@
 # Java Inlay Hints Runtime
 
-Implemented behavior and limitations: [ARC42 section 5.2](../../ARC42.md#52-java-tooling) and [section 6.2](../../ARC42.md#62-editing-and-saving).
+See [Java tooling](../arc42/src/05_building_block_view.adoc) and [synchronized diagnostics and suggestions](../arc42/arc42-template.adoc) for the implemented workflow and limits.
 
 Monaco requests hints for the visible range of the active Java buffer. The controller flushes pending document changes and binds the request to the workspace, language-server generation and document version. The native service requires the negotiated JDT LS capability, validates UTF-16 positions against the synchronized document and requested range, removes provider tooltips and commands, and returns bounded plain-text labels. Current preferences show parameter names for literal arguments. Replies for an edited buffer or replaced session are discarded. Hints do not modify or save source.
 

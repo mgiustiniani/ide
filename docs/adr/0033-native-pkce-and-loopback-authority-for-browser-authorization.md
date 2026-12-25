@@ -1,0 +1,13 @@
+# ADR 0033 — Native PKCE and Loopback Authority for Browser Authorization
+
+**Status:** Accepted.
+
+**Context:** Interactive service authorization needs a real user-agent login/consent session. Rendering a provider login page inside the IDE or accepting a renderer-supplied verifier would put browser credentials or code-redemption authority in the WebView. A callback from an unrelated flow, issuer or workspace must not authorize a token request.
+
+**Decision:** Add explicit start, complete and cancel actions to the HTTP port. Let the native host own an ephemeral loopback listener, cryptographically random state and S256 verifier, the registered redirect, endpoint/client settings and a single-use completion state. Request the system browser through its OS URL handler. Keep the code, verifier and optional client secret outside renderer payloads. Accept only a bounded query response for the exact callback host/path, state and explicitly configured issuer; require RFC 9207 issuer identification rather than guessing the issuer from endpoint naming.
+
+Use the existing workspace binding and native activation generation before browser launch, while waiting and around code exchange. Bound listener lifetime, attempts and reads; retire it on cancellation, scope retirement or completion. Return token metadata only after one validated code exchange through the existing no-redirect OAuth transport. Compute reported expiry at token exchange, not at the start of browser interaction. Preserve separate token review/use and API Send actions.
+
+**Alternatives:** An embedded login WebView would mix identity-provider credentials with the IDE's renderer context. Passing the verifier through renderer calls would broaden redemption authority. Arbitrary callback URLs or custom URI schemes would require another OS registration and interception model. Accepting issuer-free responses for multiple configured authorization servers would omit the selected mix-up defense. Automatically sending an API request on callback would skip review.
+
+**Consequences:** The provider must support the registered loopback redirect, S256 and issuer identification in a query response. User/browser accounts and cookie storage remain external; the IDE does not own or terminate the user's browser. Cancellation withdraws local authority, while an already issued network request can still complete remotely. Port availability and browser-launch configuration can refuse startup. The listener and verifier are not restored after restart. Discovery, other response modes and URI schemes, refresh/revocation, persistent accounts, broader provider/OS qualification and packaging remain separate work.

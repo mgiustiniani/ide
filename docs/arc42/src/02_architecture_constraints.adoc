@@ -1,0 +1,45 @@
+ifndef::imagesdir[:imagesdir: ../images]
+
+[[section-architecture-constraints]]
+== Architecture Constraints
+
+=== Technical Constraints
+
+[cols="3,5",options="header"]
+|===
+|Constraint |Background / Rationale
+
+|Ports-and-adapters boundary
+|Reusable UI (`packages/ui`), web core (`packages/web-core`), and browser adapters must never import Tauri APIs. All native operations cross typed ports.
+
+|Monaco-only code editor
+|Monaco is the single code editor; its assets and workers are bundled locally with no CDN dependency.
+
+|Authorized workspace binding
+|Filesystem, language-service, RefactorKit, and execution paths resolve against an authorized workspace. Stale workspace generations and document versions are rejected.
+
+|External runtime ownership
+|JDK, Eclipse JDT LS, RefactorKit, Maven, Gradle, Git, Pi, and Codex remain external installations with their own compatibility and licensing requirements.
+
+|Single semantic authority
+|RefactorKit owns semantic analysis, project-model facts, refactoring plans, and managed transformations. The IDE does not build a competing semantic project-model library.
+
+|Execution ownership
+|JDK and build tools own compilation, test execution, application execution, and debugging.
+|===
+
+=== Product and Organizational Constraints
+
+[cols="3,5",options="header"]
+|===
+|Constraint |Background / Rationale
+
+|No fabricated success
+|Missing providers or unavailable capabilities are reported explicitly, never simulated. Verification scopes (unit, real tool, native GUI, packaged OS) must never be conflated.
+
+|Third-party licensing
+|XCOM-specific redistribution requires separate licensing review. First-party integrations do not authorize redistributing proprietary third-party assets.
+
+|Documentation and Definition of Done
+|All changes follow link:../../process/definition-of-done.md[Appendix E: Process & Definition of Done]. Architecture documentation uses modular AsciiDoc with HTML/PDF export compatibility.
+|===

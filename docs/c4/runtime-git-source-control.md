@@ -1,6 +1,6 @@
 # Local Git Source Control Runtime
 
-Implemented behavior and limits: [ARC42 section 6.13](../../ARC42.md#613-local-git-source-control). Authority decisions: [ADR 0026](../../ADR.md#adr-0026--explicit-local-git-mutations-behind-a-separate-port), [ADR 0027](../../ADR.md#adr-0027--editor-reconciliation-around-git-branch-switches), [ADR 0029](../../ADR.md#adr-0029--reviewed-local-merges-through-git), [ADR 0030](../../ADR.md#adr-0030--reviewed-linear-local-rebase) and [ADR 0034](../../ADR.md#adr-0034--reviewed-local-branch-deletion-with-expected-reference-identities).
+Implemented behavior and limits: [ARC42 section 6.13](../runtime-reference.md). Authority decisions: [ADR 0026](../adr/0026-explicit-local-git-mutations-behind-a-separate-port.md), [ADR 0027](../adr/0027-editor-reconciliation-around-git-branch-switches.md), [ADR 0029](../adr/0029-reviewed-local-merges-through-git.md), [ADR 0030](../adr/0030-reviewed-linear-local-rebase.md) and [ADR 0034](../adr/0034-reviewed-local-branch-deletion-with-expected-reference-identities.md).
 
 ```mermaid
 sequenceDiagram

@@ -1,6 +1,6 @@
 # Java project source-set execution
 
-This interaction uses the selected module and source set from RefactorKit's effective project context. Build, Run and Debug support additional Gradle source sets when the provider exposes their outputs and runtime classpath. Test execution, discovery and coverage also support a custom Gradle source set when exactly one `Test` task uses its compiled class directories and its classpath contains the provider-declared runtime classpath. Maven integration tests use the configured Failsafe plugin through `verify`; earlier lifecycle phases, including Surefire unit tests, also run. Selectors use `it.test`, and only fresh XML from the configured report directory is attributed to the action. A synchronized Maven source set with kind `integration-test` requires RefactorKit context v4 to attest exactly one complete Failsafe execution, its phase and goals, and a concrete report directory. Partial, ambiguous, unresolved, or unsafe metadata is refused before Maven starts. Only integration-test and integration-coverage operations are available for this source set; other Maven `custom` source sets remain unavailable. The IDE does not infer source-set kinds from paths or modify the project build. The selected test filter and test JVM options apply to execution; mapped Gradle test tasks run for every request to produce fresh results. Discovery uses Gradle dry-run and does not run JUnit test bodies. Coverage attaches JaCoCo to the mapped task and generates its report from the selected source set. Ambiguous mappings or a mismatched classpath fail closed. Local adapter, UI, and Rust tests cover v4 consumption and refusal paths. One synchronized Maven Build Helper/Failsafe source set now passes in a Linux release/no-bundle GUI with a v4-capable daemon; packaged applications, broader Maven layouts, and other operating systems remain unqualified.
+Implemented interaction for a selected module and source set. RefactorKit supplies project metadata. The JDK and build tool compile and execute the project. See [ARC42 section 6.3](../runtime-reference.md) for operation rules, [section 6.8](../runtime-reference.md) for provider context, and the [verification appendix](../arc42/verification/jvm-execution.md) for the tested toolchains and packages.
 
 ```mermaid
 sequenceDiagram
@@ -14,14 +14,18 @@ sequenceDiagram
     participant JDT as JDT LS workspace index
 
     Person->>UI: Request an operation for a selected source set, or repeat captured Run/Debug
+    UI->>UI: Capture the workspace activation, provider and trust grant
+    UI->>RK: Release active project monitoring before a build-supported change
+    UI->>UI: Check that the captured authority still holds
     UI->>UI: Save open buffers; capture reviewed saved revisions
     alt New operation
         UI->>RK: Refresh exact provider/module/source-set context
         RK-->>UI: Current snapshot and selected source-set evidence
-        UI->>UI: Verify saved revisions, workspace, project settings and selection
+        UI->>UI: Verify saved revisions, workspace, original trust grant, project settings and selection
         UI->>Native: Start operation with refreshed project authority
     else Restart or rerun a captured Run or Debug session
-        UI->>Native: Request restart of exact session with current trust and bound breakpoints
+        UI->>UI: Verify the original trust grant and retained session identity
+        UI->>Native: Request restart of exact session with bound breakpoints
         Native->>RK: Validate retained provider settings and session
         opt Previous owned process is still running
             Native->>JVM: Stop previous owned process and wait for exit
@@ -82,4 +86,52 @@ sequenceDiagram
     end
 ```
 
-The build tool performs compilation, test execution and runtime dependency resolution. RefactorKit remains the authority for project and source-set metadata; the IDE does not construct a competing semantic project model. The native service verifies custom test-task outputs and runtime classpath before the mapped task runs. Custom-source-set discovery uses the same verified mapping and dry-run facility. Custom-source-set coverage applies JaCoCo to that verified task and reports against the selected source set. Maven Failsafe configuration remains project-owned; synchronized execution uses the provider-declared report directory, and when `verify` produces no fresh integration-test reports, the IDE reports a failed task. Before starting a project operation, the IDE verifies its captured saved-buffer revisions before and after context acquisition. Only that reviewed post-save execution refresh may omit the retired source snapshot hash; ordinary context refreshes remain snapshot-bound. Test-source navigation resolves its file through JDT LS symbols inside the selected module; the IDE uses report stack frames only for an exact Java class and filename match with a line inside the opened, saved buffer. Gradle symbol lookup requires explicit, session-only authorization for JDT LS Gradle import; RefactorKit synchronization does not grant it.
+If the original trust grant is withdrawn during preparation, granting trust again requires a new request. An already-submitted native operation remains governed by the session lifecycle. See the [runtime authority rules](../arc42/arc42-template.adoc).
+
+## Evaluate a Gradle project
+
+The person explicitly authorizes build-script evaluation. This interaction uses the RefactorKit daemon. After successful evaluation, the native service validates the current saved snapshot and project JDK before publishing the context. A refusal leaves the effective context unavailable. [Workspace and SDK rules](../arc42/arc42-template.adoc)
+
+```mermaid
+sequenceDiagram
+
+  actor 1 as Developer<br />[Person]
+  participant 7 as Desktop App<br />[Container: React, Vite, Tauri WebView]
+  participant 111 as Rust Backend<br />[Container: Rust, Tauri]
+  participant 181 as RefactorKit Engine<br />[Software System]
+  participant 171 as OS File System<br />[Software System]
+  participant 178 as Maven and Gradle<br />[Software System]
+
+  1->>7: Chooses Evaluate Gradle project with the selected JDK and Gradle settings
+  7->>111: Submits the current workspace, project and explicit evaluation request<br />[Tauri IPC]
+  111->>181: Discovers project synchronization and opens the saved project<br />[CLI, NDJSON and LSP over stdio]
+  181->>171: Captures saved project inputs<br />[Transactional filesystem operations]
+  181-->>111: Returns the saved snapshot<br />[CLI, NDJSON and LSP over stdio]
+  111->>181: Requests project.sync for that snapshot and the selected SDK and Gradle settings<br />[CLI, NDJSON and LSP over stdio]
+  181->>178: Runs the Gradle metadata exporter with offline dependency resolution<br />[Owned Gradle invocation]
+  178->>181: Returns the evaluated metadata<br />[Gradle metadata export]
+  181-->>111: Returns the correlated evaluation result and snapshot<br />[CLI, NDJSON and LSP over stdio]
+  111->>181: Requests the typed Java project context after successful evaluation<br />[CLI, NDJSON and LSP over stdio]
+  181-->>111: Returns the provider model with availability and SDK evidence<br />[CLI, NDJSON and LSP over stdio]
+  111->>7: Publishes the current context after validating the response<br />[Tauri IPC]
+```
+
+## Retire a launch during preparation
+
+The controller test holds the monitoring reply while trust changes.
+
+```mermaid
+sequenceDiagram
+
+  actor 1 as Developer<br />[Person]
+  participant 7 as Desktop App<br />[Container: React, Vite, Tauri WebView]
+  participant 109 as Rust Backend<br />[Container: Rust, Tauri]
+
+  1->>7: Requests Run for a synchronized project under the current grant
+  7->>109: Waits for the active project monitor to stop<br />[Tauri IPC]
+  1->>7: Withdraws trust and grants it again before the monitor finishes
+  109-->>7: Returns the result of stopping the monitor<br />[Tauri IPC]
+  7-->>1: Reports the retired grant and leaves saving and execution for a fresh action
+```
+
+The [Structurizr model](workspace.dsl) includes `SynchronizedJavaRun`, `EvaluateGradleProjectContext` and `JavaLaunchTrustRetirement`.

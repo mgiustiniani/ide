@@ -1,0 +1,74 @@
+ifndef::imagesdir[:imagesdir: ../images]
+
+[[section-context-and-scope]]
+== Context and Scope
+
+=== Business Context
+
+A developer opens an authorized workspace to edit, navigate, and review source
+code, build/test/debug projects, and use optional development services (Git,
+HTTP, databases, AI agents, and first-party XCOM tooling). The IDE presents
+results clearly and asks for explicit approval before privileged operations.
+
+The editable C4 system context view (`IdeSystemContext`) is defined in
+link:../../c4/workspace.dsl[docs/c4/workspace.dsl] and rendered in
+link:../../c4/system-context.md[C4 System Context].
+
+NOTE: TODO (PDF export): export `IdeSystemContext` from `docs/c4/workspace.dsl` to `docs/c4/images/SystemContext.png` via `structurizr-cli` and embed it in this section.
+
+=== Technical Context
+
+[cols="2,3,3,2",options="header"]
+|===
+|External System |Input (from IDE) |Output (to IDE) |Protocol / Interface
+
+|OS filesystem and Git
+|Revision-checked saves, literal-path Git commands
+|File revisions, status, diffs, history, branch/merge state
+|Filesystem APIs, owned Git processes
+
+|RefactorKit
+|Saved snapshots, bounded overlays, cursor queries, exact-plan Apply/Undo
+|Capabilities, navigation, project context, review plans, transaction status
+|CLI, NDJSON JSON-RPC, LSP over stdio
+
+|Eclipse JDT LS
+|Synchronized editor documents and LSP requests
+|Diagnostics, completion, hover, signatures, semantic tokens, edits
+|LSP over stdio
+
+|JDK, Maven, Gradle
+|Build/test/run/debug invocations and selected SDK home
+|Compiler output, test reports, coverage, JFR events, JDWP/JDI state
+|Owned processes, wrappers, JDI/JDWP
+
+|Pi and Codex
+|Fixed launch arguments, terminal input, conversation requests
+|PTY byte streams, saved history, read-only turns
+|Portable PTY, Codex App Server (NDJSON)
+
+|Synapse-LIE
+|Model catalog reads and inference requests (via Pi profile)
+|Loopback model responses
+|OpenAI-compatible HTTP over loopback
+
+|HTTP services & OAuth servers
+|Explicit HTTP requests, PKCE authorization exchanges
+|Bounded responses, loopback callback code, tokens
+|HTTP/HTTPS, loopback HTTP
+
+|JDBC databases
+|Explicit SQL statements and transaction commands
+|Schema metadata, indexes, result sets, estimated plans
+|JDBC via owned Java bridge process
+
+|Local Redis / Valkey / MongoDB
+|Explicitly consented read-only scan, lookup, and metadata queries
+|Bounded keys, metadata, sampled documents, indexes
+|RESP / MongoDB protocol over loopback TCP
+
+|Steam & XCOM 2 SDK
+|Allowlisted read-only metadata reads, digest-approved setup edits
+|Installation evidence, setup status, transaction results
+|Bounded filesystem operations
+|===

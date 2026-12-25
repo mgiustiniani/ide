@@ -1,0 +1,11 @@
+# ADR 0022 — Workspace-owned Interactive Shells through Native PTYs
+
+**Status:** Accepted.
+
+**Context:** Executing each terminal line as a separate child loses shell state, cannot support interactive applications and imposes an unsuitable short timeout. A terminal resize acknowledgement without a PTY falsely reports an unavailable capability. Pi's dedicated terminal has a separate agent lifecycle and is not a general shell provider.
+
+**Decision:** Add a provider-neutral byte transport for explicit, trusted workspace shell sessions. The native backend owns the PTY, process identity, bounded transcript and cancellation; xterm owns terminal presentation, while the shell owns prompts and command editing. Bind calls to the current registered root, workspace generation, renderer identity and session. Use nonblocking writes with exact partial-write acknowledgements, leaving process cancellation available under backpressure. Initially support Linux, where the owned OS session can be inspected and stopped without relying on a shell's foreground process group alone. Pin signal targets with process file descriptors before the final identity check, preventing process-ID reuse between validation and signalling.
+
+**Alternatives:** A command parser cannot provide shell history, persistent working directories, job control or interactive input. Sending general commands through Pi would combine unrelated lifecycles and user authority. Portable PTY allocation alone does not establish portable descendant-process cleanup, so other operating systems require separate implementations and qualification.
+
+**Consequences:** Trust allows ordinary user shell execution and is not a security sandbox. Commands may access files outside the initial directory or deliberately detach into another OS session; those detached processes need application-specific shutdown. Linux removes a controlling terminal when its session leader exits, so retained jobs are identified by the original session ID and captured process identities, accepting a revoked terminal but refusing a different one. Hidden views can reattach to bounded output, while workspace changes, renderer replacement and normal application exit revoke general shell sessions. Source saving and compiler/debugger project integration remain separate operations.
