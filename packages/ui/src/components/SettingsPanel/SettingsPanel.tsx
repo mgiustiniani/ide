@@ -37,12 +37,21 @@ import { Xcom2SetupPanel } from "../Xcom2SetupPanel";
 import { Xcom2ModuleConfigurationDiagnosticAlert } from "../Xcom2ModuleConfigurationDiagnosticAlert";
 import { AppearanceSettings } from "./AppearanceSettings";
 
-export type SettingsPanelSection = "ai-agents" | "java" | "xcom2" | "workspace" | "editor" | "appearance" | "keymap";
+export type SettingsPanelSection =
+  | "ai-agents"
+  | "java"
+  | "xcom2"
+  | "workspace"
+  | "editor"
+  | "appearance"
+  | "keymap"
+  | "updates";
 export type SettingsPanelAction =
   "close" | "refresh" | "refresh-workspace" | "switch-workspace" | "save" | "install";
 
 export interface SettingsPanelProps {
   keymapSettings?: ReactNode;
+  updatesSettings?: ReactNode;
   /** Additional desktop language-tooling preferences. */
   languageSettingsExtension?: ReactNode;
   requestedSection?: SettingsPanelSection;
@@ -204,6 +213,11 @@ const TAB_ITEMS: Array<{
     label: "Keymap",
     description: "Keyboard shortcuts",
   },
+  {
+    id: "updates",
+    label: "Updates",
+    description: "Release channel check",
+  },
 ];
 
 function toDraft(settings?: PiAgentSettings): PiAgentSettingsDraft {
@@ -349,6 +363,7 @@ function WorkspaceListItem({
 export function SettingsPanel({
   isOpen = true,
   keymapSettings,
+  updatesSettings,
   aiAgentSettings,
   aiAgentStatus,
   workspaceInfo,
@@ -503,7 +518,9 @@ export function SettingsPanel({
               ? "Choose the color theme for the editor and tool windows."
               : activeSection === "keymap"
                 ? "Choose a preset and customize workbench shortcuts."
-                : "View current workspace metadata and the user workspace registry.";
+                : activeSection === "updates"
+                  ? "Check a schema v1 release manifest on demand without background downloads."
+                  : "View current workspace metadata and the user workspace registry.";
 
   if (!isOpen) return null;
 
@@ -640,7 +657,11 @@ export function SettingsPanel({
 
           <nav aria-label="Settings sections" className="flex-1 overflow-y-auto p-3">
             <div className="space-y-1" role="tablist" aria-orientation="vertical">
-              {TAB_ITEMS.filter((tab) => tab.id !== "keymap" || keymapSettings).map((tab) => {
+              {TAB_ITEMS.filter(
+                (tab) =>
+                  (tab.id !== "keymap" || keymapSettings) &&
+                  (tab.id !== "updates" || updatesSettings),
+              ).map((tab) => {
                 const isActive = tab.id === activeSection;
                 return (
                   <button
@@ -701,7 +722,7 @@ export function SettingsPanel({
                 : "overflow-y-auto",
             ].join(" ")}
           >
-            {activeSection === "keymap" ? keymapSettings : activeSection === "appearance" ? (
+            {activeSection === "updates" ? updatesSettings : activeSection === "keymap" ? keymapSettings : activeSection === "appearance" ? (
               <AppearanceSettings />
             ) : activeSection === "ai-agents" ? (
               <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
