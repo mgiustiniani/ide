@@ -8,22 +8,32 @@ function session(world: StoryWorld) {
   if (!value) throw new Error("native Java cursor scenario not prepared");
   return value;
 }
-Given<StoryWorld>(
-  "the native Java cursor GUI has an isolated two-module Maven reactor and installed RefactorKit and JDT LS tools",
-  { timeout: 20_000 },
-  async function () {
+async function prepareNavigation(world: StoryWorld, delayDefinition = false) {
     if (
-      this.targetProfile.driver !== "tauri-webdriver" ||
-      this.targetEvidence?.nativeGui !== true ||
-      this.targetEvidence.e2e !== true ||
-      !matchesNativeArtifactEvidence(this.targetEvidence)
+      world.targetProfile.driver !== "tauri-webdriver" ||
+      world.targetEvidence?.nativeGui !== true ||
+      world.targetEvidence.e2e !== true ||
+      !matchesNativeArtifactEvidence(world.targetEvidence)
     )
       throw new Error(
         "Java cursor qualification requires matching native GUI runner and artifact evidence",
       );
     const value = new NativeJavaCursorNavigationSession();
-    sessions.set(this, value);
-    await value.prepare();
+    sessions.set(world, value);
+    await value.prepare(delayDefinition);
+}
+Given<StoryWorld>(
+  "the native Java cursor GUI has an isolated two-module Maven reactor and installed RefactorKit and JDT LS tools",
+  { timeout: 20_000 },
+  async function () {
+    await prepareNavigation(this);
+  },
+);
+Given<StoryWorld>(
+  "the native Java cursor GUI uses a real RefactorKit daemon with a delayed overlay definition reply",
+  { timeout: 20_000 },
+  async function () {
+    await prepareNavigation(this, true);
   },
 );
 const actions: readonly [
@@ -37,9 +47,10 @@ const actions: readonly [
     180_000,
   ],
   [
-    "the person requests an implementation for the Java interface method",
+    "the person presses Ctrl+F12 on the concrete Java method call",
     (s) => s.implementation(),
   ],
+  ["the person presses Ctrl+F12 on the Java interface declaration", (s) => s.implementationFromInterface()],
   ["the person requests F12 at the overloaded method call", (s) => s.definition()],
   ["the person opens Go to Type Definition on the Java constructor type", (s) => s.typeDefinition()],
   [
@@ -67,13 +78,16 @@ const actions: readonly [
   ],
   ["the person discards the fixture edit and closes the clean navigation IDE", (s) => s.close()],
   ["the person requests native window close with the unsaved Java edit", (s) => s.requestDirtyClose()],
+  ["the person opens the type, subtype, callee and implementation supplied by unsaved Java buffers", (s) => s.closedOverlayNavigation(), 120_000],
+  ["the person cancels a definition preview and follows the exact overload through the same session", (s) => s.cancelOverlayDefinition(), 60_000],
 ];
 const assertions: readonly [string, (value: NativeJavaCursorNavigationSession) => Promise<void>, number?][] =
   [
     [
-      "the native editor opens its workspace method implementation",
+      "the editor opens the concrete method with JDT LS after the verified empty RefactorKit search",
       (s) => s.assertImplementation(),
     ],
+    ["the editor opens the concrete workspace implementation from RefactorKit", (s) => s.assertImplementationFromInterface()],
     [
       "the native editor opens the integer overload at its exact declaration position",
       (s) => s.assertDefinition(),

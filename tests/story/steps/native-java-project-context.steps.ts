@@ -388,7 +388,7 @@ Given<StoryWorld>(
     const value = new NativeJavaProjectContextSession();
     sessions.set(this, value);
     await value.prepare(true, tool, "coverage", false, false, false, false, false, false, false, {
-      workspaceRootCoverage: true,
+      workspaceRootProject: "basic",
     });
   },
 );
@@ -1618,7 +1618,7 @@ const actions: readonly [string, (value: NativeJavaProjectContextSession) => Pro
     (s) => s.createMavenModuleDescriptorFromSourceRoot(),
   ],
   [
-    "the person corrects a refused Maven module destination without synchronizing again and reviews the rename",
+    "the person opens Maven rename from the keyboard, corrects a refused destination without synchronizing again and reviews the rename",
     (s) => s.previewMavenModuleRename({ retryDestination: true }),
   ],
   [
@@ -1634,7 +1634,7 @@ const actions: readonly [string, (value: NativeJavaProjectContextSession) => Pro
     (s) => s.assertMavenModuleRenamePreview(),
   ],
   [
-    "the person discards the fixture edit and applies then rolls back the Maven module rename",
+    "the person discards the fixture edit, applies the Maven module rename and retries rollback after removing compiled outputs",
     (s) => s.applyAndRollbackMavenModuleRename(),
   ],
   [
@@ -3264,6 +3264,14 @@ Then<StoryWorld>(
   async function () {
     const value = session(this);
     try { await value.assertKotlinExpressionTypeDefinition("java-test-draft"); } catch (error) { await value.captureFailure(error); throw error; }
+  },
+);
+Then<StoryWorld>(
+  "Structure follows the active Java and Kotlin files and Navigation offers both views under one activity",
+  { timeout: 90_000 },
+  async function () {
+    const value = session(this);
+    try { await value.assertJvmActivityLayout(); } catch (error) { await value.captureFailure(error); throw error; }
   },
 );
 Then<StoryWorld>(

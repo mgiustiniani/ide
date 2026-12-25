@@ -18,7 +18,7 @@ Business Need: Trusted semantic navigation for TypeScript and JavaScript workspa
     But neither PATH nor workspace-local files are searched for semantic tooling
     And unavailable semantic evidence never falls back to structural identifiers
     And the operation does not execute project scripts or write to the workspace
-    And no TypeScript- or JavaScript-specific panel is introduced
+    And symbol navigation uses the shared Search activity
     And no project action is added to global Settings
     And a browser without explicit desktop simulation reports the capability as unavailable
 
@@ -62,3 +62,16 @@ Business Need: Trusted semantic navigation for TypeScript and JavaScript workspa
     Then both definitions open at their verified UTF-16 positions without changing workspace files
     When the developer closes the native semantic search IDE
     Then the semantic search window exits cleanly
+
+  @desktop @native-gui @native-ts-symbols @REQ-REFACTORKIT-TS-003 @functional-requirement @security @partial
+  Scenario Outline: Follow the authorized file outline through saved content and an unsaved change
+    Given the native semantic search has an isolated TypeScript and JavaScript workspace
+    When the developer opens saved and draft declarations from Structure for <language>
+    Then Structure rejects navigation after external source changes and preserves the workspace
+    When the developer closes the native semantic search IDE
+    Then the semantic search window exits cleanly
+
+    Examples:
+      | language   |
+      | TypeScript |
+      | JavaScript |

@@ -17,6 +17,12 @@ import path from "node:path";
 import { remote } from "webdriverio";
 import { signalDriverProcessGroup } from "./native-driver-process.js";
 import {
+  NativeEditorPathIdentity, NATIVE_PATH_LITERAL, NATIVE_PATH_LITERAL_CONTENT,
+  NATIVE_PATH_DRAFT, NATIVE_PATH_DRAFT_CONTENT, NATIVE_PATH_SIBLING,
+} from "./native-editor-path-identity.js";
+import { requestOwnedNativeWindowClose } from "./native-desktop-application.js";
+import { captureOwnedApplication, signalOwnedApplication, type OwnedApplicationIdentity } from "./native-application-process-identity.js";
+import {
   nativeStartupDomObservation,
   recordNativeStartupObservation,
 } from "./native-startup-observation.js";
@@ -33,9 +39,13 @@ export const NATIVE_QUICK_OPEN_FILE = "src/main/java/example/deep/MainController
 export const NATIVE_QUICK_OPEN_CONTENT =
   "package example.deep;\n\npublic final class MainController {}";
 
+export const NATIVE_UNREALSCRIPT_FILE = "Example.uc";
+export const NATIVE_UNREALSCRIPT_CONTENT = "class X2Example extends Object;\nvar int Damage; // example";
+
 const DRIVER_START_TIMEOUT_MS = 10_000;
 const SESSION_START_TIMEOUT_MS = 20_000;
 const PROCESS_EXIT_TIMEOUT_MS = 5_000;
+const APPIMAGE_EXIT_TIMEOUT_MS = 15_000;
 const DIAGNOSTIC_LIMIT = 16 * 1024;
 
 interface DriverExit {
@@ -45,7 +55,7 @@ interface DriverExit {
 
 interface NativeEvidence {
   target: "desktop/tauri-webdriver";
-  artifactKind: "release-no-bundle";
+  artifactKind: "release-no-bundle" | "appimage";
   nativeGui: true;
   e2e: true;
   fixture?: string;
@@ -164,7 +174,13 @@ async function findExecutableDescendant(
 ): Promise<number | undefined> {
   for (const descendant of await descendants(processId)) {
     try {
-      if ((await readlink(`/proc/${descendant}/exe`)) === executablePath) return descendant;
+      if (process.env.IDE_STORY_NATIVE_GUI_ARTIFACT_KIND !== "appimage" &&
+          (await readlink(`/proc/${descendant}/exe`)) === executablePath) return descendant;
+      if (process.env.IDE_STORY_NATIVE_GUI_ARTIFACT_KIND === "appimage") {
+        const name = (await readFile(`/proc/${descendant}/comm`, "utf8")).trim();
+        const environment = (await readFile(`/proc/${descendant}/environ`, "utf8")).split("\0");
+        if (name === "ide-desktop" && environment.includes(`APPIMAGE=${executablePath}`)) return descendant;
+      }
     } catch {
       // A process may exit between discovery and inspection.
     }
@@ -181,7 +197,7 @@ export class NativeDesktopFileOpenSession {
   readonly #applicationPath = requiredAbsoluteEnvironment("IDE_STORY_NATIVE_GUI_APPLICATION_PATH");
   readonly #evidence: NativeEvidence = {
     target: "desktop/tauri-webdriver",
-    artifactKind: "release-no-bundle",
+    artifactKind: process.env.IDE_STORY_NATIVE_GUI_ARTIFACT_KIND === "appimage" ? "appimage" : "release-no-bundle",
     nativeGui: true,
     e2e: true,
   };
@@ -189,22 +205,24 @@ export class NativeDesktopFileOpenSession {
   #fixtureName?: string;
   #fixtureRelativePath?: string;
   #fixtureContent?: string;
+  #additionalFixtureContents = new Map<string, string>();
+  #pathIdentity?: NativeEditorPathIdentity;
   #driver?: ChildProcess;
   #driverExit?: Promise<DriverExit>;
   #driverDiagnostic = "";
   #browser?: Awaited<ReturnType<typeof remote>>;
-  #applicationProcessId?: number;
+  #applicationIdentity?: OwnedApplicationIdentity;
   #clickDeadline?: number;
   #sessionDeleted = false;
 
-  async assertSandboxReady(): Promise<void> {
+  async assertSandboxReady(requirement: "REQ-DESKTOP-FILE-OPEN-001" | "REQ-XCOM2-UNREALSCRIPT-EDITOR-001" | "REQ-IDE-EDITOR-PATH-IDENTITY-001" = "REQ-DESKTOP-FILE-OPEN-001"): Promise<void> {
     assert.equal(
       process.env.IDE_STORY_NATIVE_GUI_TARGET,
       "desktop/tauri-webdriver",
       "native GUI target must come from the owned runner",
     );
     assert.equal(this.#lease, undefined, "native file-open scenario environment already allocated");
-    this.#lease = await NativeScenarioEnvironmentLease.acquire("REQ-DESKTOP-FILE-OPEN-001");
+    this.#lease = await NativeScenarioEnvironmentLease.acquire(requirement);
     assert.equal(this.#lease.runnerSandbox, this.#sandbox);
     await this.#lease.assertConfiguredPathsConfined();
     assert.deepEqual(
@@ -224,6 +242,62 @@ export class NativeDesktopFileOpenSession {
     this.#fixtureName = fileName;
     this.#fixtureRelativePath = fileName;
     this.#evidence.fixture = fileName;
+  }
+
+  async createUnrealScriptFixture(): Promise<void> {
+    assert.equal(this.#fixtureName, undefined, "native file-open fixture already exists");
+    const fixturePath = path.join(this.workspace(), NATIVE_UNREALSCRIPT_FILE);
+    await writeFile(fixturePath, NATIVE_UNREALSCRIPT_CONTENT, { encoding: "utf8", flag: "wx" });
+    this.#fixtureName = NATIVE_UNREALSCRIPT_FILE;
+    this.#fixtureRelativePath = NATIVE_UNREALSCRIPT_FILE;
+    this.#fixtureContent = NATIVE_UNREALSCRIPT_CONTENT;
+    this.#evidence.fixture = NATIVE_UNREALSCRIPT_FILE;
+  }
+
+  async createPathIdentityFixture(): Promise<void> {
+    assert.equal(this.#fixtureName, undefined, "native file-open fixture already exists");
+    const fixture = new NativeEditorPathIdentity(
+      this.workspace(), () => this.browser(), NATIVE_UNREALSCRIPT_CONTENT,
+      () => this.assertUnrealScriptHighlighting(),
+    );
+    await fixture.create();
+    this.#pathIdentity = fixture;
+    this.#fixtureName = NATIVE_PATH_LITERAL;
+    this.#fixtureRelativePath = NATIVE_PATH_LITERAL;
+    this.#fixtureContent = NATIVE_PATH_LITERAL_CONTENT;
+    this.#additionalFixtureContents.set(NATIVE_PATH_DRAFT, NATIVE_PATH_DRAFT_CONTENT);
+    this.#additionalFixtureContents.set(NATIVE_PATH_SIBLING, NATIVE_UNREALSCRIPT_CONTENT);
+    this.#evidence.fixture = NATIVE_PATH_LITERAL;
+  }
+
+  async editPathIdentityDraft(): Promise<void> { await this.pathIdentity().editDraft(); }
+  async verifyAndRestorePathIdentityDraft(): Promise<void> { await this.pathIdentity().verifyAndRestoreDraft(); }
+  async selectLiteralBackslashFile(): Promise<void> { await this.pathIdentity().selectLiteralBackslashFile(); }
+  async assertLiteralFileRefused(): Promise<void> { await this.pathIdentity().assertLiteralFileRefused(); }
+  async openPathIdentitySibling(): Promise<void> { await this.pathIdentity().openSibling(); }
+  async assertPathIdentitySibling(): Promise<void> { await this.pathIdentity().assertSibling(); }
+
+  private pathIdentity(): NativeEditorPathIdentity {
+    if (!this.#pathIdentity) throw new Error("native path identity fixture is unavailable");
+    return this.#pathIdentity;
+  }
+
+  async assertUnrealScriptHighlighting(): Promise<void> {
+    let observed: { text: string; color: string }[] = [];
+    try {
+      await this.browser().waitUntil(async () => {
+        observed = await this.browser().execute(() =>
+          Array.from(document.querySelectorAll(".monaco-editor .view-lines .view-line span[class*=mtk]"))
+            .map(span => ({ text: (span.textContent ?? "").replaceAll("\u00a0", " "), color: getComputedStyle(span).color }))
+        );
+        const keyword = observed.find(span => span.text.trim() === "class");
+        const identifier = observed.find(span => span.text.includes("X2Example"));
+        const comment = observed.find(span => span.text.includes("// example"));
+        return Boolean(keyword && identifier && comment && keyword.color !== identifier.color && comment.color !== identifier.color);
+      }, { timeout: 10_000, interval: 100 });
+    } catch (error) {
+      throw new Error(`UnrealScript highlighting did not match the fixture: ${JSON.stringify(observed)}`, { cause: error });
+    }
   }
 
   async createNestedJavaFixture(filePath: string): Promise<void> {
@@ -309,7 +383,11 @@ export class NativeDesktopFileOpenSession {
           ),
         ),
       ]);
-      this.#applicationProcessId = await this.#waitForApplicationProcess();
+      const pid = await this.#waitForApplicationProcess();
+      this.#applicationIdentity = await captureOwnedApplication(pid, {
+        executable: await readlink(`/proc/${pid}/exe`), sandbox: this.#sandbox,
+        workspace: this.workspace(), ideHome: this.lease().paths.ideHome,
+      });
       this.#evidence.applicationProcessObserved = true;
     } catch (error) {
       await this.dispose();
@@ -332,8 +410,16 @@ export class NativeDesktopFileOpenSession {
     await this.recordStartup("ready");
   }
 
-  async openGoToFile(): Promise<void> {
-    await this.browser().keys(["Control", "p"]);
+  async openGoToFile(fromEmptyEditor: boolean): Promise<void> {
+    if (fromEmptyEditor) {
+      const welcome = this.browser().$('[data-testid="welcome-page"]');
+      const button = welcome.$("button=Go to File");
+      await button.waitForDisplayed({ timeout: 5_000 });
+      assert.equal(await button.getComputedLabel(), "Go to File");
+      await button.click();
+    } else {
+      await this.browser().keys(["Control", "p"]);
+    }
     const dialog = this.browser().$('[role="dialog"][aria-label="Go to File"]');
     await dialog.waitForDisplayed({ timeout: 5_000, interval: 50 });
     assert.equal(await dialog.getAttribute("aria-modal"), "true");
@@ -363,7 +449,7 @@ export class NativeDesktopFileOpenSession {
     return recordNativeStartupObservation({
       sandbox: this.#sandbox,
       outcome,
-      applicationPid: this.#applicationProcessId,
+      applicationPid: this.#applicationIdentity?.pid,
       capture: () => this.browser().execute(nativeStartupDomObservation),
     });
   }
@@ -520,30 +606,24 @@ export class NativeDesktopFileOpenSession {
   }
 
   async closeNativeWindow(): Promise<void> {
-    const browser = this.browser();
-    assert.ok((await bounded(browser.getWindowHandles(), 2_000, "window handle query")).length > 0);
-    try {
-      await bounded(browser.closeWindow(), 5_000, "native window close");
-    } catch (error) {
-      assert.equal(
-        error instanceof Error ? error.message : String(error),
-        "All window handles were removed, causing WebdriverIO to close the session.",
-      );
-    }
+    assert.ok((await bounded(this.browser().getWindowHandles(), 2_000, "window handle query")).length > 0);
+    assert.ok(this.#applicationIdentity, "native application identity unavailable");
+    await requestOwnedNativeWindowClose(this.#applicationIdentity);
     this.#evidence.windowClosed = true;
   }
 
   async assertExecutableExited(): Promise<void> {
     try {
       assert.equal(this.#evidence.windowClosed, true, "native window has not been closed");
-      const processId = this.#applicationProcessId;
+      const processId = this.#applicationIdentity?.pid;
       assert.ok(processId, "release executable process was not observed");
-      const deadline = Date.now() + PROCESS_EXIT_TIMEOUT_MS;
+      const timeout = this.#evidence.artifactKind === "appimage" ? APPIMAGE_EXIT_TIMEOUT_MS : PROCESS_EXIT_TIMEOUT_MS;
+      const deadline = Date.now() + timeout;
       while (await processExists(processId)) {
         if (Date.now() >= deadline) {
-          assert.fail(
-            `release executable process ${processId} did not exit after its window closed`,
-          );
+          const status: string = await readFile(`/proc/${processId}/status`, "utf8").catch(() => "unavailable");
+          const state: string = status.match(/^State:\s*(.+)$/m)?.[1] ?? "unavailable";
+          assert.fail(`desktop executable process ${processId} did not exit after its window closed (state: ${state})\n${this.redactedDiagnostics()}`);
         }
         await wait(50);
       }
@@ -557,9 +637,12 @@ export class NativeDesktopFileOpenSession {
     await this.assertExecutableExited();
     assert.deepEqual(
       (await this.listWorkspaceFiles()).sort(),
-      [".ide/workspace.json", this.requiredFixtureRelativePath()].sort(),
+      [".ide/workspace.json", this.requiredFixtureRelativePath(), ...this.#additionalFixtureContents.keys()].sort(),
     );
     assert.equal(await readFile(this.fixturePath(), "utf8"), this.#fixtureContent);
+    for (const [file, content] of this.#additionalFixtureContents) {
+      assert.equal(await readFile(path.join(this.workspace(), file), "utf8"), content);
+    }
     const workspaceStateDirectory = path.join(this.workspace(), ".ide");
     assert.ok(isContained(this.#sandbox, await realpath(workspaceStateDirectory)));
     assert.deepEqual(await readdir(workspaceStateDirectory), ["workspace.json"]);
@@ -630,19 +713,19 @@ export class NativeDesktopFileOpenSession {
         await Promise.race([driverExit.catch(() => undefined), wait(1_000)]);
       }
 
-      const applicationProcessId = this.#applicationProcessId;
-      if (applicationProcessId && (await processExists(applicationProcessId))) {
+      const identity = this.#applicationIdentity;
+      if (identity && (await processExists(identity.pid))) {
         try {
-          process.kill(applicationProcessId, "SIGTERM");
+          await signalOwnedApplication(identity, "SIGTERM");
         } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+          if (!["ESRCH", "ENOENT"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
         }
         await wait(250);
-        if (await processExists(applicationProcessId)) {
+        if (await processExists(identity.pid)) {
           try {
-            process.kill(applicationProcessId, "SIGKILL");
+            await signalOwnedApplication(identity, "SIGKILL");
           } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+            if (!["ESRCH", "ENOENT"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
           }
         }
       }
@@ -746,6 +829,6 @@ export class NativeDesktopFileOpenSession {
       if (processId !== undefined) return processId;
       await wait(50);
     }
-    throw new Error("release/no-bundle executable process was not observed under tauri-driver");
+    throw new Error("desktop application process was not observed under tauri-driver");
   }
 }

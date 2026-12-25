@@ -211,7 +211,7 @@ export class NativeJavaReferenceBackendSession {
     await palette.waitForExist({ reverse: true, timeout: 5000 });
   }
   private async synchronize() {
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     await this.project().waitForDisplayed({ timeout: 5000 });
     await pasteNativeText(
       this.#app!,
@@ -249,7 +249,7 @@ export class NativeJavaReferenceBackendSession {
     );
   }
   private async selectSourceSet(id: "main" | "test", refreshed = false): Promise<void> {
-    await this.browser().$('[role="tab"][aria-label="Java Run"]').click();
+    await this.browser().$('[role="tab"][aria-label="Run"]').click();
     await this.execution().waitForDisplayed({ timeout: 5000 });
     const select = this.execution().$("label=Synchronized module and source set").$("select");
     const options = await select.$$("option");
@@ -499,7 +499,7 @@ export class NativeJavaReferenceBackendSession {
         ),
       { timeout: 10000 },
     );
-    await this.browser().$('[role="tab"][aria-label="Java Run"]').click();
+    await this.browser().$('[role="tab"][aria-label="Run"]').click();
     await this.stop(false);
     this.#proof.runStopped = true;
     await this.assertAppliedInputs();
@@ -638,7 +638,7 @@ export class NativeJavaReferenceBackendSession {
         path.join(this.#lease.runnerArtifactPath, "reference-backend-failure.png"),
       );
       const body = await this.browser().execute(() => document.body.innerText);
-      await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+      await this.browser().$('[role="tab"][aria-label="Project"]').click();
       const project = await this.project().getText();
       await writeFile(
         path.join(this.#lease.runnerArtifactPath, "reference-backend-failure.json"),

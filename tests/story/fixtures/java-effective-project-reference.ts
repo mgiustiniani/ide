@@ -442,6 +442,43 @@ public final class Provider implements Service {
   };
 }
 
+export function javaNamedModulePackageMoveReference(withServiceLoading = true): Record<string, string> {
+  const pom = `<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion><groupId>fixture</groupId><artifactId>app</artifactId><version>1</version>
+  <properties><maven.compiler.release>21</maven.compiler.release></properties>
+  <build><plugins><plugin><artifactId>maven-compiler-plugin</artifactId><version>3.14.1</version></plugin></plugins></build>
+</project>
+`;
+  if (!withServiceLoading) {
+    return {
+      "pom.xml": pom,
+      "src/main/java/module-info.java": "module fixture.app {\n  exports pkg;\n}\n",
+      "src/main/java/pkg/Runner.java": "package pkg; public final class Runner {}\n",
+    };
+  }
+  return {
+    "pom.xml": pom,
+    "src/main/java/module-info.java": `module fixture.app {
+  // The text pkg.Work documents the original service.
+  exports pkg to java.logging;
+  opens pkg to java.base;
+  uses pkg.Work;
+  provides pkg.Work with pkg.Runner;
+}
+`.replaceAll("\n", "\r\n"),
+    "src/main/java/pkg/Work.java": "package pkg; public interface Work { int value(); }\n",
+    "src/main/java/pkg/Runner.java": "package pkg; public final class Runner implements Work { public int value() { return 61; } }\n",
+    "src/main/java/client/Main.java": `package client;
+import pkg.Work;
+public class Main {
+  public static void main(String[] args) {
+    System.out.println(java.util.ServiceLoader.load(Work.class).findFirst().orElseThrow().value());
+  }
+}
+`,
+  };
+}
+
 /** Single-project Gradle JPMS fixture with a real named dependency module. */
 export function javaGradleJpmsReference(
   modulePathJar: string,
@@ -809,6 +846,31 @@ public final class Bridge {
     }
 }
 `,
+  };
+}
+
+export const JAVA_SAFE_DELETE_TAB_FILE = "app/src/main/java/pkg/UnusedRefactoringTarget.java";
+
+export function javaMavenSafeDeleteTabReference(): Record<string, string> {
+  const project = '<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion>';
+  const parent = "<groupId>fixture.safe-delete</groupId><artifactId>parent</artifactId><version>1</version>";
+  const module = (name: string) =>
+    `${project}<parent>${parent}<relativePath>../pom.xml</relativePath></parent><artifactId>${name}</artifactId></project>\n`;
+  return {
+    "pom.xml": `${project}${parent}
+  <packaging>pom</packaging>
+  <modules><module>app</module><module>sibling</module></modules>
+  <build><plugins><plugin>
+    <groupId>org.apache.maven.plugins</groupId><artifactId>maven-compiler-plugin</artifactId>
+    <version>3.11.0</version><configuration><release>17</release><proc>none</proc></configuration>
+  </plugin></plugins></build>
+</project>
+`,
+    "app/pom.xml": module("app"),
+    "sibling/pom.xml": module("sibling"),
+    "app/src/main/java/pkg/Runner.java": "package pkg;\n\npublic final class Runner {}\n",
+    [JAVA_SAFE_DELETE_TAB_FILE]: "package pkg;\n\nfinal class UnusedRefactoringTarget {}\n",
+    "sibling/src/main/java/fixture/Neighbor.java": "package fixture;\n\npublic final class Neighbor {}\n",
   };
 }
 

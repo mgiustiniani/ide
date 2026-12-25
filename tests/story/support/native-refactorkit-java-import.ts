@@ -8,6 +8,7 @@ import {
   lstat,
   mkdir,
   mkdtemp,
+  open,
   readFile,
   readdir,
   readlink,
@@ -17,11 +18,16 @@ import {
 } from "node:fs/promises";
 import { createServer } from "node:net";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { remote } from "webdriverio";
+import { ownedApplicationDescendant, requestOwnedNativeWindowClose } from "./native-desktop-application.js";
+import { captureOwnedApplication } from "./native-application-process-identity.js";
+import { linuxChildProcessIds } from "./linux-process-tree.mjs";
 
 import {
   NATIVE_JAVA_IMPORT_FIRST_PLAN,
+  NATIVE_JAVA_IMPORT_COMMENT_FIXTURE,
   NATIVE_JAVA_IMPORT_FIXTURE,
   NATIVE_JAVA_IMPORT_PRIMARY_FILE,
   NATIVE_JAVA_IMPORT_SECOND_PLAN,
@@ -31,12 +37,18 @@ import {
   nativeRefactorKitDaemonScript,
 } from "../fixtures/native-refactorkit-java-import-fixtures.js";
 
+/** WebdriverIO resolves a selector either eagerly or as a chain, so helpers accept both. */
+type NativeBrowser = Awaited<ReturnType<typeof remote>>;
+type NativeElement = WebdriverIO.Element | ReturnType<NativeBrowser["$"]>;
+
 const PYTHON_PATH = "/usr/bin/python3";
 const DRIVER_START_TIMEOUT_MS = 10_000;
 const SESSION_START_TIMEOUT_MS = 20_000;
 const PROCESS_EXIT_TIMEOUT_MS = 5_000;
 const PREVIEW_DEADLINE_MS = 20_000;
 const APPLY_DEADLINE_MS = 20_000;
+const EXTERNAL_IMPORT_EDIT = "package example.imports;\n// external edit\npublic class ClipboardImportProof {}\n";
+const VALID_MAVEN_DESCRIPTOR = '<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion><groupId>example</groupId><artifactId>native-story</artifactId><version>1.0</version></project>\n';
 const DIAGNOSTIC_LIMIT = 16 * 1024;
 const OVERRIDDEN_ENVIRONMENT = [
   "HOME",
@@ -94,7 +106,8 @@ interface NativeJavaImportEvidence {
   readonly target: "desktop/tauri-webdriver";
   readonly nativeGui: true;
   readonly e2e: true;
-  readonly artifactKind: "release-no-bundle";
+  readonly artifactKind: "release-no-bundle" | "appimage";
+  providerKind?: "packaged-legacy" | "packaged-comments";
   scenario?: string;
   fixtureLength?: number;
   fixtureSha256?: string;
@@ -205,16 +218,7 @@ async function processExists(processId: number): Promise<boolean> {
 }
 
 async function childProcessIds(processId: number): Promise<number[]> {
-  try {
-    return (await readFile(`/proc/${processId}/task/${processId}/children`, "utf8"))
-      .trim()
-      .split(/\s+/u)
-      .filter(Boolean)
-      .map(Number)
-      .filter(Number.isInteger);
-  } catch {
-    return [];
-  }
+  return linuxChildProcessIds(processId);
 }
 
 async function descendants(processId: number): Promise<number[]> {
@@ -284,7 +288,7 @@ export class NativeRefactorKitJavaImportSession {
     target: "desktop/tauri-webdriver",
     nativeGui: true,
     e2e: true,
-    artifactKind: "release-no-bundle",
+    artifactKind: process.env.IDE_STORY_NATIVE_GUI_ARTIFACT_KIND === "appimage" ? "appimage" : "release-no-bundle",
   };
   #paths?: ScenarioPaths;
   #clipboardOwner?: ChildProcess;
@@ -295,10 +299,15 @@ export class NativeRefactorKitJavaImportSession {
   #browser?: Awaited<ReturnType<typeof remote>>;
   #applicationProcessId?: number;
   #daemonProcessId?: number;
+  #realDaemonJava?: string;
   #clipboardProcessId?: number;
   #driverProcessId?: number;
   #previewCountBeforeLastAction?: number;
   #workspaceTreeBeforeApply?: readonly WorkspaceTreeEntry[];
+  #appliedCommentSource?: string;
+  #controlledApplyNumber = 1;
+  #heldTransaction?: string;
+  #xcomAuthority?: { workspaceId: string; monitorGeneration: number };
   readonly #sandboxMarkedProcessIds = new Set<number>();
   #previewDeadline?: number;
   #applyDeadline?: number;
@@ -388,13 +397,32 @@ export class NativeRefactorKitJavaImportSession {
     );
   }
 
+  async createPersistentWorkspaceIdentity(): Promise<void> {
+    const workspace = this.paths().workspace;
+    await mkdir(path.join(workspace, ".ide"));
+    await writeFile(path.join(workspace, ".ide", "workspace.json"), JSON.stringify({
+      id: "persistent-import-workspace",
+      path: workspace,
+      name: "Import workspace",
+      createdAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-01T00:00:00Z",
+    }), { encoding: "utf8", flag: "wx" });
+  }
+
+  async assertPersistentWorkspaceIdentity(): Promise<void> {
+    const registry = JSON.parse(await readFile(path.join(this.paths().ideHome, "workspaces.json"), "utf8"));
+    assert.equal(registry.currentWorkspaceId, "persistent-import-workspace");
+    assert.ok(registry.workspaces.some((workspace: { id: string; rootPath: string }) =>
+      workspace.id === "persistent-import-workspace" && workspace.rootPath === this.paths().workspace));
+  }
+
   async assertPathAbsent(relativePath: string): Promise<void> {
     assert.equal(relativePath, NATIVE_JAVA_IMPORT_PRIMARY_FILE);
     await assert.rejects(stat(path.join(this.paths().workspace, relativePath)), { code: "ENOENT" });
   }
 
   async startClipboardOwner(source: string): Promise<void> {
-    assert.equal(source, NATIVE_JAVA_IMPORT_FIXTURE);
+    assert.ok([NATIVE_JAVA_IMPORT_FIXTURE, NATIVE_JAVA_IMPORT_COMMENT_FIXTURE].includes(source));
     assert.equal(this.#clipboardOwner, undefined, "clipboard owner already started");
     const paths = this.paths();
     await writeFile(
@@ -424,7 +452,7 @@ export class NativeRefactorKitJavaImportSession {
     this.#evidence.fixtureSha256 = state.sha256;
   }
 
-  async createDaemonFixture(): Promise<void> {
+  async createDaemonFixture(preservesLeadingSourceComments = true): Promise<void> {
     const paths = this.paths();
     await writeFile(
       paths.daemonExecutable,
@@ -433,11 +461,605 @@ export class NativeRefactorKitJavaImportSession {
         workspacePath: paths.workspace,
         transcriptPath: paths.transcript,
         statePath: paths.daemonState,
+        preservesLeadingSourceComments,
       }),
       { encoding: "utf8", flag: "wx" },
     );
     await chmod(paths.daemonExecutable, 0o700);
     await access(paths.daemonExecutable, fsConstants.X_OK);
+  }
+
+  async createRealLegacyDaemon(providerKind: "packaged-legacy" | "packaged-comments" = "packaged-legacy", holdApplyResponses = false): Promise<void> {
+    const configured = requiredAbsoluteEnvironment("IDE_STORY_REAL_REFACTORKIT_DAEMON");
+    const launcher = await realpath(configured);
+    const runtimeJava = await realpath(path.join(path.dirname(launcher), "../runtime/bin/java"));
+    await Promise.all([access(launcher, fsConstants.X_OK), access(runtimeJava, fsConstants.X_OK)]);
+    const existing = path.join(this.paths().workspace, NATIVE_JAVA_IMPORT_TARGET_DIRECTORY, "Existing.java");
+    await writeFile(existing, "package example.imports; public final class Existing {}\n", { encoding: "utf8", flag: "wx" });
+    const quoted = `'${launcher.replaceAll("'", "'\\''")}'`;
+    const stderr = path.join(this.paths().daemon, "provider-stderr.log");
+    const pid = path.join(this.paths().daemon, "provider.pid");
+    const shellPath = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+    const proxy = fileURLToPath(new URL("../fixtures/hold-refactorkit-responses.py", import.meta.url));
+    const command = holdApplyResponses
+      ? `${shellPath(PYTHON_PATH)} ${shellPath(proxy)} ${quoted} ${shellPath(this.paths().daemon)}`
+      : quoted;
+    await writeFile(this.paths().daemonExecutable,
+      `#!/bin/sh\nprintf '%s' "$$" > ${shellPath(pid)}\nexec ${command} 2> ${shellPath(stderr)}\n`,
+      { encoding: "utf8", flag: "wx" });
+    await chmod(this.paths().daemonExecutable, 0o700);
+    this.#realDaemonJava = runtimeJava;
+    this.#evidence.providerKind = providerKind;
+  }
+
+  async makeMavenProjectValid(): Promise<void> {
+    await writeFile(path.join(this.paths().workspace, "pom.xml"),
+      VALID_MAVEN_DESCRIPTOR,
+      "utf8");
+  }
+
+  async assertCommentPreservingCapability(): Promise<void> {
+    const observed = await this.browser().execute(async () => {
+      const invoke = (window as unknown as { __TAURI_INTERNALS__: {
+        invoke(command: string): Promise<{ javaImportExternalClass: { supported: boolean; preview: boolean; apply: boolean } }>;
+      } }).__TAURI_INTERNALS__.invoke;
+      return (await invoke("get_refactorkit_capabilities")).javaImportExternalClass;
+    });
+    assert.equal(observed.supported, true);
+    assert.equal(observed.preview, true);
+    assert.equal(observed.apply, true);
+  }
+
+  async captureXcomAuthority(): Promise<void> {
+    const snapshot = await this.browser().execute(async () => {
+      const invoke = (window as unknown as { __TAURI_INTERNALS__: {
+        invoke(command: string): Promise<{ workspaceId: string; generation: number }>;
+      } }).__TAURI_INTERNALS__.invoke;
+      return await invoke("get_xcom2_setup_monitor_snapshot");
+    });
+    assert.equal(snapshot.workspaceId, "persistent-import-workspace");
+    assert.ok(Number.isSafeInteger(snapshot.generation) && snapshot.generation > 0);
+    this.#xcomAuthority = { workspaceId: snapshot.workspaceId, monitorGeneration: snapshot.generation };
+  }
+
+  async dirtyExistingJavaBuffer(): Promise<void> {
+    const directory = await this.directoryItem(NATIVE_JAVA_IMPORT_TARGET_DIRECTORY);
+    if ((await directory.getAttribute("aria-expanded")) !== "true") await directory.click();
+    const existing = await this.browser().$(`[role="treeitem"][data-path="${cssAttribute(`${NATIVE_JAVA_IMPORT_TARGET_DIRECTORY}/Existing.java`)}"]`);
+    await existing.waitForDisplayed({ timeout: 10_000, interval: 50 });
+    await existing.click();
+    const tab = await this.browser().$(`[role="tab"][data-path="${cssAttribute(`${NATIVE_JAVA_IMPORT_TARGET_DIRECTORY}/Existing.java`)}"]`);
+    await tab.waitForDisplayed({ timeout: 10_000, interval: 50 });
+    await this.browser().$(".monaco-editor .view-lines .view-line").click();
+    await this.browser().keys(["Control", "End"]);
+    await this.browser().keys(" // unsaved existing edit");
+    await this.browser().waitUntil(async () => (await tab.$('[aria-label="Unsaved changes"]').isExisting()),
+      { timeout: 10_000, interval: 50 });
+  }
+
+  private async waitForControlledResponse(label: string): Promise<void> {
+    const held = path.join(this.paths().daemon, `${label}.held`);
+    await this.browser().waitUntil(async () => {
+      try { await access(held); return true; } catch { return false; }
+    }, { timeout: 20_000, interval: 50 });
+    assert.equal(await readFile(held, "utf8"), "response received\n");
+  }
+
+  private async releaseControlledResponse(label: string): Promise<void> {
+    await writeFile(path.join(this.paths().daemon, `${label}.release`), "release", { flag: "wx" });
+  }
+
+  private async closeHeldReview(): Promise<void> {
+    await bounded((async () => {
+      await (await (await this.reviewDialog()).$("button=Cancel")).click();
+      await this.browser().waitUntil(async () => !(await (await this.reviewDialog()).isExisting()),
+        { timeout: 4_000, interval: 50 });
+    })(), 5_000, "close review while provider response is held");
+  }
+
+  async assertHeldPreview(): Promise<void> {
+    await this.waitForControlledResponse("preview-1");
+    const dialog = await this.reviewDialog();
+    assert.match(await bounded(dialog.getText(), 5_000, "read pending preview"), /Generating a safe RefactorKit preview/u);
+    assert.equal(await (await dialog.$("button=Cancel")).isEnabled(), true);
+    await this.assertPathAbsent(NATIVE_JAVA_IMPORT_PRIMARY_FILE);
+  }
+
+  async cancelAndReleasePreview(): Promise<void> {
+    await this.closeHeldReview();
+    try {
+      await bounded((async () => {
+        const settings = await this.browser().$("button=Settings");
+        await settings.click();
+        const dialog = await this.browser().$('[role="dialog"][aria-modal="true"]');
+        await dialog.waitForDisplayed({ timeout: 3_000, interval: 50 });
+        assert.equal(await dialog.getComputedLabel(), "Settings");
+        const tab = await dialog.$('[role="tab"]*=XCOM 2');
+        await tab.click();
+        const loading = await dialog.$('[role="status"]=Loading Steam setup status…');
+        await loading.waitForDisplayed({ timeout: 3_000, interval: 50 });
+        assert.ok(this.#xcomAuthority);
+        await this.browser().execute((authority) => {
+          const target = window as unknown as { __xcomPrepareProbe?: string; __TAURI_INTERNALS__: {
+            invoke(command: string, args: object): Promise<unknown>;
+          } };
+          target.__xcomPrepareProbe = "pending";
+          void target.__TAURI_INTERNALS__.invoke("prepare_xcom2_setup_transaction", authority)
+            .then(() => { target.__xcomPrepareProbe = "succeeded"; }, () => { target.__xcomPrepareProbe = "refused"; });
+        }, this.#xcomAuthority);
+        await wait(250);
+        assert.equal(await this.browser().execute(() => (window as unknown as { __xcomPrepareProbe?: string }).__xcomPrepareProbe), "pending");
+        await (await dialog.$('[aria-label="Close settings"]')).click();
+        await this.browser().waitUntil(async () => !(await dialog.isExisting()),
+          { timeout: 3_000, interval: 50 });
+        await assert.rejects(access(path.join(this.paths().daemon, "preview-1.release")), { code: "ENOENT" });
+      })(), 5_000, "interact with settings while the workspace lock is held");
+    } finally {
+      await this.releaseControlledResponse("preview-1");
+    }
+  }
+
+  async assertHeldDiscardResponsive(): Promise<void> {
+    await this.waitForControlledResponse("discard-1");
+    const response = JSON.parse(await readFile(path.join(this.paths().daemon, "discard-1.response"), "utf8")) as {
+      result?: { discarded?: unknown; planId?: unknown };
+    };
+    assert.equal(response.result?.discarded, true);
+    assert.equal(response.result?.planId, await readFile(path.join(this.paths().daemon, "preview-1.plan"), "utf8"));
+    assert.equal(await (await this.reviewDialog()).isExisting(), false);
+    await bounded((async () => {
+      const explorer = await this.browser().$("button=Workspace Explorer");
+      const before = await explorer.getAttribute("aria-expanded");
+      await explorer.click();
+      assert.notEqual(await explorer.getAttribute("aria-expanded"), before);
+      await explorer.click();
+      assert.equal(await explorer.getAttribute("aria-expanded"), before);
+    })(), 5_000, "interact while discard response is held");
+    await this.assertPathAbsent(NATIVE_JAVA_IMPORT_PRIMARY_FILE);
+    await this.releaseControlledResponse("discard-1");
+    const forwarded = path.join(this.paths().daemon, "discard-1.forwarded");
+    await this.browser().waitUntil(async () => {
+      try { await access(forwarded); return true; } catch { return false; }
+    }, { timeout: 10_000, interval: 50 });
+    await this.browser().waitUntil(async () =>
+      (await this.browser().execute(() => (window as unknown as { __xcomPrepareProbe?: string }).__xcomPrepareProbe)) === "refused",
+    { timeout: 10_000, interval: 50, timeoutMsg: "native setup preparation did not refuse missing Steam" });
+  }
+
+  async assertVisibleXcomPrepareRefusal(): Promise<void> {
+    await (await this.browser().$("button=Settings")).click();
+    const dialog = await this.browser().$('[role="dialog"][aria-modal="true"]');
+    await dialog.waitForDisplayed({ timeout: 5_000, interval: 50 });
+    await (await dialog.$('[role="tab"]*=XCOM 2')).click();
+    const prepare = await dialog.$("button=Prepare SDK Setup");
+    await prepare.scrollIntoView();
+    await prepare.waitForClickable({ timeout: 15_000, interval: 50 });
+    await prepare.click();
+    await this.browser().waitUntil(async () => {
+      if (!(await prepare.isEnabled())) return false;
+      const alerts = await dialog.$$('[role="alert"]').getElements();
+      for (const alert of alerts) {
+        if ((await alert.getText()).includes("Could not prepare XCOM 2 setup. Refresh Steam status and try again.")) {
+          return await alert.isDisplayed();
+        }
+      }
+      return false;
+    }, { timeout: 15_000, interval: 50 });
+    await (await dialog.$('[aria-label="Close settings"]')).click();
+    await this.browser().waitUntil(async () => !(await dialog.isExisting()), { timeout: 5_000, interval: 50 });
+  }
+
+  async assertCorruptXcomJournalRefused(): Promise<void> {
+    const paths = this.paths();
+    const steamapps = path.join(paths.home, ".local/share/Steam/steamapps");
+    const game = path.join(steamapps, "common/XCOM2");
+    const sdk = path.join(steamapps, "common/XCOM2SDK");
+    await mkdir(path.join(game, "XCom2-WarOfTheChosen/XComGame/CookedPCConsole"), { recursive: true });
+    await mkdir(path.join(sdk, "XComGame/Config"), { recursive: true });
+    const sdkFile = path.join(sdk, "XComGame/Config/DefaultEngine.ini");
+    await writeFile(sdkFile, "fixture configuration\n", { flag: "wx" });
+    for (const [id, install, build] of [["268500", "XCOM2", "8270065"], ["602410", "XCOM2SDK", "3197185"]]) {
+      await writeFile(path.join(steamapps, `appmanifest_${id}.acf`),
+        `"AppState" { "appid" "${id}" "installdir" "${install}" "StateFlags" "4" "buildid" "${build}" "BytesDownloaded" "100" "BytesToDownload" "100" "BytesStaged" "100" "BytesToStage" "100" }`,
+        { flag: "wx" });
+    }
+    const journalDirectory = path.join(paths.xdgState, "ide/xcom2-setup/transactions/broken-1");
+    await mkdir(journalDirectory, { recursive: true });
+    const journal = path.join(journalDirectory, "journal.json");
+    await writeFile(journal, "invalid journal\n", { flag: "wx" });
+
+    await (await this.browser().$("button=Settings")).click();
+    const dialog = await this.browser().$('[role="dialog"][aria-modal="true"]');
+    await dialog.waitForDisplayed({ timeout: 5_000, interval: 50 });
+    await (await dialog.$('[role="tab"]*=XCOM 2')).click();
+    const refresh = await dialog.$("button=Refresh history");
+    await refresh.scrollIntoView();
+    await this.assertXcomHistoryFailure(dialog, refresh);
+    await this.repeatXcomHistoryFailure(dialog, refresh, 2);
+    assert.equal(await readFile(journal, "utf8"), "invalid journal\n");
+    assert.equal(await readFile(sdkFile, "utf8"), "fixture configuration\n");
+    await (await dialog.$('[aria-label="Close settings"]')).click();
+    await this.browser().waitUntil(async () => !(await dialog.isExisting()), { timeout: 5_000, interval: 50 });
+  }
+
+  private async assertXcomHistoryFailure(
+    dialog: NativeElement,
+    refresh: NativeElement,
+  ): Promise<void> {
+    const modal = (await dialog) as WebdriverIO.Element;
+    const button = (await refresh) as WebdriverIO.Element;
+    await this.browser().waitUntil(async () => {
+      if (!(await button.isEnabled())) return false;
+      const alerts = await modal.$$('[role="alert"]').getElements();
+      for (const alert of alerts) {
+        if ((await alert.getText()).includes("XCOM 2 setup history is incomplete or unreadable.")) return await alert.isDisplayed();
+      }
+      return false;
+    }, { timeout: 12_000, interval: 50 });
+  }
+
+  private async repeatXcomHistoryFailure(
+    dialog: NativeElement,
+    refresh: NativeElement,
+    count: number,
+  ): Promise<void> {
+    const button = (await refresh) as WebdriverIO.Element;
+    await this.browser().execute(() => {
+      const target = window as unknown as {
+        __journalReadStarted?: boolean;
+        __restoreJournalObserver?: () => void;
+      };
+      target.__journalReadStarted = false;
+      const observer = new MutationObserver(() => {
+        if ([...document.querySelectorAll('[role="status"]')]
+          .some((item) => item.textContent?.includes("Loading transaction state…"))) {
+          target.__journalReadStarted = true;
+        }
+      });
+      observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+      target.__restoreJournalObserver = () => observer.disconnect();
+    });
+    try {
+      for (let attempt = 0; attempt < count; attempt += 1) {
+        await this.browser().execute(() => { (window as unknown as { __journalReadStarted?: boolean }).__journalReadStarted = false; });
+        await button.click();
+        await this.browser().waitUntil(async () =>
+          (await this.browser().execute(() => (window as unknown as { __journalReadStarted?: boolean }).__journalReadStarted)) === true,
+        { timeout: 12_000, interval: 50, timeoutMsg: "History refresh did not enter its loading state" });
+        await this.assertXcomHistoryFailure(dialog, refresh);
+      }
+    } finally {
+      await this.browser().execute(() => (window as unknown as { __restoreJournalObserver?: () => void }).__restoreJournalObserver?.());
+    }
+  }
+
+  async assertOversizedXcomJournalRefused(): Promise<void> {
+    const journal = path.join(this.paths().xdgState, "ide/xcom2-setup/transactions/broken-1/journal.json");
+    const handle = await open(journal, "w");
+    try { await handle.truncate(16 * 1024 * 1024 + 1); } finally { await handle.close(); }
+    const originalHash = createHash("sha256").update(await readFile(journal)).digest("hex");
+    await (await this.browser().$("button=Settings")).click();
+    const dialog = await this.browser().$('[role="dialog"][aria-modal="true"]');
+    await dialog.waitForDisplayed({ timeout: 5_000, interval: 50 });
+    await (await dialog.$('[role="tab"]*=XCOM 2')).click();
+    const refresh = await dialog.$("button=Refresh history");
+    await refresh.scrollIntoView();
+    await this.assertXcomHistoryFailure(dialog, refresh);
+    await this.repeatXcomHistoryFailure(dialog, refresh, 1);
+    assert.equal((await stat(journal)).size, 16 * 1024 * 1024 + 1);
+    assert.equal(createHash("sha256").update(await readFile(journal)).digest("hex"), originalHash);
+    assert.equal(await readFile(path.join(this.paths().home, ".local/share/Steam/steamapps/common/XCOM2SDK/XComGame/Config/DefaultEngine.ini"), "utf8"), "fixture configuration\n");
+    await (await dialog.$('[aria-label="Close settings"]')).click();
+    await this.browser().waitUntil(async () => !(await dialog.isExisting()), { timeout: 5_000, interval: 50 });
+  }
+
+  async startHeldRollback(): Promise<void> {
+    const dialog = await this.reviewDialog();
+    const undo = await dialog.$("button=Undo Import");
+    await undo.waitForEnabled({ timeout: 10_000, interval: 50 });
+    await undo.click();
+    await this.waitForControlledResponse("rollback-2");
+    const response = JSON.parse(await readFile(path.join(this.paths().daemon, "rollback-2.response"), "utf8")) as {
+      result?: { rolledBack?: unknown };
+    };
+    assert.equal(response.result?.rolledBack, true);
+    await this.assertPathAbsent(NATIVE_JAVA_IMPORT_PRIMARY_FILE);
+    assert.match(await dialog.getText(), /Undoing the import transaction/u);
+  }
+
+  async closeAndReleaseRollback(): Promise<void> {
+    await this.closeHeldReview();
+    await this.releaseControlledResponse("rollback-2");
+    const status = await this.browser().$('[role="status"][aria-label="Java import status"]');
+    await this.browser().waitUntil(async () => (await status.getText()).includes("Java import was undone."),
+      { timeout: 15_000, interval: 50 });
+    assert.equal(await (await this.reviewDialog()).isExisting(), false);
+  }
+
+  async assertDirtyApplyRefused(): Promise<void> {
+    const dialog = await this.reviewDialog();
+    const acknowledgement = await dialog.$('input[type="checkbox"]');
+    if (await acknowledgement.isExisting() && !(await acknowledgement.isSelected())) await acknowledgement.click();
+    const apply = await dialog.$("button=Apply Import");
+    await apply.waitForEnabled({ timeout: this.remainingPreviewTime(), interval: 50 });
+    await apply.click();
+    await this.browser().waitUntil(async () => (await dialog.getText()).includes("Save all editor buffers"),
+      { timeout: 10_000, interval: 50 });
+    assert.equal(await apply.isEnabled(), true);
+    await this.assertPathAbsent(NATIVE_JAVA_IMPORT_PRIMARY_FILE);
+    assert.equal(await readFile(path.join(this.paths().workspace, NATIVE_JAVA_IMPORT_TARGET_DIRECTORY, "Existing.java"), "utf8"),
+      "package example.imports; public final class Existing {}\n");
+    const tab = await this.browser().$(`[role="tab"][data-path="${cssAttribute(`${NATIVE_JAVA_IMPORT_TARGET_DIRECTORY}/Existing.java`)}"]`);
+    assert.equal(await tab.$('[aria-label="Unsaved changes"]').isExisting(), true);
+    const rendered = await this.browser().execute(() => [...document.querySelectorAll(".monaco-editor .view-lines .view-line")]
+      .map((line) => line.textContent ?? "").join("\n").replaceAll("\u00a0", " "));
+    assert.ok(rendered.includes("unsaved existing edit"));
+  }
+
+  async restoreExistingBufferAndPreview(): Promise<void> {
+    await this.cancelReview("Cancel");
+    const tab = await this.browser().$(`[role="tab"][data-path="${cssAttribute(`${NATIVE_JAVA_IMPORT_TARGET_DIRECTORY}/Existing.java`)}"]`);
+    await this.browser().$("button=Compare with disk").click();
+    const comparison = await this.browser().$('[role="dialog"][aria-modal="true"]');
+    await comparison.waitForDisplayed({ timeout: 10_000, interval: 50 });
+    await (await comparison.$("button=Discard buffer edits and use disk version")).click();
+    await this.browser().waitUntil(async () => !(await tab.$('[aria-label="Unsaved changes"]').isExisting()),
+      { timeout: 10_000, interval: 50 });
+    await this.openContextMenuAndChoose("Paste Java Class from Clipboard");
+  }
+
+  async applyCommentPreservingImport(): Promise<void> {
+    this.#applyDeadline = Date.now() + APPLY_DEADLINE_MS;
+    const dialog = await this.reviewDialog();
+    await this.browser().waitUntil(async () => {
+      const text = await dialog.getText();
+      return text.includes("MIT License") && text.includes("Documentation retained with the imported type.");
+    }, { timeout: this.remainingPreviewTime(), interval: 50 });
+    assert.equal((await dialog.getText()).includes("buildModel.unavailable"), false);
+    await this.assertPathAbsent(NATIVE_JAVA_IMPORT_PRIMARY_FILE);
+    const acknowledgement = await dialog.$('input[type="checkbox"]');
+    if (await acknowledgement.isExisting() && !(await acknowledgement.isSelected())) await acknowledgement.click();
+    const apply = await dialog.$("button=Apply Import");
+    assert.equal(await apply.isEnabled(), true);
+    await apply.click();
+    const target = path.join(this.paths().workspace, NATIVE_JAVA_IMPORT_PRIMARY_FILE);
+    await this.browser().waitUntil(async () => {
+      try {
+        const content = await readFile(target, "utf8");
+        return content.includes("// MIT License") && content.includes("Documentation retained with the imported type.") && content.includes("package example.imports;");
+      } catch { return false; }
+    }, { timeout: APPLY_DEADLINE_MS, interval: 50 });
+    this.#appliedCommentSource = await readFile(target, "utf8");
+    assert.equal(await readFile(path.join(this.paths().workspace, NATIVE_JAVA_IMPORT_TARGET_DIRECTORY, "Existing.java"), "utf8"),
+      "package example.imports; public final class Existing {}\n");
+    assert.equal(await readFile(path.join(this.paths().workspace, "pom.xml"), "utf8"), VALID_MAVEN_DESCRIPTOR);
+    await this.browser().waitUntil(async () => (await dialog.getText()).includes("Import applied successfully"),
+      { timeout: APPLY_DEADLINE_MS, interval: 50 });
+    await this.assertRefreshedFileExplorer(NATIVE_JAVA_IMPORT_PRIMARY_FILE);
+    await this.assertSelectedTab("ClipboardImportProof.java");
+    const editor = await this.browser().$(`[role="textbox"][aria-label^="Code editor for ${cssAttribute(NATIVE_JAVA_IMPORT_PRIMARY_FILE)}"]`);
+    await editor.waitForDisplayed({ timeout: this.remainingApplyTime(), interval: 50 });
+    await this.browser().waitUntil(async () => {
+      const rendered = await this.browser().execute(() =>
+        [...document.querySelectorAll(".monaco-editor .view-lines .view-line")]
+          .map((line) => line.textContent ?? "").join("\n").replaceAll("\u00a0", " "));
+      return rendered.includes("MIT License") && rendered.includes("Documentation retained with the imported type.") && rendered.includes("package example.imports;");
+    }, { timeout: this.remainingApplyTime(), interval: 50 });
+    const application = this.#applicationProcessId;
+    assert.ok(application && this.#realDaemonJava);
+    await this.browser().waitUntil(async () => {
+      this.#daemonProcessId = await findExecutableDescendant(application, this.#realDaemonJava!);
+      return this.#daemonProcessId !== undefined;
+    }, { timeout: 10_000, interval: 50 });
+  }
+
+  async attemptDirtyImportUndo(): Promise<void> {
+    await this.cancelReview("Cancel");
+    const tab = await this.browser().$(`[role="tab"][data-path="${cssAttribute(NATIVE_JAVA_IMPORT_PRIMARY_FILE)}"]`);
+    await this.browser().$(".monaco-editor .view-lines .view-line").click();
+    await this.browser().keys(["Control", "End"]);
+    await this.browser().keys(" // unsaved change");
+    await this.browser().waitUntil(async () => (await tab.$('[aria-label="Unsaved changes"]').isExisting()),
+      { timeout: 10_000, interval: 50 });
+    const review = await this.browser().$("button=Review Undo Import");
+    await review.waitForEnabled({ timeout: 10_000, interval: 50 });
+    await review.click();
+    const dialog = await this.reviewDialog();
+    await dialog.waitForDisplayed({ timeout: 10_000, interval: 50 });
+    await (await dialog.$("button=Undo Import")).click();
+    await this.browser().waitUntil(async () => (await dialog.getText()).includes("Save all editor buffers"),
+      { timeout: 10_000, interval: 50 });
+  }
+
+  async assertDirtyImportUndoRefused(): Promise<void> {
+    assert.ok(this.#appliedCommentSource);
+    assert.equal(await readFile(path.join(this.paths().workspace, NATIVE_JAVA_IMPORT_PRIMARY_FILE), "utf8"), this.#appliedCommentSource);
+    const tab = await this.browser().$(`[role="tab"][data-path="${cssAttribute(NATIVE_JAVA_IMPORT_PRIMARY_FILE)}"]`);
+    assert.equal(await tab.$('[aria-label="Unsaved changes"]').isExisting(), true);
+    const rendered = await this.browser().execute(() => [...document.querySelectorAll(".monaco-editor .view-lines .view-line")]
+      .map((line) => line.textContent ?? "").join("\n").replaceAll("\u00a0", " "));
+    assert.ok(rendered.includes("unsaved change"), JSON.stringify(rendered));
+  }
+
+  async restoreCleanImportAndReviewUndo(): Promise<void> {
+    await this.cancelReview("Cancel");
+    const tab = await this.browser().$(`[role="tab"][data-path="${cssAttribute(NATIVE_JAVA_IMPORT_PRIMARY_FILE)}"]`);
+    await this.browser().$("button=Compare with disk").click();
+    const comparison = await this.browser().$('[role="dialog"][aria-modal="true"]');
+    await comparison.waitForDisplayed({ timeout: 10_000, interval: 50 });
+    await (await comparison.$("button=Discard buffer edits and use disk version")).click();
+    await this.browser().waitUntil(async () => !(await tab.$('[aria-label="Unsaved changes"]').isExisting()),
+      { timeout: 10_000, interval: 50 });
+    assert.equal(await readFile(path.join(this.paths().workspace, NATIVE_JAVA_IMPORT_PRIMARY_FILE), "utf8"), this.#appliedCommentSource);
+    const review = await this.browser().$("button=Review Undo Import");
+    await review.waitForEnabled({ timeout: 10_000, interval: 50 });
+    await review.click();
+    await (await this.reviewDialog()).waitForDisplayed({ timeout: 10_000, interval: 50 });
+  }
+
+  async undoCommentPreservingImport(): Promise<void> {
+    const dialog = await this.reviewDialog();
+    const undo = await dialog.$("button=Undo Import");
+    await undo.waitForEnabled({ timeout: 10_000, interval: 50 });
+    await undo.click();
+    await this.browser().waitUntil(async () => (await dialog.getText()).includes("Import undone."),
+      { timeout: 30_000, interval: 50 });
+  }
+
+  async changeImportedFileExternally(): Promise<void> {
+    assert.ok(this.#appliedCommentSource);
+    await writeFile(path.join(this.paths().workspace, NATIVE_JAVA_IMPORT_PRIMARY_FILE), EXTERNAL_IMPORT_EDIT, "utf8");
+  }
+
+  async assertExternalImportConflict(): Promise<void> {
+    const dialog = await this.reviewDialog();
+    await (await dialog.$("button=Undo Import")).click();
+    await this.browser().waitUntil(async () => (await dialog.getText()).includes("Files changed after the operation"),
+      { timeout: 30_000, interval: 50 });
+    assert.equal(await readFile(path.join(this.paths().workspace, NATIVE_JAVA_IMPORT_PRIMARY_FILE), "utf8"), EXTERNAL_IMPORT_EDIT);
+    assert.equal(await (await dialog.$("button=Undo Import")).isEnabled(), true);
+  }
+
+  async resolveExternalImportConflict(): Promise<void> {
+    assert.ok(this.#appliedCommentSource);
+    await writeFile(path.join(this.paths().workspace, NATIVE_JAVA_IMPORT_PRIMARY_FILE), this.#appliedCommentSource, "utf8");
+  }
+
+  async assertCommentImportUndone(): Promise<void> {
+    await this.assertPathAbsent(NATIVE_JAVA_IMPORT_PRIMARY_FILE);
+    const tab = await this.browser().$(`[role="tab"][data-path="${cssAttribute(NATIVE_JAVA_IMPORT_PRIMARY_FILE)}"]`);
+    await this.browser().waitUntil(async () => !(await tab.isExisting()), { timeout: 10_000, interval: 50 });
+    const entry = await this.browser().$(`[data-path="${cssAttribute(NATIVE_JAVA_IMPORT_PRIMARY_FILE)}"]`);
+    await this.browser().waitUntil(async () => !(await entry.isExisting()), { timeout: 10_000, interval: 50 });
+    assert.equal(await readFile(path.join(this.paths().workspace, NATIVE_JAVA_IMPORT_TARGET_DIRECTORY, "Existing.java"), "utf8"),
+      "package example.imports; public final class Existing {}\n");
+    assert.equal(await readFile(path.join(this.paths().workspace, "pom.xml"), "utf8"), VALID_MAVEN_DESCRIPTOR);
+  }
+
+  async startHeldImportApply(): Promise<void> {
+    this.#controlledApplyNumber += 1;
+    assert.ok(this.#controlledApplyNumber <= 3);
+    await this.openContextMenuAndChoose("Paste Java Class from Clipboard");
+    const dialog = await this.reviewDialog();
+    const acknowledgement = await dialog.$('input[type="checkbox"]');
+    if (await acknowledgement.isExisting() && !(await acknowledgement.isSelected())) await acknowledgement.click();
+    const apply = await dialog.$("button=Apply Import");
+    await apply.waitForEnabled({ timeout: this.remainingPreviewTime(), interval: 50 });
+    await apply.click();
+    const held = path.join(this.paths().daemon, `apply-${this.#controlledApplyNumber}.held`);
+    await this.browser().waitUntil(async () => {
+      try { await access(held); return true; } catch { return false; }
+    }, { timeout: 30_000, interval: 50 });
+    assert.equal(await readFile(held, "utf8"), "response received\n");
+    const response = JSON.parse(await readFile(path.join(this.paths().daemon, `apply-${this.#controlledApplyNumber}.response`), "utf8")) as {
+      result?: { status?: unknown; transactionId?: unknown };
+    };
+    assert.equal(response.result?.status, "applied");
+    const transaction = response.result?.transactionId;
+    assert.ok(typeof transaction === "string" && transaction.length > 0);
+    this.#heldTransaction = transaction;
+    const created = await readFile(path.join(this.paths().workspace, NATIVE_JAVA_IMPORT_PRIMARY_FILE), "utf8");
+    assert.ok(created.includes("// MIT License") && created.includes("Documentation retained with the imported type."));
+  }
+
+  async closeAndReleaseHeldImport(mode: "release" | "disconnect"): Promise<void> {
+    await this.cancelReview("Cancel");
+    assert.equal(await (await this.reviewDialog()).isExisting(), false);
+    await writeFile(path.join(this.paths().daemon, `apply-${this.#controlledApplyNumber}.release`), mode, { flag: "wx" });
+  }
+
+  async assertLateImportUndoAvailable(): Promise<void> {
+    const status = await this.browser().$('[role="status"][aria-label="Java import status"]');
+    try {
+      await this.browser().waitUntil(async () => (await status.isDisplayed()) &&
+        (await (await status.$("button=Review Undo Import")).isEnabled()), { timeout: 15_000, interval: 50 });
+    } catch (error) {
+      const observed = await this.browser().execute(() => ({
+        status: document.querySelector('[aria-label="Java import status"]')?.textContent ?? null,
+        dialogs: [...document.querySelectorAll('[role="dialog"]')].map((dialog) => dialog.textContent?.slice(0, 1000)),
+      }));
+      throw new Error(`Late import did not expose Undo: ${JSON.stringify(observed)}`, { cause: error });
+    }
+    assert.match(await status.getText(), /Java import applied successfully\. Transaction /u);
+    assert.ok(this.#heldTransaction && (await status.getText()).includes(this.#heldTransaction));
+    assert.equal(await (await this.reviewDialog()).isExisting(), false);
+    const tab = await this.browser().$(`[role="tab"][data-path="${cssAttribute(NATIVE_JAVA_IMPORT_PRIMARY_FILE)}"]`);
+    assert.equal(await tab.isExisting(), false);
+  }
+
+  async reviewAndUndoLateImport(): Promise<void> {
+    await this.browser().$("button=Review Undo Import").click();
+    const dialog = await this.reviewDialog();
+    await dialog.waitForDisplayed({ timeout: 10_000, interval: 50 });
+    assert.ok(this.#heldTransaction && (await dialog.getText()).includes(this.#heldTransaction));
+    await this.undoCommentPreservingImport();
+  }
+
+  async assertUnconfirmedImport(): Promise<void> {
+    const status = await this.browser().$('[role="status"][aria-label="Java import status"]');
+    await status.waitForDisplayed({ timeout: 30_000, interval: 50 });
+    await this.browser().waitUntil(async () => (await status.getText()).includes("import outcome could not be confirmed"),
+      { timeout: 30_000, interval: 50 });
+    assert.equal(await (await this.reviewDialog()).isExisting(), false);
+    assert.equal(await (await status.$("button=Review Undo Import")).isExisting(), false);
+    assert.ok(this.#heldTransaction && !(await status.getText()).includes(this.#heldTransaction));
+    const created = await readFile(path.join(this.paths().workspace, NATIVE_JAVA_IMPORT_PRIMARY_FILE), "utf8");
+    assert.ok(created.includes("// MIT License") && created.includes("Documentation retained with the imported type."));
+    assert.equal(await readFile(path.join(this.paths().workspace, NATIVE_JAVA_IMPORT_TARGET_DIRECTORY, "Existing.java"), "utf8"),
+      "package example.imports; public final class Existing {}\n");
+    assert.equal(await readFile(path.join(this.paths().workspace, "pom.xml"), "utf8"), VALID_MAVEN_DESCRIPTOR);
+  }
+
+  async assertRealLegacyCapability(): Promise<void> {
+    const observed = await this.browser().execute(async () => {
+      const invoke = (window as unknown as { __TAURI_INTERNALS__: {
+        invoke(command: string): Promise<Record<string, unknown>>;
+      } }).__TAURI_INTERNALS__.invoke;
+      try {
+        const engine = await invoke("get_refactorkit_engine_capabilities");
+        const base = await invoke("get_refactorkit_capabilities");
+        return { engineDiscovered: engine.engineDiscovered, import: base.javaImportExternalClass, base, engine };
+      } catch {
+        return { error: "capability-command-failed" };
+      }
+    });
+    if (observed.base) {
+      await writeFile(path.join(this.paths().evidence, "native-capabilities.json"),
+        `${JSON.stringify(observed.base, null, 2)}\n`, "utf8");
+      await writeFile(path.join(this.paths().evidence, "engine-capabilities.json"),
+        `${JSON.stringify(observed.engine, null, 2)}\n`, "utf8");
+    }
+    assert.deepEqual(observed.import && {
+      supported: (observed.import as { supported?: unknown }).supported,
+      preview: (observed.import as { preview?: unknown }).preview,
+      apply: (observed.import as { apply?: unknown }).apply,
+    }, { supported: true, preview: true, apply: false }, JSON.stringify(observed));
+  }
+
+  async probeRealLegacyNativePreview(): Promise<void> {
+    const observed = await this.browser().execute(async (code: string) => {
+      const invoke = (window as unknown as { __TAURI_INTERNALS__: {
+        invoke(command: string, args?: unknown): Promise<Record<string, unknown>>;
+      } }).__TAURI_INTERNALS__.invoke;
+      try {
+        const engine = await invoke("get_refactorkit_engine_capabilities");
+        const authority = { workspaceId: engine.workspaceId, workspaceGeneration: 1,
+          selectionGeneration: 1, requestId: "native-real-probe" };
+        const plan = await invoke("preview_refactorkit_external_java_import", { request: {
+          ...authority, code, targetDirectory: "src/main/java/example/imports",
+          sourceKind: "clipboard", sourceUrl: null, licensePolicy: "warn",
+        } });
+        await invoke("discard_refactorkit_plan", { request: { ...authority, planId: plan.planId } });
+        return { plan };
+      } catch (error) {
+        return { error: String(error) };
+      }
+    }, NATIVE_JAVA_IMPORT_FIXTURE);
+    if (observed.plan) {
+      await writeFile(path.join(this.paths().evidence, "native-preview.json"),
+        `${JSON.stringify(observed.plan, null, 2)}\n`, "utf8");
+    }
+    assert.ok(observed.plan, JSON.stringify(observed));
   }
 
   assertCapabilities(
@@ -449,6 +1071,7 @@ export class NativeRefactorKitJavaImportSession {
         declaration: "java.importExternalClass",
         conformantContract: "targetDirectory, preview, apply, discard, and rollback",
       },
+      { declaration: "comment preservation", conformantContract: "advertised for managed Apply" },
       { declaration: "refactor.apply", conformantContract: "available" },
       { declaration: "refactor.discard", conformantContract: "available" },
       { declaration: "patch.rollback", conformantContract: "available" },
@@ -584,14 +1207,21 @@ export class NativeRefactorKitJavaImportSession {
     await directory.click({ button: "right" });
     const menu = await this.browser().$('[role="menu"]');
     await menu.waitForDisplayed({ timeout: this.remainingPreviewTime(), interval: 50 });
-    const item = await menu.$('[role="menuitem"]');
-    assert.equal(await item.getText(), label);
-    await item.click();
+    const matches = [];
+    for (const item of await menu.$$('[role="menuitem"]')) {
+      if ((await item.isDisplayed()) && (await item.getText()) === label) matches.push(item);
+    }
+    assert.equal(matches.length, 1, `Expected one visible context-menu item named ${label}`);
+    await matches[0].click();
     const dialog = await this.reviewDialog();
     await dialog.waitForDisplayed({ timeout: this.remainingPreviewTime(), interval: 50 });
   }
 
   async assertNativePreviewAfterAction(previewNumber: 1 | 2): Promise<void> {
+    await this.browser().waitUntil(async () => {
+      const transcript = await this.transcriptIfPresent();
+      return transcript.filter(({ method }) => method === "java.importExternalClass").length >= previewNumber;
+    }, { timeout: this.remainingPreviewTime(), interval: 50 });
     const transcript = await this.transcript();
     const previews = transcript.filter(({ method }) => method === "java.importExternalClass");
     assert.equal(this.#previewCountBeforeLastAction, previewNumber - 1);
@@ -751,6 +1381,50 @@ export class NativeRefactorKitJavaImportSession {
       (await acknowledgement.parentElement().getText()).replace(/\s+/gu, " ").trim(),
       "I acknowledge the unknown or high-risk license and provenance information for this plan.",
     );
+  }
+
+  async assertCommentPreservationGate(): Promise<void> {
+    const dialog = await this.reviewDialog();
+    const text = await dialog.getText();
+    assert.match(text, /does not guarantee preservation of leading source comments and type documentation/);
+    const apply = await dialog.$("button=Apply Import");
+    const acknowledgement = await dialog.$('input[type="checkbox"]');
+    assert.equal(await apply.isEnabled(), false);
+    await acknowledgement.click();
+    assert.equal(await apply.isEnabled(), false);
+    if (this.#realDaemonJava) {
+      const application = this.#applicationProcessId;
+      assert.ok(application);
+      await this.browser().waitUntil(async () => {
+        this.#daemonProcessId = await findExecutableDescendant(application, this.#realDaemonJava!);
+        return this.#daemonProcessId !== undefined;
+      }, { timeout: 10_000, interval: 50 });
+      await this.assertRealLegacySourcesUnchanged();
+    } else {
+      await this.assertFirstPlanDidNotApply();
+    }
+  }
+
+  async assertRealLegacySourcesUnchanged(): Promise<void> {
+    const directory = path.join(this.paths().workspace, NATIVE_JAVA_IMPORT_TARGET_DIRECTORY);
+    assert.deepEqual((await readdir(directory)).sort(), ["Existing.java"]);
+    assert.equal(await readFile(path.join(directory, "Existing.java"), "utf8"),
+      "package example.imports; public final class Existing {}\n");
+    await this.assertPathAbsent(NATIVE_JAVA_IMPORT_PRIMARY_FILE);
+  }
+
+  async assertRealLegacyDiagnostic(): Promise<void> {
+    const diagnostics = await this.browser().execute(() => {
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+      const section = [...(dialog?.querySelectorAll<HTMLElement>("h3") ?? [])]
+        .find(heading => heading.textContent?.trim() === "Diagnostics")
+        ?.closest<HTMLElement>("section");
+      return [...(section?.querySelectorAll<HTMLElement>("li") ?? [])]
+        .map(item => item.textContent?.trim());
+    });
+    assert.deepEqual(diagnostics, [
+      "ERROR buildModel.unavailable: Java analysis unavailable for module 'workspace': 'groupId' is missing.; 'version' is missing.",
+    ]);
   }
 
   async acknowledgeAndApply(label: string): Promise<void> {
@@ -1000,23 +1674,49 @@ export class NativeRefactorKitJavaImportSession {
   async closeWindowAndReleaseClipboard(): Promise<void> {
     const browser = this.browser();
     assert.ok((await bounded(browser.getWindowHandles(), 2_000, "window handle query")).length > 0);
-    try {
-      await bounded(browser.closeWindow(), 5_000, "native window close");
-    } catch (error) {
-      assert.equal(
-        error instanceof Error ? error.message : String(error),
-        "All window handles were removed, causing WebdriverIO to close the session.",
-      );
+    if (this.#evidence.artifactKind === "appimage") {
+      const pid = this.#applicationProcessId;
+      assert.ok(pid);
+      const identity = await captureOwnedApplication(pid, {
+        executable: await readlink(`/proc/${pid}/exe`),
+        sandbox: this.#runnerSandbox,
+        workspace: this.paths().workspace,
+        ideHome: this.paths().ideHome,
+      });
+      await requestOwnedNativeWindowClose(identity);
+    } else {
+      try {
+        await bounded(browser.closeWindow(), 5_000, "native window close");
+      } catch (error) {
+        assert.equal(
+          error instanceof Error ? error.message : String(error),
+          "All window handles were removed, causing WebdriverIO to close the session.",
+        );
+      }
     }
+    const releaseBrowser = async () => {
+      try {
+        await bounded(browser.deleteSession(), 2_000, "WebdriverIO session cleanup");
+      } catch {
+        // Closing the only native window may already delete the session.
+      }
+      this.#browser = undefined;
+    };
+    if (this.#evidence.artifactKind !== "appimage") await releaseBrowser();
     const applicationProcessId = this.#applicationProcessId;
     assert.ok(applicationProcessId);
-    await this.waitForProcessExit(applicationProcessId, "release application");
+    await this.waitForProcessExit(applicationProcessId, "application",
+      this.#evidence.artifactKind === "appimage" ? 15_000 : PROCESS_EXIT_TIMEOUT_MS);
     this.#evidence.applicationExited = true;
 
-    const daemonState = await this.readState(this.paths().daemonState);
-    assert.equal(daemonState.pid, this.#daemonProcessId);
-    await this.waitForProcessExit(daemonState.pid, "deterministic daemon");
+    const daemonProcessId = this.#realDaemonJava
+      ? this.#daemonProcessId
+      : (await this.readState(this.paths().daemonState)).pid;
+    assert.ok(daemonProcessId);
+    assert.equal(daemonProcessId, this.#daemonProcessId);
+    await this.waitForProcessExit(daemonProcessId, "RefactorKit daemon");
     this.#evidence.daemonExited = true;
+    if (this.#evidence.artifactKind === "appimage") await releaseBrowser();
 
     const clipboard = this.#clipboardOwner;
     const clipboardExit = this.#clipboardExit;
@@ -1033,12 +1733,6 @@ export class NativeRefactorKitJavaImportSession {
     assert.equal(stopped.sha256, this.#evidence.fixtureSha256);
     this.#evidence.clipboardOwnerExited = true;
 
-    try {
-      await bounded(browser.deleteSession(), 2_000, "WebdriverIO session cleanup");
-    } catch {
-      // Closing the only native window may already delete the session.
-    }
-    this.#browser = undefined;
     const driverResult = await terminateProcess(this.#driver);
     assert.ok(driverResult, "tauri-driver exit was not observed");
     this.#driver = undefined;
@@ -1066,7 +1760,7 @@ export class NativeRefactorKitJavaImportSession {
     }
   }
 
-  async assertConfiguredPathAndProcessConfinement(): Promise<void> {
+  async assertConfiguredPathAndProcessConfinement(expectImportedFile = true): Promise<void> {
     const paths = this.paths();
     const canonicalRunner = await realpath(this.#runnerSandbox);
     const canonicalScenario = await realpath(paths.root);
@@ -1096,10 +1790,14 @@ export class NativeRefactorKitJavaImportSession {
         (left, right) => (left ?? 0) - (right ?? 0),
       ),
     );
-    assert.equal(
-      await readFile(path.join(paths.workspace, NATIVE_JAVA_IMPORT_PRIMARY_FILE), "utf8"),
-      NATIVE_JAVA_IMPORT_FIXTURE,
-    );
+    if (expectImportedFile) {
+      assert.equal(
+        await readFile(path.join(paths.workspace, NATIVE_JAVA_IMPORT_PRIMARY_FILE), "utf8"),
+        NATIVE_JAVA_IMPORT_FIXTURE,
+      );
+    } else {
+      await this.assertPathAbsent(NATIVE_JAVA_IMPORT_PRIMARY_FILE);
+    }
     assert.equal(
       await readFile(path.join(paths.workspace, "pom.xml"), "utf8"),
       "<project><modelVersion>4.0.0</modelVersion><artifactId>native-story</artifactId></project>\n",
@@ -1348,10 +2046,14 @@ export class NativeRefactorKitJavaImportSession {
     throw new Error(`fixture state did not become ready: ${path.basename(filePath)}`);
   }
 
-  private async waitForProcessExit(processId: number, label: string): Promise<void> {
-    const deadline = Date.now() + PROCESS_EXIT_TIMEOUT_MS;
+  private async waitForProcessExit(processId: number, label: string, timeoutMs = PROCESS_EXIT_TIMEOUT_MS): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
     while (await processExists(processId)) {
-      if (Date.now() >= deadline) throw new Error(`${label} ${processId} did not exit`);
+      if (Date.now() >= deadline) {
+        const status = await readFile(`/proc/${processId}/status`, "utf8").catch(() => "");
+        const state = status.split("\n").find((line) => line.startsWith("State:")) ?? "State: unavailable";
+        throw new Error(`${label} ${processId} did not exit (${state.trim()})`);
+      }
       await wait(50);
     }
   }
@@ -1411,8 +2113,8 @@ export class NativeRefactorKitJavaImportSession {
     assert.ok(driverProcessId, "tauri-driver process ID is unavailable");
     const deadline = Date.now() + SESSION_START_TIMEOUT_MS;
     while (Date.now() < deadline) {
-      const processId = await findExecutableDescendant(driverProcessId, this.#applicationPath);
-      if (processId !== undefined) return processId;
+      const application = await ownedApplicationDescendant(driverProcessId, this.#applicationPath);
+      if (application !== undefined) return application.pid;
       await wait(50);
     }
     throw new Error("release/no-bundle application was not observed under tauri-driver");

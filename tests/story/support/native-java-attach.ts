@@ -138,7 +138,7 @@ export class NativeJavaAttachSession {
     await this.#app.launch();
     await this.#app.waitForFileExplorer();
     await this.#surface.open(FILE, SOURCE);
-    await this.browser().$('[role="tab"][aria-label="Java Run"]').click();
+    await this.browser().$('[role="tab"][aria-label="Run"]').click();
     await this.panel().waitForDisplayed({ timeout: 10000 });
     await this.panel().$("label=Debugger").$("select").selectByAttribute("value", "jdi");
     await pasteNativeText(this.#app!, this.panel().$('input[placeholder="IDE default JDK"]'), this.#jdk);
@@ -147,7 +147,7 @@ export class NativeJavaAttachSession {
     await this.browser().refresh();
     await this.#app.waitForFileExplorer();
     await this.#surface.open(FILE, SOURCE);
-    await this.browser().$('[role="tab"][aria-label="Java Run"]').click();
+    await this.browser().$('[role="tab"][aria-label="Run"]').click();
     await this.panel().waitForDisplayed({ timeout: 10000 });
     assert.equal(await this.panel().$("label=Debugger").$("select").getValue(), "jdi");
     assert.equal(await this.panel().$("label=JDWP host").$("input").getValue(), "127.0.0.1");

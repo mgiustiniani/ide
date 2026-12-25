@@ -370,7 +370,7 @@ interface UseRefactorKitSymbolNavigationControllerDependencies {
   readonly workspaceGeneration: number;
   getWorkspaceContext(): SemanticNavigationWorkspaceContext;
   getRelevantBuffers(): readonly SemanticNavigationEditorBuffer[];
-  navigateToPoint(filePath: string, point: EditorPoint): Promise<void>;
+  navigateToPoint(filePath: string, point: EditorPoint, isCurrent: () => boolean): Promise<boolean>;
 }
 
 type UseRefactorKitSymbolNavigationController = (
@@ -600,8 +600,10 @@ export class RefactorKit062ProtocolFixture {
 
     const dependencies = this.#symbolNavigationDependencies(
       () => this.#participatingBuffers,
-      async (filePath, point) => {
+      async (filePath, point, isCurrent) => {
+        if (!isCurrent()) return false;
         this.#navigations.push({ filePath, point: { ...point } });
+        return true;
       },
     );
     this.#symbolNavigationHarness = renderHook(() =>
@@ -795,7 +797,7 @@ export class RefactorKit062ProtocolFixture {
         this.#useSymbolNavigationController!(
           this.#symbolNavigationDependencies(
             () => [probe.buffer],
-            async () => undefined,
+            async () => false,
           ),
         ),
       );

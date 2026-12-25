@@ -292,7 +292,7 @@ export class NativeJavaLibraryNavigationSession {
       },
     );
     await this.surface().assertBuffer(MAIN_PATH, this.#main);
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     const panel = this.browser().$('section[aria-label="Java project context"]');
     await panel.waitForDisplayed({ timeout: 10000 });
     await pasteNativeText(this.#app, panel.$('input[placeholder="Full JDK directory"]'), this.#sdk);
@@ -408,7 +408,7 @@ export class NativeJavaLibraryNavigationSession {
       );
     });
     await this.surface().tab(MAIN_PATH).click();
-    const intelligenceTab = this.browser().$('[role="tab"][aria-label="Java Intelligence"]');
+    const intelligenceTab = this.browser().$('[role="tab"][aria-label="Navigation"]');
     await intelligenceTab.click();
     await this.browser().waitUntil(
       async () => (await intelligenceTab.getAttribute("aria-selected")) === "true",
@@ -1165,7 +1165,7 @@ export class NativeJavaLibraryNavigationSession {
     this.#inputs.set(`${relative}/${pom}`, await readFile(path.join(root, pom)));
   }
   private async assertNamedModuleFacts() {
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     const panel = this.browser().$('section[aria-label="Java project context"]');
     await this.browser().waitUntil(
       async () => (await panel.getAttribute("data-provider-qualified-source-selection")) === "true",

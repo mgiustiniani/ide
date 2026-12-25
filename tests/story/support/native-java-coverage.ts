@@ -95,7 +95,7 @@ export class NativeJavaCoverageSession {
       if ((await node.getAttribute("aria-expanded")) !== "true") await node.click();
     }
     await this.#surface.open(FILE, testSource("7"));
-    await this.browser().$('[role="tab"][aria-label="Java Run"]').click();
+    await this.browser().$('[role="tab"][aria-label="Run"]').click();
     await this.panel().waitForDisplayed({ timeout: 10000 });
     await this.panel().$('input[placeholder="Workspace root"]').setValue("service");
     await this.panel()
@@ -325,7 +325,7 @@ export class NativeJavaCoverageSession {
     this.#surface = new NativeEditorSurface(this.#app);
     await this.#app.launch();
     await this.#app.waitForFileExplorer();
-    await this.browser().$('[role="tab"][aria-label="Java Run"]').click();
+    await this.browser().$('[role="tab"][aria-label="Run"]').click();
     await this.panel().waitForDisplayed({ timeout: 10_000 });
   }
   async close() {

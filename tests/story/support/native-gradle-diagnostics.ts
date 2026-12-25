@@ -145,7 +145,7 @@ export class NativeGradleDiagnosticSession {
     assert.equal(locale, process.env.LC_ALL);
     this.#proof.applicationLocale = locale ?? null;
     await this.#app.waitForFileExplorer();
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     await this.panel().waitForDisplayed({ timeout: 5_000 });
     const sdk = process.env.IDE_JAVA_CONTEXT_TEST_JDK;
     const executable = process.env.IDE_JAVA_CONTEXT_TEST_GRADLE;

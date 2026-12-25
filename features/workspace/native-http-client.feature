@@ -4,9 +4,10 @@ Feature: Send HTTP requests from the IDE
   Requests are sent only after explicit submission, response bodies are bounded, and the request
   editor does not write workspace files. Explicit collection export creates only the selected new JSON file.
 
-  Scenario: Send a JSON request to a local service and inspect its response
+  @http-workbench-continuity
+  Scenario: Keep a JSON request and its response across tool-window changes
     Given the native HTTP client has an isolated workspace and local API service
-    When the person sends a JSON request to the local API service
+    When the person switches tools with a JSON draft and collapses the panel during submission
     Then the IDE shows the service response
     When the person closes the HTTP client IDE window
     Then the HTTP client and local service exit cleanly and the workspace remains unchanged

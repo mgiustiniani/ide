@@ -155,7 +155,7 @@ Then(
 );
 
 Then(
-  "cancellation or a stale workspace, selection, request, or plan generation prevents Apply, clears retained review state, and requests discard cleanup for each correlated retained or late plan",
+  "before Apply is dispatched, cancellation or a stale workspace, selection, request, or plan generation prevents Apply, clears retained review state, and requests discard cleanup for each correlated retained or late plan",
   async function (this: StoryWorld) {
     await this.refactorKitJavaImportSession().verifyInvalidationVariants();
   },

@@ -5,6 +5,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { NativeDesktopApplication } from "./native-desktop-application.js";
 import { NativeEditorSurface } from "./native-editor-surface.js";
+import { assertWebStructure } from "./native-web-structure.js";
 import { snapshotWorkspace } from "./native-http-client.js";
 import { NativeScenarioEnvironmentLease } from "./native-scenario-environment.js";
 import { pasteNativeText } from "./native-text-input.js";
@@ -40,7 +41,8 @@ export class NativeTypeScriptSymbolNavigation {
   #proof = { typescript: false, javascript: false, sourcePreserved: false, cleanExit: false,
     daemonStopped: false, staleResultRetired: false, serverRetired: false, recovery: false,
     serverOnlyStopped: false, serverOnlyResultRetired: false, serverOnlyDaemonRetired: false,
-    serverOnlyRecovery: false, draftDiagnostics: false, staleDiagnosticRetired: false, forcedProviderCleanup: false };
+    serverOnlyRecovery: false, draftDiagnostics: false, staleDiagnosticRetired: false, forcedProviderCleanup: false,
+    documentStructure: false };
 
   constructor(private readonly artifactKind: "release-no-bundle" | "appimage") {}
 
@@ -103,6 +105,16 @@ export class NativeTypeScriptSymbolNavigation {
   async navigate(language: "typescript" | "javascript"): Promise<void> {
     await this.search(language);
     await this.openResult(language);
+  }
+
+  async checkDocumentStructure(language: "TypeScript" | "JavaScript") {
+    const file = language === "TypeScript" ? "src/example.ts" : "src/example.js";
+    await assertWebStructure(this.app(), { language, file,
+      saved: language === "TypeScript" ? TYPESCRIPT : JAVASCRIPT,
+      name: language === "TypeScript" ? "TypeSample" : "JsSample",
+      diskPath: path.join(this.lease().paths.workspace, file) });
+    assert.equal(await snapshotWorkspace(this.lease().paths.workspace), this.#baseline);
+    this.#proof.documentStructure = true;
   }
 
   async checkDraftDiagnostics(): Promise<void> {

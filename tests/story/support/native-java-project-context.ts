@@ -36,6 +36,8 @@ import {
   javaGradleMixedJvmReference,
   javaGradleCrossModuleKotlinReference,
   javaMavenMixedJvmReference,
+  javaMavenSafeDeleteTabReference,
+  JAVA_SAFE_DELETE_TAB_FILE,
   kotlinLexicalRenameDeclarations,
   NESTED_COMPOSITE_BUILD,
   javaGradleKotlinDslReference,
@@ -46,6 +48,7 @@ import {
   javaEffectiveProjectReference,
   javaMavenJava27MetadataReference,
   javaMavenJpmsV5Reference,
+  javaNamedModulePackageMoveReference,
   javaMavenModuleRenameReference,
 } from "../fixtures/java-effective-project-reference.js";
 import {
@@ -53,6 +56,10 @@ import {
   type OwnedApplicationIdentity,
 } from "./native-application-process-identity.js";
 import { NativeDesktopApplication } from "./native-desktop-application.js";
+import { assertNativeActivityLayout } from "./native-activity-layout.js";
+import {
+  cleanupModulePreferences, reviewJavaCleanupWithModulePreferences, reviewOrderedJavaCleanup,
+} from "./native-java-ordered-cleanup.js";
 import { NativeEditorSurface, textKeySequence, type NativeEditorReadBack } from "./native-editor-surface.js";
 import { readNativeJUnitReport, type NativeJUnitReport } from "./native-java-test-report.js";
 import { JAVA_NAMED_TEST_INVOCATION } from "../fixtures/java-named-test-loader.js";
@@ -72,6 +79,7 @@ import {
 
 export const JAVA_PROJECT_CONTEXT_NATIVE_REQUIREMENT = "REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001";
 const SOURCE = "maven/app/src/main/java/pkg/Runner.java";
+const SAFE_DELETE_TAB_SOURCE = `maven/${JAVA_SAFE_DELETE_TAB_FILE}`;
 const KOTLIN_MOVE_BINARY_ARTIFACT = "qualified/fixture/move-binary-shipping/1/move-binary-shipping-1.jar";
 type GradleModuleRenameFixture = "app" | "literal-library" | "application-library" | "dynamic-library";
 const MANAGED_JPQL_MAVEN_OUTPUTS = ["maven/target/classes", "maven/target/test-classes"];
@@ -86,6 +94,7 @@ const TEST_METHODS = [
   "unrelatedModuleIsNotVisible",
 ] as const;
 const SDK_REFACTORING_FORMATTER_FILE = "config/team-formatter.xml";
+const SDK_CLEANUP_MODULE_PREFERENCES = "app/.settings/org.eclipse.jdt.core.prefs";
 const SDK_REFACTORING_FORMATTER_NAME = "Team Java";
 const SDK_REFACTORING_FORMATTER_XML = `<?xml version="1.0" encoding="UTF-8"?>
 <profiles version="23">
@@ -560,6 +569,8 @@ export class NativeJavaProjectContextSession {
     mavenModuleRenameDestinationRetried: false,
     mavenNestedModuleRelocationVerified: false,
     mavenModuleRenameAppliedMavenVerify: false,
+    mavenModuleRenameRollbackPreservedBuildOutputs: false,
+    mavenModuleRenameRollbackAcceptedEmptyOutputDirectories: false,
     mavenSavedSourceRecoveryRestoredAndSynchronized: false,
     mavenModuleCreateAppliedMavenVerifyRolledBack: false,
     mavenModuleCreateApplied: false,
@@ -671,6 +682,8 @@ export class NativeJavaProjectContextSession {
     sdkGradleClassMoveMissingCompilerOutputsRefused: false,
     sdkReferencedSafeDeleteRefusedWithoutChanges: false,
     sdkSafeDeleteWithMavenReferenceRemainsReadOnly: false,
+    sdkSafeDeleteClosedTab: false,
+    sdkSafeDeleteRestoredSource: false,
     sdkProjectModelSourceRootMoveReviewedAppliedAndRolledBack: false,
     sdkProjectModelSourceRootSourceCopyTested: false,
     sdkRenameShortcutOperations: [] as string[],
@@ -876,7 +889,7 @@ export class NativeJavaProjectContextSession {
     referencedSafeDeleteFixture = false,
     {
       applicationWorkingDirectory = false,
-      workspaceRootCoverage = false,
+      workspaceRootProject,
       testTemplateFrameworks = false,
       mockitoSpringTestTemplates = false,
       java27JdtlsDefinition = false,
@@ -924,6 +937,7 @@ export class NativeJavaProjectContextSession {
       extractFieldFixture = false,
       extractInterfaceFixture = false,
       extractSuperclassFixture = false,
+      safeDeleteTabFixture = false,
       jpaQueryFixture = false,
       selectedTestDebugFixture = false,
       failedTestDebugFixture = false,
@@ -951,7 +965,7 @@ export class NativeJavaProjectContextSession {
       encapsulateFieldFixture = false,
     }: {
       applicationWorkingDirectory?: boolean;
-      workspaceRootCoverage?: boolean;
+      workspaceRootProject?: "basic" | "named-module" | "named-module-source-conflict";
       testTemplateFrameworks?: boolean;
       mockitoSpringTestTemplates?: boolean;
       java27JdtlsDefinition?: boolean;
@@ -976,6 +990,7 @@ export class NativeJavaProjectContextSession {
       gradleCompositeProject?: boolean | "same-path-app";
       gradlePackageMoveFixture?: boolean;
       gradleClassMoveFixture?: boolean;
+      safeDeleteTabFixture?: boolean;
       gradleJpmsProject?: boolean;
       gradleJpmsV5Project?: boolean;
       mavenJpmsV5Project?: boolean;
@@ -1174,7 +1189,7 @@ export class NativeJavaProjectContextSession {
     assert.ok(!makePublicFixture || (executionTool === "maven" && !forExecution));
     assert.ok(!encapsulateFieldFixture || (executionTool === "maven" && !forExecution));
     assert.ok(!(extractConstantFixture && extractVariableFixture));
-    assert.ok(!inlineRefactoringFixture || (executionTool === "maven" && !forExecution));
+    assert.ok(!inlineRefactoringFixture || !forExecution);
     assert.ok(
       !inlineRefactoringFixture ||
         !(extractConstantFixture || extractVariableFixture || extractVariableInitializerFixture),
@@ -1337,18 +1352,18 @@ export class NativeJavaProjectContextSession {
     const mavenModuleOperationFixture = mavenModuleRenamePreview || mavenModuleCreatePreview;
     this.#mavenModuleOperationFixture = mavenModuleOperationFixture;
     const skipBaselineMavenBuild =
-      mavenModuleOperationFixture ||
+      mavenModuleOperationFixture || safeDeleteTabFixture ||
       jpaQueryFixture === "managed" ||
       mavenJpmsV5Project ||
       gradleModuleCreatePreview ||
       gradleModuleRenamePreview !== null ||
       javaRelease !== undefined ||
       mavenUnsupportedRelease !== undefined;
-    const tools = workspaceRootCoverage
+    const tools = workspaceRootProject
       ? []
       : mixedJvmProject
       ? [executionTool]
-      : mavenModuleOperationFixture || jpaQueryFixture === "managed" || mavenJpmsV5Project || mavenUnsupportedRelease !== undefined
+      : mavenModuleOperationFixture || safeDeleteTabFixture || jpaQueryFixture === "managed" || mavenJpmsV5Project || mavenUnsupportedRelease !== undefined
         ? (["maven"] as const)
         : (["maven", "gradle"] as const);
     const kotlinRepository = process.env.IDE_JAVA_MIXED_GRADLE_REPOSITORY ?? "";
@@ -1361,6 +1376,7 @@ export class NativeJavaProjectContextSession {
         ((failedTestDebugFixture && failedTestDebugFramework === "junit4") ||
           testWorkflow === "rerun" || testWorkflow === "coverage" || testWorkflow === "discover");
       const reference =
+        safeDeleteTabFixture ? javaMavenSafeDeleteTabReference() :
         openSignatureFixture && !openSignatureGeneratedFixture && tool === "maven" ? javaOpenSignatureProject() :
         tool === "gradle" && (gradleModuleRenamePreview === "literal-library" || gradleModuleRenamePreview === "dynamic-library")
           ? javaGradleLiteralDependencyReference(gradleModuleCreateDsl === "kotlin")
@@ -4547,7 +4563,7 @@ public class ExtractDelegateFixtureTest {
 }
 `;
       }
-      if (inlineRefactoringFixture && tool === "maven") {
+      if (inlineRefactoringFixture && tool === executionTool) {
         reference["app/src/main/java/pkg/InlineFixture.java"] = `package pkg;
 public final class InlineFixture {
   private static final int ANSWER = 42;
@@ -4563,6 +4579,15 @@ public final class InlineFixture {
   }
 }
 `;
+        if (tool === "gradle") {
+          reference["app/src/test/java/pkg/InlineFixtureTest.java"] = `package pkg;
+public final class InlineFixtureTest {
+  @org.junit.Test public void preservesInlinedValue() {
+    org.junit.Assert.assertEquals(42, InlineFixture.calculateFromInlineMethod());
+  }
+}
+`;
+        }
       } else if (extractMethodFixture && tool === executionTool) {
         reference["app/src/main/java/pkg/ExtractMethodFixture.java"] = `package pkg;
 import java.io.IOException;
@@ -5603,7 +5628,7 @@ java.nio.file.Files.writeString(java.nio.file.Path.of(${sentinel}), "unexpected"
       if (kotlinNavigation === "Gradle script syntax" && tool === executionTool) {
         const sentinel = JSON.stringify(this.file("gradle-script-executed"));
         const files = {
-          "build.gradle.kts": `plugins { java }\n/* 😀 */ val value = 1\njava.io.File(${sentinel}).writeText("unexpected")\n`,
+          "build.gradle.kts": `plugins { java }\n/* 😀 */ val value = 1\nunknownBuildDslMethod()\njava.io.File(${sentinel}).writeText("unexpected")\n`,
           "settings.gradle.kts": "pluginManagement { repositories { gradlePluginPortal() } }\n/* 😀 */ val value = )\n",
         };
         for (const [name, source] of Object.entries(files)) {
@@ -5959,8 +5984,10 @@ java.nio.file.Files.writeString(java.nio.file.Path.of(${sentinel}), "unexpected"
       await mkdir(this.file("maven/app/target/classes"), { recursive: true });
       await mkdir(this.file("maven/app/target/test-classes"), { recursive: true });
     }
-    if (workspaceRootCoverage) {
-      const files = {
+    if (workspaceRootProject) {
+      const files = workspaceRootProject !== "basic" ? javaNamedModulePackageMoveReference(
+        workspaceRootProject === "named-module",
+      ) : {
         "src/main/java/pkg/Runner.java": "package pkg;\npublic final class Runner {\n  static int answer() { return 42; }\n}\n",
         "src/test/java/pkg/RunnerTest.java": "package pkg;\npublic final class RunnerTest {\n  @org.junit.Test public void answer() { org.junit.Assert.assertEquals(42, Runner.answer()); }\n}\n",
         ...(executionTool === "maven" ? {
@@ -6160,7 +6187,7 @@ tasks.withType(JavaCompile).configureEach { options.release = 17 }
     } else {
       await this.surface().assertDirty(source, false);
     }
-    const tab = this.browser().$('[role="tab"][aria-label="Java Project"]');
+    const tab = this.browser().$('[role="tab"][aria-label="Project"]');
     await tab.waitForDisplayed({ timeout: 5000 });
     await tab.click();
     await this.panel().waitForDisplayed({ timeout: 5000 });
@@ -6226,7 +6253,7 @@ tasks.withType(JavaCompile).configureEach { options.release = 17 }
     await this.#app.launch();
     await this.assertRefactorKitLaunchEnvironment();
     await this.#app.waitForFileExplorer();
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     await this.panel().waitForDisplayed({ timeout: 5000 });
   }
   async assertStandardRefactorKitDiscovery() {
@@ -6249,7 +6276,7 @@ tasks.withType(JavaCompile).configureEach { options.release = 17 }
     assert.equal(status.available, true);
     assert.equal(status.path, this.#engine);
     assert.match(status.version ?? "", /RefactorKit .*API 0\.2/);
-    await this.browser().$('[role="tab"][aria-label="Java Intelligence"]').click();
+    await this.browser().$('[role="tab"][aria-label="Navigation"]').click();
     const availability = this.browser().$('[aria-label="RefactorKit availability status"]');
     await availability.waitForDisplayed({ timeout: 10_000 });
     await this.browser().waitUntil(
@@ -6260,7 +6287,7 @@ tasks.withType(JavaCompile).configureEach { options.release = 17 }
           "The IDE did not present the automatically discovered RefactorKit installation as available.",
       },
     );
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     this.#proof.refactorKitStandardInstallationDiscovered = true;
   }
   private async invokeProjectContextCommand(label: string) {
@@ -6460,7 +6487,7 @@ tasks.withType(JavaCompile).configureEach { options.release = 17 }
   }
 
   private async synchronizeReferenceWorkflow() {
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     if (this.#executionTool === "gradle") await this.synchronizeGradleForExecution();
     else await this.synchronizeMaven();
   }
@@ -6589,7 +6616,7 @@ tasks.withType(JavaCompile).configureEach { options.release = 17 }
     const original = this.#inputs.get(settings)!;
     const renamed = `:renamed-${mode}`;
     const openReview = async () => {
-      await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+      await this.browser().$('[role="tab"][aria-label="Project"]').click();
       if (updatesConsumer) {
         await this.panel().$(".//p[contains(normalize-space(.), 'update supported literal project dependencies')]")
           .waitForExist({ timeout: 15_000 });
@@ -6963,26 +6990,16 @@ tasks.withType(JavaCompile).configureEach { options.release = 17 }
         assert.doesNotMatch(applied, /private static int inlineValue\s*\(/u);
       }
       assert.match(applied, operation.result);
-      const copy = path.join(this.#lease!.runnerArtifactPath, operation.sourceCopy);
-      await cp(this.file("maven"), copy, {
-        recursive: true,
-        filter: (sourcePath) => !["target", ".refactorkit"].includes(path.basename(sourcePath)),
-      });
-      const build = await promisify(execFile)(
-        "mvn",
-        ["-B", "-o", "-Dstyle.color=never", `-Dmaven.repo.local=${this.#repository}`, "verify"],
-        {
-          cwd: copy,
-          env: { ...process.env, JAVA_HOME: this.#sdk },
-          timeout: 30_000,
-          maxBuffer: 512 * 1024,
-        },
-      );
-      await writeFile(
-        path.join(this.#lease!.runnerArtifactPath, `${operation.sourceCopy}.log`),
-        build.stdout + build.stderr,
-      );
-      assert.match(build.stdout, /BUILD SUCCESS/u);
+      const copy = await this.verifyAppliedJavaCopy(operation.sourceCopy);
+      if (operation.operation === "inlineMethod" && this.#executionTool === "gradle") {
+        const testClass = "pkg.InlineFixtureTest";
+        const report = await readNativeJUnitReport(
+          copy, `app/build/test-results/test/TEST-${testClass}.xml`, "", testClass, testClass, "preservesInlinedValue",
+        );
+        assert.equal(report.tests, 1);
+        assert.equal(report.failures + report.errors + report.skipped, 0);
+        assert.equal(report.caseFailure, false);
+      }
 
       await dialog.$("button=Rollback").click();
       await this.browser().waitUntil(
@@ -7595,7 +7612,7 @@ tasks.withType(JavaCompile).configureEach { options.release = 17 }
   }
 
   async assertStalePreviewContextRetired() {
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     await this.panel().waitForDisplayed({ timeout: 5_000 });
     const panelText = await this.panel().getText();
     assert.ok(
@@ -8079,7 +8096,7 @@ tasks.withType(JavaCompile).configureEach { options.release = 17 }
     assert.equal(compiled.readUInt16BE(6), 61);
     this.#proof.sdkMoveMemberLiveBuildVerified = true;
     this.#proof.realMavenBuild = true;
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     await this.synchronizeMaven();
     const before = await this.fileManifest(this.file("maven"));
     const dialog = await this.openCursorParameterRefactoringDialog(
@@ -8139,9 +8156,11 @@ tasks.withType(JavaCompile).configureEach { options.release = 17 }
     for (const [file, originalInput] of this.#inputs) if (file !== source) assert.equal(await readFile(this.file(file), "utf8"), originalInput, file);
     const copy = path.join(this.#lease!.runnerArtifactPath, "sdk-move-member-source-copy");
     await cp(this.file("maven"), copy, { recursive: true, filter: (file) => !["target", ".refactorkit"].includes(path.basename(file)) });
-    const build = await promisify(execFile)("mvn", ["-B", "-o", "-Dstyle.color=never", `-Dmaven.repo.local=${this.#repository}`, "verify"], {
-      cwd: copy, env: { ...process.env, JAVA_HOME: this.#sdk }, timeout: 30_000, maxBuffer: 512 * 1024,
-    });
+    const build = await promisify(execFile)(
+      process.env.IDE_JAVA_CONTEXT_TEST_MAVEN ?? "mvn",
+      ["-B", "-o", "-Dstyle.color=never", `-Dmaven.repo.local=${this.#repository}`, "verify"],
+      { cwd: copy, env: { ...process.env, JAVA_HOME: this.#sdk }, timeout: 30_000, maxBuffer: 512 * 1024 },
+    );
     await writeFile(path.join(this.#lease!.runnerArtifactPath, "sdk-move-member-maven.log"), build.stdout + build.stderr);
     assert.match(build.stdout, /BUILD SUCCESS/u);
     const report = await readNativeJUnitReport(copy, "app/target/surefire-reports/TEST-pkg.MoveMemberFixtureTest.xml", "MOVE_MEMBER_RESULT_42", "pkg.MoveMemberFixtureTest", "pkg.MoveMemberFixtureTest", "preservesResult");
@@ -8345,7 +8364,7 @@ tasks.withType(JavaCompile).configureEach { options.release = 17 }
     const original = this.originalSource(source);
     const originalClient = this.originalSource(client);
 
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     assert.ok((await this.panel().getText()).includes("maven-effective-v1 · available"));
     await this.refreshSavedSourceStructure();
     const structure = this.panel().$(".//details[summary='Saved source structure']");
@@ -9080,7 +9099,9 @@ tasks.withType(JavaCompile).configureEach { options.release = 17 }
 
   async assertInlineRefactoring(
     operationName: "inlineVariable" | "inlineConstant" | "inlineMethod",
+    tool: "maven" | "gradle" = "maven",
   ) {
+    assert.equal(this.#executionTool, tool);
     assert.equal(
       operationName === "inlineVariable"
         ? this.#proof.sdkInlineVariableReviewedAppliedAndRolledBack
@@ -9091,6 +9112,7 @@ tasks.withType(JavaCompile).configureEach { options.release = 17 }
     );
     const source = this.executionSource();
     assert.equal(await readFile(this.file(source), "utf8"), this.originalSource(source));
+    await this.assertInputs();
   }
 
   async assertExtractVariable() {
@@ -9270,12 +9292,45 @@ tasks.withType(JavaCompile).configureEach { options.release = 17 }
     await formatterNames.waitForDisplayed({ timeout: 5_000 });
     assert.ok(await formatterNames.$('option[value="Compact Java"]').isExisting());
     await formatterNames.selectByVisibleText(SDK_REFACTORING_FORMATTER_NAME);
-    await settings.$("button=Apply formatter profile").click();
+    const apply = settings.$("button=Apply formatter profile");
+    await apply.waitForEnabled({ timeout: 5_000 });
+    await apply.click();
+    await settings.$("button=Open in editor").waitForDisplayed({
+      timeout: 5_000,
+      timeoutMsg: "Settings did not show the applied formatter profile.",
+    });
     await this.browser().keys("Escape");
+    await settings.waitForExist({ reverse: true, timeout: 5_000 });
     return formatterPath;
   }
 
-  async reviewApplyRollbackJavaCleanup(withFormatterProfile = false) {
+  private async selectSdkCleanupFileGroup(
+    dialog: ReturnType<ReturnType<NativeDesktopApplication["browser"]>["$"]>,
+    source: string,
+    library: string,
+  ) {
+    const first = dialog.$('[aria-label="Cleanup file 1"]');
+    await first.click();
+    await this.browser().keys(["Control", "a"]);
+    await this.browser().keys("Backspace");
+    assert.equal(await first.getValue(), "");
+    await dialog.$("button=Find cleanup files").click();
+    const search = dialog.$('[aria-label="Java cleanup file search"]');
+    for (const file of [source, library]) {
+      await pasteNativeText(this.#app!, search, path.basename(file));
+      const option = dialog.$(`input[type="checkbox"][aria-label="${file}"]`);
+      await option.waitForDisplayed({ timeout: 10_000 });
+      await option.click();
+    }
+    const selected = dialog.$('[aria-label="Selected cleanup files"]');
+    assert.ok((await selected.getText()).includes(source));
+    assert.ok((await selected.getText()).includes(library));
+    assert.equal(await first.getValue(), "");
+    await dialog.$("button=Add selected files").click();
+    assert.equal(await first.getValue(), source);
+  }
+
+  async reviewApplyRollbackJavaCleanup({ withFormatterProfile = false, useFileGroup = false } = {}) {
     const tool = this.#executionTool;
     const source = this.executionSource();
     const library = `${tool}/library/src/main/java/fixtures/library/BaseGreeting.java`;
@@ -9304,7 +9359,7 @@ tasks.withType(JavaCompile).configureEach { options.release = 17 }
     await dialog.waitForExist({ reverse: true, timeout: 5_000 });
     // Acquire current saved authority after opening the source and checking the
     // local invalid selection; the provider may reject an earlier snapshot.
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     if (tool === "maven") await this.synchronizeMaven();
     else await this.synchronizeGradleForExecution();
     await this.browser().$("button=Commands").click();
@@ -9314,11 +9369,15 @@ tasks.withType(JavaCompile).configureEach { options.release = 17 }
     await palette.$('[role="option"][aria-label^="Review Java Cleanup"]').click();
     dialog = this.browser().$('[role="dialog"][aria-modal="true"]');
     await dialog.waitForDisplayed({ timeout: 5_000 });
-    await dialog.$('[aria-label="Find cleanup file 2"]').click();
-    await pasteNativeText(this.#app!, dialog.$('[aria-label="Java cleanup file search"]'), "BaseGreeting");
-    const match = dialog.$(`button=${library}`);
-    await match.waitForDisplayed({ timeout: 10_000 });
-    await match.click();
+    if (useFileGroup) {
+      await this.selectSdkCleanupFileGroup(dialog, source, library);
+    } else {
+      await dialog.$('[aria-label="Find cleanup file 2"]').click();
+      await pasteNativeText(this.#app!, dialog.$('[aria-label="Java cleanup file search"]'), "BaseGreeting");
+      const match = dialog.$(`button=${library}`);
+      await match.waitForDisplayed({ timeout: 10_000 });
+      await match.click();
+    }
     assert.equal(await dialog.$('[aria-label="Cleanup file 2"]').getValue(), library);
     assert.equal(await dialog.$('[aria-label="Java cleanup file search"]').isExisting(), false);
     this.#proof.sdkBatchCleanupWorkspaceSearchSelected = true;
@@ -9334,6 +9393,10 @@ tasks.withType(JavaCompile).configureEach { options.release = 17 }
     assert.equal(preview?.operation, "batchCleanup");
     assert.equal(preview?.contextSchemaVersion, tool === "maven" ? "java-project-context-v2" : "java-project-context-v3");
     assert.equal(request?.javaContext.sdkHome, this.executionSdk());
+    assert.deepEqual(request?.arguments.actions, [
+      { operation: "organizeImports", arguments: { file: source.slice(tool.length + 1) } },
+      { operation: "formatFile", arguments: { file: library.slice(tool.length + 1) } },
+    ]);
     this.#proof.sdkBatchCleanupContextSchema = preview.contextSchemaVersion;
     if (formatterPath) {
       assert.equal(request?.formatterProfile?.path, formatterPath);
@@ -9365,17 +9428,7 @@ tasks.withType(JavaCompile).configureEach { options.release = 17 }
     }
     const selected = new Set([source, library]);
     for (const [file, original] of this.#inputs) if (!selected.has(file)) assert.equal(await readFile(this.file(file), "utf8"), original, file);
-    const copy = path.join(this.#lease!.runnerArtifactPath, "sdk-batch-cleanup-source-copy");
-    await cp(this.file(tool), copy, { recursive: true, filter: (file) => !["target", "build", ".gradle", ".refactorkit"].includes(path.basename(file)) });
-    const executable = tool === "maven" ? "mvn" : await realpath(process.env.IDE_JAVA_CONTEXT_TEST_GRADLE ?? "/usr/bin/gradle");
-    const args = tool === "maven"
-      ? ["-B", "-o", "-Dstyle.color=never", `-Dmaven.repo.local=${this.#repository}`, "verify"]
-      : ["--offline", "--no-daemon", "--console=plain", "-g", process.env.IDE_JAVA_CONTEXT_GRADLE_USER_HOME!, "test"];
-    const build = await promisify(execFile)(executable, args, {
-      cwd: copy, env: { ...process.env, JAVA_HOME: tool === "maven" ? this.#sdk : this.#gradleRuntimeSdk || this.#gradleSdk }, timeout: tool === "maven" ? 30_000 : 90_000, maxBuffer: 512 * 1024,
-    });
-    await writeFile(path.join(this.#lease!.runnerArtifactPath, `sdk-batch-cleanup-${tool}.log`), build.stdout + build.stderr);
-    assert.match(build.stdout, tool === "maven" ? /BUILD SUCCESS/ : /BUILD SUCCESSFUL/);
+    await this.verifySdkCleanupSourceCopy("sdk-batch-cleanup");
 
     const appliedLibrary = await readFile(this.file(library), "utf8");
     await writeFile(this.file(library), `${appliedLibrary}\n// Edit made after cleanup.\n`);
@@ -9405,6 +9458,77 @@ tasks.withType(JavaCompile).configureEach { options.release = 17 }
     await this.surface().assertDirty(source, false);
     this.#proof.sdkBatchCleanupReviewedAppliedAndRolledBack = true;
     this.#proof.sdkBatchCleanupBuildTool = tool;
+  }
+
+  private async verifySdkCleanupSourceCopy(name: string) {
+    const tool = this.#executionTool;
+    const copy = path.join(this.#lease!.runnerArtifactPath, `${name}-${tool}-source-copy`);
+    await cp(this.file(tool), copy, {
+      recursive: true, filter: (file) => !["target", "build", ".gradle", ".refactorkit"].includes(path.basename(file)),
+    });
+    const executable = tool === "maven" ? "mvn" : await realpath(process.env.IDE_JAVA_CONTEXT_TEST_GRADLE ?? "/usr/bin/gradle");
+    const args = tool === "maven"
+      ? ["-B", "-o", "-Dstyle.color=never", `-Dmaven.repo.local=${this.#repository}`, "verify"]
+      : ["--offline", "--no-daemon", "--console=plain", "-g", process.env.IDE_JAVA_CONTEXT_GRADLE_USER_HOME!, "test"];
+    const build = await promisify(execFile)(executable, args, {
+      cwd: copy, env: { ...process.env, JAVA_HOME: tool === "maven" ? this.#sdk : this.#gradleRuntimeSdk || this.#gradleSdk },
+      timeout: tool === "maven" ? 30_000 : 90_000, maxBuffer: 512 * 1024,
+    });
+    await writeFile(path.join(this.#lease!.runnerArtifactPath, `${name}-${tool}.log`), build.stdout + build.stderr);
+    assert.match(build.stdout, tool === "maven" ? /BUILD SUCCESS/ : /BUILD SUCCESSFUL/);
+  }
+
+  async reviewApplyRollbackOrderedCleanup() {
+    const source = this.executionSource();
+    const formatterPath = await this.selectSdkFormatterProfile();
+    await reviewOrderedJavaCleanup({
+      app: this.#app!,
+      savedFile: this.file(source),
+      projectFile: source.slice(this.#executionTool.length + 1),
+      sdk: this.executionSdk(),
+      traceFile: path.join(this.#lease!.runnerArtifactPath, "java-project-context-snapshot-trace.jsonl"),
+      formatter: { path: formatterPath, name: SDK_REFACTORING_FORMATTER_NAME, xml: await readFile(this.file(formatterPath), "utf8") },
+      verifyInputs: (allowSavedExecutionSource) => this.assertInputs({ allowSavedExecutionSource }),
+      verifyAppliedBuild: () => this.verifySdkCleanupSourceCopy("sdk-ordered-cleanup"),
+    });
+    await this.surface().assertBuffer(source, this.originalSource(source));
+    await this.surface().assertDirty(source, false);
+  }
+
+  async prepareCleanupModulePreferences() {
+    const relative = `${this.#executionTool}/${SDK_CLEANUP_MODULE_PREFERENCES}`;
+    const file = this.file(relative);
+    const contents = cleanupModulePreferences(4, "next_line");
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, contents, { flag: "wx" });
+    this.#inputs.set(relative, contents);
+  }
+
+  async reviewOrderedCleanupWithModulePreferences() {
+    const tool = this.#executionTool;
+    const source = this.executionSource();
+    await reviewJavaCleanupWithModulePreferences({
+      app: this.#app!,
+      savedFile: this.file(source),
+      projectFile: source.slice(tool.length + 1),
+      sdk: this.executionSdk(),
+      traceFile: path.join(this.#lease!.runnerArtifactPath, "java-project-context-snapshot-trace.jsonl"),
+      preferencesPath: this.file(`${tool}/${SDK_CLEANUP_MODULE_PREFERENCES}`),
+      journalPath: this.file(`${tool}/.refactorkit/transactions`),
+      verifyInputs: (allowSavedExecutionSource) => this.assertInputs({
+        allowSavedExecutionSource, allowChangedCleanupPreferences: true,
+      }),
+      verifyAppliedBuild: () => this.verifySdkCleanupSourceCopy("sdk-project-style-cleanup"),
+      synchronize: async () => {
+        const provider = tool === "maven" ? "maven-effective-v1" : "gradle-effective-v1";
+        assert.ok(!(await this.panel().getText()).includes(`${provider} · available`));
+        if (tool === "maven") await this.synchronizeMaven();
+        else await this.synchronizeGradleForExecution();
+      },
+    });
+    await this.assertInputs();
+    await this.surface().assertBuffer(source, this.originalSource(source));
+    await this.surface().assertDirty(source, false);
   }
 
   async assertJavaCleanup() {
@@ -9447,7 +9571,7 @@ tasks.withType(JavaCompile).configureEach { options.release = 17 }
       const action =
         operation === "organize-imports" ? "Review Java imports" : "Review Java formatting";
       const beforeSynchronization = await captureSavedFiles();
-      await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+      await this.browser().$('[role="tab"][aria-label="Project"]').click();
       await this.synchronizeMaven();
       const afterSynchronization = await captureSavedFiles();
       assert.ok(this.#lease);
@@ -9988,6 +10112,72 @@ tasks.withType(JavaCompile).configureEach { options.release = 17 }
     await this.assertInputs();
   }
 
+  async deleteUnusedClassWithOpenTab() {
+    await this.openRefactoringSourceFromExplorer(
+      SAFE_DELETE_TAB_SOURCE, this.originalSource(SAFE_DELETE_TAB_SOURCE),
+    );
+    await this.surface().assertDirty(SAFE_DELETE_TAB_SOURCE, false);
+    const browser = this.browser();
+    await browser.$('[role="tab"][aria-label="Project"]').click();
+    await this.refreshSavedSourceStructure();
+    const deletion = this.panel().$('button[aria-label="Review deletion of type pkg.UnusedRefactoringTarget"]');
+    await deletion.waitForDisplayed({ timeout: 10_000 });
+    await deletion.scrollIntoView();
+    await deletion.click();
+    const dialog = browser.$('[role="dialog"][aria-modal="true"]');
+    await dialog.$("button=Preview").waitForEnabled({ timeout: 20_000 });
+    await dialog.$("button=Preview").click();
+    await dialog.$("button=Apply").waitForEnabled({ timeout: 30_000 });
+    assert.match(await dialog.getText(), /reference analysis is complete for the saved Maven reactor/i);
+    assert.ok((await dialog.$$("pre").getElements()).length > 0);
+    await this.assertInputs();
+    await dialog.$("button=Apply").click();
+    await browser.waitUntil(async () => (await dialog.getText()).includes("Refactoring applied successfully."),
+      { timeout: 30_000 });
+  }
+
+  async assertDeletedClassTabClosed() {
+    await assert.rejects(access(this.file(SAFE_DELETE_TAB_SOURCE)), { code: "ENOENT" });
+    await this.surface().tab(SAFE_DELETE_TAB_SOURCE).waitForExist({
+      reverse: true, timeout: 5_000, timeoutMsg: "The deleted type's clean tab remained open.",
+    });
+    await this.surface().assertBuffer(SOURCE, this.originalSource(SOURCE));
+    assert.equal(await readFile(this.file(SOURCE), "utf8"), this.originalSource(SOURCE));
+    const copy = await this.verifyAppliedJavaCopy("safe-delete-source-copy", { maven: "compile", gradle: "classes" });
+    await access(path.join(copy, "app/target/classes/pkg/Runner.class"));
+    await access(path.join(copy, "sibling/target/classes/fixture/Neighbor.class"));
+    await assert.rejects(access(path.join(copy, "app/target/classes/pkg/UnusedRefactoringTarget.class")), { code: "ENOENT" });
+    this.#proof.sdkSafeDeleteClosedTab = true;
+  }
+
+  async rollbackDeletedClassAndReopen() {
+    const browser = this.browser();
+    const dialog = browser.$('[role="dialog"][aria-modal="true"]');
+    const rollback = dialog.$("button=Rollback");
+    await rollback.waitForEnabled({ timeout: 10_000 });
+    const deletedPath = this.file(SAFE_DELETE_TAB_SOURCE);
+    const replacement = "package pkg;\n\nfinal class UnusedRefactoringTarget { int recreated = 42; }\n";
+    await writeFile(deletedPath, replacement, { flag: "wx" });
+    await rollback.click();
+    const retry = dialog.$("button=Retry Rollback");
+    await retry.waitForEnabled({ timeout: 30_000 });
+    assert.match(await dialog.getText(), /rollback was not started/i);
+    assert.equal(await readFile(deletedPath, "utf8"), replacement);
+    assert.equal(await this.surface().tab(SAFE_DELETE_TAB_SOURCE).isExisting(), false);
+    await unlink(deletedPath);
+    await retry.click();
+    await browser.waitUntil(async () => (await dialog.getText()).includes("Refactoring rolled back."),
+      { timeout: 60_000 });
+    await dialog.$("button=Cancel").click();
+    const restored = this.originalSource(SAFE_DELETE_TAB_SOURCE);
+    assert.equal(await readFile(this.file(SAFE_DELETE_TAB_SOURCE), "utf8"), restored);
+    assert.equal(await this.surface().tab(SAFE_DELETE_TAB_SOURCE).isExisting(), false);
+    await this.openRefactoringSourceFromExplorer(SAFE_DELETE_TAB_SOURCE, restored);
+    await this.surface().assertDirty(SAFE_DELETE_TAB_SOURCE, false);
+    await this.assertInputs();
+    this.#proof.sdkSafeDeleteRestoredSource = true;
+  }
+
   async applyRollbackProjectModelMoveAndSafeDelete(
     entryPoint: "project-model" | "command-palette" = "project-model",
     crossModuleOnly = false,
@@ -10029,7 +10219,7 @@ tasks.withType(JavaCompile).configureEach { options.release = 17 }
       if (crossModuleOnly && !crossModule) continue;
       const originalSource = this.#inputs.get(relativeSource);
       assert.ok(originalSource, `missing fixture source ${relativeSource}`);
-      await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+      await this.browser().$('[role="tab"][aria-label="Project"]').click();
       await this.synchronizeMaven();
       await this.refreshSavedSourceStructure();
       const actionName = `Review ${operation === "move-class" ? "move" : "deletion"} of type ${qualifiedName}`;
@@ -10199,7 +10389,7 @@ tasks.withType(JavaCompile).configureEach { options.release = 17 }
     const consumerSource = this.#inputs.get(consumerPath);
     assert.ok(referencedSource, `missing fixture source ${referencedPath}`);
     assert.ok(consumerSource, `missing fixture source ${consumerPath}`);
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     await this.synchronizeMaven();
     await this.refreshSavedSourceStructure();
     const referencedDelete = this.panel().$(
@@ -10244,7 +10434,7 @@ tasks.withType(JavaCompile).configureEach { options.release = 17 }
     );
     assert.deepEqual(javaCallers, [], "the Maven POM is the only reference to Unused");
 
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     await this.synchronizeMaven();
     await this.refreshSavedSourceStructure();
     const buildReferencedDelete = this.panel().$(
@@ -10295,11 +10485,12 @@ tasks.withType(JavaCompile).configureEach { options.release = 17 }
       this.#proof.sdkProjectModelClassMoveFromCommandPalette = true;
   }
 
-  private packageMoveTextControlPath() {
-    return `${this.#executionTool}/app/src/main/java/client/PackageMoveReference.java`;
+  private packageMoveTextControlPath(projectPath: string) {
+    const modulePrefix = projectPath ? `${projectPath}/app/` : "";
+    return `${modulePrefix}src/main/java/client/PackageMoveReference.java`;
   }
-  async preparePackageMoveTextControl() {
-    const relative = this.packageMoveTextControlPath();
+  async preparePackageMoveTextControl(projectPath: string = this.#executionTool) {
+    const relative = this.packageMoveTextControlPath(projectPath);
     const source = `package client;
 
 import pkg.Runner;
@@ -10319,36 +10510,122 @@ public final class PackageMoveReference {
     await writeFile(this.file(relative), source, { flag: "wx" });
     this.#inputs.set(relative, source);
   }
+
+  private async openPackageMoveFromProjectModel() {
+    const structure = this.panel().$(".//details[summary='Saved source structure']");
+    const action = structure.$('button[aria-label="Review move of package pkg"]');
+    await action.waitForDisplayed({ timeout: 10_000 });
+    await action.scrollIntoView();
+    await action.click();
+  }
+
+  private async runMovedNamedModule() {
+    const output = path.join(this.#lease!.runnerArtifactPath, "jpms-package-move-classes");
+    const sources = [...this.#inputs.keys()]
+      .filter((file) => file.endsWith(".java"))
+      .map((file) => this.file(file.replace(/^src\/main\/java\/pkg\//u, "src/main/java/pkg/relocated/")));
+    await mkdir(output);
+    await promisify(execFile)(
+      path.join(this.#sdk, "bin/javac"),
+      ["--release", "21", "-d", output, ...sources],
+      { timeout: 30_000 },
+    );
+    const result = await promisify(execFile)(
+      path.join(this.#sdk, "bin/java"),
+      ["--module-path", output, "-m", "fixture.app/client.Main"],
+      { timeout: 30_000 },
+    );
+    assert.equal(result.stdout.trim(), "61");
+  }
+
+  async exerciseNamedModulePackageMove(expected: "apply" | "review-only" | "compiler-refusal") {
+    const descriptor = "src/main/java/module-info.java";
+    await this.launchForProjectContext();
+    await this.requestMavenSynchronization(false, "");
+    await this.waitForText("maven-effective-v1 · available", 60_000);
+    await this.refreshSavedSourceStructure("maven", "src/main/java/pkg/Runner.java");
+    await this.openPackageMoveFromProjectModel();
+    const dialog = this.browser().$('[role="dialog"][aria-modal="true"]');
+    await dialog.waitForDisplayed({ timeout: 10_000 });
+    const destination = expected === "compiler-refusal" ? "java.lang" : "pkg.relocated";
+    await pasteNativeText(this.#app!, dialog.$(".//label[span='Destination package']/input"), destination);
+    await dialog.$("button=Preview").click();
+    const apply = dialog.$("button=Apply");
+    if (expected === "compiler-refusal") {
+      await dialog.$("p*=Moving this package would introduce compiler errors in the named module")
+        .waitForDisplayed({ timeout: 20_000 });
+      assert.equal(await dialog.$("pre").isExisting(), false);
+      assert.equal(await apply.isEnabled(), false);
+    } else if (expected === "review-only") {
+      await dialog.$("pre").waitForDisplayed({ timeout: 20_000 });
+      const review = await dialog.getText();
+      assert.match(review, /module-info\.java/);
+      assert.equal(await apply.isEnabled(), false);
+      assert.match(review, /The package move reports an error in a Java module descriptor/);
+    } else {
+      await apply.waitForEnabled({ timeout: 20_000 });
+      const patch = await dialog.$("pre").getText();
+      assert.match(patch, /module-info\.java/);
+      assert.match(patch, /exports pkg\.relocated to java\.logging/);
+      assert.match(patch, /provides pkg\.relocated\.Work with pkg\.relocated\.Runner/);
+      await this.assertInputs();
+      await apply.click();
+      await dialog.$("div*=Refactoring applied successfully.").waitForDisplayed({ timeout: 30_000 });
+      const expectedDescriptor = this.originalSource(descriptor)
+        .replace(/\b(exports|opens|uses|provides|with) pkg\b/gu, "$1 pkg.relocated");
+      assert.equal(await readFile(this.file(descriptor), "utf8"), expectedDescriptor);
+      await this.runMovedNamedModule();
+      await dialog.$("button=Rollback").click();
+      await dialog.$("div*=Refactoring rolled back.").waitForDisplayed({ timeout: 60_000 });
+      await assert.rejects(access(this.file("src/main/java/pkg/relocated/Runner.java")), { code: "ENOENT" });
+    }
+    if (expected !== "apply") {
+      await assert.rejects(access(this.file(".refactorkit/transactions")), { code: "ENOENT" });
+    }
+    await this.assertInputs();
+    await dialog.$("button=Cancel").click();
+    await dialog.waitForExist({ reverse: true, timeout: 5000 });
+  }
+
   async applyRollbackProjectModelPackageMove(
     entryPoint: "project-model" | "command-palette" = "project-model",
+    projectPath: string = this.#executionTool,
+    rejectInvalidDestination = false,
   ) {
     const buildTool = this.#executionTool;
     const fromPackage = "pkg";
     const toPackage = "pkg.relocated";
-    const textControl = this.packageMoveTextControlPath();
+    const textControl = this.packageMoveTextControlPath(projectPath);
     const expectedControl = this.originalSource(textControl)
       .replace("import pkg.Runner;", `import ${toPackage}.Runner;`)
       .replace("  pkg.Runner qualified;", `  ${toPackage}.Runner qualified;`);
     const packageSources = [...this.#inputs.entries()].filter(
       ([relativePath, source]) =>
-        relativePath.startsWith(`${buildTool}/`) &&
+        relativePath.startsWith(projectPath ? `${projectPath}/` : "src/") &&
         relativePath.endsWith(".java") &&
         /^package pkg;\s*$/mu.test(source.split("\n")[0] ?? ""),
     );
     assert.equal(
       packageSources.length,
-      4,
-      "fixture should place exact-package sources in two modules",
+      projectPath ? 4 : 2,
+      "fixture should have the expected saved sources in the exact package",
     );
 
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
-    if (buildTool === "maven") await this.synchronizeMaven();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
+    if (!projectPath) {
+      await this.requestMavenSynchronization(false, "");
+      await this.waitForText("maven-effective-v1 · available", 60_000);
+      assert.equal(await this.panel().$('input[placeholder="Workspace root"]').getValue(), "");
+    } else if (buildTool === "maven") await this.synchronizeMaven();
     else
       assert.ok(
         (await this.panel().getText()).includes("gradle-effective-v1 · available"),
         "the evaluated Gradle project context was not retained for package-move review",
       );
-    await this.refreshSavedSourceStructure(buildTool);
+    await this.refreshSavedSourceStructure(
+      buildTool,
+      projectPath ? `${projectPath}/app/src/main/java/pkg/Runner.java` : "src/main/java/pkg/Runner.java",
+    );
     if (entryPoint === "command-palette") {
       await this.browser().$("button=Commands").click();
       const palette = this.browser().$('[role="dialog"][aria-label="Command palette"]');
@@ -10358,24 +10635,31 @@ public final class PackageMoveReference {
       await command.waitForDisplayed({ timeout: 5000 });
       await command.click();
     } else {
-      const structure = this.panel().$(".//details[summary='Saved source structure']");
-      const action = structure.$('button[aria-label="Review move of package pkg"]');
-      await action.waitForDisplayed({ timeout: 10_000 });
-      await action.scrollIntoView();
-      await action.click();
+      await this.openPackageMoveFromProjectModel();
     }
 
-    const dialog = this.browser().$('[role="dialog"][aria-modal="true"]');
+    const openDialog = () => this.browser().$('[role="dialog"][aria-modal="true"]');
+    let dialog = openDialog();
     await dialog.waitForDisplayed({ timeout: 10_000 });
     assert.equal(await dialog.$("select").getValue(), "move-package");
     const targetSelects = await dialog.$$("select").getElements();
     assert.equal(await targetSelects[1]!.getValue(), "package");
     assert.equal(await dialog.$(".//label[span='Current package']/input").getValue(), fromPackage);
-    await pasteNativeText(
-      this.#app!,
-      dialog.$(".//label[span='Destination package']/input"),
-      toPackage,
-    );
+    const destinationField = ".//label[span='Destination package']/input";
+    if (rejectInvalidDestination) {
+      await pasteNativeText(this.#app!, dialog.$(destinationField), "class");
+      await dialog.$("button=Preview").click();
+      await dialog.$("p*=Invalid Java package name").waitForDisplayed({ timeout: 20_000 });
+      const apply = dialog.$("button=Apply");
+      assert.ok(!await apply.isExisting() || !await apply.isEnabled());
+      await this.assertInputs();
+      await dialog.$("button=Cancel").click();
+      await dialog.waitForExist({ reverse: true, timeout: 5000 });
+      await this.openPackageMoveFromProjectModel();
+      dialog = openDialog();
+      await dialog.waitForDisplayed({ timeout: 10_000 });
+    }
+    await pasteNativeText(this.#app!, dialog.$(destinationField), toPackage);
 
     await dialog.$("button=Preview").click();
     await this.browser().waitUntil(() => dialog.$("button=Apply").isEnabled(), {
@@ -10414,11 +10698,14 @@ public final class PackageMoveReference {
       );
     }
 
+    let reportName: string = buildTool;
+    if (!projectPath) reportName = "maven-workspace-root";
+    if (rejectInvalidDestination) reportName = "gradle-corrected-destination";
     const copy = path.join(
       this.#lease!.runnerArtifactPath,
-      `project-model-package-move-${buildTool}-source-copy`,
+      `project-model-package-move-${reportName}-source-copy`,
     );
-    await cp(this.file(buildTool), copy, {
+    await cp(this.file(projectPath), copy, {
       recursive: true,
       filter: (sourcePath) =>
         !(
@@ -10455,7 +10742,7 @@ public final class PackageMoveReference {
             },
           );
     await writeFile(
-      path.join(this.#lease!.runnerArtifactPath, `project-model-package-move-${buildTool}.log`),
+      path.join(this.#lease!.runnerArtifactPath, `project-model-package-move-${reportName}.log`),
       build.stdout + build.stderr,
     );
     assert.match(build.stdout, buildTool === "maven" ? /BUILD SUCCESS/ : /BUILD SUCCESSFUL/);
@@ -10503,7 +10790,7 @@ public final class PackageMoveReference {
   }: Pick<typeof GRADLE_CROSS_MODULE_CLASS_MOVE, "sourceType" | "relativeSource" | "destinationPackage"> & {
     targetModuleId?: string;
   }) {
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     assert.ok(
       (await this.panel().getText()).includes("gradle-effective-v1 · available"),
       "the evaluated Gradle project context was not retained for class-move review",
@@ -10711,7 +10998,7 @@ public final class PackageMoveReference {
     const originalSource = this.#inputs.get(sourceFile);
     assert.ok(originalSource, `missing fixture source ${sourceFile}`);
 
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     if (buildTool === "maven") await this.synchronizeMaven();
     else
       assert.ok(
@@ -10982,7 +11269,7 @@ public final class PackageMoveReference {
     ]) {
       await this.openRefactoringSourceFromExplorer(file, this.originalSource(file));
     }
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     await this.surface().tab(source).click();
     const draft =
       "// draft transaction\n" +
@@ -11383,7 +11670,7 @@ public final class PackageMoveReference {
       const collapse = this.browser().$('button[aria-label="Collapse bottom panel"]');
       if (await collapse.isExisting()) await collapse.click();
     }
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     if (this.#executionTool === "maven") await this.synchronizeMaven();
     else await this.synchronizeGradleForExecution(false);
     const unrelatedPath = `${this.#executionTool}/library/src/main/java/fixtures/library/BaseGreeting.java`;
@@ -11395,7 +11682,7 @@ public final class PackageMoveReference {
     });
     await this.surface().assertBuffer(unrelatedPath, unrelatedDraft, this.completeEditorReadBack());
     await this.surface().assertDirty(unrelatedPath, true);
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     const open = async () => {
       await this.browser().$("button=Java draft transactions").click();
       const dialog = this.browser().$('[role="dialog"][aria-label="Java draft transactions"]');
@@ -11483,7 +11770,7 @@ public final class PackageMoveReference {
     else await this.synchronizeGradleForExecution();
   }
   private async runGitWorkflowTests() {
-    await this.browser().$('[role="tab"][aria-label="Java Run"]').click();
+    await this.browser().$('[role="tab"][aria-label="Run"]').click();
     await this.executionPanel().waitForDisplayed({ timeout: 5000 });
     const previousSession = await this.executionPanel().getAttribute("data-session-id");
     if (this.#gitWorkflowTestRuns === 0) await this.startSynchronizedProjectTests();
@@ -11540,7 +11827,7 @@ public final class PackageMoveReference {
       }
       await this.surface().open(file, this.originalSource(file));
     }
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     await this.synchronizeSupportedJavaProjectContext(26);
     const dialog = await this.openCursorParameterRefactoringDialog(
       source,
@@ -11590,7 +11877,7 @@ public final class PackageMoveReference {
     await dialog.$("button=Cancel").click();
     await dialog.waitForExist({ reverse: true, timeout: 5_000 });
     this.#proof.java26RenameBeforeBuildRefused = true;
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     await this.browser().waitUntil(async () => {
       const text = await this.panel().getText();
       return text.includes("The selected Java project context changed. Synchronize the project and preview again.") &&
@@ -11658,7 +11945,7 @@ public final class PackageMoveReference {
       await this.surface().assertDirty(file, false);
     }
     this.#proof.java26CursorApplyUndo = true;
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     await this.synchronizeSupportedJavaProjectContext(26);
     await this.surface().tab(source).click();
     await this.browser().$("button=Java Refactor").click();
@@ -12623,7 +12910,7 @@ public final class PackageMoveReference {
       (await this.browser().$('[data-testid="editor-cursor-position"]').getText()).trim() === `Ln ${declaration + 1}, Col ${column}`,
     { timeout: 10_000, interval: 50 });
     await positionReceiver();
-    await this.browser().$('[role="tab"][aria-label="Java Intelligence"]').click();
+    await this.browser().$('[role="tab"][aria-label="Navigation"]').click();
     const definition = this.browser().$("button=JDT LS definition");
     await definition.waitForEnabled({ timeout: 10_000 });
     await definition.click();
@@ -12943,7 +13230,7 @@ public final class PackageMoveReference {
     assert.equal(this.#executionTool, "gradle");
     assert.equal(this.#javaRelease, 27);
     await this.assertInputs();
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     await this.synchronizeGradle(true);
     await this.evaluateGradle(false);
     this.#proof.java27ContextRefreshedAfterLanguageImport = true;
@@ -13062,7 +13349,7 @@ public final class PackageMoveReference {
     assert.equal(this.#executionTool, "gradle");
     assert.equal(this.#javaRelease, 27);
     assert.equal(this.#proof.java27GradleBuildTaskPassed, true);
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     const context = this.panel();
     const contextSelect = context.$("label=Module and source set").$("select");
     const options = await contextSelect.$$("option").getElements();
@@ -13287,7 +13574,7 @@ public final class PackageMoveReference {
     const expected = maven ? "class RunnerTest" : `${method}(`;
     const line = lines.findIndex((row) => row.includes(expected)) + 1;
     assert.ok(line > 0);
-    await this.browser().$('[role="tab"][aria-label="Java Run"]').click();
+    await this.browser().$('[role="tab"][aria-label="Run"]').click();
     const results = this.executionPanel().$('[aria-label="Java test results"]');
     const tab = this.surface().tab(source);
     const cursor = this.browser().$('[data-testid="editor-cursor-position"]');
@@ -13587,7 +13874,7 @@ public final class PackageMoveReference {
       { focus: () => this.surface().focus(libraryFile) },
     );
     await this.surface().assertBuffer(libraryFile, libraryDraft, this.completeEditorReadBack());
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     await review.click();
     await panel.$("button=Recover saved files").click();
     await this.waitForText("Save all editor buffers and wait for file operations before refactoring.", 15_000);
@@ -13595,7 +13882,7 @@ public final class PackageMoveReference {
     await this.surface().assertBuffer(libraryFile, libraryDraft, this.completeEditorReadBack());
     await this.surface().assertDirty(libraryFile, true);
     await this.surface().discardUsingDisk(libraryFile, librarySource);
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
 
     const movedFile = this.file(`maven/${interrupted.firstMoved}`);
     const movedBytes = await readFile(movedFile, "utf8");
@@ -13668,11 +13955,11 @@ public final class PackageMoveReference {
     await assert.rejects(access(this.file("maven/app-preview")), { code: "ENOENT" });
     await this.surface().assertBuffer(libraryFile, librarySource, this.completeEditorReadBack());
     await this.surface().assertDirty(libraryFile, false);
-    await this.browser().$('[role="tab"][aria-label="Java Intelligence"]').click();
+    await this.browser().$('[role="tab"][aria-label="Navigation"]').click();
     const lifecycle = this.languagePanel().$('[role="status"][aria-label="Eclipse JDT LS lifecycle status"]');
     await this.browser().waitUntil(async () => (await lifecycle.getText()).trim().toLowerCase() === "ready",
       { timeout: 60_000, interval: 100, timeoutMsg: "JDT LS did not resume after successful saved-file recovery" });
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     await this.synchronizeMavenForModuleOperations();
     this.#proof.mavenSavedSourceRecoveryRestoredAndSynchronized = true;
   }
@@ -13759,7 +14046,7 @@ public final class PackageMoveReference {
     await dialog.$("button=Cancel").click();
     await dialog.waitForExist({ reverse: true, timeout: 5_000, interval: 50 });
     this.#proof.javaTypePackagePrefilledFromMavenSourceRoot = true;
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
   }
   async createMavenModuleDescriptorFromSourceRoot() {
     const sourceRoot = "maven/library/src/main/java";
@@ -13851,9 +14138,56 @@ public final class PackageMoveReference {
     this.#inputs.set(descriptor.path, descriptor.source);
     this.#proof.mavenModuleDescriptorSavedAndCompiled = true;
   }
+  private async assertMavenModuleReviewKeyboard() {
+    const trigger = this.panel().$("button=Review Maven module rename");
+    const selector = '[role="dialog"][aria-labelledby="maven-module-rename-title"]';
+    const dialog = this.browser().$(selector);
+    await trigger.waitForEnabled({ timeout: 5_000 });
+    await this.browser().execute(() => [...document.querySelectorAll("button")]
+      .find(button => button.textContent?.trim() === "Review Maven module rename")?.focus());
+    await this.browser().keys("Enter");
+    await dialog.waitForDisplayed({ timeout: 5_000 });
+    const focus = () => this.browser().execute((selector) => {
+      const dialog = document.querySelector(selector);
+      return {
+        modal: dialog?.matches(":modal") ?? false,
+        focusInside: dialog?.contains(document.activeElement) ?? false,
+        focusedTag: document.activeElement?.tagName,
+      };
+    }, selector);
+    const observation = await focus();
+    const evidence = path.join(this.#lease!.runnerArtifactPath, "maven-module-rename-dialog.json");
+    await writeFile(evidence, JSON.stringify({ opening: observation }, null, 2));
+    assert.deepEqual(observation, { modal: true, focusInside: true, focusedTag: "SELECT" });
+    await this.browser().keys("Tab");
+    const forward = await focus();
+    assert.ok(forward.focusInside && forward.focusedTag === "INPUT");
+    await this.browser().keys(["Shift", "Tab"]);
+    assert.deepEqual(await focus(), observation);
+
+    await this.browser().execute((selector) => document.querySelector(selector)
+      ?.querySelector<HTMLButtonElement>("button")?.focus(), selector);
+    await this.browser().keys(["Control", "t"]);
+    const project = this.browser().$('[role="tab"][aria-label="Project"]');
+    assert.equal(await project.getAttribute("aria-selected"), "true");
+    await this.browser().keys("Escape");
+    await dialog.waitForExist({ reverse: true, timeout: 5_000 });
+    assert.equal(await this.browser().execute(() => document.activeElement?.textContent?.trim()),
+      "Review Maven module rename");
+    await this.browser().keys(["Control", "t"]);
+    await this.browser().waitUntil(async () =>
+      await this.browser().$('[role="tab"][aria-label="Navigation"]').getAttribute("aria-selected") === "true",
+    { timeout: 5_000, timeoutMsg: "Java navigation did not resume after dismissing Maven review." });
+    await project.click();
+    await writeFile(evidence, JSON.stringify({
+      opening: observation, forward, backgroundShortcutBlocked: true, shortcutRestoredOnClose: true, triggerRefocused: true,
+    }, null, 2));
+  }
+
   async previewMavenModuleRename({ retryDestination = false } = {}) {
+    if (retryDestination) await this.assertMavenModuleReviewKeyboard();
     await this.panel().$("button=Review Maven module rename").click();
-    const dialog = this.browser().$('[role="dialog"][aria-label="Maven module rename preview"]');
+    const dialog = this.browser().$('[role="dialog"][aria-labelledby="maven-module-rename-title"]');
     await dialog.waitForDisplayed({ timeout: 5_000 });
     await dialog.$("select").selectByVisibleText("app · app");
     const inputs = await dialog.$$("input");
@@ -13867,6 +14201,7 @@ public final class PackageMoveReference {
       await refusal.waitForDisplayed({ timeout: 20_000 });
       firstRefusal = await refusal.getText();
       assert.match(firstRefusal, /Choose an unused module directory/u);
+      assert.equal(await this.browser().execute(() => document.activeElement?.getAttribute("role")), "alert");
       assert.equal(await plan.isExisting(), false);
       assert.equal(await dialog.$("button=Apply reviewed rename").isExisting(), false);
       assert.deepEqual(await this.mavenFilesChangedFromBaseline(), []);
@@ -13874,7 +14209,12 @@ public final class PackageMoveReference {
     }
     await inputs[0]!.setValue("app-preview");
     await inputs[1]!.setValue("app-preview");
-    await dialog.$("button=Preview rename").click();
+    if (retryDestination) {
+      await inputs[1]!.click();
+      await this.browser().keys("Enter");
+    } else {
+      await dialog.$("button=Preview rename").click();
+    }
     await this.browser().waitUntil(async () =>
       await plan.isExisting() || (await refusal.isExisting() && await refusal.getText() !== firstRefusal), {
       timeout: 20_000,
@@ -13883,13 +14223,17 @@ public final class PackageMoveReference {
     });
     if (await refusal.isExisting()) throw new Error(await refusal.getText());
     assert.match(await plan.$("pre").getText(), /app-preview/u);
+    if (retryDestination) {
+      assert.equal(await this.browser().execute(() => document.activeElement?.parentElement?.getAttribute("aria-label")),
+        "Reviewed Maven module rename plan");
+    }
     await assert.rejects(access(this.file("maven/app-preview")), {
       code: "ENOENT",
     });
     if (retryDestination) this.#proof.mavenModuleRenameDestinationRetried = true;
   }
   async assertMavenModuleRenamePreview() {
-    const dialog = this.browser().$('[role="dialog"][aria-label="Maven module rename preview"]');
+    const dialog = this.browser().$('[role="dialog"][aria-labelledby="maven-module-rename-title"]');
     const plan = dialog.$('[aria-label="Reviewed Maven module rename plan"]');
     assert.ok((await plan.getText()).includes("pom.xml"));
     const diff = await plan.$("pre").getText();
@@ -13898,7 +14242,8 @@ public final class PackageMoveReference {
     await this.surface().assertAlert(
       "Save all editor buffers and wait for file operations before refactoring.",
     );
-    await dialog.$("button=Close and discard preview").click();
+    if (this.#proof.mavenModuleRenameDestinationRetried) await this.browser().keys("Escape");
+    else await dialog.$("button=Close and discard preview").click();
     await dialog.waitForExist({ reverse: true, timeout: 5_000 });
     assert.deepEqual(await this.mavenFilesChangedFromBaseline(), []);
     await assert.rejects(access(this.file("maven/app-preview")), { code: "ENOENT" });
@@ -13942,19 +14287,19 @@ public final class PackageMoveReference {
     await this.synchronizeMaven();
     await this.openWorkspaceSourceViaQuickOpen(originalSourcePath);
     await this.startLanguageServiceWithSdk(this.#sdk);
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     await this.synchronizeMaven();
     const assertLanguageServiceResumed = async () => {
-      await this.browser().$('[role="tab"][aria-label="Java Intelligence"]').click();
+      await this.browser().$('[role="tab"][aria-label="Navigation"]').click();
       const state = this.languagePanel().$('[role="status"][aria-label="Eclipse JDT LS lifecycle status"]');
       await this.browser().waitUntil(async () => (await state.getText()).trim().toLowerCase() === "ready",
         { timeout: 60_000, interval: 100, timeoutMsg: "JDT LS did not resume after the Maven module change" });
-      await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+      await this.browser().$('[role="tab"][aria-label="Project"]').click();
     };
     const originalFiles = await this.fileManifest(project);
     const originalDirectories = await this.directoryManifest(project);
     await this.panel().$("button=Review Maven module rename").click();
-    const dialog = this.browser().$('[role="dialog"][aria-label="Maven module rename preview"]');
+    const dialog = this.browser().$('[role="dialog"][aria-labelledby="maven-module-rename-title"]');
     await dialog.waitForDisplayed({ timeout: 5_000 });
     assert.match(await dialog.getText(), /For a nested move, use an existing parent directory/u);
     await dialog.$("select").selectByVisibleText("library · library");
@@ -14056,9 +14401,9 @@ public final class PackageMoveReference {
       .$(".editor-opening-placeholder")
       .waitForExist({ reverse: true, timeout: 5_000 });
     await this.surface().discardUsingDisk(SOURCE, this.originalSource(SOURCE));
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     await this.previewMavenModuleRename();
-    const dialog = this.browser().$('[role="dialog"][aria-label="Maven module rename preview"]');
+    const dialog = this.browser().$('[role="dialog"][aria-labelledby="maven-module-rename-title"]');
     await dialog.$("button=Apply reviewed rename").click();
     await dialog.waitForExist({ reverse: true, timeout: 20_000 });
     const rollbackButton = this.panel().$("button=Rollback Maven rename");
@@ -14073,8 +14418,12 @@ public final class PackageMoveReference {
     }
     await access(this.file("maven/app-preview/pom.xml"));
     await assert.rejects(access(this.file("maven/app/pom.xml")), { code: "ENOENT" });
-    const beforeBuild = await this.fileManifest(projectRoot);
-    const directoriesBeforeBuild = await this.directoryManifest(projectRoot);
+    const savedInputs = async () => new Map([...await this.fileManifest(projectRoot)]
+      .filter(([file]) => !file.startsWith(".refactorkit/")));
+    const savedDirectories = async () => (await this.directoryManifest(projectRoot))
+      .filter((entry) => entry !== ".refactorkit" && !entry.startsWith(".refactorkit/"));
+    const beforeBuild = await savedInputs();
+    const directoriesBeforeBuild = await savedDirectories();
     const verification = await promisify(execFile)(
       "mvn",
       ["-B", "-o", "-Dstyle.color=never", `-Dmaven.repo.local=${this.#repository}`, "verify"],
@@ -14094,17 +14443,31 @@ public final class PackageMoveReference {
     const outputRoots = ["app-preview/target", "library/target"];
     const isBuildOutput = (relative: string) =>
       outputRoots.some((root) => relative === root || relative.startsWith(`${root}/`));
-    const newFiles = this.diffMavenFileManifests(beforeBuild, await this.fileManifest(projectRoot));
-    const newDirectories = (await this.directoryManifest(projectRoot))
-      .filter((directory) => !directoriesBeforeBuild.includes(directory));
+    const builtFiles = await savedInputs();
+    const builtDirectories = await savedDirectories();
+    const newFiles = this.diffMavenFileManifests(beforeBuild, builtFiles);
+    const newDirectories = builtDirectories.filter((directory) => !directoriesBeforeBuild.includes(directory));
     assert.ok(newFiles.length > 0, "Maven verify must produce real build outputs");
     assert.ok(newFiles.every((change) => change.before === null && isBuildOutput(change.path)));
     assert.ok(newDirectories.every(isBuildOutput));
+    await rollbackButton.click();
+    await this.waitForText("The workspace changed after the Maven module rename. Review the changes before retrying rollback.");
+    await rollbackButton.waitForEnabled({ timeout: 10_000 });
+    assert.deepEqual(await savedInputs(), builtFiles);
+    assert.deepEqual(await savedDirectories(), builtDirectories);
+    this.#proof.mavenModuleRenameRollbackPreservedBuildOutputs = true;
+
     for (const change of newFiles) await unlink(path.join(projectRoot, change.path));
     // The directory manifest is sorted with parents before descendants.
     for (const directory of newDirectories.reverse()) await rmdir(path.join(projectRoot, directory));
-    assert.deepEqual(await this.fileManifest(projectRoot), beforeBuild);
-    assert.deepEqual(await this.directoryManifest(projectRoot), directoriesBeforeBuild);
+    assert.deepEqual(await savedInputs(), beforeBuild);
+    assert.deepEqual(await savedDirectories(), directoriesBeforeBuild);
+    const emptyOutputDirectories = ["maven/app-preview/target/classes", "maven/app-preview/target/test-classes"];
+    for (const relative of emptyOutputDirectories) {
+      const directory = this.file(relative);
+      await mkdir(directory, { recursive: true });
+      assert.deepEqual(await readdir(directory), []);
+    }
     await rollbackButton.click();
     try {
       await this.browser().waitUntil(
@@ -14133,6 +14496,15 @@ public final class PackageMoveReference {
     await this.assertInputs();
     assert.deepEqual(await this.directoryManifest(this.file("maven/app")), originalModuleDirectories);
     await this.assertMavenModuleTransactionRestored();
+    await writeFile(
+      path.join(this.#lease!.runnerArtifactPath, "maven-module-rename-rollback-outputs.json"),
+      JSON.stringify({
+        preservedCompiledOutputs: newFiles.map(({ path }) => path),
+        emptyOutputDirectories,
+        restoredOriginalModule: true,
+      }, null, 2),
+    );
+    this.#proof.mavenModuleRenameRollbackAcceptedEmptyOutputDirectories = true;
     this.#proof.mavenModuleRenameRefusedForDirtyBuffersAppliedAndRolledBack = true;
   }
   async assertMavenModuleRenameRollback() {
@@ -14865,17 +15237,21 @@ public final class PackageMoveReference {
     }
   }
   async refreshProjectContextAfterCustomOutput() {
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     if (this.#executionTool === "maven") await this.synchronizeMaven();
     else await this.evaluateGradle(false);
   }
-  async refreshSavedSourceStructure(buildTool: "maven" | "gradle" = "maven") {
+  async refreshSavedSourceStructure(
+    buildTool: "maven" | "gradle" = "maven",
+    runnerPath = `${buildTool}/app/src/main/java/pkg/Runner.java`,
+  ) {
     const structure = this.panel().$(".//details[summary='Saved source structure']");
     await structure.waitForDisplayed({ timeout: 5000 });
     if ((await structure.getAttribute("open")) === null) await structure.$("summary").click();
     const refresh = structure.$("button=Refresh");
     await refresh.scrollIntoView();
     await refresh.click();
+    const runnerLocation = /^Open type pkg\.Runner at (.+):([1-9][0-9]*)$/u;
     let accessibleName: string | null = null;
     try {
       await this.browser().waitUntil(
@@ -14886,9 +15262,7 @@ public final class PackageMoveReference {
             accessibleNames.push(await runner.getAttribute("aria-label"));
           accessibleName =
             accessibleNames.find((name) =>
-              name
-                ?.replaceAll("\\", "/")
-                .includes(`${buildTool}/app/src/main/java/pkg/Runner.java:`),
+              runnerLocation.exec(name ?? "")?.[1]?.replaceAll("\\", "/").endsWith(runnerPath),
             ) ?? null;
           return accessibleName !== null;
         },
@@ -14904,13 +15278,13 @@ public final class PackageMoveReference {
         { cause: error },
       );
     }
-    const match = /^Open type pkg\.Runner at (.+):([1-9][0-9]*)$/u.exec(accessibleName ?? "");
+    const match = runnerLocation.exec(accessibleName ?? "");
     assert.ok(match, `RefactorKit did not return a usable Runner location: ${accessibleName}`);
     this.#runnerModelPath = match[1]!;
     this.#runnerModelLine = Number(match[2]);
     const normalizedPath = this.#runnerModelPath.replaceAll("\\", "/");
     assert.ok(
-      normalizedPath.endsWith(`${buildTool}/app/src/main/java/pkg/Runner.java`),
+      normalizedPath.endsWith(runnerPath),
       `RefactorKit returned an unexpected Runner path: ${this.#runnerModelPath}`,
     );
   }
@@ -15053,13 +15427,13 @@ public final class PackageMoveReference {
     this.#proof.projectModelNavigationPreservesDraft = true;
   }
   async synchronizeGradleForExecution(prepareOutputs = this.#gradleCompositeProject) {
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     await this.synchronizeGradle(true);
     await this.evaluateGradle(prepareOutputs);
   }
   async refreshGradleContextAfterCompositeExecution() {
     assert.equal(this.#gradleCompositeProject, true);
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     await this.synchronizeGradle(true);
     await this.evaluateGradle(false);
     await this.assertGradleCompositeExecutionIdentity();
@@ -15068,7 +15442,7 @@ public final class PackageMoveReference {
   async synchronizeExecutionProject() {
     if (this.#executionTool === "maven") await this.synchronizeMaven();
     else if (this.#selectedTestDebugFixture && this.#javaRelease === 27) {
-      await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+      await this.browser().$('[role="tab"][aria-label="Project"]').click();
       await this.synchronizeSupportedJavaProjectContext(27);
     } else await this.synchronizeGradleForExecution();
     if (this.#executionDraftSavedBeforeProjectSync) await this.assertSavedExecutionDraft();
@@ -15080,7 +15454,7 @@ public final class PackageMoveReference {
     await this.assertSavedExecutionDraft();
   }
   async resynchronizeMavenAfterExecution() {
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     await this.synchronizeMaven();
   }
   async runProfileAndRepeatWithApplicationDirectory() {
@@ -15223,7 +15597,7 @@ public final class PackageMoveReference {
     this.#proof.applicationInput[phase] = true;
   }
   private async synchronizeApplicationDirectoryProject() {
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     await this.synchronizeExecutionProject();
   }
   private async setApplicationDirectory(value: string) {
@@ -15298,7 +15672,7 @@ public final class PackageMoveReference {
     await quickOpen.waitForExist({ reverse: true, timeout: 10_000 });
     assert.equal(await this.surface().tab(library).getAttribute("aria-selected"), "true");
     await this.surface().assertBuffer(library, this.originalSource(library), "clipboard");
-    await this.browser().$('[role="tab"][aria-label="Java Run"]').click();
+    await this.browser().$('[role="tab"][aria-label="Run"]').click();
     const locations = this.executionPanel().$('section[aria-label="Reported compiler locations"]');
     await locations.waitForDisplayed({ timeout: 5_000 });
     const links = await locations.$$("button").getElements();
@@ -15321,7 +15695,7 @@ public final class PackageMoveReference {
   async saveCompilerRepairAndSynchronize() {
     assert.ok(this.#compilerBuildFixture);
     await this.saveExecutionDraftBeforeProjectSync();
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     await this.synchronizeExecutionProject();
     this.#proof.synchronizedCompilerFailure.repairedContext = true;
     const source = this.#compilerBuildFixture.source;
@@ -15371,12 +15745,12 @@ public final class PackageMoveReference {
   }
   async discoverSavedMainAndSelect() {
     await this.saveExecutionDraftBeforeProjectSync();
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     await this.synchronizeExecutionProject();
     await this.configureSynchronizedExecution("main", "wrong.Missing");
     await this.requestProjectExecution("Build");
     await this.waitProjectExecution("build", "succeeded");
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     await this.synchronizeExecutionProject();
     await this.configureSynchronizedExecution("main", "wrong.Missing");
     const discovery = this.executionPanel().$('section[aria-label="Main-class discovery"]');
@@ -15399,9 +15773,9 @@ public final class PackageMoveReference {
     this.#proof.mainClassDiscovery.editorFileActionStartedRun = true;
   }
   async debugDiscoveredMainAndComplete(mode: "file" | "cursor" = "file") {
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     await this.synchronizeExecutionProject();
-    await this.browser().$('[role="tab"][aria-label="Java Run"]').click();
+    await this.browser().$('[role="tab"][aria-label="Run"]').click();
     const execution = this.executionPanel();
     await execution.$("label=Debugger").$("select").selectByAttribute("value", "jdi");
     await pasteNativeText(this.#app!, execution.$('input[placeholder="com.example.Main"]'), "wrong.Missing");
@@ -15425,7 +15799,7 @@ public final class PackageMoveReference {
     else this.#proof.mainClassDiscovery.editorCursorStartedDebug = true;
   }
   async runCursorMainAndRejectSibling() {
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     await this.synchronizeExecutionProject();
     await this.configureSynchronizedExecution("main", "wrong.Missing");
     const peerLine=this.originalSource(this.executionSource()).split("\n").findIndex(line=>line.includes('static String value()'))+1;
@@ -15502,7 +15876,7 @@ public final class PackageMoveReference {
     const gradle = process.env.IDE_JAVA_CONTEXT_TEST_GRADLE;
     const gradleHome = process.env.IDE_JAVA_CONTEXT_GRADLE_USER_HOME;
     assert.ok(gradle && gradleHome);
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     await this.fill('input[placeholder="Workspace root"]', "gradle");
     await this.fill('input[placeholder="Full JDK directory"]', this.executionSdk());
     await this.configureGradleEvaluation(await realpath(gradle), await realpath(gradleHome));
@@ -15605,7 +15979,7 @@ public final class PackageMoveReference {
       await this.surface().assertDirty(source, true);
     };
     await replace(broken);
-    await this.browser().$('[role="tab"][aria-label="Java Run"]').click();
+    await this.browser().$('[role="tab"][aria-label="Run"]').click();
     const execution = this.executionPanel();
     await execution.waitForDisplayed({ timeout: 8_000 });
     await this.requestProjectExecution("Build");
@@ -15616,7 +15990,7 @@ public final class PackageMoveReference {
     await replace(saved);
     const other = this.executionSource();
     await this.surface().tab(other).click();
-    await this.browser().$('[role="tab"][aria-label="Java Run"]').click();
+    await this.browser().$('[role="tab"][aria-label="Run"]').click();
     const locations = execution.$('[aria-label="Reported compiler locations"]');
     await locations.waitForDisplayed({ timeout: 8_000 });
     const links = await locations.$$("button").getElements();
@@ -15637,7 +16011,7 @@ public final class PackageMoveReference {
 
     await this.surface().save(source);
     await this.surface().assertDirty(source, false);
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     if (this.#executionTool === "gradle") await this.synchronizeGradleForExecution(false);
     else await this.resynchronizeMavenAfterExecution();
     await this.configureSynchronizedExecution();
@@ -15780,7 +16154,7 @@ fun ${withPeer || earlierLaunchers > 0 ? "/* 😀 */ " : ""}main(args: Array<Str
     await access(facade);
     await assert.rejects(access(this.file(`${tool}/app/${output}/pkg/LauncherKt.class`)), { code: "ENOENT" });
 
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     if (tool === "gradle") await this.synchronizeGradleForExecution(false);
     else await this.resynchronizeMavenAfterExecution();
     if (discover) await closeReference();
@@ -15824,7 +16198,7 @@ fun ${withPeer || earlierLaunchers > 0 ? "/* 😀 */ " : ""}main(args: Array<Str
   }
   async debugMixedJvmCallback() {
     if (this.#executionTool === "maven") {
-      await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+      await this.browser().$('[role="tab"][aria-label="Project"]').click();
     }
     await this.synchronizeExecutionProject();
     const source = this.executionSource();
@@ -15903,7 +16277,7 @@ fun ${withPeer || earlierLaunchers > 0 ? "/* 😀 */ " : ""}main(args: Array<Str
       );
     };
     await saveKotlin(replacement);
-    await this.browser().$('[role="tab"][aria-label="Java Run"]').click();
+    await this.browser().$('[role="tab"][aria-label="Run"]').click();
     const review = panel.$("button=Build and review changed classes");
     await review.waitForEnabled({ timeout: 10_000 });
     await review.click();
@@ -16373,7 +16747,7 @@ fun ${withPeer || earlierLaunchers > 0 ? "/* 😀 */ " : ""}main(args: Array<Str
     const marker = this.file(`${module}/selected-kotlin-test-body.txt`);
     await assert.rejects(access(marker), { code: "ENOENT" });
     await this.openRefactoringSourceFromExplorer(java, this.originalSource(java));
-    await this.browser().$('[role="tab"][aria-label="Java Run"]').click();
+    await this.browser().$('[role="tab"][aria-label="Run"]').click();
     const discovery = this.executionPanel().$('[aria-label="Discovered Java tests"]');
     const run = discovery.$('[aria-label="Run method group pkg.KotlinDebuggerTest#selectedTest"]');
     await run.scrollIntoView();
@@ -16435,7 +16809,7 @@ fun ${withPeer || earlierLaunchers > 0 ? "/* 😀 */ " : ""}main(args: Array<Str
     const savedPoints = execution.$('[aria-label="Saved Java source breakpoints"]');
     const configure = async (line: number, condition: string, logMessage?: string) => {
       await this.clickProjectSourceBreakpoint(source, line);
-      await this.browser().$('[role="tab"][aria-label="Java Run"]').click();
+      await this.browser().$('[role="tab"][aria-label="Run"]').click();
       const key = `${source}:${line}`;
       const edit = savedPoints.$(`[aria-label="Edit condition for ${key}"]`);
       await edit.waitForEnabled({ timeout: 10_000 });
@@ -16532,7 +16906,7 @@ fun ${withPeer || earlierLaunchers > 0 ? "/* 😀 */ " : ""}main(args: Array<Str
     assert.equal(await readFile(marker, "utf8"), parameterized ? "41\n42\n" : "42");
     assert.equal(await testFilter.getValue(), otherMethod);
 
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     if (tool === "gradle") await this.synchronizeGradleForExecution(false);
     else await this.resynchronizeMavenAfterExecution();
     await this.configureSynchronizedExecution(setup);
@@ -16754,10 +17128,10 @@ fun ${withPeer || earlierLaunchers > 0 ? "/* 😀 */ " : ""}main(args: Array<Str
     const changed = [...lines.slice(0, failure - 1), "", ...lines.slice(failure - 1)].join("\n");
     try {
       await writeFile(this.file(source), changed);
-      await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+      await this.browser().$('[role="tab"][aria-label="Project"]').click();
       if (tool === "gradle") await this.synchronizeGradleForExecution(false);
       else await this.resynchronizeMavenAfterExecution();
-      await this.browser().$('[role="tab"][aria-label="Java Run"]').click();
+      await this.browser().$('[role="tab"][aria-label="Run"]').click();
       await openInvocation(failed, declaration, column, changed);
       await this.surface().tab(source).$(`button[aria-label="Close ${source}"]`).click();
       await this.surface().tab(source).waitForExist({ reverse: true });
@@ -16960,7 +17334,7 @@ fun ${withPeer || earlierLaunchers > 0 ? "/* 😀 */ " : ""}main(args: Array<Str
   }
   async assertMixedJvmMemberRenameRefused() {
     if (this.#executionTool === "maven") {
-      await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+      await this.browser().$('[role="tab"][aria-label="Project"]').click();
     }
     await this.synchronizeExecutionProject();
     const source = this.executionSource();
@@ -17008,7 +17382,7 @@ fun ${withPeer || earlierLaunchers > 0 ? "/* 😀 */ " : ""}main(args: Array<Str
     await rmdir(testOutput).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== "ENOENT") throw error;
     });
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     await this.synchronizeExecutionProject();
     const source = this.executionSource();
     const savedSource = await readFile(this.file(source), "utf8");
@@ -17188,7 +17562,7 @@ fun ${withPeer || earlierLaunchers > 0 ? "/* 😀 */ " : ""}main(args: Array<Str
     else await check.click();
     const status = check.$("..").$('[role="status"]');
     await status.waitForDisplayed();
-    await browser.waitUntil(async () => (await status.getText()) !== "Checking saved Kotlin source…", {
+    await browser.waitUntil(async () => !(await status.getText()).startsWith("Checking "), {
       timeout, interval: 100,
     });
     return await status.getText();
@@ -17391,7 +17765,7 @@ fun ${withPeer || earlierLaunchers > 0 ? "/* 😀 */ " : ""}main(args: Array<Str
     assert.equal(await usages.$('[aria-label="Declaration"]').isExisting(), false);
     await this.assertKotlinUsageHighlights(settings, [["tools", 'includeBuild(/* 😀 */ "tools")']]);
 
-    await browser.$('[role="tab"][aria-label="Java Project"]').click();
+    await browser.$('[role="tab"][aria-label="Project"]').click();
     await this.assertKotlinUsageHighlights(settings, []);
     const scopes = browser.$('select[aria-label="Module and source set"]');
     const options = await scopes.$$("option").getElements();
@@ -17451,7 +17825,7 @@ fun ${withPeer || earlierLaunchers > 0 ? "/* 😀 */ " : ""}main(args: Array<Str
     };
     const position = "/* 😀 */ val value = ".length + 1;
     const problemAt = (source: string) =>
-      `[role="treeitem"][aria-label*="Property getter or setter expected"][aria-label*="${source}, line 2, column ${position}, provider Kotlin"]`;
+      `[role="treeitem"][aria-label*="Property getter or setter expected"][aria-label*="${source}, line 2, column ${position}, provider Gradle script syntax"]`;
     const openProblem = async (source: string) => {
       const expand = browser.$('button[aria-label="Expand bottom panel"]');
       if (await expand.isDisplayed()) await expand.click();
@@ -17467,9 +17841,9 @@ fun ${withPeer || earlierLaunchers > 0 ? "/* 😀 */ " : ""}main(args: Array<Str
     const buildSaved = this.originalSource(build);
     const buildBroken = buildSaved.replace("val value = 1", "val value = )");
     await this.openRefactoringSourceFromExplorer(build, buildSaved);
-    assert.equal(await this.checkSavedKotlinDiagnostics(label), "No diagnostics for this saved file.");
+    assert.equal(await this.checkSavedKotlinDiagnostics(label), "No syntax diagnostics for this saved Gradle script.");
     await surface.replace(build, buildBroken);
-    await expectDraft("2 Kotlin diagnostics in Problems.");
+    await expectDraft("2 Gradle script syntax diagnostics in Problems.");
     await openProblem(build);
     await surface.replace(build, buildSaved, false);
     await browser.waitUntil(async () => !(await browser.$(problemAt(build)).isExisting()), { timeout: 10_000 });
@@ -17480,10 +17854,10 @@ fun ${withPeer || earlierLaunchers > 0 ? "/* 😀 */ " : ""}main(args: Array<Str
     const settingsSaved = this.originalSource(settings);
     const settingsFixed = settingsSaved.replace("val value = )", "val value = 1");
     await this.openRefactoringSourceFromExplorer(settings, settingsSaved);
-    assert.equal(await this.checkSavedKotlinDiagnostics(label, 45_000, true), "2 Kotlin diagnostics in Problems.");
+    assert.equal(await this.checkSavedKotlinDiagnostics(label, 45_000, true), "2 Gradle script syntax diagnostics in Problems.");
     await openProblem(settings);
     await surface.replace(settings, settingsFixed);
-    await expectDraft("No diagnostics for this draft.");
+    await expectDraft("No syntax diagnostics for this Gradle script draft.");
     assert.equal(await browser.$(problemAt(settings)).isExisting(), false);
     assert.equal(await readFile(this.file(settings), "utf8"), settingsSaved);
     await surface.discardUsingDisk(settings, settingsSaved, { expectedBuffer: settingsFixed });
@@ -17540,7 +17914,7 @@ fun ${withPeer || earlierLaunchers > 0 ? "/* 😀 */ " : ""}main(args: Array<Str
     const surface = this.surface();
     const browser = this.browser();
     const outline = async (names: string[]) => {
-      await browser.$('[role="tab"][aria-label="Kotlin Structure"]').click();
+      await browser.$('[role="tab"][aria-label="Structure"]').click();
       const panel = browser.$('section[aria-label="Kotlin Structure"]');
       const read = panel.$("button=Read Kotlin declarations");
       await read.waitForEnabled();
@@ -18498,7 +18872,7 @@ fun ${withPeer || earlierLaunchers > 0 ? "/* 😀 */ " : ""}main(args: Array<Str
       }, { timeout: 45_000, timeoutMsg: `Kotlin did not open the name of ${name} in the script.` });
     };
     const outline = async (expected = ["Open interface Root", "Open class Local", "Open property item", "Open property root"]) => {
-      await browser.$('[role="tab"][aria-label="Kotlin Structure"]').click();
+      await browser.$('[role="tab"][aria-label="Structure"]').click();
       const panel = browser.$('section[aria-label="Kotlin Structure"]');
       const read = panel.$("button=Read Kotlin declarations");
       await read.waitForEnabled();
@@ -18706,7 +19080,7 @@ fun ${withPeer || earlierLaunchers > 0 ? "/* 😀 */ " : ""}main(args: Array<Str
       return await tab.isExisting() && await tab.getAttribute("aria-selected") === "true" &&
         (await browser.$('[data-testid="editor-cursor-position"]').getText()).trim() === `Ln ${declaration + 1}, Col ${column}`;
     }, { timeout: 40_000, interval: 100, timeoutMsg: "F12 did not open the saved Java declaration from Kotlin" });
-    await this.surface().assertBuffer(target, targetText);
+    await this.surface().assertBuffer(target, targetText, "viewports");
     await this.surface().assertDirty(target, false);
   }
 
@@ -19029,7 +19403,7 @@ fun ${withPeer || earlierLaunchers > 0 ? "/* 😀 */ " : ""}main(args: Array<Str
     { timeout: 10_000, timeoutMsg: "Shift+F4 did not return to the verified Java call." });
 
     await this.positionEditorCursorOnToken(java, javaText, javaCall, jvmName);
-    await browser.$('[role="tab"][aria-label="Java Intelligence"]').click();
+    await browser.$('[role="tab"][aria-label="Navigation"]').click();
     await this.assertKotlinUsageHighlights(java, []);
     await browser.$('button=Find JVM usages').click();
     const javaList = browser.$('ul[aria-label="JVM usages"]');
@@ -19092,7 +19466,7 @@ fun ${withPeer || earlierLaunchers > 0 ? "/* 😀 */ " : ""}main(args: Array<Str
     const queryJava = async (expected: readonly string[]) => {
       await surface.tab(java).click();
       await this.positionEditorCursorOnToken(java, draftJava, javaCall, "scoreJvm");
-      await browser.$('[role="tab"][aria-label="Java Intelligence"]').click();
+      await browser.$('[role="tab"][aria-label="Navigation"]').click();
       await browser.$('button=Find JVM usages').click();
       return check(javaList, expected);
     };
@@ -19351,7 +19725,7 @@ fun ${withPeer || earlierLaunchers > 0 ? "/* 😀 */ " : ""}main(args: Array<Str
           labels.push(String(await button.getProperty("textContent")).trim());
         assert.deepEqual(labels.sort(), [javaCall.label, ...expected].sort());
       };
-      await browser.$('[role="tab"][aria-label="Java Intelligence"]').click();
+      await browser.$('[role="tab"][aria-label="Navigation"]').click();
       await surface.tab(peer).click();
       await surface.replace(peer, intPeer);
       await this.openWorkspaceSourceViaQuickOpen(kotlin);
@@ -19378,7 +19752,7 @@ fun ${withPeer || earlierLaunchers > 0 ? "/* 😀 */ " : ""}main(args: Array<Str
       await surface.tab(kotlin).click();
       await surface.discardUsingDisk(kotlin, savedKotlin, { expectedBuffer: second });
     } else {
-      await browser.$('[role="tab"][aria-label="Java Intelligence"]').click();
+      await browser.$('[role="tab"][aria-label="Navigation"]').click();
       await search(intPeer, "OtherStaticAnswer.score(41)");
       await search(stringPeer, 'OtherStaticAnswer.Companion.score("kotlin")');
     }
@@ -19493,7 +19867,7 @@ fun ${withPeer || earlierLaunchers > 0 ? "/* 😀 */ " : ""}main(args: Array<Str
       await discard(input, savedInput, intDraft);
     };
     const checkFromJava = async () => {
-      await browser.$('[role="tab"][aria-label="Java Intelligence"]').click();
+      await browser.$('[role="tab"][aria-label="Navigation"]').click();
       await search(caller, savedCaller, call, [javaCall.label, savedInt.label]);
       await search(target, savedTarget, "score(String value)", [savedString.label]);
       await surface.tab(input).click();
@@ -23309,7 +23683,7 @@ private class GapReceiver {
         (await cursor.getText()).trim() === `Ln ${point.line}, Col ${point.column}`, { timeout: 10_000 });
       await surface.assertBuffer(point.path, point.text);
     };
-    const search = async () => {
+    const search = async (draftLanguages: "Kotlin" | "Kotlin and Java") => {
       await surface.tab(source).click();
       await this.positionEditorCursorOnToken(source, sourceDraft, "fun draftTarget()", "draftTarget");
       await browser.keys(["Control", "Shift", "F11"]);
@@ -23318,7 +23692,7 @@ private class GapReceiver {
         const text = await browser.$(`${panel} [role="status"]`).getText();
         return text.startsWith("draftTarget has ") && text;
       }, { timeout: 95_000 });
-      assert.equal(status, "draftTarget has 3 callers and 2 callees in this Kotlin source set. Includes Kotlin drafts.");
+      assert.equal(status, `draftTarget has 3 callers and 2 callees in this Kotlin source set. Includes ${draftLanguages} drafts.`);
     };
     const sites = () => browser.$$(`${panel} ul[aria-label="Call sites for draftCaller"] button`);
     const first = position(peer, peerDraft, "fun draftCaller", "draftTarget");
@@ -23328,7 +23702,7 @@ private class GapReceiver {
     await surface.replace(peer, peerDraft);
     await this.openWorkspaceSourceViaQuickOpen(source);
     await surface.replace(source, sourceDraft);
-    await search();
+    await search("Kotlin");
     assert.equal((await sites()).length, 2);
     await reveal(position(peer, peerDraft, "fun draftCaller", "draftCaller"), "draftCaller");
     await reveal(first);
@@ -23343,7 +23717,7 @@ private class GapReceiver {
     await surface.tab(peer).click();
     await surface.replace(peer, peerEdited);
     await browser.waitUntil(async () => !await button(second).isDisplayed(), { timeout: 10_000 });
-    await search();
+    await search("Kotlin");
     assert.equal((await sites()).length, 1);
     assert.equal(await button(second).isExisting(), false);
     await reveal(position(peer, peerEdited, "fun draftCaller", "draftTarget"));
@@ -23352,7 +23726,7 @@ private class GapReceiver {
     await surface.replace(java, javaDraft);
     const intOverload = position(peer, peerEdited, "fun draftHelper(value: Int)", "draftHelper");
     const stringOverload = position(peer, peerEdited, "fun draftHelper(value: String)", "draftHelper");
-    await search();
+    await search("Kotlin and Java");
     assert.equal(await button(intOverload, "draftHelper").isExisting(), false);
     await reveal(stringOverload, "draftHelper");
     await surface.tab(java).click();
@@ -23427,7 +23801,7 @@ private class GapReceiver {
       const resultMessage = hierarchy
         ? `DraftPort has ${count} supertypes and ${sealed ? 4 : 3} subtypes in this Kotlin source set.`
         : `${count} direct implementations of DraftPort in this Kotlin source set.`;
-      assert.equal(status, `${resultMessage} Includes Kotlin drafts.`);
+      assert.equal(status, `${resultMessage} Includes Kotlin and Java drafts.`);
     };
 
     await this.openWorkspaceSourceViaQuickOpen(java);
@@ -23877,7 +24251,7 @@ private class GapReceiver {
     const javaCoverage = "Includes Java and Kotlin calls to the selected Java overload across 2 verified dependent modules.";
     const fromJava = async (path: string, anchor: string) => {
       await this.openWorkspaceSourceViaQuickOpen(path);
-      await browser.$('[role="tab"][aria-label="Java Intelligence"]').click();
+      await browser.$('[role="tab"][aria-label="Navigation"]').click();
       await this.positionEditorCursorOnToken(path, this.originalSource(path), anchor, "label");
       const find = browser.$("button=Find JVM usages");
       await find.waitForEnabled({ timeout: 10_000 });
@@ -24009,7 +24383,7 @@ private class GapReceiver {
     ]);
     await this.surface().tab(javaCaller).click();
     await this.positionEditorCursorOnToken(javaCaller, this.originalSource(javaCaller), javaIntReference, "sharedScore");
-    await browser.$('[role="tab"][aria-label="Java Intelligence"]').click();
+    await browser.$('[role="tab"][aria-label="Navigation"]').click();
     const find = browser.$("button=Find JVM usages");
     await find.waitForEnabled({ timeout: 10_000 });
     await find.click();
@@ -24054,7 +24428,7 @@ private class GapReceiver {
       "fun sharedScore(value: String)");
     await this.surface().tab(javaCaller).click();
     await this.positionEditorCursorOnToken(javaCaller, draftJava, javaIntReference, "sharedScore");
-    await browser.$('[role="tab"][aria-label="Java Intelligence"]').click();
+    await browser.$('[role="tab"][aria-label="Navigation"]').click();
     await find.waitForEnabled({ timeout: 10_000 });
     await find.click();
     const draftRow = draftJava.split("\n").findIndex(line => line.includes(javaIntReference));
@@ -24193,7 +24567,7 @@ private class GapReceiver {
 
     await surface.tab(java).click();
     await this.positionEditorCursorOnToken(java, javaDraft, anchor, "sharedScore");
-    await browser.$('[role="tab"][aria-label="Java Intelligence"]').click();
+    await browser.$('[role="tab"][aria-label="Navigation"]').click();
     const findMixed = browser.$("button=Find JVM usages");
     await findMixed.waitForEnabled({ timeout: 10_000 });
     await findMixed.click();
@@ -25148,7 +25522,7 @@ private class GapReceiver {
     const requestJava = async () => {
       await surface.tab(target).click();
       await this.positionEditorCursorOnToken(target, javaDraft, "public static String fromJava()", "fromJava");
-      await browser.$('[role="tab"][aria-label="Java Intelligence"]').click();
+      await browser.$('[role="tab"][aria-label="Navigation"]').click();
       const find = browser.$('button=Find JVM usages');
       await find.waitForEnabled({ timeout: 10_000 });
       await find.click();
@@ -25422,7 +25796,7 @@ private class GapReceiver {
     const find = async (kotlinCall?: string) => {
       await surface.tab(caller).click();
       await this.positionEditorCursorOnToken(caller, savedCaller, "KotlinTestBridge.increment(41)", "increment");
-      await browser.$('[role="tab"][aria-label="Java Intelligence"]').click();
+      await browser.$('[role="tab"][aria-label="Navigation"]').click();
       const search = browser.$('button=Find JVM usages');
       await search.waitForEnabled({ timeout: 10_000 });
       await search.click();
@@ -26528,6 +26902,11 @@ private class GapReceiver {
       }
     }
     assert.deepEqual(await outputs(), []);
+  }
+
+  async assertJvmActivityLayout() {
+    const path = `${this.#executionTool}/${this.#mixedJvmKotlinModule}/src/test/kotlin/pkg/TestProbe.kt`;
+    await assertNativeActivityLayout(this.browser(), () => this.openWorkspaceSourceViaQuickOpen(path));
   }
 
   async assertKotlinWorkspaceSymbols() {
@@ -28407,7 +28786,7 @@ object Greeter {
       return;
     }
     const draft = original + "// This draft must stay in the editor.\n";
-    await surface.replace(source, draft);
+    await surface.replace(source, draft, true, { revealStart: true });
     await assertActionUnavailable();
     await surface.assertBuffer(source, draft);
     assert.equal(await readFile(this.file(source), "utf8"), original);
@@ -30714,13 +31093,13 @@ object Greeter {
   async cleanAndRebuildSynchronizedModule() {
     const tool = this.#executionTool;
     const resynchronize = async () => {
-      await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+      await this.browser().$('[role="tab"][aria-label="Project"]').click();
       if (tool === "maven") await this.synchronizeMaven();
       else {
         await this.synchronizeGradle(true);
         await this.evaluateGradle(false);
       }
-      await this.browser().$('[role="tab"][aria-label="Java Run"]').click();
+      await this.browser().$('[role="tab"][aria-label="Run"]').click();
     };
     await resynchronize();
     await this.configureSynchronizedExecution();
@@ -30855,7 +31234,7 @@ object Greeter {
   }
   async refreshGradleContextAfterCustomSourceExecution() {
     assert.equal(this.#customGradleTestSourceSet, true);
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     await this.panel().$("button=Synchronize project").click();
     await this.waitForText("Effective Java project context synchronized.");
   }
@@ -30922,7 +31301,7 @@ object Greeter {
     }
     await this.surface().open(source, this.originalSource(source));
     const execution = this.executionPanel();
-    await this.browser().$('[role="tab"][aria-label="Java Run"]').click();
+    await this.browser().$('[role="tab"][aria-label="Run"]').click();
     const modules = execution.$("label=Synchronized module and source set").$("select");
     await modules.selectByVisibleText(this.synchronizedModuleLabel("app", "integrationTest"));
     await pasteNativeText(
@@ -31077,7 +31456,7 @@ object Greeter {
     startDebug?: () => Promise<void>,
   ) {
     const execution = this.executionPanel();
-    await this.browser().$('[role="tab"][aria-label="Java Run"]').click();
+    await this.browser().$('[role="tab"][aria-label="Run"]').click();
     const modules = execution.$("label=Synchronized module and source set").$("select");
     const options = await modules.$$("option").getElements();
     let selectedIndex: number | undefined;
@@ -31467,7 +31846,7 @@ object Greeter {
     moduleName = "app",
     compositeRoot = "gradle/included-build",
   ) {
-    await this.browser().$('[role="tab"][aria-label="Java Run"]').click();
+    await this.browser().$('[role="tab"][aria-label="Run"]').click();
     const execution = this.browser().$('section[aria-label="Java execution"]');
     await execution.waitForDisplayed({ timeout: 5000 });
     const modules = execution.$("label=Synchronized module and source set").$("select");
@@ -31671,7 +32050,7 @@ print(json.dumps({'tests':int(root.get('tests')), 'failures':int(root.get('failu
       await this.positionEditorCursorOnToken(source, repaired, assertion, "assertEquals");
       await this.browser().keys("F9");
     }
-    await this.browser().$('[role="tab"][aria-label="Java Run"]').click();
+    await this.browser().$('[role="tab"][aria-label="Run"]').click();
     const savedBreakpoints = execution.$('[aria-label="Saved Java source breakpoints"]');
     await this.browser().waitUntil(async () => {
       const labels = await savedBreakpoints.$$("li label").getElements();
@@ -31920,7 +32299,7 @@ print(json.dumps({'tests':int(root.get('tests')), 'failures':int(root.get('failu
   }
   async assertSynchronizedMavenIntegrationTestSourceSetAvailable(sourceSaved = false) {
     assert.equal(this.#customMavenIntegrationTestSourceSet, true);
-    await this.browser().$('[role="tab"][aria-label="Java Run"]').click();
+    await this.browser().$('[role="tab"][aria-label="Run"]').click();
     const execution = this.executionPanel();
     const modules = execution.$("label=Synchronized module and source set").$("select");
     const options = await modules.$$("option").getElements();
@@ -31939,7 +32318,7 @@ print(json.dumps({'tests':int(root.get('tests')), 'failures':int(root.get('failu
     assert.ok(labels.includes("Maven · library / test"), labels.join(", "));
     assert.equal(appIntegrationLabels.length, 1, labels.join(", "));
     assert.equal(libraryIntegrationLabels.length, 1, labels.join(", "));
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     const context = this.panel();
     const contextSelect = context.$("label=Module and source set").$("select");
     for (const [moduleName, otherModule] of [
@@ -31988,7 +32367,7 @@ print(json.dumps({'tests':int(root.get('tests')), 'failures':int(root.get('failu
     this.#proof.mavenAnnotationProcessorWarningBeforeJavaOpen = true;
   }
   async assertMavenAnnotationProcessorWarning() {
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     const context = this.panel();
     const contextSelect = context.$("label=Module and source set").$("select");
     const options = await contextSelect.$$("option").getElements();
@@ -32019,14 +32398,14 @@ print(json.dumps({'tests':int(root.get('tests')), 'failures':int(root.get('failu
   }
   async activateMavenFailsafeProfile() {
     assert.equal(this.#mavenFailsafeProfile, true);
-    await this.browser().$('[role="tab"][aria-label="Java Run"]').click();
+    await this.browser().$('[role="tab"][aria-label="Run"]').click();
     const modules = this.executionPanel().$("label=Synchronized module and source set").$("select");
     const options = await modules.$$("option").getElements();
     const labels = await options.map((option) => option.getText());
     assert.ok(labels.includes("Maven · app / main"), labels.join(", "));
     assert.ok(labels.some((label) => label.startsWith("Maven · library / integration-test (")), labels.join(", "));
     assert.ok(!labels.some((label) => label.startsWith("Maven · app / integration-test (")), labels.join(", "));
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     const settings = this.panel().$(".//details[summary='Maven settings']");
     if ((await settings.getAttribute("open")) === null) await settings.$("summary").click();
     const inactive = settings.$("label*=Inactive profiles").$("textarea");
@@ -32075,7 +32454,7 @@ print(json.dumps({'tests':int(root.get('tests')), 'failures':int(root.get('failu
   async assertMavenAnnotationProcessorContextAfterFailsafe() {
     assert.equal(this.#proof.mavenAnnotationProcessorWarningBeforeJavaOpen, true);
     assert.equal(this.#proof.mavenAnnotationProcessorContextWarningVisible, true);
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     const context = this.panel();
     const contextSelect = context.$("label=Module and source set").$("select");
     const options = await contextSelect.$$("option").getElements();
@@ -32139,7 +32518,10 @@ print(json.dumps({'tests':int(root.get('tests')), 'failures':int(root.get('failu
     const notice = browser.$('[role="status"][aria-label="Generated Java source"]');
     await notice.waitForDisplayed({ timeout: 5_000 });
     assert.match(await notice.getText(), /build may overwrite edits/u);
-    await browser.$('[role="tab"][aria-label="Java Project"]').click();
+    const filesSection = browser.$("button=File Explorer");
+    await filesSection.click();
+    assert.equal(await filesSection.getAttribute("aria-expanded"), "false");
+    await browser.$('[role="tab"][aria-label="Project"]').click();
     await browser.$("button=Reveal generated root").click();
     await row.waitForDisplayed({ timeout: 10_000 });
     await browser.waitUntil(() => row.isFocused(), {
@@ -32917,7 +33299,7 @@ print(json.dumps({'tests':int(root.get('tests')), 'failures':int(root.get('failu
     await result.click();
     await quickOpen.waitForExist({ reverse: true, timeout: 10_000 });
     await this.surface().assertBuffer(file, this.originalSource(file));
-    await this.browser().$('[role="tab"][aria-label="Java Run"]').click();
+    await this.browser().$('[role="tab"][aria-label="Run"]').click();
     const execution = this.executionPanel();
     const modules = execution.$("label=Synchronized module and source set").$("select");
     const options = await modules.$$("option").getElements();
@@ -33119,7 +33501,7 @@ print(json.dumps({'tests':int(root.get('tests')), 'failures':int(root.get('failu
         (this.#gradleCompositeProject && this.#testWorkflow === "discover"),
     );
     const source = "gradle/library/src/main/java/pkg/Greeter.java";
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     const contextPanel = this.browser().$('[aria-label="Java project context"]');
     await this.browser().waitUntil(
       async () =>
@@ -33273,7 +33655,7 @@ print(json.dumps({'tests':int(root.get('tests')), 'failures':int(root.get('failu
   }
   async authorizeGradleImportForJdtLs() {
     if (this.#executionTool !== "gradle") return;
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     const details = this.panel().$(".//details[summary='Gradle settings']");
     if ((await details.getAttribute("open")) === null) await details.$("summary").click();
     const authorization = this.browser().$("button=Allow JDT LS Gradle import for this session");
@@ -33387,7 +33769,7 @@ print(json.dumps({'tests':int(root.get('tests')), 'failures':int(root.get('failu
   }
   async synchronizeContextAfterTestRepairWhenNeeded() {
     if (this.#executionTool !== "gradle") return false;
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     await this.synchronizeGradle(true);
     // A stale in-flight semantic query can retire the SDK session and its evaluated
     // model after a save. The person must explicitly authorize reevaluation again.
@@ -33397,7 +33779,7 @@ print(json.dumps({'tests':int(root.get('tests')), 'failures':int(root.get('failu
     return needsEvaluation;
   }
   async rerunSynchronizedFailedTest(entry: "panel" | "commands" = "panel") {
-    await this.browser().$('[role="tab"][aria-label="Java Run"]').click();
+    await this.browser().$('[role="tab"][aria-label="Run"]').click();
     await this.changeVisibleTestSettings();
     if (entry === "commands") {
       await this.invokeConfiguredExecutionCommand("Rerun failed Java tests");
@@ -34148,7 +34530,7 @@ print(json.dumps({'tests':int(root.get('tests')), 'failures':int(root.get('failu
     );
   }
   private async configureGradleEvaluation(executable: string, userHome: string) {
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     const details = this.panel().$(".//details[summary='Gradle settings']");
     if ((await details.getAttribute("open")) === null) await details.$("summary").click();
     await this.fill('input[placeholder="Absolute Gradle or wrapper executable"]', executable);
@@ -34564,7 +34946,7 @@ print(json.dumps({'tests':int(root.get('tests')), 'failures':int(root.get('failu
     this.#proof.realMavenBuild = true;
   }
   async startMavenJpmsV5NamedModuleDebug() {
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     await this.panel().waitForDisplayed({ timeout: 5000 });
     await this.synchronizeMaven();
     await this.assertMavenJpmsV5Context();
@@ -34596,7 +34978,7 @@ print(json.dumps({'tests':int(root.get('tests')), 'failures':int(root.get('failu
   }
   async assertGradleCompositeProjectContext() {
     assert.equal(this.#gradleCompositeProject, true);
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     const panel = this.panel();
     const modules = panel.$('select[aria-label="Module and source set"]');
     const labels = await (
@@ -34637,7 +35019,7 @@ print(json.dumps({'tests':int(root.get('tests')), 'failures':int(root.get('failu
     await this.assertGradleCompositeExecutionIdentity();
   }
   async assertGradleCompositeExecutionIdentity() {
-    await this.browser().$('[role="tab"][aria-label="Java Run"]').click();
+    await this.browser().$('[role="tab"][aria-label="Run"]').click();
     const execution = this.executionPanel();
     const executionModules = execution.$("label=Synchronized module and source set").$("select");
     const options = await executionModules.$$("option").getElements();
@@ -34935,12 +35317,12 @@ print(json.dumps({'tests':int(root.get('tests')), 'failures':int(root.get('failu
     await this.startLanguageServiceWithSdk(this.#sdk);
     this.#proof.projectLanguageServiceReadyBeforeContextSync = true;
     await this.assertDraft();
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
   }
   async startExecutionLanguageService() {
     await this.startLanguageServiceWithSdk(this.executionSdk(), true);
     await this.assertSavedExecutionDraft();
-    await this.browser().$('[role="tab"][aria-label="Java Run"]').click();
+    await this.browser().$('[role="tab"][aria-label="Run"]').click();
   }
   private async startLanguageServiceWithSdk(sdkHome: string, restartCurrentSession = false) {
     const configuredHome = process.env.IDE_JDTLS_HOME;
@@ -34953,11 +35335,11 @@ print(json.dumps({'tests':int(root.get('tests')), 'failures':int(root.get('failu
       configuredHome,
       "The native IDE did not inherit the configured Eclipse JDT LS installation.",
     );
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     const sdkInput = 'input[placeholder="Full JDK directory"]';
     if ((await this.panel().$(sdkInput).getValue()) !== sdkHome)
       await this.fill(sdkInput, sdkHome);
-    await this.browser().$('[role="tab"][aria-label="Java Intelligence"]').click();
+    await this.browser().$('[role="tab"][aria-label="Navigation"]').click();
     const languagePanel = this.languagePanel();
     await languagePanel.waitForDisplayed({ timeout: 5000 });
     const lifecycle = languagePanel.$(
@@ -35071,7 +35453,7 @@ print(json.dumps({'tests':int(root.get('tests')), 'failures':int(root.get('failu
     await this.assertInputs();
   }
   async changeSdkAndNavigate() {
-    const intelligenceTab = this.browser().$('[role="tab"][aria-label="Java Intelligence"]');
+    const intelligenceTab = this.browser().$('[role="tab"][aria-label="Navigation"]');
     await intelligenceTab.waitForDisplayed({ timeout: 5000 });
     await intelligenceTab.click();
     const languagePanel = this.languagePanel();
@@ -35086,7 +35468,7 @@ print(json.dumps({'tests':int(root.get('tests')), 'failures':int(root.get('failu
     );
     const initialGeneration = this.languageServiceGeneration(await languagePanel.getText());
 
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     await this.surface().tab(SOURCE).click();
     await this.surface().focus(SOURCE);
     await this.browser().keys(["Control", "Home"]);
@@ -35117,7 +35499,7 @@ print(json.dumps({'tests':int(root.get('tests')), 'failures':int(root.get('failu
     );
     this.#proof.projectJdkSwitchRestartedLanguageService = true;
 
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     await this.surface().tab(SOURCE).click();
     await this.browser()
       .$(".editor-opening-placeholder")
@@ -35718,7 +36100,7 @@ print(json.dumps({'tests':int(root.get('tests')), 'failures':int(root.get('failu
     if (this.#extractParameterFixture)
       return "maven/app/src/main/java/pkg/ExtractParameterFixture.java";
     if (this.#extractFieldFixture) return "maven/app/src/main/java/pkg/ExtractFieldFixture.java";
-    if (this.#inlineRefactoringFixture) return "maven/app/src/main/java/pkg/InlineFixture.java";
+    if (this.#inlineRefactoringFixture) return `${this.#executionTool}/app/src/main/java/pkg/InlineFixture.java`;
     if (this.#parameterObjectFixture) return "maven/app/src/main/java/pkg/ParameterObjectFixture.java";
     if (this.#extractDelegateFixture) return `${this.#executionTool}/app/src/main/java/pkg/ExtractDelegateFixture.java`;
     if (this.#extractSuperclassFixture)
@@ -35848,9 +36230,10 @@ print(json.dumps({'tests':int(root.get('tests')), 'failures':int(root.get('failu
     await this.surface().assertDirty(source, false);
     assert.equal(await readFile(this.file(source), "utf8"), this.originalSource(source));
   }
-  private async assertInputs({ allowSavedExecutionSource = false } = {}) {
+  private async assertInputs({ allowSavedExecutionSource = false, allowChangedCleanupPreferences = false } = {}) {
     for (const [file, text] of this.#inputs) {
       if (allowSavedExecutionSource && file === this.executionSource()) continue;
+      if (allowChangedCleanupPreferences && file === `${this.#executionTool}/${SDK_CLEANUP_MODULE_PREFERENCES}`) continue;
       assert.equal(await readFile(this.file(file), "utf8"), text, `Project input changed: ${file}`);
     }
   }

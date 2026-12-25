@@ -10,6 +10,7 @@ import path from "node:path";
 import { remote } from "webdriverio";
 import { nativeFileExplorerDisplayed } from "./native-file-explorer-readiness.js";
 import { signalDriverProcessGroup } from "./native-driver-process.js";
+import { linuxChildProcessIds } from "./linux-process-tree.mjs";
 import {
   nativeStartupDomObservation,
   recordNativeStartupObservation,
@@ -52,15 +53,7 @@ async function port(): Promise<number> {
   });
 }
 async function children(pid: number): Promise<number[]> {
-  try {
-    return (await readFile(`/proc/${pid}/task/${pid}/children`, "utf8"))
-      .trim()
-      .split(/\s+/)
-      .filter(Boolean)
-      .map(Number);
-  } catch {
-    return [];
-  }
+  return linuxChildProcessIds(pid);
 }
 async function appImageDesktopDescendant(
   appImagePid: number,
@@ -117,9 +110,47 @@ export async function ownedApplicationDescendant(
   return undefined;
 }
 
-/** An owned Linux release/no-bundle GUI process. No mocked IPC or private editor APIs. */
+/** Request a real window close only for the verified application process. */
+export async function requestOwnedNativeWindowClose(identity: OwnedApplicationIdentity): Promise<void> {
+  const observed = await captureOwnedApplication(identity.pid, identity);
+  assert.equal(observed.startTime, identity.startTime, "owned application identity changed");
+  if (process.env.IDE_STORY_NATIVE_GUI_DISPLAY_BACKEND === "wayland") {
+    const socket = requiredPath("WAYLAND_DISPLAY");
+    const environment = (await readFile(`/proc/${identity.pid}/environ`, "utf8")).split("\0");
+    assert.ok(environment.includes(`WAYLAND_DISPLAY=${socket}`));
+    assert.ok(!environment.some(value => value.startsWith("DISPLAY=") || value === "GDK_BACKEND=x11"));
+    const name = `ide-close-${randomUUID()}`;
+    const script = path.join(requiredPath("IDE_STORY_NATIVE_GUI_ARTIFACT_PATH"), `${name}.js`);
+    await writeFile(script, `
+      const windows = workspace.windowList().filter((window) => window.pid === ${identity.pid} && window.closeable);
+      if (windows.length !== 1) throw new Error("Expected one closeable IDE window for the owned process");
+      windows[0].closeWindow();
+    `, { flag: "wx" });
+    const qdbus = requiredPath("IDE_STORY_NATIVE_GUI_QDBUS6_PATH");
+    const call = (...args: string[]) => promisify(execFile)(qdbus, ["org.kde.KWin", ...args], {
+      encoding: "utf8", timeout: 5_000, maxBuffer: 16 * 1024,
+    });
+    const { stdout } = await call("/Scripting", "org.kde.kwin.Scripting.loadScript", script, name);
+    const scriptId = stdout.trim();
+    assert.match(scriptId, /^\d+$/u);
+    try {
+      await call(`/Scripting/Script${scriptId}`, "run");
+    } finally {
+      await call("/Scripting", "org.kde.kwin.Scripting.unloadScript", name);
+    }
+    return;
+  }
+  const script = fileURLToPath(new URL("./native-x11-close.py", import.meta.url));
+  const { stdout } = await promisify(execFile)("/usr/bin/python3", [script, String(identity.pid)],
+    { encoding: "utf8", timeout: 3_000, maxBuffer: 16 * 1024 });
+  const result = JSON.parse(stdout) as { windowId: number; closeRequested: boolean };
+  assert.ok(Number.isSafeInteger(result.windowId) && result.windowId > 0);
+  assert.equal(result.closeRequested, true);
+}
+
+/** An owned Linux desktop GUI process driven without mocked IPC. */
 export class NativeDesktopApplication {
-  readonly #applicationPath = requiredPath("IDE_STORY_NATIVE_GUI_APPLICATION_PATH");
+  readonly #applicationPath: string;
   readonly #driverPath = requiredPath("IDE_STORY_NATIVE_GUI_TAURI_DRIVER_PATH");
   readonly #webKitPath = requiredPath("IDE_STORY_NATIVE_GUI_WEBKIT_WEBDRIVER_PATH");
   readonly #sandbox = requiredPath("IDE_STORY_NATIVE_GUI_SANDBOX_PATH");
@@ -134,7 +165,12 @@ export class NativeDesktopApplication {
   #forced = false;
   #nativeCloseRequests = 0;
 
-  constructor(private readonly driverCommandPrefix: readonly string[] = []) {}
+  constructor(
+    private readonly driverCommandPrefix: readonly string[] = [],
+    applicationPath = requiredPath("IDE_STORY_NATIVE_GUI_APPLICATION_PATH"),
+  ) {
+    this.#applicationPath = applicationPath;
+  }
 
   browser(): Awaited<ReturnType<typeof remote>> {
     assert.ok(this.#browser, "native browser session is unavailable");
@@ -335,14 +371,22 @@ export class NativeDesktopApplication {
     );
     return observed;
   }
-  /** Drive the owned native export chooser with X11 keys, confined to this test sandbox. */
+  /** Drive an owned native chooser on the test sandbox's display. */
+  async chooseWorkspaceFolder(destination: string | null) {
+    return this.chooseOwnedPath(destination, false, "folder");
+  }
+  async chooseCloneParentFolder(destination: string | null) {
+    return this.chooseOwnedPath(destination, false, "clone-parent");
+  }
   async chooseSqlResultExport(destination: string | null, replaceExisting = false) {
-    return this.chooseOwnedExport(destination, replaceExisting, "sql");
+    return this.chooseOwnedPath(destination, replaceExisting, "sql");
   }
   async chooseHttpCollectionExport(destination: string | null, replaceExisting = false) {
-    return this.chooseOwnedExport(destination, replaceExisting, "http");
+    return this.chooseOwnedPath(destination, replaceExisting, "http");
   }
-  private async chooseOwnedExport(destination: string | null, replaceExisting: boolean, kind: "http" | "sql") {
+  private async chooseOwnedPath(
+    destination: string | null, replaceExisting: boolean, kind: "folder" | "clone-parent" | "http" | "sql",
+  ) {
     await this.assertRunning();
     if (destination !== null) {
       const relative = path.relative(this.#sandbox, destination);
@@ -353,7 +397,11 @@ export class NativeDesktopApplication {
           !relative.startsWith(`..${path.sep}`),
       );
     }
-    const script = fileURLToPath(new URL("./native-x11-save-dialog.py", import.meta.url));
+    const wayland = process.env.IDE_STORY_NATIVE_GUI_DISPLAY_BACKEND === "wayland";
+    const script = fileURLToPath(new URL(
+      wayland ? "./native-wayland-save-dialog.py" : "./native-x11-save-dialog.py",
+      import.meta.url,
+    ));
     const { stdout } = await promisify(execFile)(
       "/usr/bin/python3",
       [
@@ -367,12 +415,18 @@ export class NativeDesktopApplication {
         encoding: "utf8",
         timeout: 18000,
         maxBuffer: 8192,
-        env: { ...process.env, GDK_BACKEND: "x11" },
+        env: { ...process.env, GDK_BACKEND: wayland ? "wayland" : "x11" },
       },
     );
     const proof = JSON.parse(stdout);
     assert.equal(proof.ownerPid, this.#identity!.pid);
-    assert.equal(proof.title, kind === "sql" ? "Export captured SQL result (plain text)" : "Export HTTP collections (plain text)");
+    const titles = {
+      folder: "Open Workspace Folder",
+      "clone-parent": "Select a parent folder for the cloned repository",
+      http: "Export HTTP collections (plain text)",
+      sql: "Export captured SQL result (plain text)",
+    };
+    assert.equal(proof.title, titles[kind]);
     assert.equal(proof.cancelled, destination === null);
     return proof as {
       ownerPid: number;
@@ -383,47 +437,8 @@ export class NativeDesktopApplication {
   }
   async requestNativeWindowClose(): Promise<void> {
     await this.assertRunning();
-    if (process.env.IDE_STORY_NATIVE_GUI_DISPLAY_BACKEND === "wayland") {
-      await this.requestKwinWindowClose();
-      this.#nativeCloseRequests += 1;
-      return;
-    }
-    const script = fileURLToPath(new URL("./native-x11-close.py", import.meta.url));
-    const { stdout } = await promisify(execFile)(
-      "/usr/bin/python3",
-      [script, String(this.#identity!.pid)],
-      { encoding: "utf8", timeout: 3_000, maxBuffer: 16 * 1024 },
-    );
-    const result = JSON.parse(stdout) as { windowId: number; closeRequested: boolean };
-    assert.ok(Number.isSafeInteger(result.windowId) && result.windowId > 0);
-    assert.equal(result.closeRequested, true);
+    await requestOwnedNativeWindowClose(this.#identity!);
     this.#nativeCloseRequests += 1;
-  }
-  private async requestKwinWindowClose(): Promise<void> {
-    const pid = this.#identity!.pid;
-    const socket = requiredPath("WAYLAND_DISPLAY");
-    const environment = (await readFile(`/proc/${pid}/environ`, "utf8")).split("\0");
-    assert.ok(environment.includes(`WAYLAND_DISPLAY=${socket}`));
-    assert.ok(!environment.some((value) => value.startsWith("DISPLAY=") || value === "GDK_BACKEND=x11"));
-    const name = `ide-close-${randomUUID()}`;
-    const script = path.join(requiredPath("IDE_STORY_NATIVE_GUI_ARTIFACT_PATH"), `${name}.js`);
-    await writeFile(script, `
-      const windows = workspace.windowList().filter((window) => window.pid === ${pid} && window.closeable);
-      if (windows.length !== 1) throw new Error("Expected one closeable IDE window for the owned process");
-      windows[0].closeWindow();
-    `, { flag: "wx" });
-    const qdbus = requiredPath("IDE_STORY_NATIVE_GUI_QDBUS6_PATH");
-    const call = (...args: string[]) => promisify(execFile)(qdbus, ["org.kde.KWin", ...args], {
-      encoding: "utf8", timeout: 5_000, maxBuffer: 16 * 1024,
-    });
-    const { stdout } = await call("/Scripting", "org.kde.kwin.Scripting.loadScript", script, name);
-    const scriptId = stdout.trim();
-    assert.match(scriptId, /^\d+$/u);
-    try {
-      await call(`/Scripting/Script${scriptId}`, "run");
-    } finally {
-      await call("/Scripting", "org.kde.kwin.Scripting.unloadScript", name);
-    }
   }
   async closeNativeWindow(): Promise<void> {
     await this.requestNativeWindowClose();

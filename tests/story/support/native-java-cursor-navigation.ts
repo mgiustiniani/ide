@@ -7,6 +7,10 @@ import { nativeArtifactEvidence } from "./native-artifact-evidence.js";
 import { NativeEditorSurface, textKeySequence } from "./native-editor-surface.js";
 import { NativeScenarioEnvironmentLease } from "./native-scenario-environment.js";
 import { nativeStartupDomObservation } from "./native-startup-observation.js";
+import { verifyJavaClosedOverlayNavigation } from "./native-java-closed-overlay-navigation.js";
+import {
+  cancelJavaDefinitionPreview, createDelayedJavaDefinitionLauncher, verifyDelayedJavaDefinition,
+} from "./native-java-definition-cancellation.js";
 
 export const JAVA_CURSOR_NATIVE_REQUIREMENT = "REQ-IDE-JAVA-CURSOR-NAVIGATION-NATIVE-001";
 const MAIN_PATH = "project/app/src/main/java/example/Main.java";
@@ -17,6 +21,7 @@ const GREETING_IMPL_PATH = "project/app/src/main/java/example/GreetingImpl.java"
 const MAIN =
   'package example;\npublic class Main { public int run() { String marker = "😀"; marker.length(); String greeting = new GreetingImpl().greet(); return new Helper().sum(1); } public void unused() {} }';
 const DIRTY_MAIN = MAIN.replace("sum(1)", 'sum("overlay")');
+const CANCELLATION_DRAFT = MAIN.replace("sum(1)", "sum(11)");
 const LOCAL_DRAFT = MAIN.replace("String greeting", "marker.length(); String greeting");
 const HELPER =
   "package example;\npublic class Helper extends BaseHelper { public int sum(int value) { return value + 1; } public String sum(String value) { return value; } }";
@@ -36,6 +41,7 @@ export class NativeJavaCursorNavigationSession {
   #app?: NativeDesktopApplication;
   #surface?: NativeEditorSurface;
   #jdkHome = "";
+  #definitionDelayDirectory?: string;
   #original = new Map<string, string | undefined>();
   #failureObservation: unknown;
   #proof = {
@@ -45,6 +51,7 @@ export class NativeJavaCursorNavigationSession {
     ...nativeArtifactEvidence(),
     displayBackend: process.env.IDE_STORY_NATIVE_GUI_DISPLAY_BACKEND ?? "x11",
     installedDaemon: "",
+    configuredDaemon: "",
     installedJdtls: "",
     applicationDaemon: null as string | null,
     applicationJdtls: null as string | null,
@@ -62,6 +69,8 @@ export class NativeJavaCursorNavigationSession {
     exactOverloadDefinition: false,
     exactTypeDefinition: false,
     exactImplementationMethod: false,
+    concreteImplementationFallback: false,
+    refactorKitImplementationShortcut: false,
     refactorKitImplementationsQuery: false,
     refactorKitImplementationsNavigated: false,
     workspaceSymbolQueryFocused: false,
@@ -106,11 +115,14 @@ export class NativeJavaCursorNavigationSession {
     movedCursorRetiredQuery: false,
     movedCursorRetry: false,
     dirtyBufferOverlayNavigated: false,
+    closedOverlayNavigationVerified: false,
+    staleOverlayImplementation: null as null | "refused" | "withdrawn",
+    delayedOverlayDefinition: null as null | Awaited<ReturnType<typeof verifyDelayedJavaDefinition>>,
     dirtyNativeCloseRefused: false,
     cleanExit: false,
   };
 
-  async prepare() {
+  async prepare(delayDefinition = false) {
     const configured = process.env.IDE_REAL_REFACTORKIT_DAEMON;
     assert.ok(
       configured && path.isAbsolute(configured),
@@ -158,7 +170,13 @@ export class NativeJavaCursorNavigationSession {
       "IDE_JAVA_CONTEXT_TRACE_PATH",
     ])
       this.#original.set(variable, process.env[variable]);
-    process.env.IDE_REFACTORKIT_DAEMON = daemon;
+    let daemonLauncher = daemon;
+    if (delayDefinition) {
+      this.#definitionDelayDirectory = path.join(this.#lease.runnerArtifactPath, "definition-delay");
+      await mkdir(this.#definitionDelayDirectory);
+      daemonLauncher = await createDelayedJavaDefinitionLauncher(daemon, this.#definitionDelayDirectory);
+    }
+    process.env.IDE_REFACTORKIT_DAEMON = daemonLauncher;
     process.env.IDE_ALLOW_REFACTORKIT_DAEMON_OVERRIDE = "1";
     process.env.IDE_JDTLS_HOME = jdtls;
     process.env.IDE_JAVA_HOME = jdk;
@@ -169,6 +187,7 @@ export class NativeJavaCursorNavigationSession {
     );
     this.#jdkHome = jdk;
     this.#proof.installedDaemon = daemon;
+    this.#proof.configuredDaemon = daemonLauncher;
     this.#proof.installedJdtls = jdtls;
     await this.#lease.assertConfiguredPathsConfined();
   }
@@ -193,7 +212,7 @@ export class NativeJavaCursorNavigationSession {
       (await this.#app.environmentValue("IDE_ALLOW_REFACTORKIT_DAEMON_OVERRIDE")) === "1";
     assert.equal(
       this.#proof.applicationDaemon,
-      this.#proof.installedDaemon,
+      this.#proof.configuredDaemon,
       "the native IDE did not inherit the qualified RefactorKit daemon path",
     );
     assert.equal(
@@ -209,19 +228,7 @@ export class NativeJavaCursorNavigationSession {
     await this.#app.waitForFileExplorer();
     const parts = MAIN_PATH.split("/");
     for (let index = 1; index < parts.length; index++) {
-      const directory = parts.slice(0, index).join("/");
-      const folder = this.browser().$(`[role="treeitem"][data-path="${directory}"]`);
-      await folder.waitForDisplayed({ timeout: 5_000 });
-      await folder.scrollIntoView({ block: "center", inline: "nearest" });
-      await folder.waitForClickable({ timeout: 5_000 });
-      await folder.waitForStable({ timeout: 5_000 });
-      if ((await folder.getAttribute("aria-expanded")) === "false") {
-        await folder.click();
-        await this.browser().waitUntil(
-          async () => (await folder.getAttribute("aria-expanded")) === "true",
-          { timeout: 5_000, timeoutMsg: `The file tree did not expand ${directory}` },
-        );
-      }
+      await this.surface().activateTreeItem(parts.slice(0, index).join("/"), "aria-expanded");
     }
     await this.surface().open(MAIN_PATH, MAIN);
     await this.browser().waitUntil(
@@ -239,11 +246,23 @@ export class NativeJavaCursorNavigationSession {
         }),
       { timeout: 5_000, timeoutMsg: "the Java editor did not fill its available pane" },
     );
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.synchronizeProject();
+    await this.startLanguageService();
+    await this.browser().$('[role="tab"][aria-label="Files"]').click();
+  }
+  private async synchronizeProject() {
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     const projectPanel = this.browser().$('section[aria-label="Java project context"]');
-    await projectPanel.$('input[placeholder="Workspace root"]').setValue("project");
-    await projectPanel.$('input[placeholder="Full JDK directory"]').setValue(this.#jdkHome);
-    await projectPanel.$("button=Synchronize project").click();
+    for (const [placeholder, value] of [["Workspace root", "project"], ["Full JDK directory", this.#jdkHome]]) {
+      const input = projectPanel.$(`input[placeholder="${placeholder}"]`);
+      if (await input.getValue() !== value) {
+        await input.waitForEnabled({ timeout: 60_000 });
+        await input.setValue(value);
+      }
+    }
+    const synchronize = projectPanel.$("button=Synchronize project");
+    await synchronize.waitForEnabled({ timeout: 60_000 });
+    await synchronize.click();
     await this.browser().waitUntil(
       async () =>
         (await projectPanel.getText()).includes("Effective Java project context synchronized."),
@@ -253,7 +272,9 @@ export class NativeJavaCursorNavigationSession {
         timeoutMsg: "the native Java Project panel did not synchronize the Maven fixture",
       },
     );
-    await this.browser().$('[role="tab"][aria-label="Java Intelligence"]').click();
+  }
+  private async startLanguageService() {
+    await this.browser().$('[role="tab"][aria-label="Navigation"]').click();
     const languagePanel = this.browser().$('section[aria-label="Java intelligence"]');
     const lifecycle = languagePanel.$(
       '[role="status"][aria-label="Eclipse JDT LS lifecycle status"]',
@@ -286,7 +307,6 @@ export class NativeJavaCursorNavigationSession {
         timeoutMsg: "Java Intelligence did not report the selected project JDK",
       },
     );
-    await this.browser().$('[role="tab"][aria-label="Files"]').click();
   }
   async definition() {
     await this.positionCall();
@@ -353,7 +373,7 @@ export class NativeJavaCursorNavigationSession {
       },
       {
         timeout: 5_000,
-        timeoutMsg: "the native cursor did not reach the Java interface method call",
+        timeoutMsg: "the native cursor did not reach the concrete Java method call",
       },
     );
     this.#proof.implementationSemanticsReady = await this.browser().execute(
@@ -527,11 +547,34 @@ export class NativeJavaCursorNavigationSession {
     assert.ok(providerTrace, "Ctrl+F12 did not invoke Monaco's Java implementation provider");
   }
   async assertImplementation() {
+    await this.assertImplementationTarget();
+    await this.assertImplementationQuery(MAIN_PATH, 0);
+    const trace = await this.browser().execute(() =>
+      JSON.parse(document.documentElement.getAttribute("data-native-java-implementation-provider-trace") ?? "{}"));
+    assert.equal(trace.provider, "JDT LS");
+    assert.equal(trace.afterRefactorKitEmpty, true);
+    assert.equal(trace.locationCount, 1);
+    this.#proof.concreteImplementationFallback = true;
+  }
+  async implementationFromInterface() {
+    await this.positionInterfaceMethod();
+    await this.browser().keys(["Control", "F12"]);
+  }
+  async assertImplementationFromInterface() {
+    await this.assertImplementationTarget();
+    await this.assertImplementationQuery(GREETING_PATH, 1);
+    const trace = await this.browser().execute(() =>
+      JSON.parse(document.documentElement.getAttribute("data-native-java-implementation-provider-trace") ?? "{}"));
+    assert.equal(trace.provider, "RefactorKit");
+    this.#proof.refactorKitImplementationShortcut = true;
+    this.#proof.exactImplementationMethod = true;
+  }
+  private async assertImplementationTarget() {
     const implementationTab = this.surface().tab(GREETING_IMPL_PATH);
-    await implementationTab.waitForDisplayed({ timeout: 20_000 });
     await this.browser().waitUntil(
-      async () => (await implementationTab.getAttribute("aria-selected")) === "true",
-      { timeout: 5_000, timeoutMsg: "Go to Implementation did not open the workspace method" },
+      async () => await implementationTab.isDisplayed() &&
+        (await implementationTab.getAttribute("aria-selected")) === "true",
+      { timeout: 20_000, timeoutMsg: "Go to Implementation did not open the workspace method" },
     );
     await this.surface().assertBuffer(GREETING_IMPL_PATH, GREETING_IMPL);
     const implementationPosition = this.browser().$('[data-testid="editor-cursor-position"]');
@@ -545,16 +588,36 @@ export class NativeJavaCursorNavigationSession {
         timeoutMsg: "Go to Implementation did not reveal the exact method declaration",
       },
     );
-    this.#proof.exactImplementationMethod = true;
   }
-  async refactorKitImplementations() {
+  private async assertImplementationQuery(source: string, count: number) {
+    const trace = process.env.IDE_JAVA_CONTEXT_TRACE_PATH;
+    assert.ok(trace);
+    const rows = (await readFile(trace, "utf8")).trim().split("\n").map(line => JSON.parse(line));
+    const queries = rows.filter(row => row.event === "refactorkit.daemon.rpc.request" &&
+      row.details.method === "intelligence.query" && row.details.params.kind === "implementations" &&
+      row.details.params.path === source.slice("project/".length));
+    assert.equal(queries.length, 1, "Ctrl+F12 did not issue exactly one RefactorKit implementations query.");
+    const query = queries[0].details;
+    assert.equal(query.params.sourceAuthority.kind, "saved-snapshot");
+    const result = rows.find(row => row.event === "refactorkit.daemon.rpc.response" &&
+      row.details.method === "intelligence.query" && row.details.requestId === query.requestId)?.details.response.result;
+    assert.equal(result?.status, "ready");
+    assert.equal(result.snapshotHash, query.params.expectedSnapshotHash);
+    assert.equal(result.contextHash, query.params.javaContext.expectedContextHash);
+    assert.equal(result.returned, count);
+    if (count === 0) {
+      assert.equal(result.total, 0);
+      assert.equal(result.complete, true);
+      assert.equal(result.warningCount, 0);
+    } else {
+      assert.deepEqual(result.items.map((item: { symbol: { location: { path: string } } }) => item.symbol.location.path),
+        [GREETING_IMPL_PATH.slice("project/".length)]);
+    }
+  }
+  private async positionInterfaceMethod() {
     const parts = GREETING_PATH.split("/");
     for (let index = 1; index < parts.length; index++) {
-      const folder = this.browser().$(
-        `[role="treeitem"][data-path="${parts.slice(0, index).join("/")}"]`,
-      );
-      await folder.waitForDisplayed({ timeout: 5_000 });
-      if ((await folder.getAttribute("aria-expanded")) === "false") await folder.click();
+      await this.surface().activateTreeItem(parts.slice(0, index).join("/"), "aria-expanded");
     }
     const greetingItem = this.browser().$(`[role="treeitem"][data-path="${GREETING_PATH}"]`);
     await greetingItem.scrollIntoView();
@@ -566,7 +629,10 @@ export class NativeJavaCursorNavigationSession {
       GREETING,
       GREETING_PATH,
     );
-    await this.browser().$('[role="tab"][aria-label="Java Intelligence"]').click();
+  }
+  async refactorKitImplementations() {
+    await this.positionInterfaceMethod();
+    await this.browser().$('[role="tab"][aria-label="Navigation"]').click();
     const panel = this.browser().$('section[aria-label="Java intelligence"]');
     const implementations = panel.$("button=Implementations (RefactorKit)");
     await this.browser().waitUntil(() => implementations.isEnabled(), {
@@ -1068,7 +1134,7 @@ export class NativeJavaCursorNavigationSession {
         ),
       };
     });
-    await this.browser().$('[role="tab"][aria-label="Java Intelligence"]').click();
+    await this.browser().$('[role="tab"][aria-label="Navigation"]').click();
     await this.surface().tab(MAIN_PATH).click();
     await this.surface().focus(MAIN_PATH);
     await this.browser().keys(["Control", "Home"]);
@@ -1153,7 +1219,7 @@ export class NativeJavaCursorNavigationSession {
     this.#proof.callSiteNavigated = true;
   }
   async checkEmptyUsages() {
-    await this.browser().$('[role="tab"][aria-label="Java Intelligence"]').click();
+    await this.browser().$('[role="tab"][aria-label="Navigation"]').click();
     const incomplete = "No usages were returned; coverage is incomplete.";
     const unused = process.env.IDE_STORY_EXPECT_JAVA_EMPTY_COMPLETE === "1"
       ? "No workspace usages were found."
@@ -1273,6 +1339,57 @@ export class NativeJavaCursorNavigationSession {
   async close() {
     await this.surface().tab(MAIN_PATH).click();
     await this.surface().discardUsingDisk(MAIN_PATH, MAIN, { expectedBuffer: DIRTY_MAIN });
+    await this.#app!.closeNativeWindow();
+  }
+  async closedOverlayNavigation() {
+    this.#proof.staleOverlayImplementation = await verifyJavaClosedOverlayNavigation({
+      browser: this.browser(),
+      surface: this.surface(),
+      file: file => this.file(file),
+      position: (source, token) => this.positionToken(
+        token, "java-overlay-position", source.text, source.path, true,
+      ),
+      assertCursor: (source, token) => this.assertCursorAt(
+        source.path, source.text, source.text.indexOf(token), GREETING_IMPL,
+      ),
+      synchronize: () => this.synchronizeProject(),
+    }, {
+      main: { path: MAIN_PATH, text: MAIN },
+      superclass: { path: BASE_PATH, text: BASE },
+      contract: { path: GREETING_PATH, text: GREETING },
+      implementation: { path: GREETING_IMPL_PATH, text: GREETING_IMPL },
+    });
+    this.#proof.closedOverlayNavigationVerified = true;
+    await this.#app!.closeNativeWindow();
+  }
+  async cancelOverlayDefinition() {
+    const directory = this.#definitionDelayDirectory;
+    assert.ok(directory);
+    const parts = HELPER_PATH.split("/");
+    for (let index = 1; index < parts.length; index++) {
+      await this.surface().activateTreeItem(parts.slice(0, index).join("/"), "aria-expanded");
+    }
+    await this.surface().open(HELPER_PATH, HELPER);
+    await this.positionToken("1);", "java-definition-draft-position", MAIN, MAIN_PATH, true);
+    try {
+      await this.browser().performActions([{ type: "key", id: "java-definition-draft", actions: textKeySequence("1") }]);
+    } finally {
+      await this.browser().releaseActions();
+    }
+    await this.surface().assertBuffer(MAIN_PATH, CANCELLATION_DRAFT);
+    await this.surface().assertDirty(MAIN_PATH, true);
+    await this.positionToken("sum(11)", "java-cancel-definition-position", CANCELLATION_DRAFT, MAIN_PATH, true);
+    await cancelJavaDefinitionPreview(this.browser(), directory, "sum", async () => {
+      await this.surface().tab(HELPER_PATH).click();
+      await this.surface().assertBuffer(HELPER_PATH, HELPER);
+    });
+    await this.positionToken("sum(11)", "java-explicit-definition-position", CANCELLATION_DRAFT, MAIN_PATH, true);
+    await this.browser().keys("F12");
+    this.#proof.delayedOverlayDefinition = await verifyDelayedJavaDefinition(this.browser(), directory);
+    await this.assertCursorAt(HELPER_PATH, HELPER, HELPER.indexOf("sum(int"));
+    await this.surface().tab(MAIN_PATH).click();
+    await this.surface().assertDirty(MAIN_PATH, true);
+    await this.surface().discardUsingDisk(MAIN_PATH, MAIN, { expectedBuffer: CANCELLATION_DRAFT });
     await this.#app!.closeNativeWindow();
   }
   async requestDirtyClose() {
@@ -1445,7 +1562,7 @@ export class NativeJavaCursorNavigationSession {
   private async positionCall() {
     await this.positionToken("sum(1)", "java-cursor-position");
   }
-  private async positionToken(token: string, actionId: string, content = MAIN, file = MAIN_PATH) {
+  private async positionToken(token: string, actionId: string, content = MAIN, file = MAIN_PATH, twoLineFixture = false) {
     const sourceTab = this.surface().tab(file);
     await sourceTab.waitForDisplayed({ timeout: 5_000 });
     if ((await sourceTab.getAttribute("aria-selected")) !== "true") await sourceTab.click();
@@ -1463,8 +1580,13 @@ export class NativeJavaCursorNavigationSession {
       },
     );
     await this.surface().focus(file);
-    await this.browser().keys(["Control", "Home"]);
+    // Holding Ctrl over source may start a separate Monaco link-definition request.
+    if (twoLineFixture) {
+      await this.browser().keys("Home");
+      await this.browser().keys("ArrowUp");
+    } else await this.browser().keys(["Control", "Home"]);
     await this.browser().keys("ArrowDown");
+    if (twoLineFixture) await this.browser().keys("Home");
     const lines = content.split("\n");
     const line = lines[1] ?? "";
     // Real cursor movement traverses Unicode code points; Monaco reports UTF-16 columns.
@@ -1496,7 +1618,7 @@ export class NativeJavaCursorNavigationSession {
       },
     );
   }
-  private async assertCursorAt(file: string, content: string, offset: number) {
+  private async assertCursorAt(file: string, content: string, offset: number, saved = content) {
     const line = content.slice(0, offset).split("\n").length;
     const lineStart = content.lastIndexOf("\n", offset - 1) + 1;
     const column = offset - lineStart + 1;
@@ -1515,6 +1637,6 @@ export class NativeJavaCursorNavigationSession {
       },
     );
     assert.equal(await this.surface().renderedText({ file }), content);
-    assert.equal(await readFile(this.file(file), "utf8"), content);
+    assert.equal(await readFile(this.file(file), "utf8"), saved);
   }
 }

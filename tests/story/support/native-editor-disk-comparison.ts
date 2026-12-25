@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { access, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { NativeDesktopApplication } from "./native-desktop-application.js";
+import { nativeArtifactEvidence } from "./native-artifact-evidence.js";
 import { NativeEditorSurface } from "./native-editor-surface.js";
 import { NativeEditorCheckpointJournal } from "./native-editor-checkpoint-journal.js";
 import { NativeScenarioEnvironmentLease } from "./native-scenario-environment.js";
@@ -37,8 +38,7 @@ export class NativeEditorDiskComparisonSession {
     requirement: DISK_COMPARISON_REQUIREMENT,
     nativeGui: true,
     e2e: true,
-    packagedApplication: false,
-    artifactKind: "release-no-bundle",
+    ...nativeArtifactEvidence(),
     cancelledWithoutMutation: false,
     staleAfterSaveRefused: false,
     cancelDidNotAdvanceBaseline: false,
@@ -106,9 +106,10 @@ export class NativeEditorDiskComparisonSession {
   }
   async refuseStaleReview(): Promise<void> {
     await this.button("Discard buffer edits and use disk version").click();
-    await this.surface().assertAlert(
-      "The buffer or its save baseline changed. Compare again; no edits were discarded.",
-    );
+    await this.browser().waitUntil(async () =>
+      (await this.dialog().$('[role="alert"]').getText()) ===
+        "The buffer or its save baseline changed. Compare again; no edits were discarded.",
+    { timeout: 5_000, timeoutMsg: "The stale result was not announced inside disk comparison." });
     await this.assertBuffers(DRAFT, false);
     await this.assertSources();
     assert.equal(await this.dialog().isDisplayed(), true);

@@ -140,7 +140,7 @@ export interface UseRefactorKitSymbolNavigationControllerDependencies {
   workspaceGeneration: number;
   getWorkspaceContext(): SemanticNavigationWorkspaceContext;
   getRelevantBuffers(): readonly SemanticNavigationEditorBuffer[];
-  navigateToPoint(filePath: string, point: EditorPoint): Promise<void>;
+  navigateToPoint(filePath: string, point: EditorPoint, isCurrent: () => boolean): Promise<boolean>;
 }
 
 /** The controller factory loaded dynamically from the production controller module. */
@@ -1141,8 +1141,10 @@ export class RefactorKitJavaNavigationStorySession {
       workspaceGeneration: 1,
       getWorkspaceContext: () => ({ ...context }),
       getRelevantBuffers: () => [],
-      navigateToPoint: async (filePath, point) => {
+      navigateToPoint: async (filePath, point, isCurrent) => {
+        if (!isCurrent()) return false;
         this.#navigations.push({ filePath, point: { ...point } });
+        return true;
       },
     };
     this.#deps = deps;

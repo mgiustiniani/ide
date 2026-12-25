@@ -280,7 +280,7 @@ export class NativeJavaGitBranchWorkflow {
       await surface.assertBuffer(this.source, expected);
       await surface.assertDirty(this.source, false);
       assert.equal(await readFile(this.file(this.source), "utf8"), expected);
-      await browser.$('[role="tab"][aria-label="Java Project"]').click();
+      await browser.$('[role="tab"][aria-label="Project"]').click();
       assert(!(await context().getText()).includes("Effective project context"));
       assert.equal(await context().$("button=Resolve source ownership").isExisting(), false);
       assert.equal(
@@ -315,7 +315,7 @@ export class NativeJavaGitBranchWorkflow {
     await inspectExtra();
     await dependencies.runTests();
     this.proof.synchronizedTestsPassed = true;
-    await browser.$('[role="tab"][aria-label="Java Project"]').click();
+    await browser.$('[role="tab"][aria-label="Project"]').click();
     await dependencies.synchronize();
     assert((await context().getText()).includes("Effective project context"));
     assert((await context().getText()).includes("branch-extra"));
@@ -450,7 +450,7 @@ export class NativeJavaGitBranchWorkflow {
       await surface.assertBuffer(this.source, expected, "clipboard");
       await surface.assertDirty(this.source, false);
       assert.equal(await readFile(this.file(this.source), "utf8"), expected);
-      await browser.$('[role="tab"][aria-label="Java Project"]').click();
+      await browser.$('[role="tab"][aria-label="Project"]').click();
       assert(!(await context().getText()).includes("Effective project context"));
       assert.equal(await context().$("button=Resolve source ownership").isExisting(), false);
       assert.equal(
@@ -528,7 +528,7 @@ export class NativeJavaGitBranchWorkflow {
     await git().$("button=Stage reviewed saved file").waitForEnabled({ timeout: 5000 });
     await git().$("button=Stage reviewed saved file").click();
     await idle();
-    await browser.$('[role="tab"][aria-label="Java Project"]').click();
+    await browser.$('[role="tab"][aria-label="Project"]').click();
     await dependencies.synchronize();
     await this.inspectExtra(dependencies);
     this.rebaseProof.resolvedContextAvailableBeforeContinue = true;

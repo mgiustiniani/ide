@@ -101,7 +101,7 @@ public class AnswerTest {
     await this.app.launch();
     await this.app.waitForFileExplorer();
     const browser = this.app.browser();
-    await browser.$('[role="tab"][aria-label="Java Project"]').click();
+    await browser.$('[role="tab"][aria-label="Project"]').click();
     const project = browser.$('section[aria-label="Java project context"]');
     await project.waitForDisplayed();
     await pasteNativeText(this.app, project.$("#java-project-directory"), directory);
@@ -224,7 +224,7 @@ public class AnswerTest {
       await assert.rejects(readdir(this.file(`${module}/target`)), { code: "ENOENT" });
     }
 
-    await browser.$('[role="tab"][aria-label="Java Run"]').click();
+    await browser.$('[role="tab"][aria-label="Run"]').click();
     const execution = browser.$('section[aria-label="Java execution"]');
     const synchronized = execution.$("label=Synchronized module and source set").$("select");
     await synchronized.waitForDisplayed();

@@ -2,13 +2,16 @@
 Business Need: Navigate Java bindings from the cursor in the real desktop editor
   A Java developer needs workspace-symbol search, definitions and references for the selected expression, including overloaded methods and UTF-16 positions.
   The native Linux profiles use a configured RefactorKit daemon and a two-module Maven reactor where app depends on core.
-  The scenario runs the saved-source F12 definition before RefactorKit's separate implementations query and verifies both under one selected project context. It also covers one immutable dirty-buffer overlay. Dependency sources, broader effective-project synchronization and other operating systems have separate acceptance criteria.
+  The scenario uses RefactorKit for the editor's saved-source F12 definition and Ctrl+F12 implementation under one selected project context. It also verifies the separate Java Intelligence implementations list and an immutable dirty-buffer overlay. Dependency sources, broader effective-project synchronization and other operating systems have separate acceptance criteria.
+  The closed-overlay scenario resolves four navigation operations against three unsaved Java buffers. An external write after the implementations query must revoke its result before navigation and preserve the draft and the new disk bytes. The person synchronizes again after the fixture restores its saved base, then opens the implementation from the list and with Ctrl+F12.
 
   Scenario: Resolve an overloaded method, open its references and preserve a dirty-buffer overlay
     Given the native Java cursor GUI has an isolated two-module Maven reactor and installed RefactorKit and JDT LS tools
     When the production editor opens the Java call after an astral Unicode character
-    And the person requests an implementation for the Java interface method
-    Then the native editor opens its workspace method implementation
+    When the person presses Ctrl+F12 on the concrete Java method call
+    Then the editor opens the concrete method with JDT LS after the verified empty RefactorKit search
+    When the person presses Ctrl+F12 on the Java interface declaration
+    Then the editor opens the concrete workspace implementation from RefactorKit
     When the person requests F12 at the overloaded method call
     Then the native editor opens the integer overload at its exact declaration position
     When the person opens Go to Type Definition on the Java constructor type
@@ -38,4 +41,18 @@ Business Need: Navigate Java bindings from the cursor in the real desktop editor
     When the person requests native window close with the unsaved Java edit
     Then the window stays open with the Java edit still unsaved
     When the person discards the fixture edit and closes the clean navigation IDE
+    Then the navigation IDE exits with unchanged Java sources and project descriptor
+
+  @native-java-closed-overlay-navigation
+  Scenario: Open compiler-bound results only while all captured Java sources are current
+    Given the native Java cursor GUI has an isolated two-module Maven reactor and installed RefactorKit and JDT LS tools
+    When the production editor opens the Java call after an astral Unicode character
+    And the person opens the type, subtype, callee and implementation supplied by unsaved Java buffers
+    Then the navigation IDE exits with unchanged Java sources and project descriptor
+
+  @native-java-overlay-definition-cancellation
+  Scenario: Cancel a definition preview without retiring the selected Java project
+    Given the native Java cursor GUI uses a real RefactorKit daemon with a delayed overlay definition reply
+    When the production editor opens the Java call after an astral Unicode character
+    And the person cancels a definition preview and follows the exact overload through the same session
     Then the navigation IDE exits with unchanged Java sources and project descriptor

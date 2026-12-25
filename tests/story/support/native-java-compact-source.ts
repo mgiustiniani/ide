@@ -222,7 +222,7 @@ file('evaluation-count.txt').append('evaluated\\n')
     return dialog;
   }
   private async synchronize() {
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     await this.project().waitForDisplayed({ timeout: 5000 });
     const sdk = this.project().$('input[placeholder="Full JDK directory"]');
     if ((await sdk.getValue()) !== this.#jdk) await pasteNativeText(this.#app!, sdk, this.#jdk);
@@ -348,7 +348,7 @@ file('evaluation-count.txt').append('evaluated\\n')
   }
   private async configuration(synchronize = true) {
     if (synchronize) await this.synchronize();
-    await this.browser().$('[role="tab"][aria-label="Java Run"]').click();
+    await this.browser().$('[role="tab"][aria-label="Run"]').click();
     await this.execution().waitForDisplayed({ timeout: 5000 });
     const picker = this.execution().$("label=Synchronized module and source set").$("select");
     let index = -1;
@@ -610,7 +610,7 @@ file('evaluation-count.txt').append('evaluated\\n')
     await this.wrongMain();
     await this.reveal(INHERITED_FILE);
     await this.surface().open(INHERITED_FILE, INHERITED_MAIN, "clipboard");
-    await this.browser().$('[role="tab"][aria-label="Java Run"]').click();
+    await this.browser().$('[role="tab"][aria-label="Run"]').click();
     await this.position(INHERITED_FILE, INHERITED_MAIN, "NoMain");
     const previous = await this.execution().getAttribute("data-session-id");
     await this.sourceAction("Run", "cursor");

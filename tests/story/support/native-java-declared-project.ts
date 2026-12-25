@@ -342,7 +342,7 @@ export class NativeJavaDeclaredProjectSession {
       code: "ENOENT",
     });
     this.#proof.declarationCreatedThroughForm = true;
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     await this.project().$("button=Declare plain Java project").click();
     await dialog.waitForDisplayed({ timeout: 5_000 });
     await dialog.$("button=Create declaration").click();
@@ -354,7 +354,7 @@ export class NativeJavaDeclaredProjectSession {
   }
   async synchronizeAndChoose() {
     await this.synchronize();
-    await this.browser().$('[role="tab"][aria-label="Java Run"]').click();
+    await this.browser().$('[role="tab"][aria-label="Run"]').click();
     const trust = this.execution().$('input[type="checkbox"]');
     if (!(await trust.isSelected())) await trust.click();
     await this.selectSourceSet("app", "main");
@@ -479,7 +479,7 @@ export class NativeJavaDeclaredProjectSession {
       const libraryClass = await readFile(this.file("library/classes/library/Greeting.class"));
       assert.equal(libraryClass.readUInt16BE(6), 55, "Library uses its declared Java 11 release");
       await this.synchronize();
-      await this.browser().$('[role="tab"][aria-label="Java Run"]').click();
+      await this.browser().$('[role="tab"][aria-label="Run"]').click();
       await this.selectSourceSet("app", "main");
     }
     await this.buildSelectedModule();
@@ -498,7 +498,7 @@ export class NativeJavaDeclaredProjectSession {
   }
   async runFileMain() {
     await this.synchronize();
-    await this.browser().$('[role="tab"][aria-label="Java Run"]').click();
+    await this.browser().$('[role="tab"][aria-label="Run"]').click();
     await this.invokeSource("Run", false);
     await this.waitExecution("run");
     await this.assertOutputAndProcess();
@@ -510,7 +510,7 @@ export class NativeJavaDeclaredProjectSession {
   }
   async debugCursorMain() {
     await this.synchronize();
-    await this.browser().$('[role="tab"][aria-label="Java Run"]').click();
+    await this.browser().$('[role="tab"][aria-label="Run"]').click();
     await this.execution().$("label=Debugger").$("select").selectByAttribute("value", "jdi");
     await pasteNativeText(
       this.app(),
@@ -616,7 +616,7 @@ export class NativeJavaDeclaredProjectSession {
     }
   }
   private async synchronize() {
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     await this.project().$("button=Synchronize project").click();
     await this.waitText(this.project(), "java-declared-v1 · available");
   }
@@ -645,7 +645,7 @@ export class NativeJavaDeclaredProjectSession {
   }
   private async configureDeclaredTests() {
     await this.synchronize();
-    await this.browser().$('[role="tab"][aria-label="Java Run"]').click();
+    await this.browser().$('[role="tab"][aria-label="Run"]').click();
     await this.selectSourceSet("app", "checks");
     await this.execution()
       .$("label=Plain-JDK test framework")

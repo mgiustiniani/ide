@@ -26,6 +26,14 @@ Given<StoryWorld>(
   },
 );
 
+Given<StoryWorld>("the generic workspace has a preexisting persistent identity", async function () {
+  await session(this).createPersistentWorkspaceIdentity();
+});
+
+Then<StoryWorld>("the registry retains the generic workspace's persistent identity", async function () {
+  await session(this).assertPersistentWorkspaceIdentity();
+});
+
 When<StoryWorld>(
   /^a freshly built production release\/no-bundle Tauri executable is launched directly on Linux X11 for the authorized generic workspace$/,
   { timeout: 35_000 },
@@ -91,6 +99,18 @@ Then<StoryWorld>(
   { timeout: 20_000 },
   async function (text: string) {
     await session(this).assertExactMissingSteamNote(text);
+  },
+);
+
+When<StoryWorld>("the person requests native SDK setup preparation", async function () {
+  await session(this).requestSetupPreparation();
+});
+
+Then<StoryWorld>(
+  "the native preparation refusal remains visible after transaction history reloads",
+  { timeout: 20_000 },
+  async function () {
+    await session(this).assertPreparationRefusal();
   },
 );
 

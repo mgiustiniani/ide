@@ -30,6 +30,15 @@ When<StoryWorld>("the developer searches for and opens a saved TypeScript symbol
 When<StoryWorld>("the developer checks a TypeScript compiler error in an unsaved buffer",
   { timeout: 90_000 }, async function () { await session(this).checkDraftDiagnostics(); });
 
+When<StoryWorld>("the developer opens saved and draft declarations from Structure for {word}",
+  { timeout: 120_000 }, async function (language: string) {
+    assert.ok(language === "TypeScript" || language === "JavaScript");
+    await session(this).checkDocumentStructure(language);
+  });
+
+Then<StoryWorld>("Structure rejects navigation after external source changes and preserves the workspace",
+  function () { assert.equal(session(this).evidence().documentStructure, true); });
+
 Then<StoryWorld>("the compiler error was checked without changing the saved source",
   function () { assert.equal(session(this).evidence().draftDiagnostics, true); });
 

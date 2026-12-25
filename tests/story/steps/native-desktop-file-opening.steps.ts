@@ -27,14 +27,6 @@ Given<StoryWorld>("its unique exact logical content is:", async function (conten
   await this.nativeDesktopFileOpenSession().setExactFixtureContent(content);
 });
 
-When<StoryWorld>(
-  /^the real production release\/no-bundle Tauri executable is launched directly instead of a CachyOS package$/,
-  { timeout: 35_000 },
-  async function () {
-    await this.nativeDesktopFileOpenSession().launch();
-  },
-);
-
 Then<StoryWorld>(
   "the authorized File Explorer becomes ready",
   { timeout: 20_000 },
@@ -55,9 +47,13 @@ When<StoryWorld>("the person clicks that file item", async function () {
   await this.nativeDesktopFileOpenSession().clickFileItem();
 });
 
-When<StoryWorld>("the person opens Go to File with Ctrl+P", async function () {
-  await this.nativeDesktopFileOpenSession().openGoToFile();
-});
+When<StoryWorld>(
+  /^the person opens Go to File using the (Ctrl\+P shortcut|empty editor)$/,
+  { timeout: 15_000 },
+  async function (entryPoint: string) {
+    await this.nativeDesktopFileOpenSession().openGoToFile(entryPoint === "empty editor");
+  },
+);
 
 When<StoryWorld>(
   "the person searches Quick Open for {string} and expects {string}",
@@ -112,7 +108,7 @@ When<StoryWorld>("the person closes the native window", { timeout: 10_000 }, asy
   await this.nativeDesktopFileOpenSession().closeNativeWindow();
 });
 
-Then<StoryWorld>("the executable exits cleanly", { timeout: 10_000 }, async function () {
+Then<StoryWorld>("the executable exits cleanly", { timeout: 20_000 }, async function () {
   await this.assertNativeExecutableExited();
 });
 
@@ -124,3 +120,48 @@ Then<StoryWorld>(
     await this.attachNativeDesktopEvidence();
   },
 );
+
+Given<StoryWorld>("the workspace contains an UnrealScript source fixture", async function () {
+  await this.nativeDesktopFileOpenSession().createUnrealScriptFixture();
+});
+
+Then<StoryWorld>("Monaco renders UnrealScript keywords and comments with distinct lexical styling", { timeout: 15_000 }, async function () {
+  await this.nativeDesktopFileOpenSession().assertUnrealScriptHighlighting();
+});
+
+Given<StoryWorld>("an isolated UnrealScript editor sandbox is ready", async function () {
+  await this.createNativeDesktopFileOpenSession().assertSandboxReady("REQ-XCOM2-UNREALSCRIPT-EDITOR-001");
+});
+
+When<StoryWorld>("the production desktop application is launched for this workspace", { timeout: 35_000 }, async function () {
+  await this.nativeDesktopFileOpenSession().launch();
+});
+
+Given<StoryWorld>("an isolated editor path identity workspace is ready", async function () {
+  await this.createNativeDesktopFileOpenSession().assertSandboxReady("REQ-IDE-EDITOR-PATH-IDENTITY-001");
+  await this.nativeDesktopFileOpenSession().createPathIdentityFixture();
+});
+
+When<StoryWorld>("the person selects the literal backslash file", { timeout: 15_000 }, async function () {
+  await this.nativeDesktopFileOpenSession().selectLiteralBackslashFile();
+});
+
+Then<StoryWorld>("the editor refuses that path without opening its sibling", { timeout: 10_000 }, async function () {
+  await this.nativeDesktopFileOpenSession().assertLiteralFileRefused();
+});
+
+When<StoryWorld>("the person opens the distinct file inside the folder", { timeout: 10_000 }, async function () {
+  await this.nativeDesktopFileOpenSession().openPathIdentitySibling();
+});
+
+Then<StoryWorld>("the exact sibling source opens with UnrealScript highlighting and retains an unsaved edit", { timeout: 20_000 }, async function () {
+  await this.nativeDesktopFileOpenSession().assertPathIdentitySibling();
+});
+
+When<StoryWorld>("the person edits a separate file without saving", { timeout: 20_000 }, async function () {
+  await this.nativeDesktopFileOpenSession().editPathIdentityDraft();
+});
+
+Then<StoryWorld>("the separate unsaved draft is preserved and can be undone", { timeout: 20_000 }, async function () {
+  await this.nativeDesktopFileOpenSession().verifyAndRestorePathIdentityDraft();
+});

@@ -11,17 +11,27 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
+import { createServer, type Socket } from "node:net";
 import path from "node:path";
 import { pasteNativeText } from "./native-text-input.js";
 import { NativeDesktopApplication } from "./native-desktop-application.js";
 import { NativeScenarioEnvironmentLease } from "./native-scenario-environment.js";
 import { nativeArtifactEvidence } from "./native-artifact-evidence.js";
 import { NativeKeyValueFixture, withRejectedKeyValueConnection } from "./native-key-value-fixture.js";
+import { NativePostgresqlFixture } from "./native-postgresql-fixture.js";
 
 export const JAVA_DATABASE_REQUIREMENT = "REQ-IDE-JAVA-DATABASE-001";
 export const KEY_VALUE_DATABASE_REQUIREMENT = "REQ-IDE-DATABASE-KEY-VALUE-001";
 
-async function snapshotWorkspace(root: string): Promise<string> {
+type BrowserWindow = Window & { restoreJdbcStopTransport?: () => void };
+type JdbcFixtureDriver = "h2" | "sqlite" | "postgresql";
+const driverVariables: Record<JdbcFixtureDriver, string> = {
+  h2: "IDE_STORY_JAVA_DATABASE_DRIVER_PATH",
+  sqlite: "IDE_STORY_SQLITE_JDBC_DRIVER_PATH",
+  postgresql: "IDE_STORY_POSTGRESQL_JDBC_DRIVER_PATH",
+};
+
+async function snapshotWorkspace(root: string, allowMarkerTimestamp = false): Promise<string> {
   const entries: string[] = [];
   async function visit(directory: string): Promise<void> {
     const children = (await readdir(directory)).sort((left, right) => left.localeCompare(right));
@@ -34,6 +44,10 @@ async function snapshotWorkspace(root: string): Promise<string> {
       else if (metadata.isDirectory()) {
         entries.push(`directory:${relativePath}`);
         await visit(filePath);
+      } else if (metadata.isFile() && relativePath === ".ide/workspace.json" && allowMarkerTimestamp) {
+        const { updatedAt, ...marker } = JSON.parse(await readFile(filePath, "utf8"));
+        assert.ok(typeof updatedAt === "string" && Number.isFinite(Date.parse(updatedAt)));
+        entries.push(`marker:${relativePath}:${JSON.stringify(marker)}`);
       } else if (metadata.isFile()) {
         entries.push(
           `file:${relativePath}:${createHash("sha256")
@@ -50,11 +64,15 @@ async function snapshotWorkspace(root: string): Promise<string> {
 export class NativeJavaDatabaseSession {
   #lease?: NativeScenarioEnvironmentLease;
   #application?: NativeDesktopApplication;
+  #jdbcDriver: JdbcFixtureDriver = "h2";
+  #postgres?: NativePostgresqlFixture;
+  #postgresUrl?: string;
   #databasePath?: string;
   #workspaceSnapshot?: string;
   #failure?: unknown;
   #schemaSuggestionsCase = false;
   #planCase = false;
+  #savepointsCase = false;
   #primaryId = "";
   #secondaryId = "";
   #secondaryPath = "";
@@ -70,6 +88,8 @@ export class NativeJavaDatabaseSession {
     planDidNotApplyChanges: false,
     planRetainedTransaction: false,
     planRefusalRecovered: false,
+    postgresqlPlannerErrorContained: false,
+    postgresqlFixtureExited: false,
     schemaColumnInserted: false,
     schemaTableInserted: false,
     schemaShortcutWorked: false,
@@ -82,6 +102,7 @@ export class NativeJavaDatabaseSession {
     emptySchemaShown: false,
     explicitSqlResultsShown: false,
     schemaRefreshed: false,
+    tableIndexesPreservedSession: false,
     selectedRowShown: false,
     boundStringPreserved: false,
     boundIntegerPreserved: false,
@@ -95,13 +116,21 @@ export class NativeJavaDatabaseSession {
     stopConfirmed: false,
     stopReportsUnknownOutcome: false,
     stoppedWorkerGone: false,
+    unconfirmedOpeningStopKeptBlocked: false,
+    stoppedOpeningSocketClosed: false,
     queryDraftRetainedAfterStop: false,
     reconnectAfterStop: false,
     sessionSurvivesPanelSwitch: false,
+    sessionSurvivesPanelCollapse: false,
+    keyBrowserSurvivesPanelCollapse: false,
     rollbackConfirmed: false,
     commitConfirmed: false,
     explicitDisconnectRollsBack: false,
     committedDataSurvivesReconnect: false,
+    savepointGuardVerified: false,
+    partialRollbackVerified: false,
+    savepointReleaseVerified: false,
+    savepointOutcomePersists: false,
     capturedResultCsvExported: false,
     capturedResultJsonExported: false,
     resultExportCancelled: false,
@@ -109,7 +138,9 @@ export class NativeJavaDatabaseSession {
     resultExportDidNotExecuteSql: false,
     partialExportRequiresNewAcknowledgment: false,
     localKeysBrowsed: false,
+    nativeKeyBrowserRetirement: false,
     keyDisplayIdentityVerified: false,
+    keyValueCollectionSamples: false,
     failedKeyConnectionRecovered: false,
     localKeyServer: "",
     cleanExit: false,
@@ -125,13 +156,15 @@ export class NativeJavaDatabaseSession {
     this.#failure = error;
   }
 
-  async prepare(profile: { driver: string }, includeJdbc = true): Promise<void> {
+  async prepare(profile: { driver: string }, includeJdbc = true, jdbcDriver: JdbcFixtureDriver = "h2"): Promise<void> {
     assert.equal(profile.driver, "tauri-webdriver");
+    this.#jdbcDriver = jdbcDriver;
     let sourceDriver: string | null = null;
     if (includeJdbc) {
-      const requested = process.env.IDE_STORY_JAVA_DATABASE_DRIVER_PATH;
+      const driverVariable = driverVariables[jdbcDriver];
+      const requested = process.env[driverVariable];
       assert.ok(requested && path.isAbsolute(requested),
-        "set IDE_STORY_JAVA_DATABASE_DRIVER_PATH to an absolute H2 driver JAR");
+        `Set ${driverVariable} to the absolute path of the selected JDBC driver JAR.`);
       assert.equal(path.extname(requested).toLowerCase(), ".jar");
       const metadata = await stat(requested);
       assert.ok(metadata.isFile() && metadata.size > 0 && metadata.size <= 128 * 1024 * 1024);
@@ -143,9 +176,9 @@ export class NativeJavaDatabaseSession {
     if (sourceDriver) {
       const driverDirectory = path.join(this.#lease.paths.workspace, "drivers");
       await mkdir(driverDirectory, { recursive: true });
-      await copyFile(sourceDriver, path.join(driverDirectory, "h2.jar"));
+      await copyFile(sourceDriver, path.join(driverDirectory, `${jdbcDriver}.jar`));
     }
-    this.#databasePath = path.join(this.#lease.paths.root, "h2-database");
+    this.#databasePath = path.join(this.#lease.paths.root, jdbcDriver === "sqlite" ? "database.sqlite" : "h2-database");
     this.#secondaryPath = path.join(this.#lease.paths.root, "database-secondary");
     const timestamp = "2026-01-01T00:00:00Z";
     const workspaces = [];
@@ -185,6 +218,12 @@ export class NativeJavaDatabaseSession {
 
   async connectAndInspect(): Promise<void> {
     assert.ok(this.#lease && this.#databasePath);
+    const sqlite = this.#jdbcDriver === "sqlite";
+    if (this.#jdbcDriver === "postgresql") {
+      this.#postgres = new NativePostgresqlFixture();
+      this.#postgresUrl = await this.#postgres.start(this.#lease.paths.root, path.join(this.#lease.paths.evidence, "postgresql.log"));
+    }
+    const databaseFile = sqlite ? this.#databasePath : `${this.#databasePath}.mv.db`;
     this.#application = new NativeDesktopApplication();
     const pathOnly = process.env.IDE_STORY_JDBC_PATH_ONLY === "1";
     await this.#application.launch(pathOnly ? { IDE_JAVA_HOME: undefined, JAVA_HOME: undefined } : {});
@@ -204,17 +243,20 @@ export class NativeJavaDatabaseSession {
     }
     assert.equal(await browser.$('[aria-label="Database schema"]').isExisting(), false);
     assert.equal(await browser.$('[aria-label="SQL results"]').isExisting(), false);
-    await assert.rejects(stat(this.#databasePath + ".mv.db"));
+    if (!this.#postgresUrl) await assert.rejects(stat(databaseFile), { code: "ENOENT" });
     this.#proof.noConnectionBeforeClick = true;
 
-    await browser.$('[aria-label="JDBC driver JAR"]').setValue("drivers/h2.jar");
-    await browser.$('[aria-label="JDBC URL"]').setValue(`jdbc:h2:file:${this.#databasePath}`);
-    await browser.$('[aria-label="Database username"]').setValue("sa");
+    await browser.$('[aria-label="JDBC driver JAR"]').setValue(`drivers/${this.#jdbcDriver}.jar`);
+    await browser.$('[aria-label="JDBC URL"]').setValue(
+      this.#postgresUrl ?? (sqlite ? `jdbc:sqlite:${this.#databasePath}` : `jdbc:h2:file:${this.#databasePath}`));
+    if (!sqlite) await browser.$('[aria-label="Database username"]').setValue(this.#postgres?.username ?? "sa");
+    if (this.#postgres) await browser.$('[aria-label="Database password"]').setValue(this.#postgres.password);
     await browser.$('[aria-label="Trust JDBC driver and database operations"]').click();
     await browser.$("button=Connect and inspect schema").click();
-    await browser.$("h3*=H2 2.4.240").waitForDisplayed({ timeout: 15_000 });
+    const title = this.#postgresUrl ? "h3*=PostgreSQL 17" : sqlite ? "h3*=SQLite 3.53.2" : "h3*=H2 2.4.240";
+    await browser.$(title).waitForDisplayed({ timeout: 15_000 });
     assert.equal(await browser.$('[aria-label="SQL results"]').isExisting(), false);
-    assert.ok((await stat(this.#databasePath + ".mv.db")).isFile());
+    if (!this.#postgresUrl) assert.ok((await stat(databaseFile)).isFile());
     this.#proof.connectedAfterClick = true;
     this.#proof.jdkFromPathVerified = pathOnly;
     this.#proof.emptySchemaShown = (
@@ -232,7 +274,7 @@ export class NativeJavaDatabaseSession {
     this.#application = new NativeDesktopApplication();
     await this.#application.launch();
     await this.#application.waitForFileExplorer();
-    this.#workspaceSnapshot = await snapshotWorkspace(this.#lease.paths.workspace);
+    this.#workspaceSnapshot = await snapshotWorkspace(this.#lease.paths.workspace, true);
     const browser = this.#application.browser();
     await browser.$("button=Database").click();
     const selector = browser.$('[aria-label="Database provider"]');
@@ -290,6 +332,13 @@ export class NativeJavaDatabaseSession {
     await details.waitForDisplayed({ timeout: 5_000 });
     assert.ok((await details.getText()).includes("No expiration when expiry was read."));
     assert.equal(await details.$("pre").getText(), "value");
+    await browser.$('[aria-label="Collapse bottom panel"]').click();
+    await details.waitForDisplayed({ reverse: true, timeout: 5_000 });
+    await this.#keyValue.waitForClientCount(2);
+    await browser.$('[aria-label="Expand bottom panel"]').click();
+    await details.waitForDisplayed({ timeout: 5_000 });
+    assert.equal(await details.$("pre").getText(), "value");
+    this.#proof.keyBrowserSurvivesPanelCollapse = true;
     const describedKey = async (label: string, description: string) => {
       for (const button of await browser.$$(`button=${label}`)) {
         const id = await button.getAttribute("aria-describedby");
@@ -325,9 +374,7 @@ export class NativeJavaDatabaseSession {
     await browser.waitUntil(() => hasDetails("named"), { timeout: 5_000 });
     assert.ok((await details.getText()).includes("Key bytes (hex): 28656d707479206b657929"));
     this.#proof.keyDisplayIdentityVerified = true;
-    await browser.$("button=list").click();
-    await browser.waitUntil(() => hasDetails("Type when read: list"), { timeout: 5_000 });
-    assert.ok((await details.getText()).includes("Value inspection is available for strings only."));
+    await this.inspectKeyCollections();
     await browser.$("button=expiring").click();
     await browser.waitUntil(() => hasDetails("temporary"), { timeout: 5_000 });
     const ttlMatch = (await details.getText()).match(/(\d+) ms remaining when expiry was read/);
@@ -374,6 +421,73 @@ export class NativeJavaDatabaseSession {
     await this.#keyValue.waitForClientCount(2);
     await this.#keyValue.assertUnchanged();
     this.#proof.localKeysBrowsed = true;
+  }
+
+  async assertNativeKeyBrowserRetirement(): Promise<void> {
+    assert.ok(this.#application && this.#keyValue && this.#primaryId && this.#secondaryPath);
+    const browser = this.#application.browser();
+    const selected = browser.$('button[role="option"][title^="database-secondary"]');
+    assert.equal(await selected.getAttribute("aria-selected"), "true");
+    await this.#keyValue.waitForClientCount(2);
+    // Exercise native ownership with the old renderer still mounted and connected.
+    const activation = await browser.execute(async workspaceId => {
+      const { invoke } = Reflect.get(window, "__TAURI_INTERNALS__") as {
+        invoke(command: string, args: object): Promise<{ id: string; authorityRevision: number }>;
+      };
+      return invoke("switch_workspace", { workspaceId });
+    }, this.#primaryId);
+    assert.equal(activation.id, this.#primaryId);
+    assert.ok(activation.authorityRevision > 0);
+    assert.equal(await selected.getAttribute("aria-selected"), "true");
+    await this.#keyValue.waitForClientCount(1);
+    await this.#keyValue.assertUnchanged();
+    this.#proof.nativeKeyBrowserRetirement = true;
+  }
+
+  private async inspectKeyCollections() {
+    const browser = this.#application?.browser();
+    assert.ok(browser);
+    const details = browser.$('[aria-label="Key details"]');
+    const select = async (key: string, label: string) => {
+      await browser.$(`button=${key}`).click();
+      const sample = details.$(`[aria-label="${label}"]`);
+      await sample.waitForDisplayed({ timeout: 5_000 });
+      return sample;
+    };
+    const tableRows = async (table: Awaited<ReturnType<typeof select>>) => {
+      const rows = await table.$$("tbody tr").getElements();
+      return Promise.all(Array.from(rows, async (row) => {
+        const cells = await row.$$("td").getElements();
+        return Promise.all(Array.from(cells, async (cell) => (await cell.getText()).replace(/\s+/gu, " ")));
+      }));
+    };
+
+    const list = await select("list", "List entries");
+    const elements = await list.$$("li").getElements();
+    assert.equal(elements.length, 16);
+    assert.equal(await elements[0].getText(), "element");
+    assert.match(await elements[1].getText(), /hex: 00ff78\s+Binary/u);
+    assert.match(await elements[2].getText(), /\(empty\)\s+Empty/u);
+    assert.match(await details.getText(), /Additional entries were available when read/u);
+    assert.doesNotMatch(await list.getText(), /item-15/u);
+
+    const hash = await select("hash", "Hash field sample");
+    const fields = await tableRows(hash);
+    assert.deepEqual(fields.sort(([left], [right]) => left.localeCompare(right)),
+      [["field", "hex: 00ff78 Binary"], ["hex: 00ff78 Binary", "binary-field-value"]]);
+
+    const set = await select("set", "Set member sample");
+    const members = await set.$$("li").getElements();
+    assert.deepEqual(new Set(await Promise.all(Array.from(members, async (item) => (await item.getText()).replace(/\s+/gu, " ")))),
+      new Set(["member", "hex: 00ff78 Binary", "(empty) Empty"]));
+
+    const ranking = await select("ranking", "Sorted set entries");
+    assert.deepEqual(await tableRows(ranking), [["low", "-1.25"], ["high", "3"], ["infinity", "inf"]]);
+
+    await browser.$("button=events").click();
+    await details.$("p=Value inspection is unavailable for this key.").waitForDisplayed({ timeout: 5_000 });
+    assert.match(await details.getText(), /Type when read: stream/u);
+    this.#proof.keyValueCollectionSamples = true;
   }
 
   async changeAndQuery(): Promise<void> {
@@ -440,7 +554,8 @@ export class NativeJavaDatabaseSession {
     assert.equal((await stat(csv)).mode & 0o777, 0o600);
     this.#proof.capturedResultCsvExported = true;
     await button().click();
-    await this.#application!.chooseSqlResultExport(csv, true);
+    const overwrite = await this.#application!.chooseSqlResultExport(csv, true);
+    assert.equal(overwrite.replaceConfirmed, true);
     await browser.waitUntil(() => statusIncludes("failed"), {
       timeout: 5000,
     });
@@ -666,6 +781,7 @@ export class NativeJavaDatabaseSession {
       "SELECT name FROM notes",
     );
     this.#proof.sessionSurvivesPanelSwitch = true;
+    await this.verifyCollapsedTransaction();
     const selector = browser.$('[aria-label="Database provider"]');
     await selector.selectByAttribute("value", "local-key-value");
     await browser.$('[aria-label="Local key browser"]').waitForDisplayed({ timeout: 5_000 });
@@ -759,7 +875,114 @@ export class NativeJavaDatabaseSession {
     this.#proof.cleanWorkspaceSwitchAccepted = true;
   }
 
-  async stopRunningQuery(): Promise<void> {
+  private async verifyCollapsedTransaction() {
+    const application = this.#application!;
+    const browser = application.browser();
+    const collapse = browser.$('[aria-label="Collapse bottom panel"]');
+    const expand = browser.$('[aria-label="Expand bottom panel"]');
+    await collapse.click();
+    await browser.$('[aria-label="SQL database"]').waitForDisplayed({ reverse: true, timeout: 5_000 });
+    await expand.click();
+    const transaction = browser.$('[aria-label="Database transaction"]');
+    await transaction.waitForDisplayed({ timeout: 5_000, timeoutMsg: "Collapsing the tool window lost the JDBC transaction." });
+    assert.match(await transaction.getText(), /Auto-commit off/u);
+    assert.equal(await browser.$('[aria-label="SQL statement"]').getValue(), "SELECT name FROM notes");
+    await browser.$("td=pending").waitForDisplayed({ timeout: 5_000 });
+    await collapse.click();
+    const secondary = browser.$('button[role="option"][title^="database-secondary"]');
+    await secondary.click();
+    await browser.waitUntil(async () => (await browser.$("body").getText()).includes(
+      "Commit, roll back, or explicitly disconnect the database",
+    ), { timeout: 5_000 });
+    assert.equal(await secondary.getAttribute("aria-selected"), "false");
+    await application.requestNativeWindowClose();
+    const closeWarning = browser.$('.ide-main-editor-pane [role="alert"]');
+    await closeWarning.waitForDisplayed({ timeout: 5_000 });
+    assert.match(await closeWarning.getText(), /Commit, roll back, or explicitly disconnect the database/u);
+    await application.assertRunning();
+    await expand.click();
+    await browser.$("td=pending").waitForDisplayed({ timeout: 5_000 });
+    this.#proof.sessionSurvivesPanelCollapse = true;
+  }
+
+  async #stopPendingConnection(browser: ReturnType<NativeDesktopApplication["browser"]>) {
+    const sockets = new Set<Socket>();
+    let handshakeReceived = false;
+    const server = createServer((socket) => {
+      sockets.add(socket);
+      socket.on("error", () => {});
+      socket.once("close", () => sockets.delete(socket));
+      // Keep the connection open without answering the real driver's handshake.
+      socket.once("data", () => {
+        handshakeReceived = true;
+      });
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      await browser.$('[aria-label="JDBC driver JAR"]').setValue("drivers/h2.jar");
+      await browser.$('[aria-label="JDBC URL"]').setValue(`jdbc:h2:tcp://127.0.0.1:${address.port}/./held`);
+      await browser.$('[aria-label="Database username"]').setValue("sa");
+      await browser.$('[aria-label="Database password"]').setValue("fixture-only");
+      await browser.$('[aria-label="Trust JDBC driver and database operations"]').click();
+      await browser.$("button=Connect and inspect schema").click();
+      await browser.waitUntil(() => handshakeReceived && sockets.size > 0, { timeout: 15_000 });
+      await browser.$("button=Connecting…").waitForDisplayed({ timeout: 5_000 });
+      await browser.execute(() => {
+        const view = window as BrowserWindow;
+        const fetch = view.fetch;
+        view.restoreJdbcStopTransport = () => {
+          view.fetch = fetch;
+          delete view.restoreJdbcStopTransport;
+        };
+        view.fetch = async (input, options) => {
+          if (typeof input === "string" && input.endsWith("/cancel_java_database_session")) {
+            view.restoreJdbcStopTransport?.();
+            return new Response("Controlled JDBC Stop transport refusal", {
+              headers: { "Tauri-Response": "error", "Content-Type": "text/plain" },
+            });
+          }
+          return fetch.call(view, input, options);
+        };
+      });
+      await browser.$("button=Stop and disconnect").click();
+      const error = browser.$('[aria-label="Database error"]');
+      await browser.waitUntil(
+        async () => (await error.getText()).includes("Controlled JDBC Stop transport refusal"),
+        { timeout: 5_000 },
+      );
+      assert.equal(sockets.size, 1);
+      assert.equal(await browser.$("button=Connect and inspect schema").isEnabled(), false);
+      await browser.$("button=Retry Stop").waitForEnabled({ timeout: 5_000 });
+      this.#proof.unconfirmedOpeningStopKeptBlocked = true;
+      await browser.$("button=Retry Stop").click();
+      await browser.waitUntil(() => sockets.size === 0, { timeout: 5_000 });
+      await browser.waitUntil(async () => (await error.getText()).includes("JDBC worker has stopped"), {
+        timeout: 5_000,
+      });
+      assert.match(await error.getText(), /outcome is not confirmed/);
+      assert.equal(await browser.$('[aria-label="Database schema"]').isExisting(), false);
+      assert.equal(await browser.$('[aria-label="Database username"]').getValue(), "");
+      assert.equal(await browser.$('[aria-label="Database password"]').getValue(), "");
+      assert.equal(
+        await browser.$('[aria-label="Trust JDBC driver and database operations"]').isSelected(),
+        false,
+      );
+      this.#proof.stoppedOpeningSocketClosed = true;
+    } finally {
+      await browser.execute(() => (window as BrowserWindow).restoreJdbcStopTransport?.()).catch(() => {});
+      for (const socket of sockets) socket.destroy();
+      await new Promise<void>((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()));
+      });
+    }
+  }
+
+  async stopRunningQueryAndPendingConnection(): Promise<void> {
     const browser = this.#application?.browser();
     assert.ok(browser && this.#application && this.#lease && this.#databasePath);
     await this.runSql(
@@ -801,6 +1024,9 @@ export class NativeJavaDatabaseSession {
     assert.equal(await browser.$('[aria-label="SQL statement"]').getValue(), statement);
     assert.equal(await browser.$('[aria-label="SQL parameter 1 value"]').getValue(), marker);
     assert.equal(await browser.$('[aria-label="Database password"]').getValue(), "");
+    await this.#stopPendingConnection(browser);
+    assert.equal(await browser.$('[aria-label="SQL statement"]').getValue(), statement);
+    assert.equal(await browser.$('[aria-label="SQL parameter 1 value"]').getValue(), marker);
     this.#proof.queryDraftRetainedAfterStop = true;
     await browser.$('[aria-label="JDBC driver JAR"]').setValue("drivers/h2.jar");
     await browser.$('[aria-label="JDBC URL"]').setValue(`jdbc:h2:file:${this.#databasePath}`);
@@ -814,8 +1040,75 @@ export class NativeJavaDatabaseSession {
     this.#proof.reconnectAfterStop = true;
   }
 
+  async inspectTableIndexes(): Promise<void> {
+    const browser = this.#application?.browser();
+    assert.ok(browser && this.#application && this.#lease);
+    await this.runSql(browser, 'CREATE TABLE "Jobs_%" ("priority" INT, "route" VARCHAR(30))');
+    await this.runSql(browser, 'CREATE TABLE "Jobs_shadow" ("false_column" INT)');
+    await this.runSql(browser, 'CREATE UNIQUE INDEX "ByRoutePriority" ON "Jobs_%" ("route" DESC, "priority" ASC)');
+    await this.runSql(browser, 'CREATE INDEX "ByPriority" ON "Jobs_%" ("priority")');
+    await browser.$("button=Refresh schema").click();
+    const inspect = browser.$('button[aria-label^="Inspect indexes for "][aria-label$="Jobs_%"]');
+    await inspect.waitForEnabled({ timeout: 15_000 });
+    const schema = await inspect.$("./..").getText();
+    assert.match(schema, /priority.*route/u);
+    assert.doesNotMatch(schema, /false_column/u);
+
+    await browser.$("button=Begin transaction").click();
+    const transaction = browser.$('[aria-label="Database transaction"]');
+    await browser.waitUntil(async () => (await transaction.getText()).includes("Auto-commit off"), { timeout: 10_000 });
+    await this.runSql(browser, 'INSERT INTO "Jobs_%" VALUES (7, \'north\')');
+    const before = await transaction.getText();
+    const previousResult = await browser.$('[aria-label="SQL result"]').getAttribute("data-request-id");
+    const statement = browser.$('[aria-label="SQL statement"]');
+    const binding = browser.$('[aria-label="Use bound SQL parameters"]');
+    await binding.click();
+    await browser.$("button=Add SQL parameter").click();
+    const parameter = browser.$('[aria-label="SQL parameter 1 value"]');
+    await parameter.setValue("north");
+    const draft = 'SELECT "route" FROM "Jobs_%" WHERE "route" = ? ORDER BY "priority"';
+    await pasteNativeText(this.#application, statement, draft);
+    await inspect.click();
+    const result = browser.$('section[aria-label="Table indexes"]');
+    await result.waitForDisplayed({ timeout: 15_000 });
+    const composite = result.$("./ul/li[contains(., 'ByRoutePriority')]");
+    const simple = result.$("./ul/li[contains(., 'ByPriority')]");
+    const compositeUniqueness = await composite.$("p span").getText();
+    const simpleUniqueness = await simple.$("p span").getText();
+    assert.equal(compositeUniqueness, "Unique");
+    assert.equal(simpleUniqueness, "Non-unique");
+    const columns = await composite.$$("ol li").map(column => column.getText());
+    assert.deepEqual(columns, this.#jdbcDriver === "sqlite" ? ["route", "priority"] : ["route DESC", "priority ASC"]);
+    assert.equal(await statement.getValue(), draft);
+    assert.equal(await binding.isSelected(), true);
+    assert.equal(await parameter.getValue(), "north");
+    assert.equal(await browser.$('[aria-label="SQL result"]').getAttribute("data-request-id"), previousResult);
+    assert.equal(await transaction.getText(), before);
+    assert.equal(await browser.$('[aria-label="Database error"]').isExisting(), false);
+    await writeFile(path.join(this.#lease.runnerArtifactPath, `jdbc-${this.#jdbcDriver}-indexes.json`),
+      JSON.stringify({ columns, compositeUniqueness, simpleUniqueness,
+        pendingTransactionPreserved: true }, null, 2));
+    await browser.$("button=Refresh schema").click();
+    await result.waitForExist({ reverse: true, timeout: 15_000 });
+    await browser.$("button=Rollback").waitForEnabled({ timeout: 15_000 });
+    await browser.$("button=Rollback").click();
+    const notice = browser.$('[aria-label="Database transaction outcome"]');
+    await browser.waitUntil(async () => (await notice.getText()).includes("Rollback confirmed."), { timeout: 10_000 });
+    await binding.click();
+    await this.runSql(browser, 'SELECT COUNT(*) AS remaining FROM "Jobs_%"');
+    await browser.waitUntil(async () => (await browser.$('[aria-label="SQL results"] tbody td').getText()) === "0",
+      { timeout: 10_000 });
+    await browser.$("button=Rollback and disconnect").click();
+    await browser.$("button=Connect and inspect schema").waitForDisplayed({ timeout: 15_000 });
+    this.#proof.tableIndexesPreservedSession = true;
+  }
+
   async estimateQueryPlans(): Promise<void> {
     this.#planCase = true;
+    const sqlite = this.#jdbcDriver === "sqlite";
+    const postgres = this.#jdbcDriver === "postgresql";
+    const expectedIndex = postgres ? /Index Scan using plan_notes_pkey/ : sqlite ? /SEARCH plan_notes USING INTEGER PRIMARY KEY/i : /PRIMARY_KEY/;
+    const expectedDelete = postgres ? /Delete on plan_notes/ : sqlite ? expectedIndex : /DELETE/;
     const browser = this.#application?.browser();
     assert.ok(browser && this.#application && this.#lease);
     await this.runSql(
@@ -856,35 +1149,46 @@ export class NativeJavaDatabaseSession {
       assert.equal(await statement.getValue(), sql);
       return browser.$('[aria-label="Estimated SQL plan"]').getText();
     };
-    assert.match(await estimate("SELECT name FROM plan_notes WHERE id=1"), /PRIMARY_KEY/);
+    assert.match(await estimate("SELECT name FROM plan_notes WHERE id=1"), expectedIndex);
+    const label = postgres ? /PostgreSQL$/ : sqlite ? /SQLite$/ : /H2$/;
+    assert.match(await browser.$('[aria-label="Estimated SQL plan"] h3').getText(), label);
     this.#proof.estimatedPlanShown = true;
     await browser.$('[aria-label="Use bound SQL parameters"]').click();
     await browser.$("button=Add SQL parameter").click();
     await browser.$('[aria-label="SQL parameter 1 type"]').selectByAttribute("value", "integer");
     await browser.$('[aria-label="SQL parameter 1 value"]').setValue("2");
-    assert.match(await estimate("SELECT name FROM plan_notes WHERE id=?"), /PRIMARY_KEY/);
+    assert.match(await estimate("SELECT name FROM plan_notes WHERE id=?"), expectedIndex);
     assert.equal(await browser.$('[aria-label="SQL parameter 1 value"]').getValue(), "2");
     this.#proof.boundPlanPreserved = true;
-    assert.match(await estimate("DELETE FROM plan_notes WHERE id=?"), /DELETE/);
+    const deletePlan = await estimate("DELETE FROM plan_notes WHERE id=?");
+    assert.match(deletePlan, expectedDelete);
+    if (postgres) {
+      assert.match(deletePlan, expectedIndex);
+      assert.doesNotMatch(deletePlan, /actual time/);
+    }
     const destination = path.join(this.#lease.paths.root, "estimated-plan.json");
     await browser.$('[aria-label="Result export format"]').selectByAttribute("value", "json");
     await browser.$("button=Export captured result as…").click();
     await this.#application.chooseSqlResultExport(destination);
     await browser.waitUntil(
-      async () =>
-        (await browser.$('[aria-label="SQL result export status"]').getText()).includes(
-          "Exported 1 captured rows",
-        ),
+      async () => /Exported [1-9][0-9]* captured rows/.test(
+        await browser.$('[aria-label="SQL result export status"]').getText(),
+      ),
       { timeout: 5000 },
     );
     const exported = JSON.parse(await readFile(destination, "utf8"));
-    assert.equal(exported.columns[0].name, "PLAN");
-    assert.match(exported.rows[0][0], /DELETE/);
+    assert.deepEqual(exported.columns.map(({ name }: { name: string }) => name),
+      postgres ? ["QUERY PLAN"] : sqlite ? ["id", "parent", "notused", "detail"] : ["PLAN"]);
+    assert.match(exported.rows[0][sqlite ? 3 : 0], expectedDelete);
+    if (postgres) assert.match(exported.rows[1][0], expectedIndex);
     this.#proof.estimatedPlanExported = true;
     await browser.$('[aria-label="Use bound SQL parameters"]').click();
+    if (postgres) assert.match(await estimate("SELECT $text$value; with separator$text$"), /Result/);
     for (const [sql, expected] of [
       ["SELECT 1; DELETE FROM plan_notes", "one SQL statement"],
-      ["ANALYZE DELETE FROM plan_notes", "do not include EXPLAIN or ANALYZE"],
+      ["ANALYZE DELETE FROM plan_notes", postgres ? "without EXPLAIN or ANALYZE" : sqlite ? "without EXPLAIN, ANALYZE or PRAGMA" : "do not include EXPLAIN or ANALYZE"],
+      ...(sqlite ? [["PRAGMA journal_mode = WAL", "without EXPLAIN, ANALYZE or PRAGMA"]] : []),
+      ...(postgres ? [["SELECT * FROM missing_plan_table", "could not complete the database operation"]] : []),
     ]) {
       await statement.setValue(sql);
       await browser.$("button=Estimate plan").click();
@@ -903,6 +1207,7 @@ export class NativeJavaDatabaseSession {
     await browser.$("td=original").waitForDisplayed({ timeout: 5000 });
     await browser.$("td=pending").waitForDisplayed({ timeout: 5000 });
     assert.equal((await browser.$('[aria-label="SQL results"]').$$("tbody tr")).length, 2);
+    this.#proof.postgresqlPlannerErrorContained = postgres;
     this.#proof.planDidNotApplyChanges = true;
     assert.match(
       await browser.$('[aria-label="Database transaction"]').getText(),
@@ -931,6 +1236,96 @@ export class NativeJavaDatabaseSession {
     );
   }
 
+  async useSavepoints(): Promise<void> {
+    this.#savepointsCase = true;
+    const browser = this.#application?.browser();
+    assert.ok(browser && this.#lease && this.#databasePath);
+    const transaction = browser.$('[aria-label="Database transaction"]');
+    const notice = browser.$('[aria-label="Database transaction outcome"]');
+    const options = () => transaction.$$("option").map(option => option.getText());
+    const waitForOptions = (expected: string[]) => browser.waitUntil(async () =>
+      JSON.stringify(await options()) === JSON.stringify(expected), { timeout: 10_000 });
+    const submit = async (label: string) => {
+      const button = browser.$(`button=${label}`);
+      await button.waitForEnabled({ timeout: 10_000 });
+      await button.click();
+    };
+    const waitForRows = (expected: string[]) => browser.waitUntil(async () =>
+      JSON.stringify(await browser.$$('[aria-label="SQL results"] tbody td').map(cell => cell.getText())) ===
+        JSON.stringify(expected), { timeout: 10_000 });
+    const selectSavepoint = async (id: string) => {
+      const input = transaction.$("select");
+      await input.waitForDisplayed({ timeout: 10_000 });
+      await input.selectByAttribute("value", id);
+    };
+    const waitForNotice = (message: string) => browser.waitUntil(async () =>
+      (await notice.getText()).includes(message), { timeout: 10_000 });
+
+    await this.runSql(browser, "CREATE TABLE savepoint_notes (id INT PRIMARY KEY, name VARCHAR(40))");
+    await this.runSql(browser, "INSERT INTO savepoint_notes VALUES (1, 'baseline')");
+    await submit("Begin transaction");
+    await submit("Create savepoint");
+    await waitForOptions(["Savepoint 1"]);
+    assert.equal(await browser.$("button=Enable auto-commit").isEnabled(), false);
+    await browser.$('button[role="option"][title^="database-secondary"]').click();
+    await browser.waitUntil(async () => (await browser.$("body").getText()).includes(
+      "Commit, roll back, or explicitly disconnect the database",
+    ), { timeout: 10_000 });
+    const registry = JSON.parse(await readFile(path.join(this.#lease.paths.ideHome, "workspaces.json"), "utf8"));
+    assert.equal(registry.currentWorkspaceId, this.#primaryId);
+    this.#proof.savepointGuardVerified = true;
+
+    await this.runSql(browser, "INSERT INTO savepoint_notes VALUES (2, 'retained')");
+    await submit("Create savepoint");
+    await waitForOptions(["Savepoint 1", "Savepoint 2"]);
+    await this.runSql(browser, "INSERT INTO savepoint_notes VALUES (3, 'discarded')");
+    await submit("Create savepoint");
+    await waitForOptions(["Savepoint 1", "Savepoint 2", "Savepoint 3"]);
+    await selectSavepoint("2");
+    await submit("Roll back to savepoint");
+    const confirmation = browser.$('[aria-label="Confirm savepoint action"]');
+    await confirmation.$("button=Cancel").click();
+    await this.runSql(browser, "SELECT name FROM savepoint_notes ORDER BY id");
+    await waitForRows(["baseline", "retained", "discarded"]);
+    await submit("Roll back to savepoint");
+    await submit("Confirm rollback to savepoint");
+    await waitForNotice("Rolled back to the selected savepoint.");
+    await waitForOptions(["Savepoint 1", "Savepoint 2"]);
+    await this.runSql(browser, "SELECT name FROM savepoint_notes ORDER BY id");
+    await waitForRows(["baseline", "retained"]);
+    this.#proof.partialRollbackVerified = true;
+
+    await selectSavepoint("1");
+    await submit("Release savepoint");
+    await submit("Confirm release of savepoint");
+    await waitForNotice("Savepoint released.");
+    await waitForOptions([]);
+    await submit("Commit");
+    await waitForNotice("Commit confirmed.");
+    await submit("Create savepoint");
+    await waitForOptions(["Savepoint 4"]);
+    await this.runSql(browser, "INSERT INTO savepoint_notes VALUES (4, 'rolled-back-after-release')");
+    await submit("Release savepoint");
+    await submit("Confirm release of savepoint");
+    await waitForOptions([]);
+    await submit("Rollback");
+    await waitForNotice("Rollback confirmed.");
+    this.#proof.savepointReleaseVerified = true;
+
+    await submit("Rollback and disconnect");
+    await browser.$("button=Connect and inspect schema").waitForDisplayed({ timeout: 10_000 });
+    const sqlite = this.#jdbcDriver === "sqlite";
+    await browser.$('[aria-label="JDBC driver JAR"]').setValue(`drivers/${this.#jdbcDriver}.jar`);
+    await browser.$('[aria-label="JDBC URL"]').setValue(sqlite ? `jdbc:sqlite:${this.#databasePath}` : `jdbc:h2:file:${this.#databasePath}`);
+    if (!sqlite) await browser.$('[aria-label="Database username"]').setValue("sa");
+    await browser.$('[aria-label="Trust JDBC driver and database operations"]').click();
+    await submit("Connect and inspect schema");
+    await browser.$('[aria-label="Database schema"]').waitForDisplayed({ timeout: 20_000 });
+    await this.runSql(browser, "SELECT name FROM savepoint_notes ORDER BY id");
+    await waitForRows(["baseline", "retained"]);
+    this.#proof.savepointOutcomePersists = true;
+  }
+
   async captureFailure(): Promise<void> {
     if (!this.#lease || !this.#application) return;
     try {
@@ -951,7 +1346,7 @@ export class NativeJavaDatabaseSession {
     await this.#application.closeNativeWindow();
     if (this.#keyValue) await this.#keyValue.waitForClientCount(1);
     this.#proof.cleanExit = true;
-    assert.equal(await snapshotWorkspace(this.#lease.paths.workspace), this.#workspaceSnapshot);
+    assert.equal(await snapshotWorkspace(this.#lease.paths.workspace, this.#keyValue !== undefined), this.#workspaceSnapshot);
     this.#proof.workspaceUnchanged = true;
   }
 
@@ -976,25 +1371,31 @@ export class NativeJavaDatabaseSession {
       cleanupError ??= error;
     }
     try { await this.#keyValue?.stop(); } catch (error) { cleanupError ??= error; }
+    try {
+      if (this.#postgres) {
+        await this.#postgres.stop();
+        this.#proof.postgresqlFixtureExited = true;
+      }
+    } catch (error) { cleanupError ??= error; }
     const evidencePath = this.#lease?.runnerArtifactPath;
     try {
       await this.#lease?.dispose();
       if (evidencePath) {
+        const evidenceName = this.#savepointsCase
+          ? `java-database-savepoints-${this.#jdbcDriver}-native-evidence.json`
+          : this.#planCase
+            ? "java-database-plans-native-evidence.json"
+            : this.#schemaSuggestionsCase
+              ? "java-database-schema-suggestions-native-evidence.json"
+              : this.#proof.queryEnteredDriver
+                ? "java-database-stop-native-evidence.json"
+                : this.#proof.manualTransactionVisible
+                  ? "java-database-transactions-native-evidence.json"
+                  : this.#proof.boundStringPreserved
+                    ? "java-database-parameters-native-evidence.json"
+                    : "java-database-native-evidence.json";
         await writeFile(
-          path.join(
-            evidencePath,
-            this.#planCase
-              ? "java-database-plans-native-evidence.json"
-              : this.#schemaSuggestionsCase
-                ? "java-database-schema-suggestions-native-evidence.json"
-                : this.#proof.queryEnteredDriver
-                  ? "java-database-stop-native-evidence.json"
-                  : this.#proof.manualTransactionVisible
-                    ? "java-database-transactions-native-evidence.json"
-                    : this.#proof.boundStringPreserved
-                      ? "java-database-parameters-native-evidence.json"
-                      : "java-database-native-evidence.json",
-          ),
+          path.join(evidencePath, evidenceName),
           `${JSON.stringify({ ...this.#proof, failure: this.#failure ? String(this.#failure) : null }, null, 2)}\n`,
           "utf8",
         );

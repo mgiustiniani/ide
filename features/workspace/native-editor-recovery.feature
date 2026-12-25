@@ -2,7 +2,7 @@
 Business Need: Recover unsaved editor buffers without silently overwriting source files
   People editing a workspace need acknowledged checkpoints to survive a terminated IDE and remain available for explicit review and restoration.
 
-  These focused scenarios use the real Linux release/no-bundle application, keyboard editing, private native storage and explicit review.
+  These focused scenarios use the real Linux application, keyboard editing, private native storage and explicit review. The restart scenario also runs against the packaged AppImage.
   Restart checks use SIGKILL only on the observed owned application and a second GUI process with the same isolated workspace and user storage.
   History is generated through real editing/checkpoint commands, not an injected journal. The storage-error fixture temporarily obstructs the journal pathname while retaining its original bytes.
   Count-retention checks create every acknowledged version through native keyboard editing and checkpoint commands; journal contents are observed, never injected.
@@ -25,6 +25,29 @@ Business Need: Recover unsaved editor buffers without silently overwriting sourc
     And the person cancels the recovery review
     Then cancelling has retained the original buffer, dirty companion and both disk sources
     When the person reviews the previous-session recovery checkpoint again
+    And an external writer changes the source after that review
+    And the person explicitly restores the reviewed recovery checkpoint
+    Then the recovered buffer is dirty, the companion edits survive and the original checkpoint is retained
+    When the person tries to save the recovered buffer over the later external revision
+    Then Save is visibly refused and the later disk revision is preserved
+    When the person explicitly discards both dirty buffers through disk comparison and closes the recovered IDE
+    Then the recovered IDE exits without changing source files or escaping its isolated storage
+
+  @native-appimage-replacement
+  Scenario: Recover a draft after replacing an installed AppImage
+    Given the recovery GUI uses an isolated workspace with two deterministic source files and private user storage
+    And the previous AppImage is registered in the isolated user data directory
+    When the production recovery IDE is launched through the native driver
+    And the person chooses a different color theme in Settings
+    And the person replaces the recovery buffer through the keyboard without saving
+    Then the automatic recovery checkpoint is acknowledged while both source files remain unchanged
+    When the owned recovery IDE is forcibly terminated without closing or saving
+    And the candidate AppImage replaces the previous package at the registered executable path
+    And the recovery IDE is relaunched with the same workspace and user storage
+    Then the IDE retains the chosen color theme
+    And its previous-session draft is visible without automatically replacing the disk buffer
+    When the person makes the companion buffer dirty without saving
+    And the person reviews the previous-session recovery checkpoint
     And an external writer changes the source after that review
     And the person explicitly restores the reviewed recovery checkpoint
     Then the recovered buffer is dirty, the companion edits survive and the original checkpoint is retained

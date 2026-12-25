@@ -97,7 +97,7 @@ export class NativeJavaModularSourceCreationSession {
       IDE_REFACTORKIT_DAEMON: this.#daemon, IDE_ALLOW_REFACTORKIT_DAEMON_OVERRIDE: "1",
       IDE_REFACTORKIT_ENGINE: path.join(path.dirname(this.#daemon), "refactorkit"), IDE_ALLOW_REFACTORKIT_ENGINE_OVERRIDE: "1" });
     await this.#app.waitForFileExplorer();
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     await this.project().waitForDisplayed({ timeout: 10000 });
     await this.fill('input[placeholder="Full JDK directory"]', this.#sdk);
     const settings = this.project().$(`.//details[summary='${this.#tool} settings']`);
@@ -235,7 +235,7 @@ export class NativeJavaModularSourceCreationSession {
   }
   async inspectProjectStructure() {
     if (this.#tool === "Gradle") {
-      await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+      await this.browser().$('[role="tab"][aria-label="Project"]').click();
       await this.project().waitForDisplayed({ timeout: 5000 });
       const settings = this.project().$(".//details[summary='Gradle settings']");
       if ((await settings.getAttribute("open")) === null) { await settings.$("summary").scrollIntoView(); await settings.$("summary").click(); }
@@ -247,7 +247,7 @@ export class NativeJavaModularSourceCreationSession {
     await this.reveal(EXISTING_PATH);
     await this.surface().open(EXISTING_PATH, EXISTING);
     await this.surface().replace(EXISTING_PATH, OUTLINE_DRAFT);
-    await this.browser().$('[role="tab"][aria-label="Java Intelligence"]').click();
+    await this.browser().$('[role="tab"][aria-label="Navigation"]').click();
     const intelligence = this.browser().$('[aria-label="Java intelligence"]');
     const status = intelligence.$('[aria-label="Eclipse JDT LS lifecycle status"]');
     if (!["ready", "indexing", "degraded", "starting"].includes((await status.getText()).trim().toLowerCase())) {

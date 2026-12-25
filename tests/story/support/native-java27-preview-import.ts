@@ -241,7 +241,7 @@ class NativeJavaPreviewImportSession {
     this.#surface = new NativeEditorSurface(this.#app);
     await this.#app.launch();
     await this.#app.waitForFileExplorer();
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     await this.browser().$('input[placeholder="Full JDK directory"]').setValue(this.#jdk);
     if (this.fixture.maven) {
       const mavenSettings = this.browser().$("//details[summary='Maven settings']");
@@ -251,7 +251,7 @@ class NativeJavaPreviewImportSession {
         .$('input[placeholder="Engine default local repository"]')
         .setValue(this.#mavenRepository);
     }
-    await this.browser().$('[role="tab"][aria-label="Java Intelligence"]').click();
+    await this.browser().$('[role="tab"][aria-label="Navigation"]').click();
     const actions = this.browser().$(
       '[role="group"][aria-label="Eclipse JDT LS lifecycle actions"]',
     );
@@ -389,7 +389,7 @@ class NativeJavaPreviewImportSession {
     await this.surface().tab(this.fixture.brokenPath).click();
     await this.surface().assertBuffer(this.fixture.brokenPath, draft);
     await this.surface().assertDirty(this.fixture.brokenPath, true);
-    await this.browser().$('[role="tab"][aria-label="Java Intelligence"]').click();
+    await this.browser().$('[role="tab"][aria-label="Navigation"]').click();
     await this.browser().$('[aria-label="Java intelligence"]').$("button=Refresh").click();
     await this.browser().$('[role="tab"][aria-label="Files"]').click();
     await this.browser().$('[role="tab"][aria-label^="Problems"]').click();
@@ -413,7 +413,7 @@ class NativeJavaPreviewImportSession {
 
   async restoreAndClose() {
     await this.browser().keys(["Escape"]);
-    await this.browser().$('[role="tab"][aria-label="Java Intelligence"]').click();
+    await this.browser().$('[role="tab"][aria-label="Navigation"]').click();
     const status = this.browser().$('[aria-label="Eclipse JDT LS lifecycle status"]');
     if ((await status.getText()).toLowerCase() !== "stopped") {
       const actions = this.browser().$(
@@ -472,7 +472,7 @@ class NativeJavaPreviewImportSession {
           text: document.body.innerText.slice(-6_000),
         };
       });
-      await this.browser().$('[role="tab"][aria-label="Java Intelligence"]').click();
+      await this.browser().$('[role="tab"][aria-label="Navigation"]').click();
       const servicePanel = this.browser().$('[aria-label="Java intelligence"]');
       await servicePanel.waitForDisplayed({ timeout: 3_000 });
       const javaIntelligence = (await servicePanel.getText()).slice(0, 4_000);

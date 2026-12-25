@@ -10,6 +10,7 @@ const bomKey = Buffer.from([0xef, 0xbb, 0xbf, 0x61]);
 /** A server owned by one native scenario, with persistence and remote access disabled. */
 export class NativeKeyValueFixture {
   private child?: ChildProcess;
+  private readonly collectionImages = new Map<string, Buffer>();
   port = 0;
   version = "";
 
@@ -54,7 +55,26 @@ export class NativeKeyValueFixture {
     assert.equal((await this.command([Buffer.from("SET"), Buffer.from("(empty key)"), Buffer.from("named")])).toString(), "+OK\r\n");
     assert.equal((await this.command([Buffer.from("SET"), Buffer.from("expiring"), Buffer.from("temporary"), Buffer.from("PX"), Buffer.from("60000")])).toString(), "+OK\r\n");
     assert.equal((await this.command([Buffer.from("SET"), Buffer.from("gone"), Buffer.from("temporary")])).toString(), "+OK\r\n");
-    assert.equal((await this.command([Buffer.from("LPUSH"), Buffer.from("list"), Buffer.from("element")])).toString(), ":1\r\n");
+    await this.seedCollections();
+  }
+
+  private async seedCollections() {
+    const empty = Buffer.alloc(0);
+    const tail = Array.from({ length: 15 }, (_, index) => `item-${index + 1}`);
+    const insertions = [
+      ["list", ":18\r\n", ["RPUSH", "list", "element", binaryKey, empty, ...tail]],
+      ["hash", ":2\r\n", ["HSET", "hash", "field", binaryKey, binaryKey, "binary-field-value"]],
+      ["set", ":3\r\n", ["SADD", "set", "member", binaryKey, empty]],
+      ["ranking", ":3\r\n", ["ZADD", "ranking", "-1.25", "low", "3", "high", "+inf", "infinity"]],
+      ["events", "$3\r\n1-0\r\n", ["XADD", "events", "1-0", "message", "event"]],
+    ] as const;
+    for (const [key, expected, arguments_] of insertions) {
+      const request = arguments_.map((argument) => typeof argument === "string" ? Buffer.from(argument) : argument);
+      assert.equal((await this.command(request)).toString(), expected);
+      const image = await this.command([Buffer.from("DUMP"), Buffer.from(key)]);
+      assert.equal(image[0], 36, `${key} has no serialized value`);
+      this.collectionImages.set(key, image);
+    }
   }
 
   async removeGone(): Promise<void> {
@@ -80,7 +100,9 @@ export class NativeKeyValueFixture {
     assert.equal((await this.command([Buffer.from("GET"), Buffer.from("hello")])).toString(), "$5\r\nvalue\r\n");
     assert.equal((await this.command([Buffer.from("GET"), Buffer.from("literal?name")])).toString(), "$13\r\nliteral-value\r\n");
     assert.equal((await this.command([Buffer.from("GET"), Buffer.from("expiring")])).toString(), "$9\r\ntemporary\r\n");
-    assert.equal((await this.command([Buffer.from("LLEN"), Buffer.from("list")])).toString(), ":1\r\n");
+    for (const [key, expected] of this.collectionImages) {
+      assert.deepEqual(await this.command([Buffer.from("DUMP"), Buffer.from(key)]), expected, `${key} changed during inspection`);
+    }
   }
 
   async stop(): Promise<void> {

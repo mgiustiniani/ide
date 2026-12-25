@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { access, cp, mkdir, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
 import path from "node:path";
+import { delayedJdtlsRuntime } from "./delayed-jdtls-runtime.js";
 import { NativeDesktopApplication } from "./native-desktop-application.js";
 import { NativeEditorSurface, textKeySequence } from "./native-editor-surface.js";
 import { NativeScenarioEnvironmentLease } from "./native-scenario-environment.js";
@@ -221,6 +222,7 @@ function normalizedTemplateText(text: string): string {
 
 export class NativeJavaLanguageIntelligenceSession {
   #discoverInstalledTools = false;
+  #discoverCompatiblePathRuntime = false;
   #mainDraft = SOURCE;
   #lease?: NativeScenarioEnvironmentLease;
   #app?: NativeDesktopApplication;
@@ -258,6 +260,7 @@ export class NativeJavaLanguageIntelligenceSession {
     completionImportApplied: false,
     completionImportDraftPreservedAfterRestart: false,
     searchEverywhereCategoriesPresented: false,
+    searchEverywhereIndependentResults: false,
     searchEverywhereKeyboardSymbolSelection: false,
     searchEverywhereJavaSymbolOpened: false,
     javaTemplateExpanded: false,
@@ -295,8 +298,9 @@ export class NativeJavaLanguageIntelligenceSession {
     cleanExit: false,
   };
 
-  async prepare({ discoverInstalledTools = false } = {}) {
-    this.#discoverInstalledTools = discoverInstalledTools;
+  async prepare({ discoverInstalledTools = false, discoverCompatiblePathRuntime = false } = {}) {
+    this.#discoverCompatiblePathRuntime = discoverCompatiblePathRuntime;
+    this.#discoverInstalledTools = discoverInstalledTools || discoverCompatiblePathRuntime;
     const configuredJdtls = process.env.IDE_JDTLS_HOME;
     const configuredJdk = process.env.IDE_JAVA_HOME ?? process.env.JAVA_HOME;
     assert.ok(
@@ -337,7 +341,7 @@ export class NativeJavaLanguageIntelligenceSession {
       await writeFile(this.file(relative), content, { flag: "wx" });
     for (const variable of ["IDE_JDTLS_HOME", "IDE_JAVA_HOME", "IDE_JDTLS_JAVA_HOME"])
       this.#originalEnvironment.set(variable, process.env[variable]);
-    if (discoverInstalledTools) {
+    if (this.#discoverInstalledTools) {
       const installation = path.join(this.#lease.paths.xdgData, "ide/tools/jdtls");
       const release = path.basename(this.#jdtls);
       assert.notEqual(release, "current");
@@ -351,12 +355,30 @@ export class NativeJavaLanguageIntelligenceSession {
         this.#originalEnvironment.set(variable, process.env[variable]);
       for (const variable of ["IDE_JDTLS_HOME", "IDE_JAVA_HOME", "IDE_JDTLS_JAVA_HOME", "JAVA_HOME"])
         delete process.env[variable];
-      process.env.PATH = [path.join(this.#jdk, "bin"), process.env.PATH].filter(Boolean).join(path.delimiter);
+      const pathEntries = [path.join(this.#jdk, "bin")];
+      if (this.#discoverCompatiblePathRuntime) {
+        assert.ok(this.#runtimeJdk, "Set IDE_JDTLS_JAVA_HOME to a second, compatible full JDK.");
+        assert.notEqual(this.#runtimeJdk, this.#jdk);
+        pathEntries.push(path.join(this.#runtimeJdk, "bin"));
+      }
+      process.env.PATH = [...pathEntries, process.env.PATH].filter(Boolean).join(path.delimiter);
     } else {
       process.env.IDE_JDTLS_HOME = this.#jdtls;
       process.env.IDE_JAVA_HOME = this.#jdk;
     }
     await this.#lease.assertConfiguredPathsConfined();
+  }
+
+  #symbolRelayEvidence?: string;
+
+  async holdWorkspaceSymbolResponse() {
+    assert.ok(this.#lease);
+    const evidence = this.#lease.paths.evidence;
+    process.env.IDE_JDTLS_JAVA_HOME = await delayedJdtlsRuntime(
+      this.#runtimeJdk || this.#jdk, this.#lease.paths.root, evidence, "symbol",
+    );
+    await writeFile(path.join(evidence, "symbol-response-controlled"), "Completion", { flag: "wx" });
+    this.#symbolRelayEvidence = evidence;
   }
 
   async launchAndStartLanguageService() {
@@ -369,7 +391,7 @@ export class NativeJavaLanguageIntelligenceSession {
       await item.waitForDisplayed({ timeout: 10_000 });
       if ((await item.getAttribute("aria-expanded")) === "false") await item.click();
     }
-    await this.browser().$('[role="tab"][aria-label="Java Intelligence"]').click();
+    await this.browser().$('[role="tab"][aria-label="Navigation"]').click();
     const actions = this.browser().$(
       '[role="group"][aria-label="Eclipse JDT LS lifecycle actions"]',
     );
@@ -398,7 +420,17 @@ export class NativeJavaLanguageIntelligenceSession {
       const toolchain = observedToolchain as { jdtlsHome?: string; javaExecutable?: string; error?: string };
       assert.equal(toolchain.error, undefined);
       assert.equal(toolchain.jdtlsHome, this.#jdtls);
-      assert.equal(toolchain.javaExecutable, await realpath(path.join(this.#jdk, "bin", "java")));
+      const expectedExecutable = this.#discoverCompatiblePathRuntime
+        ? this.#runtimeJavaExecutable
+        : await realpath(path.join(this.#jdk, "bin", "java"));
+      assert.equal(toolchain.javaExecutable, expectedExecutable);
+      if (this.#discoverCompatiblePathRuntime) {
+        const applicationPath = await this.app().environmentValue("PATH");
+        const pathEntries = applicationPath?.split(path.delimiter) ?? [];
+        const olderJdk = pathEntries.indexOf(path.join(this.#jdk, "bin"));
+        assert.ok(olderJdk >= 0, "The native process must receive the older JDK on PATH");
+        assert.equal(pathEntries[olderJdk + 1], path.join(this.#runtimeJdk, "bin"));
+      }
       this.#proof.standardToolchainDiscovered = true;
     }
     await this.openMainFromFiles();
@@ -461,9 +493,9 @@ export class NativeJavaLanguageIntelligenceSession {
 
     await saveRuntimePreference(this.#jdk);
 
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     await this.browser().$('[placeholder="Full JDK directory"]').setValue(this.#jdk);
-    await this.browser().$('[role="tab"][aria-label="Java Intelligence"]').click();
+    await this.browser().$('[role="tab"][aria-label="Navigation"]').click();
     const languagePanel = this.browser().$('[aria-label="Java intelligence"]');
     const lifecycle = languagePanel.$('[aria-label="Eclipse JDT LS lifecycle status"]');
     await languagePanel.$("button=Start").waitForEnabled({ timeout: 15_000 });
@@ -588,6 +620,11 @@ export class NativeJavaLanguageIntelligenceSession {
   }
 
   async searchEverywhereForCompletion() {
+    const relay = this.#symbolRelayEvidence;
+    if (relay) {
+      await this.requestHover();
+      await this.dismissWidgets();
+    }
     await this.surface().focus(SOURCE_PATH);
     await this.browser().keys(["Control", "Shift", "e"]);
     const dialog = this.browser().$('[role="dialog"][aria-label="Search Everywhere"]');
@@ -599,6 +636,32 @@ export class NativeJavaLanguageIntelligenceSession {
     const file = dialog.$('[role="option"][aria-label^="File: Completion.java"]');
     const symbol = dialog.$('[role="option"][aria-label^="Java symbol: Completion"]');
     const text = dialog.$('[role="option"][aria-label^="Project text: class Completion"]');
+    let selectedBeforeRelease: typeof file | undefined;
+    if (relay) {
+      try {
+        const heldPath = path.join(relay, "symbol-response-held.json");
+        await this.browser().waitUntil(() => access(heldPath).then(() => true, () => false), { timeout: 12_000 });
+        const held = JSON.parse(await readFile(heldPath, "utf8"));
+        assert.equal(held.method, "workspace/symbol");
+        assert.equal(held.query, "Completion");
+        assert.equal(held.hasResult, true);
+        assert.ok(held.symbols > 0);
+        assert.ok(this.#lease);
+        await cp(heldPath, path.join(this.#lease.runnerArtifactPath, "symbol-response-held.json"));
+        await this.browser().waitUntil(async () => (await file.isDisplayed()) && (await text.isDisplayed()), {
+          timeout: 8000,
+          timeoutMsg: "The file and project text results were blocked by the held Java reply.",
+        });
+        await assert.rejects(access(path.join(relay, "symbol-response-forwarded.json")), { code: "ENOENT" });
+        assert.equal(await symbol.isExisting(), false);
+        assert.equal(await file.isEnabled(), true);
+        assert.equal(await text.isEnabled(), true);
+        selectedBeforeRelease = (await file.getAttribute("aria-selected")) === "true" ? file : text;
+        assert.equal(await selectedBeforeRelease.getAttribute("aria-selected"), "true");
+      } finally {
+        await writeFile(path.join(relay, "symbol-response-release"), "release");
+      }
+    }
     await this.browser().waitUntil(
       async () =>
         (await file.isDisplayed()) && (await symbol.isDisplayed()) && (await text.isDisplayed()),
@@ -609,6 +672,17 @@ export class NativeJavaLanguageIntelligenceSession {
           "Search Everywhere did not combine the Completion.java file, JDT LS symbol, and project-text match",
       },
     );
+    if (relay && selectedBeforeRelease) {
+      assert.equal(await selectedBeforeRelease.getAttribute("aria-selected"), "true");
+      const forwardedPath = path.join(relay, "symbol-response-forwarded.json");
+      await this.browser().waitUntil(() => access(forwardedPath).then(() => true, () => false), { timeout: 5000 });
+      const held = JSON.parse(await readFile(path.join(relay, "symbol-response-held.json"), "utf8"));
+      const forwarded = JSON.parse(await readFile(forwardedPath, "utf8"));
+      assert.equal(forwarded.sha256, held.realResponseSha256);
+      assert.ok(this.#lease);
+      await cp(forwardedPath, path.join(this.#lease.runnerArtifactPath, "symbol-response-forwarded.json"));
+      this.#proof.searchEverywhereIndependentResults = true;
+    }
     this.#proof.searchEverywhereCategoriesPresented = true;
   }
 
@@ -876,7 +950,7 @@ export class NativeJavaLanguageIntelligenceSession {
     const draftBeforeRestart = await this.surface().renderedText({ file: SOURCE_PATH });
     assert.match(draftBeforeRestart, /value\./u);
 
-    await this.browser().$('[role="tab"][aria-label="Java Intelligence"]').click();
+    await this.browser().$('[role="tab"][aria-label="Navigation"]').click();
     const actions = this.browser().$(
       '[role="group"][aria-label="Eclipse JDT LS lifecycle actions"]',
     );
@@ -1035,6 +1109,8 @@ export class NativeJavaLanguageIntelligenceSession {
         timeoutMsg: "opening the Java reference did not reveal the call site",
       },
     );
+    await results.waitForExist({ reverse: true, timeout: 5_000,
+      timeoutMsg: "the Java references remained visible after leaving their cursor" });
     this.#proof.referenceNavigationOpened = true;
     await this.assertSavedSourceUnchanged();
     this.#proof.referenceSavedSourceUnchanged = true;
@@ -1080,6 +1156,8 @@ export class NativeJavaLanguageIntelligenceSession {
         timeoutMsg: "opening the JDT LS call site did not reveal the caller",
       },
     );
+    await results.waitForExist({ reverse: true, timeout: 5_000,
+      timeoutMsg: "the Java call hierarchy remained visible after leaving its cursor" });
     this.#proof.callHierarchyCallSiteOpened = true;
 
     await this.placeCaretAt(SOURCE_PATH, 6, "label", "label()");
@@ -1181,7 +1259,7 @@ export class NativeJavaLanguageIntelligenceSession {
     await this.surface().assertBuffer(SOURCE_PATH, draft);
     await this.assertSavedSourceUnchanged();
     this.#proof.javaStructureDraftPreserved = true;
-    await this.browser().$('[role="tab"][aria-label="Java Intelligence"]').click();
+    await this.browser().$('[role="tab"][aria-label="Navigation"]').click();
   }
 
   async queryDefinition() {
@@ -1263,7 +1341,7 @@ export class NativeJavaLanguageIntelligenceSession {
       await this.surface().discardUsingDisk(templateCase.path, templateCase.source);
     }
     this.#proof.draftRestored = true;
-    await this.browser().$('[role="tab"][aria-label="Java Intelligence"]').click();
+    await this.browser().$('[role="tab"][aria-label="Navigation"]').click();
     const status = this.browser().$('[aria-label="Eclipse JDT LS lifecycle status"]');
     if ((await status.getText()).toLowerCase() !== "stopped") {
       const actions = this.browser().$(

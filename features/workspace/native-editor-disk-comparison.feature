@@ -30,7 +30,7 @@ Business Need: Resolve editor and disk differences without hidden writes or lost
     Then the later external revision is preserved and the new buffer edits remain dirty
     When the person freshly compares and adopts the latest disk version before editing and saving again
     Then the subsequent ordinary Save succeeds against that newly adopted revision
-    When the person explicitly discards the companion draft and closes the clean comparison IDE through X11
+    When the person explicitly discards the companion draft and closes the clean comparison IDE
     Then the comparison IDE exits with only the deliberate external writes and explicit saves on disk
 
   Scenario: Report a deleted disk source without recreating it or discarding its open draft
@@ -55,7 +55,7 @@ Business Need: Resolve editor and disk differences without hidden writes or lost
     Then the later external write is preserved and the new buffer edits remain dirty
     When the person adopts the latest disk revision and saves a new edit
     Then the subsequent ordinary Save succeeds against that newly adopted revision
-    When the person explicitly discards the companion draft and closes the clean comparison IDE through X11
+    When the person explicitly discards the companion draft and closes the clean comparison IDE
     Then the comparison IDE exits with only the deliberate external writes and explicit saves on disk
 
   @native-editor-disk-format-race

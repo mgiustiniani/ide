@@ -6,6 +6,54 @@ Business Need: Develop Java modules using the selected SDK and effective project
   Gradle metadata evaluation requires explicit authorization; installers require separate acceptance.
   The native SDK-switch check requires two distinct installed JDK homes; a single-JDK environment records that check as unavailable.
 
+  @native-java-dependency-cycles
+  Scenario: Inspect recorded dependency cycles in an effective Maven reactor
+    Given the isolated dependency-cycle AppImage opens the Maven project
+    When the person synchronizes the dependency-cycle build model
+    Then Java Project reports no recorded compile cycles
+    And the read-only cycle queries preserve the project files and the IDE exits cleanly
+
+  @native-java-dependency-cycles
+  Scenario: Inspect a Gradle compile cycle after a saved build change
+    Given the isolated dependency-cycle AppImage opens the Gradle project
+    Then dependency-cycle inspection requires an evaluated Gradle model
+    When the person synchronizes the dependency-cycle build model
+    Then Java Project reports no recorded compile cycles
+    When the saved Gradle build adds a compile-only return edge and retires the old inspection
+    And the person synchronizes the dependency-cycle build model
+    Then Java Project shows a single cycle group containing :api and :service
+    And the read-only cycle queries preserve the project files and the IDE exits cleanly
+
+  @native-java-dependency-cycle-cancel
+  Scenario Outline: Cancel a dependency-cycle inspection and retry on the same saved project
+    Given the isolated dependency-cycle AppImage opens the <build tool> project with the first inspection held
+    When the person synchronizes the dependency-cycle build model
+    And the person cancels the held dependency-cycle inspection
+    Then Java Project <result>
+    And the read-only cycle queries preserve the project files and the IDE exits cleanly
+
+    Examples:
+      | build tool | result                                            |
+      | Maven      | reports no recorded compile cycles                |
+      | Gradle     | shows a single cycle group containing :api and :service |
+
+  @native-java-module-relationships
+  Scenario: Follow relationships by source set in an effective Maven reactor
+    Given the isolated module-relationships AppImage opens the Maven project
+    When the person synchronizes the module-relationships project
+    Then Java Project follows Maven dependencies and returns to the exact referring source set
+    And browsing relationships preserves the saved project and the IDE exits cleanly
+
+  @native-java-module-relationships
+  Scenario: Follow composite dependencies across Gradle build boundaries
+    Given the isolated module-relationships AppImage opens the Gradle composite project
+    Then relationship navigation requires explicit Gradle evaluation
+    When the person synchronizes the module-relationships project
+    Then Java Project follows resolved composite dependencies and distinguishes the two app modules
+    When a saved composite dependency is removed and the old relationships retire
+    And the person synchronizes the module-relationships project
+    Then the evaluated relationship list reflects the removed dependency
+    And browsing relationships preserves the saved project and the IDE exits cleanly
 
   @native-java-project-scaffold
   Scenario: Create Java Maven and Gradle starters, including a tested Spring Boot MVC endpoint
@@ -2465,6 +2513,7 @@ Business Need: Develop Java modules using the selected SDK and effective project
 
   @native-gradle-kotlin-script-syntax
   Scenario: Check saved and unsaved Gradle Kotlin DSL syntax
+    The editor identifies the result as syntax diagnostics. A syntactically valid but unresolved build DSL name remains for Gradle evaluation.
     Given the Java Run GUI has a mixed Java and Kotlin Maven module and a capable daemon for Kotlin Gradle script syntax
     When the person opens the Java Project panel for the Maven project
     Then Problems follows saved and unsaved Gradle script syntax without running Gradle
@@ -5058,6 +5107,7 @@ Business Need: Develop Java modules using the selected SDK and effective project
     And the person explicitly saves the edited Java source before project synchronization
     Then the IDE discovers RefactorKit from the standard user installation without provider overrides
     When the person synchronizes the selected execution project with its full JDK
+    Then Structure follows the active Java and Kotlin files and Navigation offers both views under one activity
     Then Search Everywhere and Go to Kotlin Symbol in Project open a saved Kotlin test declaration without compiling the project
     When the person restores the saved reference source and closes the project execution IDE
     Then the IDE exits cleanly with all reference source and build inputs preserved
@@ -5592,9 +5642,9 @@ Business Need: Develop Java modules using the selected SDK and effective project
     When the person opens the reference Java source and leaves an unsaved edit
     And the person synchronizes Maven's module catalog with the selected JDK
     Then the Maven module rename review remains available from its provider
-    When the person corrects a refused Maven module destination without synchronizing again and reviews the rename
+    When the person opens Maven rename from the keyboard, corrects a refused destination without synchronizing again and reviews the rename
     Then the IDE refuses Apply while preserving the Maven module rename preview
-    When the person discards the fixture edit and applies then rolls back the Maven module rename
+    When the person discards the fixture edit, applies the Maven module rename and retries rollback after removing compiled outputs
     Then the IDE restores the original Maven module and build files
     When the person closes the project context IDE
     Then the IDE exits cleanly with all reference source and build inputs preserved

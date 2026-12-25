@@ -1038,11 +1038,14 @@ test("focused missing-Steam machine Settings fresh-builds with empty native-only
       artifactKind: "release-no-bundle",
       applicationSha256: application.sha256,
     });
-    assert.equal(manifest.selectedScenarios.length, 1);
+    assert.equal(manifest.selectedScenarios.length, 2);
     assert.ok(
       manifest.selectedScenarios[0].tags.includes("@REQ-XCOM2-MACHINE-SETTINGS-MISSING-STEAM-001"),
     );
     assert.ok(manifest.selectedScenarios[0].tags.includes("@implemented-and-validated"));
+    assert.equal(manifest.selectedScenarios[1].name, "Show the monitor for a workspace with a persistent identity");
+    assert.ok(manifest.selectedScenarios[1].tags.includes("@REQ-XCOM2-MACHINE-SETTINGS-MISSING-STEAM-001"));
+    assert.ok(manifest.selectedScenarios[1].tags.includes("@partial"));
     assert.equal(manifest.executables.IDE_STORY_NATIVE_GUI_PYTHON_PATH, undefined);
   } finally {
     await rm(artifactRoot, { recursive: true, force: true });
@@ -1758,6 +1761,7 @@ test("sandbox contains HOME, XDG, IDE, workspace, temp, and diagnostic state", a
     const inheritedEnvironment = {
       PATH: process.env.PATH,
       HOME: "/must-not-leak",
+      AT_SPI_BUS_ADDRESS: "unix:path=/must-not-leak/at-spi",
       IDE_REFACTORKIT_DAEMON: "/untrusted/global/refactorkit",
       IDE_ALLOW_REFACTORKIT_DAEMON_OVERRIDE: "1",
       IDE_STORY_NATIVE_GUI_PYTHON_PATH: "/untrusted/global/python",
@@ -1803,6 +1807,7 @@ test("sandbox contains HOME, XDG, IDE, workspace, temp, and diagnostic state", a
     assert.equal("DISPLAY" in sandbox.environment, false);
     assert.equal("WAYLAND_DISPLAY" in sandbox.environment, false);
     assert.equal("DBUS_SESSION_BUS_ADDRESS" in sandbox.environment, false);
+    assert.equal("AT_SPI_BUS_ADDRESS" in sandbox.environment, false);
   } finally {
     await rm(artifactRoot, { recursive: true, force: true });
   }
@@ -1916,7 +1921,7 @@ test("Java 27 Maven and Gradle native profiles isolate the matching context stor
 
 test("native runner profiles select promoted and focused native scenarios", () => {
   for (const [profile, count] of [
-    ["desktopFileOpenNativeGui", 2],
+    ["desktopFileOpenNativeGui", 5],
     ["editorRecoveryNativeGui", 1],
     ["editorCloseGuardsNativeGui", 2],
     ["javaExecutionNativeGui", 1],
@@ -1950,12 +1955,14 @@ test("native runner profiles select promoted and focused native scenarios", () =
     ["java27MavenContextNativeGui", 1],
     ["javaProjectTextSearchNativeGui", 1],
     ["javaGradleCompositeExecutionNativeGui", 2],
-    ["implementedDesktopTauriWebdriver", 16],
+    ["implementedDesktopTauriWebdriver", 20],
     ["javaDatabaseNativeGui", 5],
-    ["refactorKitJavaImportNativeGui", 1],
+    ["refactorKitJavaImportNativeGui", 2],
+    ["refactorKitLegacyJavaImportNativeGui", 1],
+    ["refactorKitCommentJavaImportNativeGui", 1],
     ["desktopLayoutNativeGui", 1],
     ["piWorkspaceAgentNativeGui", 1],
-    ["xcom2MachineSettingsMissingSteamNativeGui", 1],
+    ["xcom2MachineSettingsMissingSteamNativeGui", 2],
     ["xcom2ModuleActivationNativeGui", 1],
     ["xcom2ModuleConfigurationActivationNativeGui", 1],
     ["xcom2ModuleConfigurationDiagnosticsNativeGui", 1],
@@ -1994,8 +2001,15 @@ test("native runner profiles select promoted and focused native scenarios", () =
     assert.ok(focused.scenarios[0].tags.includes("@partial"));
   }
   for (const [profile, requirement, scenarios, steps] of [
-    ["javaCursorNavigationNativeGui", "@REQ-IDE-JAVA-CURSOR-NAVIGATION-NATIVE-001", 1, 30],
-    ["javaCursorNavigationAppImageNativeGui", "@REQ-IDE-JAVA-CURSOR-NAVIGATION-NATIVE-001", 1, 30],
+    ["workspaceAgentConversationHistoryAppImageNativeGui", "@REQ-IDE-WORKSPACE-TERMINAL-001", 1, 2],
+    ["workspaceAgentConversationFollowUpAppImageNativeGui", "@REQ-IDE-WORKSPACE-TERMINAL-001", 1, 2],
+    ["workspaceAgentConversationStartAppImageNativeGui", "@REQ-IDE-WORKSPACE-TERMINAL-001", 1, 2],
+    ["cParallelReferenceFamilyAppImageNativeGui", "@REQ-IDE-C-SYMBOL-NAVIGATION-001", 1, 8],
+    ["javaDatabaseSavepointsAppImageNativeGui", "@REQ-IDE-JAVA-DATABASE-001", 2, 14],
+    ["javaCursorNavigationNativeGui", "@REQ-IDE-JAVA-CURSOR-NAVIGATION-NATIVE-001", 1, 36],
+    ["javaCursorNavigationAppImageNativeGui", "@REQ-IDE-JAVA-CURSOR-NAVIGATION-NATIVE-001", 1, 36],
+    ["javaClosedOverlayNavigationAppImageNativeGui", "@REQ-IDE-JAVA-CURSOR-NAVIGATION-NATIVE-001", 1, 4],
+    ["javaOverlayDefinitionCancellationAppImageNativeGui", "@REQ-IDE-JAVA-CURSOR-NAVIGATION-NATIVE-001", 1, 4],
     ["javaCodeActionsNativeGui", "@REQ-IDE-JAVA-CODE-ACTIONS-NATIVE-001", 6, 94],
     ["javaJavadocNativeGui", "@REQ-IDE-JAVA-CODE-ACTIONS-NATIVE-001", 2, 30],
     ["javaOnTypeFormattingNativeGui", "@REQ-IDE-JAVA-CODE-ACTIONS-NATIVE-001", 1, 11],
@@ -2082,6 +2096,7 @@ test("native runner profiles select promoted and focused native scenarios", () =
     ["httpClientNativeGui", "@REQ-IDE-HTTP-CLIENT-001", 4, 20],
     ["httpOAuthAuthorizationNativeGui", "@REQ-IDE-HTTP-CLIENT-001", 1, 7],
     ["httpRequestFilesNativeGui", "@REQ-IDE-HTTP-CLIENT-001", 1, 5],
+    ["httpRequestFilesAppImageNativeGui", "@REQ-IDE-HTTP-CLIENT-001", 1, 5],
     ["javaBatchCleanupNativeGui", "@REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001", 1, 6],
     ["javaGradleBatchCleanupNativeGui", "@REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001", 1, 6],
     ["javaExtractDelegateAppImageNativeGui", "@REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001", 2, 10],
@@ -2181,11 +2196,11 @@ test("native runner profiles select promoted and focused native scenarios", () =
   );
   assert.equal(missingSteamSelection.hasScenarios, true);
   assert.equal(missingSteamSelection.includesNativeJavaImport, false);
-  assert.equal(missingSteamSelection.scenarios.length, 1);
+  assert.equal(missingSteamSelection.scenarios.length, 2);
   assertAuthoredSelection(
     "xcom2MachineSettingsMissingSteamNativeGui",
-    1,
-    21,
+    2,
+    37,
     missingSteamSelection.scenarios,
   );
   assert.ok(
@@ -2194,6 +2209,7 @@ test("native runner profiles select promoted and focused native scenarios", () =
     ),
   );
   assert.ok(missingSteamSelection.scenarios[0].tags.includes("@implemented-and-validated"));
+  assert.ok(missingSteamSelection.scenarios[1].tags.includes("@partial"));
 
   const diagnosticSelection = repositorySelection(
     "xcom2ModuleConfigurationDiagnosticsNativeGui",
@@ -2238,20 +2254,29 @@ test("native runner profiles select promoted and focused native scenarios", () =
   const selection = repositorySelection("refactorKitJavaImportNativeGui");
   assert.equal(selection.hasScenarios, true);
   assert.equal(selection.includesNativeJavaImport, true);
-  assert.equal(selection.scenarios.length, 1);
+  assert.equal(selection.scenarios.length, 2);
   assert.ok(selection.scenarios[0].tags.includes("@REQ-REFACTORKIT-JAVA-IMPORT-002"));
   assert.ok(selection.scenarios[0].tags.includes("@implemented-and-validated"));
+  assert.ok(selection.scenarios[1].tags.includes("@REQ-REFACTORKIT-JAVA-IMPORT-002"));
+  assert.ok(selection.scenarios[1].tags.includes("@implemented-and-validated"));
+  const legacyImport = repositorySelection("refactorKitLegacyJavaImportNativeGui");
+  assert.equal(legacyImport.includesNativeJavaImport, true);
+  assert.equal(legacyImport.scenarios.length, 1);
+  assert.ok(legacyImport.scenarios[0].tags.includes("@partial"));
 });
 
 test("implemented desktop discovery selects the exact harness and native requirements", () => {
   const selection = repositorySelection("implementedDesktopTauriWebdriver");
   assert.equal(selection.hasScenarios, true);
   assert.equal(selection.includesNativeJavaImport, true);
-  assert.equal(selection.scenarios.length, 16);
-  assertAuthoredSelection("implementedDesktopTauriWebdriver", 16, 299, selection.scenarios);
+  assert.equal(selection.scenarios.length, 20);
+  assertAuthoredSelection("implementedDesktopTauriWebdriver", 20, 340, selection.scenarios);
   assert.deepEqual(
     selection.scenarios.flatMap(({ tags }) => tags.filter((tag) => tag.startsWith("@REQ-"))).sort(),
     [
+      "@REQ-DESKTOP-FILE-OPEN-001",
+      "@REQ-DESKTOP-FILE-OPEN-001",
+      "@REQ-DESKTOP-FILE-OPEN-001",
       "@REQ-DESKTOP-FILE-OPEN-001",
       "@REQ-DESKTOP-FILE-OPEN-001",
       "@REQ-IDE-JAVA-FILE-CREATION-NATIVE-001",
@@ -2263,6 +2288,7 @@ test("implemented desktop discovery selects the exact harness and native require
       "@REQ-IDE-JAVA-FILE-CREATION-NATIVE-001",
       "@REQ-LAYOUT-DESKTOP-001",
       "@REQ-PI-WORKSPACE-AGENT-001",
+      "@REQ-REFACTORKIT-JAVA-IMPORT-002",
       "@REQ-REFACTORKIT-JAVA-IMPORT-002",
       "@REQ-XCOM2-MACHINE-SETTINGS-MISSING-STEAM-001",
       "@REQ-XCOM2-MODULE-ACTIVATION-001",
@@ -2658,15 +2684,25 @@ test("module rename native profiles bind Maven and the Gradle cases for both set
   assertAuthoredSelection(applicationProfile, 2, 12, repositorySelection(applicationProfile).scenarios);
 });
 
-test("Java language responsiveness profile selects the real delayed-transport scenario", () => {
-  const selected = repositorySelection("javaLanguageResponsivenessNativeGui");
+test("Java language responsiveness selects the delayed-transport scenario and requires exact KWin readback", async () => {
+  const selected = discoverNativeDesktopSelection("javaLanguageResponsivenessNativeGui");
   assert.equal(selected.includesNativeJavaImport, false);
   assertAuthoredSelection("javaLanguageResponsivenessNativeGui", 1, 6, selected.scenarios);
-  const packaged = repositorySelection("javaLanguageResponsivenessAppImageNativeGui");
-  assertAuthoredSelection("javaLanguageResponsivenessAppImageNativeGui", 1, 6, packaged.scenarios);
+  const profile = "javaLanguageResponsivenessAppImageNativeGui";
+  const packaged = discoverNativeDesktopSelection(profile);
+  assertAuthoredSelection(profile, 1, 6, packaged.scenarios);
   assert.ok(selected.scenarios[0].tags.includes("@REQ-IDE-JAVA-CODE-ACTIONS-NATIVE-001"));
   assert.ok(selected.scenarios[0].tags.includes("@partial"));
   assert.equal(selected.scenarios[0].unmatchedSteps.length, 0);
+  assert.equal(waylandAppImageProfiles.get(profile), true);
+  await assert.rejects(runNativeDesktopStory(profile, {
+    environment: {},
+    displayBackend: "wayland",
+    artifactKind: "appimage",
+    selectsScenarios: () => packaged,
+    buildApplication: async () => assert.fail("KWin input must be verified before building"),
+  }), (error) => error instanceof NativeDesktopStoryPrerequisiteError &&
+    error.message.includes("run-native-wayland-clipboard-story.sh"));
 });
 
 test("Editor storage-full profile binds real source and recovery exhaustion", async () => {

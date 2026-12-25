@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { assertAuthoredSelection } from "./cucumber-selection.mjs";
-import { discoverCucumberSelections } from "../../scripts/cucumber-selection.mjs";
+import { discoverCucumberSelection, discoverCucumberSelections } from "../../scripts/cucumber-selection.mjs";
 
 import * as cucumberProfiles from "../../cucumber.js";
 import { evaluateDeclaredStoryRouting, scenarioKey } from "../../scripts/story-profile-policy.mjs";
@@ -124,7 +124,7 @@ test("profiles keep default and focused routing while declaring exact aggregate 
   );
   assert.equal(
     cucumberProfiles.refactorKitJavaImportNativeGui.tags,
-    "@REQ-REFACTORKIT-JAVA-IMPORT-002 and @desktop and @native-gui and not @web",
+    "@REQ-REFACTORKIT-JAVA-IMPORT-002 and @desktop and @native-gui and not @web and not @native-import-real-legacy and not @native-import-real-comments",
   );
   assert.doesNotMatch(cucumberProfiles.refactorKitJavaImportNativeGui.tags, /implemented|partial/);
   assert.deepEqual(cucumberProfiles.desktopLayoutNativeGui.worldParameters, nativeGuiEvidence);
@@ -325,6 +325,13 @@ test("focused recovery profile binds real GUI evidence without promoting the par
   assert.ok(selected[0].tags.has("@partial"));
   assert.equal(selected[0].uri, "features/workspace/native-editor-recovery.feature");
   assertAuthoredSelection("editorRecoveryNativeGui", 1, 19, selected);
+
+  const replacementProfile = "editorAppImageReplacementNativeGui";
+  const replacement = selectedScenarios(replacementProfile);
+  assertAuthoredSelection(replacementProfile, 1, 20, replacement);
+  assert.deepEqual(requirementIds(replacement[0]), ["@REQ-IDE-EDITOR-RECOVERY-001"]);
+  assert.ok(replacement[0].tags.has("@partial"));
+  assert.equal(cucumberProfiles[replacementProfile].worldParameters.evidence.artifactKind, "appimage");
 });
 
 test("comparison, recovery errors and Java build tools have bounded real-GUI profiles with exact authored bindings", async () => {
@@ -543,8 +550,8 @@ test("comparison, recovery errors and Java build tools have bounded real-GUI pro
       "@REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001",
       "@native-java-project-model-package-refactoring",
       "test:story:req-ide-java-sdk-refactoring-native-001:package-move",
-      1,
-      6,
+      2,
+      11,
     ],
     [
       "javaProjectModelPackageMoveCommandPaletteNativeGui",
@@ -559,8 +566,8 @@ test("comparison, recovery errors and Java build tools have bounded real-GUI pro
       "@REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001",
       "@native-java-gradle-project-model-package-refactoring",
       "test:story:req-ide-java-sdk-refactoring-native-001:gradle-package-move",
-      1,
-      6,
+      2,
+      12,
     ],
     [
       "javaProjectContextNativeGui",
@@ -921,7 +928,8 @@ test("comparison, recovery errors and Java build tools have bounded real-GUI pro
       "",
       "test:story:req-ide-java-cursor-navigation-native-001",
       1,
-      30,
+      36,
+      ["@native-java-closed-overlay-navigation", "@native-java-overlay-definition-cancellation"],
     ],
     [
       "javaCodeActionsNativeGui",
@@ -1440,15 +1448,15 @@ test("Search Everywhere has one focused native GUI scenario for all result sourc
     `${requirement} and ${scope} and @desktop and @native-gui and not @web`,
   );
 
-  const selected = selectedScenarios(profile);
+  const selected = discoverCucumberSelection({ repositoryRoot: process.cwd(), profile });
   assert.deepEqual(
     selected.map(({ name }) => name),
     ["AC-010 - Search Everywhere combines file, Java symbol, and project text results"],
   );
-  assertAuthoredSelection(profile, 1, 8, selected);
-  assert.ok(selected[0].tags.has(requirement));
-  assert.ok(selected[0].tags.has(scope));
-  assert.ok(selected[0].tags.has("@partial"));
+  assertAuthoredSelection(profile, 1, 9, selected);
+  assert.ok(selected[0].tags.includes(requirement));
+  assert.ok(selected[0].tags.includes(scope));
+  assert.ok(selected[0].tags.includes("@partial"));
 });
 
 test("AppImage compiler and source creation profile selects the existing real workflows", async () => {
@@ -1536,7 +1544,14 @@ test("The package move AppImage keeps all Maven and Gradle entry points", async 
     kind: "tauri-webdriver", nativeGui: true, e2e: true, packagedApplication: true, artifactKind: "appimage",
   });
   const selected = selectedScenarios(profile);
-  assertAuthoredSelection(profile, 3, 18, selected);
+  assertAuthoredSelection(profile, 5, 29, selected);
+  assert.deepEqual(selected.map(({ name }) => name).sort(), [
+    "Correct a refused Java package destination in the same evaluated Gradle project",
+    "Move an exact package across Gradle modules from the Java project model and roll it back",
+    "Move an exact package across Maven modules from the Java project model and roll it back",
+    "Review and move a Java package when the Maven project is at the workspace root",
+    "Review, apply and roll back a package move from the Java command palette",
+  ]);
   const releaseProfiles = [
     "javaProjectModelPackageMoveNativeGui",
     "javaProjectModelPackageMoveCommandPaletteNativeGui",
@@ -1903,13 +1918,16 @@ test("focused XCOM Project Foundry verified-cleanup command declares only determ
 test("focused missing-Steam XCOM machine Settings profile is native-only and status-independent after promotion", () => {
   const selected = selectedScenarios("xcom2MachineSettingsMissingSteamNativeGui");
 
-  assert.equal(selected.length, 1);
+  assert.equal(selected.length, 2);
   assert.deepEqual(requirementIds(selected[0]), ["@REQ-XCOM2-MACHINE-SETTINGS-MISSING-STEAM-001"]);
   assert.equal(selected[0].uri, "features/xcom2/machine-settings-missing-steam.feature");
   assert.ok(selected[0].tags.has("@implemented-and-validated"));
   assert.ok(selected[0].tags.has("@desktop"));
   assert.ok(selected[0].tags.has("@native-gui"));
   assert.equal(selected[0].tags.has("@web"), false);
+  assert.deepEqual(requirementIds(selected[1]), ["@REQ-XCOM2-MACHINE-SETTINGS-MISSING-STEAM-001"]);
+  assert.ok(selected[1].tags.has("@partial"));
+  assert.equal(selected[1].name, "Show the monitor for a workspace with a persistent identity");
   assert.equal(
     cucumberProfiles.xcom2MachineSettingsMissingSteamNativeGui.tags,
     "@REQ-XCOM2-MACHINE-SETTINGS-MISSING-STEAM-001 and @desktop and @native-gui and not @web",
@@ -1960,9 +1978,22 @@ test("focused XCOM module configuration diagnostics profile stays status-indepen
 test("focused Pi workspace Agent profiles stay exact and status-independent after promotion", () => {
   const nativeSelected = selectedScenarios("piWorkspaceAgentNativeGui");
   const harnessSelected = selectedScenarios("piWorkspaceAgentTauriHarness");
+  const standalone = selectedScenarios("piRealAgentAppImageNativeGui");
+  const inference = selectedScenarios("piInferenceLieAppImageNativeGui");
+  const workbenchModel = selectedScenarios("workspaceLocalModelTerminalAppImageNativeGui");
+  const savedModel = selectedScenarios("workspaceLocalModelPresetsAppImageNativeGui");
 
   assert.equal(nativeSelected.length, 1);
   assert.equal(harnessSelected.length, 1);
+  assertAuthoredSelection("piRealAgentAppImageNativeGui", 2, 12, standalone);
+  assertAuthoredSelection("piInferenceLieAppImageNativeGui", 1, 5, inference);
+  assertAuthoredSelection("workspaceLocalModelTerminalAppImageNativeGui", 1, 4, workbenchModel);
+  assertAuthoredSelection("workspaceLocalModelPresetsAppImageNativeGui", 1, 5, savedModel);
+  assert.deepEqual(requirementIds(workbenchModel[0]), ["@REQ-IDE-WORKSPACE-TERMINAL-001"]);
+  assert.deepEqual(requirementIds(savedModel[0]), ["@REQ-IDE-WORKSPACE-TERMINAL-001"]);
+  assert.ok(standalone.every(({ tags }) => !tags.has("@native-synthetic-lie") && !tags.has("@native-inference-lie")));
+  assert.ok(inference[0].tags.has("@native-inference-lie"));
+  assert.deepEqual(requirementIds(inference[0]), ["@REQ-PI-WORKSPACE-AGENT-001"]);
   assert.deepEqual(requirementIds(nativeSelected[0]), ["@REQ-PI-WORKSPACE-AGENT-001"]);
   assert.deepEqual(requirementIds(harnessSelected[0]), ["@REQ-PI-WORKSPACE-AGENT-001"]);
   assert.equal(nativeSelected[0].uri, "features/workspace/pi-native-agent.feature");
@@ -2148,10 +2179,71 @@ test("Kotlin editor AppImage profiles cover each native scenario exactly once", 
     evidence.get("kotlinSymbolDiscoveryAppImageNativeGui"));
 });
 
+test("the desktop appearance profile selects its packaged acceptance only", () => {
+  const selected = selectedScenarios("desktopAppearanceAppImageNativeGui");
+  assertAuthoredSelection("desktopAppearanceAppImageNativeGui", 1, 7, selected);
+  assert.deepEqual(requirementIds(selected[0]), ["@REQ-IDE-APPEARANCE-001"]);
+});
+
+test("the desktop panel layout profile selects its packaged acceptance only", () => {
+  const profile = "desktopPanelLayoutPreferencesAppImageNativeGui";
+  const selected = discoverCucumberSelections({ repositoryRoot: process.cwd(), profiles: [profile] }).get(profile);
+  assertAuthoredSelection(profile, 4, 17, selected);
+  assert.deepEqual(selected.flatMap(requirementIds), [
+    "@REQ-IDE-LAYOUT-PREFERENCES-001",
+    "@REQ-IDE-LAYOUT-PREFERENCES-001",
+    "@REQ-IDE-LAYOUT-PREFERENCES-001",
+    "@REQ-IDE-LAYOUT-PREFERENCES-001",
+  ]);
+});
+
+test("the mixed C and TypeScript profile selects the joint packaged scenario", () => {
+  const profile = "mixedCTypeScriptNavigationAppImageNativeGui";
+  const legacyProfile = "cSymbolNavigationAppImageNativeGui";
+  const cases = discoverCucumberSelections({ repositoryRoot: process.cwd(), profiles: [profile, legacyProfile] });
+  assertAuthoredSelection(profile, 1, 10, cases.get(profile));
+  assert.deepEqual(requirementIds(cases.get(profile)[0]), ["@REQ-IDE-C-SYMBOL-NAVIGATION-001"]);
+  assertAuthoredSelection(legacyProfile, 1, 16, cases.get(legacyProfile));
+});
+
+test("the HTTP request-file profile selects the same isolated scenario in both artifact formats", () => {
+  const releaseProfile = "httpRequestFilesNativeGui";
+  const packagedProfile = "httpRequestFilesAppImageNativeGui";
+  const cases = discoverCucumberSelections({ repositoryRoot: process.cwd(), profiles: [releaseProfile, packagedProfile] });
+  const packaged = cases.get(packagedProfile);
+  assertAuthoredSelection(packagedProfile, 1, 5, packaged);
+  assert.deepEqual(packaged, cases.get(releaseProfile));
+  assert.equal(cucumberProfiles[packagedProfile].worldParameters.evidence.artifactKind, "appimage");
+});
+
+test("the desktop workbench keymap profile selects its packaged acceptance only", () => {
+  const selected = selectedScenarios("desktopWorkbenchKeymapAppImageNativeGui");
+  assertAuthoredSelection("desktopWorkbenchKeymapAppImageNativeGui", 1, 5, selected);
+  assert.deepEqual(requirementIds(selected[0]), ["@REQ-IDE-WORKBENCH-KEYMAP-001"]);
+});
+
+test("the workspace switcher profile selects its independent AppImage story", () => {
+  const profile = "workspaceSwitcherAppImageNativeGui";
+  const selected = discoverCucumberSelection({ repositoryRoot: process.cwd(), profile });
+  assertAuthoredSelection(profile, 1, 6, selected);
+  assert.deepEqual(requirementIds(selected[0]), ["@REQ-DESKTOP-FILE-OPEN-001"]);
+  assert.ok(selected[0].tags.includes("@partial"));
+  assert.equal(cucumberProfiles[profile].worldParameters.evidence.artifactKind, "appimage");
+});
+
+test("the saved Java file refactoring AppImage profile selects the existing Maven workflow", () => {
+  const selected = selectedScenarios("javaSavedFileRefactoringAppImageNativeGui");
+  assertAuthoredSelection("javaSavedFileRefactoringAppImageNativeGui", 1, 6, selected);
+  assert.deepEqual(requirementIds(selected[0]), ["@REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001"]);
+  assert.ok(selected[0].tags.has("@native-java-sdk-formatter-profile"));
+});
+
 test("declared routes and partial versus non-implemented inventory stay exact", () => {
   const evidenceProfiles = [
     "declaredDiscovery", "implementedWeb", "implementedDesktopTauriHarness", "implementedDesktopTauriWebdriver",
-    "idePackagingTauriHarness", "kotlinBrowserHighlighting", "kotlinEditorAppImageNativeGui",
+    "idePackagingTauriHarness", "kotlinBrowserHighlighting", "kotlinEditorAppImageNativeGui", "workspaceCloneAppImageNativeGui",
+    "javaJdtlsCompatiblePathAppImageNativeGui",
+    "cIndependentMethodCatalogAppImageNativeGui",
     "kotlinReturnFromJavaJvmNameAppImageNativeGui",
     "kotlinDownstreamNamedReturnJavaAppImageNativeGui",
     "javaCompactSourceNativeGui", "javaGradleCompactSourceNativeGui", "javaNamedModuleSourceCreationNativeGui",
@@ -2218,6 +2310,18 @@ test("declared routes and partial versus non-implemented inventory stay exact", 
     "kotlinPrivateConstructorParameterRenameAppImageNativeGui",
     "kotlinSuspendAndJvmNameParameterRenameAppImageNativeGui",
     "javaOpenSignatureInspectionAppImageNativeGui",
+    "javaStaticMemberCompletionAppImageNativeGui",
+    "javaCleanupGroupSelectionAppImageNativeGui",
+    "javaOrderedCleanupAppImageNativeGui",
+    "javaOrderedCleanupProjectStyleAppImageNativeGui",
+    "javaDependencyCyclesAppImageNativeGui",
+    "javaDependencyCycleCancellationAppImageNativeGui",
+    "javaModuleRelationshipsAppImageNativeGui",
+    "javaDatabaseIndexesAppImageNativeGui",
+    "javaLspFieldReviewAppImageNativeGui",
+    "javaGradleInlineMethodAppImageNativeGui",
+    "javaGradleStaticMemberCompletionAppImageNativeGui",
+    "javaEditorAssistanceSwitchingAppImageNativeGui",
     "kotlinTestJavaDraftTypeDefinitionAppImageNativeGui",
     "kotlinUpstreamJavaExpressionTypeDefinitionAppImageNativeGui",
   ];
@@ -2232,8 +2336,16 @@ test("declared routes and partial versus non-implemented inventory stay exact", 
   const harness = selection("implementedDesktopTauriHarness");
   const nativeGui = selection("implementedDesktopTauriWebdriver");
   const packaging = selection("idePackagingTauriHarness");
+  assertAuthoredSelection("workspaceCloneAppImageNativeGui", 2, 6, selection("workspaceCloneAppImageNativeGui"));
+  assertAuthoredSelection("javaJdtlsCompatiblePathAppImageNativeGui", 1, 6,
+    selection("javaJdtlsCompatiblePathAppImageNativeGui"));
+  assertAuthoredSelection("cIndependentMethodCatalogAppImageNativeGui", 1, 5,
+    selection("cIndependentMethodCatalogAppImageNativeGui"));
   const routing = evaluateDeclaredStoryRouting(declared);
   const currentNativeRequirements = [
+    "@REQ-DESKTOP-FILE-OPEN-001",
+    "@REQ-DESKTOP-FILE-OPEN-001",
+    "@REQ-DESKTOP-FILE-OPEN-001",
     "@REQ-DESKTOP-FILE-OPEN-001",
     "@REQ-DESKTOP-FILE-OPEN-001",
     "@REQ-IDE-JAVA-FILE-CREATION-NATIVE-001",
@@ -2245,6 +2357,7 @@ test("declared routes and partial versus non-implemented inventory stay exact", 
     "@REQ-IDE-JAVA-FILE-CREATION-NATIVE-001",
     "@REQ-LAYOUT-DESKTOP-001",
     "@REQ-PI-WORKSPACE-AGENT-001",
+    "@REQ-REFACTORKIT-JAVA-IMPORT-002",
     "@REQ-REFACTORKIT-JAVA-IMPORT-002",
     "@REQ-XCOM2-MACHINE-SETTINGS-MISSING-STEAM-001",
     "@REQ-XCOM2-MODULE-ACTIVATION-001",
@@ -2285,45 +2398,62 @@ test("declared routes and partial versus non-implemented inventory stay exact", 
     (counts, id) => counts.set(id, (counts.get(id) ?? 0) + 1), new Map(),
   );
   assert.deepEqual(Object.fromEntries(partialRequirements), {
-    "@REQ-IDE-DATABASE-KEY-VALUE-001": 1,
+    "@REQ-DESKTOP-FILE-OPEN-001": 1,
+    "@REQ-IDE-APPEARANCE-001": 1,
+    "@REQ-IDE-C-MANAGED-RENAME-001": 2,
+    "@REQ-IDE-C-SYMBOL-NAVIGATION-001": 6,
+    "@REQ-IDE-DATABASE-KEY-VALUE-001": 2,
+    "@REQ-IDE-DATABASE-MONGODB-001": 4,
+    "@REQ-IDE-DATABASE-MONGODB-002": 2,
     "@REQ-IDE-EDITOR-CLOSE-GUARDS-001": 2,
     "@REQ-IDE-EDITOR-DISK-COMPARISON-001": 4,
     "@REQ-IDE-EDITOR-EXTERNAL-CHANGES-001": 1,
-    "@REQ-IDE-EDITOR-RECOVERY-001": 9,
+    "@REQ-IDE-EDITOR-PATH-IDENTITY-001": 1,
+    "@REQ-IDE-EDITOR-RECOVERY-001": 10,
     "@REQ-IDE-GIT-SOURCE-CONTROL-001": 7,
     "@REQ-IDE-HTTP-CLIENT-001": 6,
     "@REQ-IDE-JAVA-BUILD-RUN-DEBUG-001": 6,
     "@REQ-IDE-JAVA-CODE-ACTIONS-NATIVE-001": 19,
-    "@REQ-IDE-JAVA-CURSOR-NAVIGATION-NATIVE-001": 1,
-    "@REQ-IDE-JAVA-DATABASE-001": 6,
+    "@REQ-IDE-JAVA-CURSOR-NAVIGATION-NATIVE-001": 3,
+    "@REQ-IDE-JAVA-DATABASE-001": 13,
     "@REQ-IDE-JAVA-EXECUTION-NATIVE-001": 49,
     "@REQ-IDE-JAVA-FILE-OPERATIONS-NATIVE-001": 2,
-    "@REQ-IDE-JAVA-LANGUAGE-001": 13,
+    "@REQ-IDE-JAVA-LANGUAGE-001": 14,
     "@REQ-IDE-JAVA-LIBRARY-NAVIGATION-NATIVE-001": 9,
     "@REQ-IDE-JAVA-NAVIGATION-001": 5,
-    "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001": 778,
+    "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001": 784,
     "@REQ-IDE-JAVA-PROJECT-MODEL-001": 6,
-    "@REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001": 106,
+    "@REQ-IDE-JAVA-SAVED-SYMBOLS-001": 2,
+    "@REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001": 122,
+    "@REQ-IDE-JAVA-STATIC-COMPLETION-001": 4,
     "@REQ-IDE-KOTLIN-EDITOR-NATIVE-001": 156,
     "@REQ-IDE-KOTLIN-LANGUAGE-001": 3,
+    "@REQ-IDE-LAYOUT-PREFERENCES-001": 4,
     "@REQ-IDE-STARTUP-RESPONSIVENESS-NATIVE-001": 1,
-    "@REQ-IDE-WORKSPACE-TERMINAL-001": 4,
-    "@REQ-PI-WORKSPACE-AGENT-001": 2,
+    "@REQ-IDE-WORKSPACE-TERMINAL-001": 12,
+    "@REQ-IDE-WORKSPACE-CLONE-001": 2,
+    "@REQ-IDE-WORKSPACE-FOLDER-OPEN-001": 1,
+    "@REQ-PI-WORKSPACE-AGENT-001": 4,
+    "@REQ-REFACTORKIT-JAVA-IMPORT-002": 2,
     "@REQ-REFACTORKIT-TS-001": 1,
     "@REQ-REFACTORKIT-TS-002": 1,
+    "@REQ-REFACTORKIT-TS-003": 2,
+    "@REQ-XCOM2-MACHINE-SETTINGS-MISSING-STEAM-001": 1,
+    "@REQ-XCOM2-UNREALSCRIPT-EDITOR-001": 1,
+    "@REQ-IDE-WORKBENCH-KEYMAP-001": 1,
   });
   assert.deepEqual([...new Set(notImplemented.flatMap(requirementIds))].sort(), [
     "@REQ-IDE-REFACTORKIT-ENGINE-INTEGRATION-001",
     "@REQ-IDE-REFACTORKIT-JAVA-REFACTORING-001",
   ]);
-  assert.equal(declared.length, 1248);
-  assert.equal(validated.length, 24);
+  assert.equal(declared.length, 1333);
+  assert.equal(validated.length, 28);
   assert.equal(harnessOnly.length, 15);
-  assert.equal(partial.length, 1198);
+  assert.equal(partial.length, 1279);
   assert.equal(notImplemented.length, 11);
   assert.equal(web.length, 7);
   assert.equal(harness.length, 15);
-  assert.equal(nativeGui.length, 16);
+  assert.equal(nativeGui.length, 20);
   assert.equal(packaging.length, 1);
   assert.equal(
     web.length +
@@ -2336,10 +2466,37 @@ test("declared routes and partial versus non-implemented inventory stay exact", 
   );
   assertAuthoredSelection("implementedWeb", 7, 37, web);
   assertAuthoredSelection("implementedDesktopTauriHarness", 15, 362, harness);
-  assertAuthoredSelection("implementedDesktopTauriWebdriver", 16, 299, nativeGui);
+  assertAuthoredSelection("implementedDesktopTauriWebdriver", 20, 340, nativeGui);
   assertAuthoredSelection("idePackagingTauriHarness", 1, 13, packaging);
   assertAuthoredSelection("javaOpenSignatureInspectionAppImageNativeGui", 2, 10,
     selection("javaOpenSignatureInspectionAppImageNativeGui"));
+  assertAuthoredSelection("javaStaticMemberCompletionAppImageNativeGui", 1, 6,
+    selection("javaStaticMemberCompletionAppImageNativeGui"));
+  assertAuthoredSelection("javaCleanupGroupSelectionAppImageNativeGui", 2, 12,
+    selection("javaCleanupGroupSelectionAppImageNativeGui"));
+  assertAuthoredSelection("javaOrderedCleanupAppImageNativeGui", 2, 10,
+    selection("javaOrderedCleanupAppImageNativeGui"));
+  assertAuthoredSelection("javaOrderedCleanupProjectStyleAppImageNativeGui", 2, 12,
+    selection("javaOrderedCleanupProjectStyleAppImageNativeGui"));
+  assertAuthoredSelection("javaDependencyCyclesAppImageNativeGui", 2, 12,
+    selection("javaDependencyCyclesAppImageNativeGui"));
+  const cancelledCycle = selection("javaDependencyCycleCancellationAppImageNativeGui");
+  assertAuthoredSelection("javaDependencyCycleCancellationAppImageNativeGui", 2, 10, cancelledCycle);
+  assert.ok(cancelledCycle.every(entry => requirementIds(entry).join() === "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001"));
+  const moduleRelationships = selection("javaModuleRelationshipsAppImageNativeGui");
+  assertAuthoredSelection("javaModuleRelationshipsAppImageNativeGui", 2, 12, moduleRelationships);
+  assert.ok(moduleRelationships.every(entry => requirementIds(entry).join() === "@REQ-IDE-JAVA-PROJECT-CONTEXT-NATIVE-001"));
+  const indexInspection = selection("javaDatabaseIndexesAppImageNativeGui");
+  assertAuthoredSelection("javaDatabaseIndexesAppImageNativeGui", 3, 18, indexInspection);
+  assert.ok(indexInspection.every(entry => requirementIds(entry).join() === "@REQ-IDE-JAVA-DATABASE-001"));
+  assertAuthoredSelection("javaLspFieldReviewAppImageNativeGui", 3, 19,
+    selection("javaLspFieldReviewAppImageNativeGui"));
+  assertAuthoredSelection("javaGradleInlineMethodAppImageNativeGui", 1, 6,
+    selection("javaGradleInlineMethodAppImageNativeGui"));
+  assertAuthoredSelection("javaGradleStaticMemberCompletionAppImageNativeGui", 1, 6,
+    selection("javaGradleStaticMemberCompletionAppImageNativeGui"));
+  assertAuthoredSelection("javaEditorAssistanceSwitchingAppImageNativeGui", 1, 10,
+    selection("javaEditorAssistanceSwitchingAppImageNativeGui"));
   assertAuthoredSelection("javaCompactSourceNativeGui", 1, 21, selection("javaCompactSourceNativeGui"));
   assertAuthoredSelection("javaGradleCompactSourceNativeGui", 1, 21, selection("javaGradleCompactSourceNativeGui"));
   assertAuthoredSelection("javaNamedModuleSourceCreationNativeGui", 2, 22,
@@ -2486,7 +2643,7 @@ test("declared routes and partial versus non-implemented inventory stay exact", 
   assert.deepEqual(routing.failures, []);
   assert.equal(routing.expectedWeb.length, 7);
   assert.equal(routing.expectedDesktopTauriHarness.length, 15);
-  assert.equal(routing.expectedDesktopTauriWebdriver.length, 16);
+  assert.equal(routing.expectedDesktopTauriWebdriver.length, currentNativeRequirements.length);
   assert.equal(routing.expectedIdePackagingTauriHarness.length, 1);
   assert.deepEqual(
     routing.expectedDesktopTauriWebdriver.flatMap(requirementIds).sort(),

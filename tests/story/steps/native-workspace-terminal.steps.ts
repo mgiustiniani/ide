@@ -24,9 +24,18 @@ Given<StoryWorld>(
 );
 const actions: [string, (session: NativeWorkspaceTerminalSession) => Promise<void>][] = [
   ["the production desktop opens its integrated terminal", (s) => s.launch()],
+  ["the production desktop opens its terminal before Codex is available", (s) => s.launchWithDeferredCodex()],
+  ["the production desktop opens its terminal before Pi is available", (s) => s.launchWithDeferredPi()],
+  ["the person starts Codex while the Pi attachment offers recovery", (s) => s.startCodexBeforePiIsAvailable()],
+  ["the person makes Pi available and retries its attachment in the Workbench", (s) => s.retryWorkbenchPiAttachment()],
   ["the person trusts the workspace starts Codex from Commands and stops it", (s) => s.startAndStopCodex()],
-  ["the person starts Codex from the AI Workbench after granting workspace trust", (s) => s.startAndStopCodexFromWorkbench()],
+  ["the person opens the AI Workbench beside the editor and keeps Files and Terminal available", (s) => s.openWorkbenchBesideEditor()],
+  ["the person starts, reopens, stops and closes Codex from the AI Workbench after granting workspace trust", (s) => s.startAndStopCodexFromWorkbench()],
+  ["the person reads saved Codex messages for the trusted workspace", (s) => s.readSavedCodexHistory()],
+  ["the person starts separate Pi and Codex terminals from the Workbench after granting workspace trust", (s) => s.startWorkbenchHarnesses()],
+  ["the person starts Codex while keeping a local model configuration open and retries the configured Pi launch after the model returns", (s) => s.startWorkbenchHarnesses(true)],
   ["the person starts a shell and compiles Java through the terminal keyboard", (s) => s.compile()],
+  ["the person starts another terminal in a missing directory", (s) => s.failLaunch()],
   ["the person withdraws and restores terminal trust during a pending launch", (s) => s.withdrawTrustDuringLaunch()],
   ["the person hides the terminal, returns and resizes its native window", (s) => s.hideResize()],
   [
@@ -44,9 +53,23 @@ Then<StoryWorld>(
   { timeout: 30_000 },
   async function () { await session(this).verifyLaunchRecovery(); },
 );
+When<StoryWorld>(
+  "the person keeps separate Codex drafts and continues a live turn across dock visibility and Pi discovery changes",
+  { timeout: 115_000 },
+  async function () { await session(this).runCodexConversation("resume"); },
+);
+When<StoryWorld>(
+  "the person creates a read-only Codex conversation, reopens it and continues after stopping a turn",
+  { timeout: 115_000 },
+  async function () { await session(this).runCodexConversation("start"); },
+);
 const assertions: [string, (session: NativeWorkspaceTerminalSession) => Promise<void>][] = [
+  ["Pi opens for the same workspace and Codex remains available until the IDE closes", (s) => s.verifyRecoveredPiAttachment()],
+  ["reopening and stopping Pi leaves Codex and the dedicated Pi agent running", (s) => s.manageWorkbenchPi()],
+  ["the Workbench closes both terminal sessions and exits cleanly", (s) => s.closeWorkbenchHarnesses()],
   ["no shell starts before the person trusts workspace shell execution", (s) => s.untrusted()],
   ["the pending launch is retired and the existing shell remains available", (s) => s.trustWithdrawalResult()],
+  ["the launch error remains visible while the original terminal produces output and can be dismissed", (s) => s.verifyLaunchError()],
   [
     "the real terminal output and saved files prove Java execution and retained shell state",
     (s) => s.javaResult(),
@@ -54,7 +77,7 @@ const assertions: [string, (session: NativeWorkspaceTerminalSession) => Promise<
   ["the same shell remains attached and its real PTY dimensions change", (s) => s.resized()],
   ["Ctrl+C ends that JVM and the same shell accepts another command", (s) => s.interrupted()],
   [
-    "Stop preserves the other session and terminates the selected shell and its background job",
+    "Stop retains the selected shell's final output and terminates only the selected session and its jobs",
     (s) => s.selectedStopped(),
   ],
   [

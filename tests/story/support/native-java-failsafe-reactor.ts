@@ -144,7 +144,7 @@ export class NativeJavaFailsafeReactorSession {
     await this.#app.waitForFileExplorer();
     await this.openSource(APP_IT, APP_IT_INITIAL);
     await this.openSource(MAIN, INPUTS["app/src/main/java/example/Main.java"]);
-    await this.browser().$('[role="tab"][aria-label="Java Run"]').click();
+    await this.browser().$('[role="tab"][aria-label="Run"]').click();
     await this.panel().waitForDisplayed({ timeout: 10_000 });
     assert.equal(await this.panel().$("label=Build tool").$("select").getValue(), "auto");
     await this.panel().$('input[placeholder="Workspace root"]').setValue(PROJECT);
@@ -256,9 +256,9 @@ export class NativeJavaFailsafeReactorSession {
   }
 
   async openReportedFailure() {
-    await this.browser().$('[role="tab"][aria-label="Java Project"]').click();
+    await this.browser().$('[role="tab"][aria-label="Project"]').click();
     await this.browser().$("#java-project-directory").setValue(PROJECT);
-    await this.browser().$('[role="tab"][aria-label="Java Intelligence"]').click();
+    await this.browser().$('[role="tab"][aria-label="Navigation"]').click();
     const language = this.browser().$('[aria-labelledby="jdt-language-service-heading"]');
     const start = language.$("button=Start");
     const lifecycle = language.$('[aria-label="Eclipse JDT LS lifecycle status"]');
@@ -289,7 +289,7 @@ export class NativeJavaFailsafeReactorSession {
       );
       return text.includes(APP_IT) && text.includes(CORE_HOMONYM);
     }, { timeout: 30_000, interval: 300, timeoutMsg: "JDT LS did not index both AppIT declarations" });
-    await this.browser().$('[role="tab"][aria-label="Java Run"]').click();
+    await this.browser().$('[role="tab"][aria-label="Run"]').click();
     const result = this.panel().$('details[open] > button[aria-label="Open source for example.AppIT test savedSource"]');
     await result.waitForDisplayed({ timeout: 10_000 });
     await result.click();

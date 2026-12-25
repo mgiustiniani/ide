@@ -8,7 +8,7 @@ Business Need: Honest native XCOM machine Settings when Steam products are missi
   Eventual evidence is bounded to one fresh production Linux X11 Tauri release/no-bundle process, its WebKit DOM at an asserted 1440x900 viewport, and only the rendered accessible UI reached through the visible Settings controls.
   The unmodified application uses its real Tauri/Rust path; acceptance uses no IPC interception, monkeypatch, hook, instrumentation, transcript, call counting, fake timer, or supplied Steam fixture.
   It makes no browser, Wayland, other-operating-system, other-DPI, application-package, bundle, installer, live-Steam, or machine-correctness claim.
-  It also makes no refresh or reopen, Plan Setup or canPlan, transaction, project activity or tool, polling or subscription lifecycle, post-launch filesystem identity, or mutation claim.
+  The first scenario makes no refresh or reopen, Plan Setup or canPlan, transaction, project activity or tool, polling or subscription lifecycle, post-launch filesystem identity, or mutation claim. The persistent-workspace scenario additionally checks the visible refusal of native Prepare when Steam is absent.
   After launch the scenario performs no filesystem mutation before ordinary post-exit sandbox cleanup.
 
   @REQ-XCOM2-MACHINE-SETTINGS-MISSING-STEAM-001 @desktop @native-gui @functional-requirement @non-functional-requirement @security @accessibility @implemented-and-validated
@@ -71,6 +71,34 @@ Business Need: Honest native XCOM machine Settings when Steam products are missi
       | 1        | Product is unavailable                  |
       | 2        | This built-in monitor is read-only      |
     And no product card presents manifest provenance or any manifest, install, download, or other local filesystem path
+    When the person closes the native window after collecting the rendered evidence
+    Then the executable exits cleanly
+    And scenario cleanup releases its Linux X11 resources and removes the scenario-owned sandbox
+
+  @REQ-XCOM2-MACHINE-SETTINGS-MISSING-STEAM-001 @desktop @native-gui @functional-requirement @partial
+  Scenario: Show the monitor for a workspace with a persistent identity
+    Given one scenario-owned sandbox contains these distinct empty locations before application launch:
+      | environment binding or resource | empty scenario-owned location |
+      | HOME                            | home                          |
+      | XDG_CONFIG_HOME                 | xdg/config                    |
+      | XDG_CACHE_HOME                  | xdg/cache                     |
+      | XDG_DATA_HOME                   | xdg/data                      |
+      | XDG_STATE_HOME                  | xdg/state                     |
+      | XDG_RUNTIME_DIR                 | xdg/runtime                   |
+      | IDE_HOME                        | ide-home                      |
+      | authorized generic workspace    | generic-workspace             |
+    And the generic workspace has a preexisting persistent identity
+    When a freshly built production release/no-bundle Tauri executable is launched directly on Linux X11 for the authorized generic workspace
+    Then the generic workspace becomes ready in that fresh process
+    And the registry retains the generic workspace's persistent identity
+    When the person activates the visible "Settings" control
+    Then an accessible modal dialog named "Settings" is visible
+    When the person uses the "Settings sections" navigation and selects the tab with label "XCOM 2" and description "Global machine setup"
+    Then the selected section presents the accessible heading "XCOM 2 WOTC Setup"
+    And it presents a focusable scroll region named "XCOM 2 setup monitor details"
+    And that region contains one note with exactly "Steam products not found. Steam may be unavailable, or no monitored app manifests were discovered."
+    When the person requests native SDK setup preparation
+    Then the native preparation refusal remains visible after transaction history reloads
     When the person closes the native window after collecting the rendered evidence
     Then the executable exits cleanly
     And scenario cleanup releases its Linux X11 resources and removes the scenario-owned sandbox

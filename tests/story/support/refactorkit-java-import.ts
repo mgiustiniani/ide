@@ -629,7 +629,7 @@ export class JavaImportDesktopHarness {
     const staleness = this.#reviewSection("Staleness");
     this.#assertEmptyState(staleness, ["Stale: No", "None"]);
     const blockers = this.#reviewSection("Apply blockers");
-    this.#assertEmptyState(blockers, ["Backend eligible: Yes", "None"]);
+    this.#assertEmptyState(blockers, ["Apply eligible: Yes", "None"]);
   }
 
   async assertPathAbsent(path: string): Promise<void> {

@@ -1,4 +1,5 @@
 import { After, Given, Then, When } from "@cucumber/cucumber";
+import { matchesNativeArtifactEvidence } from "../support/native-artifact-evidence.js";
 import { NativeEditorRecoverySession } from "../support/native-editor-recovery.js";
 import type { StoryWorld } from "../support/world.js";
 
@@ -16,10 +17,9 @@ Given<StoryWorld>(
       this.targetProfile.driver !== "tauri-webdriver" ||
       this.targetEvidence?.nativeGui !== true ||
       this.targetEvidence.e2e !== true ||
-      this.targetEvidence.packagedApplication !== false ||
-      this.targetEvidence.artifactKind !== "release-no-bundle"
+      !matchesNativeArtifactEvidence(this.targetEvidence)
     ) {
-      throw new Error("native recovery requires explicit real release/no-bundle GUI evidence");
+      throw new Error("Recovery requires matching native GUI artifact evidence.");
     }
     if (sessions.has(this)) throw new Error("native recovery scenario already prepared");
     const value = new NativeEditorRecoverySession();
@@ -62,6 +62,26 @@ When<StoryWorld>(
     await session(this).launch();
   },
 );
+Given<StoryWorld>(
+  "the previous AppImage is registered in the isolated user data directory",
+  { timeout: 45_000 },
+  async function () {
+    await session(this).installPreviousAppImage();
+  },
+);
+When<StoryWorld>("the person chooses a different color theme in Settings", { timeout: 15_000 }, async function () {
+  await session(this).chooseTheme();
+});
+When<StoryWorld>(
+  "the candidate AppImage replaces the previous package at the registered executable path",
+  { timeout: 20_000 },
+  async function () {
+    await session(this).replaceAppImage();
+  },
+);
+Then<StoryWorld>("the IDE retains the chosen color theme", { timeout: 15_000 }, async function () {
+  await session(this).assertThemePreserved();
+});
 Then<StoryWorld>(
   "its previous-session draft is visible without automatically replacing the disk buffer",
   { timeout: 15_000 },

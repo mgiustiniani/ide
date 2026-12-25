@@ -4,6 +4,7 @@ import { Given, Then, When, type DataTable } from "@cucumber/cucumber";
 
 import {
   NATIVE_JAVA_IMPORT_FIXTURE,
+  NATIVE_JAVA_IMPORT_COMMENT_FIXTURE,
   NATIVE_JAVA_IMPORT_PRIMARY_FILE,
   NATIVE_JAVA_IMPORT_TARGET_DIRECTORY,
 } from "../fixtures/native-refactorkit-java-import-fixtures.js";
@@ -27,7 +28,7 @@ Given<StoryWorld>(
   "a sandbox-owned Linux X11 clipboard owner holds exactly:",
   { timeout: 10_000 },
   async function (source: string) {
-    assert.equal(source, NATIVE_JAVA_IMPORT_FIXTURE);
+    assert.ok([NATIVE_JAVA_IMPORT_FIXTURE, NATIVE_JAVA_IMPORT_COMMENT_FIXTURE].includes(source));
     await this.nativeRefactorKitJavaImportSession().startClipboardOwner(source);
   },
 );
@@ -47,6 +48,20 @@ Given<StoryWorld>(
 );
 
 Given<StoryWorld>(
+  "a sandboxed deterministic daemon offers import without comment-preservation discovery",
+  async function () {
+    await this.nativeRefactorKitJavaImportSession().createDaemonFixture(false);
+  },
+);
+
+Given<StoryWorld>(
+  "an explicitly selected packaged legacy RefactorKit daemon is used for this isolated workspace",
+  async function () {
+    await this.nativeRefactorKitJavaImportSession().createRealLegacyDaemon();
+  },
+);
+
+Given<StoryWorld>(
   "its absolute executable is selected only through {string} and the guarded production {string} override",
   function (allowName: string, daemonName: string) {
     this.nativeRefactorKitJavaImportSession().assertGuardedDaemonOverride(allowName, daemonName);
@@ -62,6 +77,14 @@ Given<StoryWorld>(
 
 When<StoryWorld>(
   /^a freshly built production release\/no-bundle Tauri executable is launched directly on Linux X11 with the scenario HOME, XDG, workspace, daemon, and clipboard state$/,
+  { timeout: 35_000 },
+  async function () {
+    await this.nativeRefactorKitJavaImportSession().launch();
+  },
+);
+
+When<StoryWorld>(
+  "the production desktop starts on Linux X11 with the isolated workspace, daemon, and clipboard",
   { timeout: 35_000 },
   async function () {
     await this.nativeRefactorKitJavaImportSession().launch();
@@ -172,6 +195,169 @@ Then<StoryWorld>(
 );
 
 Then<StoryWorld>(
+  "the review explains the missing comment guarantee and keeps Apply disabled even after acknowledgement",
+  async function () {
+    await this.nativeRefactorKitJavaImportSession().assertCommentPreservationGate();
+  },
+);
+
+Then<StoryWorld>(
+  "the legacy provider workspace retains its existing source and has no imported file",
+  async function () {
+    await this.nativeRefactorKitJavaImportSession().assertRealLegacySourcesUnchanged();
+  },
+);
+
+Then<StoryWorld>(
+  "the review displays the unlocated build-model error without inventing a position",
+  async function () {
+    await this.nativeRefactorKitJavaImportSession().assertRealLegacyDiagnostic();
+  },
+);
+
+Then<StoryWorld>(
+  "the native capability reports legacy import preview without Apply",
+  async function () {
+    await this.nativeRefactorKitJavaImportSession().assertRealLegacyCapability();
+  },
+);
+
+Given<StoryWorld>("the workspace has a valid Maven project descriptor", async function () {
+  await this.nativeRefactorKitJavaImportSession().makeMavenProjectValid();
+});
+
+Given<StoryWorld>("the workspace has a preexisting persistent identity", async function () {
+  await this.nativeRefactorKitJavaImportSession().createPersistentWorkspaceIdentity();
+});
+
+Then<StoryWorld>("the registered workspace retains that persistent identity", async function () {
+  await this.nativeRefactorKitJavaImportSession().assertPersistentWorkspaceIdentity();
+});
+
+Given<StoryWorld>("the comment-preserving packaged daemon uses a test-controlled response transport", async function () {
+  await this.nativeRefactorKitJavaImportSession().createRealLegacyDaemon("packaged-comments", true);
+});
+
+Then<StoryWorld>("the native capability permits comment-preserving import Apply", { timeout: 25_000 }, async function () {
+  await this.nativeRefactorKitJavaImportSession().assertCommentPreservingCapability();
+});
+
+Then<StoryWorld>("the native XCOM monitor reports the current workspace authority", async function () {
+  await this.nativeRefactorKitJavaImportSession().captureXcomAuthority();
+});
+
+Then<StoryWorld>("the developer leaves an existing Java editor buffer unsaved", { timeout: 25_000 }, async function () {
+  await this.nativeRefactorKitJavaImportSession().dirtyExistingJavaBuffer();
+});
+
+Then<StoryWorld>("the provider's preview response is held while the review remains responsive", { timeout: 25_000 }, async function () {
+  await this.nativeRefactorKitJavaImportSession().assertHeldPreview();
+});
+
+When<StoryWorld>("the developer cancels that pending preview, checks XCOM Settings and requests native setup preparation while the response is held", { timeout: 25_000 }, async function () {
+  await this.nativeRefactorKitJavaImportSession().cancelAndReleasePreview();
+});
+
+Then<StoryWorld>("the late preview is discarded without blocking the interface", { timeout: 30_000 }, async function () {
+  await this.nativeRefactorKitJavaImportSession().assertHeldDiscardResponsive();
+});
+
+Then<StoryWorld>("XCOM Settings visibly retains a native preparation refusal after history reload", { timeout: 30_000 }, async function () {
+  await this.nativeRefactorKitJavaImportSession().assertVisibleXcomPrepareRefusal();
+});
+
+Then<StoryWorld>("an isolated corrupted XCOM journal remains visible as a history failure across refreshes", { timeout: 45_000 }, async function () {
+  await this.nativeRefactorKitJavaImportSession().assertCorruptXcomJournalRefused();
+});
+
+Then<StoryWorld>("an oversized XCOM journal is refused without modification", { timeout: 30_000 }, async function () {
+  await this.nativeRefactorKitJavaImportSession().assertOversizedXcomJournalRefused();
+});
+
+When<StoryWorld>("the developer requests a new preview from the same directory", { timeout: 25_000 }, async function () {
+  await this.nativeRefactorKitJavaImportSession().openContextMenuAndChoose("Paste Java Class from Clipboard");
+});
+
+Then<StoryWorld>("Apply refuses the unsaved buffer and preserves the preview and disk", { timeout: 25_000 }, async function () {
+  await this.nativeRefactorKitJavaImportSession().assertDirtyApplyRefused();
+});
+
+When<StoryWorld>("the developer restores the existing buffer and requests a fresh preview", { timeout: 30_000 }, async function () {
+  await this.nativeRefactorKitJavaImportSession().restoreExistingBufferAndPreview();
+});
+
+Then<StoryWorld>("the developer reviews and applies the preserved license and documentation", { timeout: 50_000 }, async function () {
+  await this.nativeRefactorKitJavaImportSession().applyCommentPreservingImport();
+});
+
+When<StoryWorld>("the developer attempts Undo while the imported editor buffer has unsaved changes", { timeout: 25_000 }, async function () {
+  await this.nativeRefactorKitJavaImportSession().attemptDirtyImportUndo();
+});
+
+Then<StoryWorld>("Undo is refused and both the unsaved buffer and saved file remain intact", async function () {
+  await this.nativeRefactorKitJavaImportSession().assertDirtyImportUndoRefused();
+});
+
+When<StoryWorld>("the developer restores the clean buffer and reopens the Undo review", { timeout: 25_000 }, async function () {
+  await this.nativeRefactorKitJavaImportSession().restoreCleanImportAndReviewUndo();
+});
+
+When<StoryWorld>("an external edit changes the imported file before Undo", async function () {
+  await this.nativeRefactorKitJavaImportSession().changeImportedFileExternally();
+});
+
+Then<StoryWorld>("Undo reports a conflict and preserves the external edit", { timeout: 35_000 }, async function () {
+  await this.nativeRefactorKitJavaImportSession().assertExternalImportConflict();
+});
+
+When<StoryWorld>("the external edit is resolved to the imported version", async function () {
+  await this.nativeRefactorKitJavaImportSession().resolveExternalImportConflict();
+});
+
+When<StoryWorld>("the developer starts Undo and its completed rollback response is held", { timeout: 35_000 }, async function () {
+  await this.nativeRefactorKitJavaImportSession().startHeldRollback();
+});
+
+When<StoryWorld>("the developer closes the pending Undo review and releases the rollback response", { timeout: 25_000 }, async function () {
+  await this.nativeRefactorKitJavaImportSession().closeAndReleaseRollback();
+});
+
+Then<StoryWorld>("the imported file and its clean editor tab are removed without changing the existing source", async function () {
+  await this.nativeRefactorKitJavaImportSession().assertCommentImportUndone();
+});
+
+When<StoryWorld>("the developer starts another import and its successful Apply response is held", { timeout: 45_000 }, async function () {
+  await this.nativeRefactorKitJavaImportSession().startHeldImportApply();
+});
+
+When<StoryWorld>("the developer closes the pending review and releases that response", async function () {
+  await this.nativeRefactorKitJavaImportSession().closeAndReleaseHeldImport("release");
+});
+
+Then<StoryWorld>("the completed import offers Undo without reopening the review or file", { timeout: 25_000 }, async function () {
+  await this.nativeRefactorKitJavaImportSession().assertLateImportUndoAvailable();
+});
+
+When<StoryWorld>("the developer reviews and undoes that completed import", { timeout: 30_000 }, async function () {
+  await this.nativeRefactorKitJavaImportSession().reviewAndUndoLateImport();
+});
+
+When<StoryWorld>("the developer closes the pending review and disconnects that response", async function () {
+  await this.nativeRefactorKitJavaImportSession().closeAndReleaseHeldImport("disconnect");
+});
+
+Then<StoryWorld>("the unconfirmed import outcome remains visible and the committed file is preserved", { timeout: 30_000 }, async function () {
+  await this.nativeRefactorKitJavaImportSession().assertUnconfirmedImport();
+});
+
+Then<StoryWorld>(
+  "the native bridge can preview and discard the legacy import",
+  async function () {
+    await this.nativeRefactorKitJavaImportSession().probeRealLegacyNativePreview();
+  },
+);
+
+Then<StoryWorld>(
   "the production native path applies only the distinct fresh reviewed plan",
   async function () {
     await this.nativeRefactorKitJavaImportSession().assertDistinctFreshReviewedPlanApplied();
@@ -226,7 +412,7 @@ Then<StoryWorld>(
 
 When<StoryWorld>(
   "the native window is closed and scenario cleanup releases the X11 clipboard owner",
-  { timeout: 20_000 },
+  { timeout: 35_000 },
   async function () {
     await this.nativeRefactorKitJavaImportSession().closeWindowAndReleaseClipboard();
   },
@@ -240,9 +426,25 @@ Then<StoryWorld>(
 );
 
 Then<StoryWorld>(
+  "the application, selected daemon, and clipboard-owner processes exit cleanly",
+  async function () {
+    await this.nativeRefactorKitJavaImportSession().assertProcessesExited();
+    await this.attachNativeRefactorKitJavaImportEvidence();
+  },
+);
+
+Then<StoryWorld>(
   "the configured HOME, XDG, workspace, daemon, transcript, and clipboard paths and sandbox-marked process artifacts remain confined to the scenario sandbox",
   async function () {
     await this.nativeRefactorKitJavaImportSession().assertConfiguredPathAndProcessConfinement();
+    await this.attachNativeRefactorKitJavaImportEvidence();
+  },
+);
+
+Then<StoryWorld>(
+  "the configured paths and sandbox-marked processes remain confined without creating the target file",
+  async function () {
+    await this.nativeRefactorKitJavaImportSession().assertConfiguredPathAndProcessConfinement(false);
     await this.attachNativeRefactorKitJavaImportEvidence();
   },
 );

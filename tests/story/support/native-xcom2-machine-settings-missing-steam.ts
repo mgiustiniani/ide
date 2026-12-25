@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { constants as fsConstants } from "node:fs";
-import { access, readdir, readFile, readlink, realpath, stat } from "node:fs/promises";
+import { access, mkdir, readdir, readFile, readlink, realpath, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import path from "node:path";
 
@@ -351,6 +351,25 @@ export class NativeXcom2MachineSettingsMissingSteamSession {
     this.#evidence.emptyLocationsVerified = EXPECTED_EMPTY_LOCATIONS.map(({ binding }) => binding);
   }
 
+  async createPersistentWorkspaceIdentity(): Promise<void> {
+    const workspace = this.lease().paths.workspace;
+    await mkdir(path.join(workspace, ".ide"));
+    await writeFile(path.join(workspace, ".ide", "workspace.json"), JSON.stringify({
+      id: "persistent-xcom-workspace",
+      path: workspace,
+      name: WORKSPACE_NAME,
+      createdAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-01T00:00:00Z",
+    }), { encoding: "utf8", flag: "wx" });
+  }
+
+  async assertPersistentWorkspaceIdentity(): Promise<void> {
+    const registry = JSON.parse(await readFile(path.join(this.lease().paths.ideHome, "workspaces.json"), "utf8"));
+    assert.equal(registry.currentWorkspaceId, "persistent-xcom-workspace");
+    assert.ok(registry.workspaces.some((workspace: { id: string; rootPath: string }) =>
+      workspace.id === "persistent-xcom-workspace" && workspace.rootPath === this.lease().paths.workspace));
+  }
+
   async launch(): Promise<void> {
     const lease = this.lease();
     assert.deepEqual(
@@ -559,6 +578,29 @@ export class NativeXcom2MachineSettingsMissingSteamSession {
       "MISSING_UI_CAPABILITY: native XCOM machine Settings does not present the approved exact missing-Steam note",
     );
     this.#evidence.missingSteamNoteMatched = true;
+  }
+
+  async requestSetupPreparation(): Promise<void> {
+    const dialog = await this.settingsDialog();
+    const button = await dialog.$("button=Prepare SDK Setup");
+    await button.scrollIntoView();
+    await button.waitForClickable({ timeout: 10_000, interval: 50 });
+    await button.click();
+  }
+
+  async assertPreparationRefusal(): Promise<void> {
+    const dialog = await this.settingsDialog();
+    const button = await dialog.$("button=Prepare SDK Setup");
+    await this.browser().waitUntil(async () => {
+      if (!(await button.isEnabled())) return false;
+      const alerts = await dialog.$$('[role="alert"]').getElements();
+      for (const alert of alerts) {
+        if ((await alert.getText()).includes("Could not prepare XCOM 2 setup. Refresh Steam status and try again.")) {
+          return await alert.isDisplayed();
+        }
+      }
+      return false;
+    }, { timeout: 15_000, interval: 50 });
   }
 
   async assertAggregateFields(sectionName: string, rows: readonly FieldRow[]): Promise<void> {

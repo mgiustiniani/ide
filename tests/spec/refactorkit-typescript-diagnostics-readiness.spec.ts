@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { describe, expect, expectTypeOf, it } from "vitest";
 
 import {
@@ -10,6 +12,13 @@ import type {
   RefactorKitCapabilities,
   RefactorKitLanguageAdapterRuntime,
 } from "../../packages/contracts/src/refactorkit";
+
+// The readiness policy requires a real SHA-256 snapshot identity and normalizes the request
+// digest without its "sha256:" prefix, so the fixture binds the digest of the editor-overlay
+// document content it declares below.
+const overlayContent = "const value = 1;\n";
+const overlayDigest = createHash("sha256").update(overlayContent).digest("hex");
+const overlaySnapshotHash = `sha256:${overlayDigest}`;
 
 const runtime = Object.freeze({
   executionMode: "external-process",
@@ -89,7 +98,7 @@ function readySession(): TypeScriptDiagnosticsSemanticSession {
     workspaceGeneration: 7,
     sessionId: "typescript-session:7",
     semanticLease: "semantic-7f07212d-9a7a-4f86-a300-6ee5e7c6dbdd",
-    snapshotHash: "sha256:current-source-snapshot",
+    snapshotHash: overlaySnapshotHash,
     providerVersion: "0.7.0-SNAPSHOT",
     toolchain: {
       evidence: "compiler",
@@ -109,10 +118,10 @@ function input(): TypeScriptDiagnosticsPolicyInput {
     workspaceGeneration: 7,
     authorizedWorkspaceId: "workspace:authorized",
     authorizedWorkspaceGeneration: 7,
-    snapshotHash: "sha256:current-source-snapshot",
+    snapshotHash: overlaySnapshotHash,
     sourceAuthority: {
       kind: "immutable-editor-overlay",
-      documents: [{ path: "src/example.ts", version: 7, content: "const value = 1;\n" }],
+      documents: [{ path: "src/example.ts", version: 7, content: overlayContent }],
     },
     capabilities: capabilities(),
     semanticSession: readySession(),
@@ -141,7 +150,7 @@ describe("@REQ-REFACTORKIT-TS-001 TypeScript diagnostics readiness", () => {
         workspaceId: "workspace:authorized",
         workspaceGeneration: 7,
         sessionId: "typescript-session:7",
-        expectedSnapshotHash: "sha256:current-source-snapshot",
+        expectedSnapshotHash: overlayDigest,
         semanticLease: "semantic-7f07212d-9a7a-4f86-a300-6ee5e7c6dbdd",
         sourceAuthority: {
           kind: "immutable-editor-overlay",

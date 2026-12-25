@@ -170,7 +170,7 @@ export class NativeJavaProjectScaffoldSession {
     await app.launch(environment);
     await app.waitForFileExplorer();
     const browser = app.browser();
-    const tab = browser.$('[role="tab"][aria-label="Java Project"]');
+    const tab = browser.$('[role="tab"][aria-label="Project"]');
     await tab.waitForDisplayed({ timeout: 10_000 });
     await tab.click();
     const newProject = browser.$(buildTool === "maven" ? "button=New Maven project" : "button=New Gradle project");
@@ -264,7 +264,7 @@ export class NativeJavaProjectScaffoldSession {
         ),
       ),
     );
-    await browser.$('[role="tab"][aria-label="Java Project"]').click();
+    await browser.$('[role="tab"][aria-label="Project"]').click();
     await browser.$("button=New Maven project").click();
     const duplicate = browser.$('[role="dialog"][aria-labelledby="java-project-wizard-title"]');
     await duplicate.$("label=Project folder and artifact ID").$("input").setValue("native-starter");
@@ -399,7 +399,7 @@ export class NativeJavaProjectScaffoldSession {
         ),
       ),
     );
-    await browser.$('[role="tab"][aria-label="Java Project"]').click();
+    await browser.$('[role="tab"][aria-label="Project"]').click();
     await browser.$("button=New Gradle project").click();
     const duplicateGradle = browser.$(
       '[role="dialog"][aria-labelledby="java-project-wizard-title"]',
@@ -509,7 +509,7 @@ export class NativeJavaProjectScaffoldSession {
     const browser = this.app().browser();
     const dialog = browser.$('[role="dialog"][aria-labelledby="java-project-wizard-title"]');
     if (!(await dialog.isDisplayed())) {
-      await browser.$('[role="tab"][aria-label="Java Project"]').click();
+      await browser.$('[role="tab"][aria-label="Project"]').click();
       await browser.$("button=New Maven project").click();
     }
     await dialog.waitForDisplayed({ timeout: 5_000 });
@@ -596,7 +596,7 @@ export class NativeJavaProjectScaffoldSession {
     );
     assert.ok(this.#lease);
     const gradleHome = path.join(this.#lease.paths.root, "spring-starter-gradle-home");
-    await browser.$('[role="tab"][aria-label="Java Project"]').click();
+    await browser.$('[role="tab"][aria-label="Project"]').click();
     const project = browser.$('section[aria-label="Java project context"]');
     await pasteNativeText(app, project.$('input[placeholder="Full JDK directory"]'), jdk);
     const settings = project.$(`.//details[summary='${tool} settings']`);
@@ -645,7 +645,7 @@ export class NativeJavaProjectScaffoldSession {
 
     const execution = browser.$('section[aria-label="Java execution"]');
     const selectSourceSet = async (sourceSet: "main" | "test") => {
-      await browser.$('[role="tab"][aria-label="Java Run"]').click();
+      await browser.$('[role="tab"][aria-label="Run"]').click();
       const sourceSets = execution.$("label=Synchronized module and source set").$("select");
       const options = await sourceSets.$$("option").getElements();
       const matches: number[] = [];
@@ -684,7 +684,7 @@ export class NativeJavaProjectScaffoldSession {
     assert.ok((await readdir(wrapperHome)).length > 0, `Java Run did not use the generated ${tool} wrapper`);
     this.#proof.springBootStarterTestedFromJavaRun = true;
 
-    await browser.$('[role="tab"][aria-label="Java Project"]').click();
+    await browser.$('[role="tab"][aria-label="Project"]').click();
     await synchronize();
     await selectSourceSet("main");
     await pasteNativeText(app, execution.$("label=Main class").$("input"), "dev.example.bootapp.App");
@@ -725,7 +725,7 @@ export class NativeJavaProjectScaffoldSession {
     const settingsFile = dsl === "groovy" ? "settings.gradle" : "settings.gradle.kts";
     const dialog = browser.$('[role="dialog"][aria-labelledby="java-project-wizard-title"]');
     if (!(await dialog.isDisplayed())) {
-      await browser.$('[role="tab"][aria-label="Java Project"]').click();
+      await browser.$('[role="tab"][aria-label="Project"]').click();
       await browser.$("button=New Gradle project").click();
     }
     await dialog.waitForDisplayed({ timeout: 5_000 });
@@ -819,7 +819,7 @@ export class NativeJavaProjectScaffoldSession {
         if (forJavaRun && label !== (layout === "single-module" ? "maven" : "gradle-kotlin"))
           continue;
         if (this.#proof.kotlinStarters.length > 0) {
-          await browser.$('[role="tab"][aria-label="Java Project"]').click();
+          await browser.$('[role="tab"][aria-label="Project"]').click();
           await browser.$(tool === "maven" ? "button=New Maven project" : "button=New Gradle project").click();
           await dialog.waitForDisplayed();
         }
@@ -883,7 +883,7 @@ export class NativeJavaProjectScaffoldSession {
       const root = path.join(this.workspace(), starter.project);
       const project = browser.$('section[aria-label="Java project context"]');
       const execution = browser.$('section[aria-label="Java execution"]');
-      await browser.$('[role="tab"][aria-label="Java Project"]').click();
+      await browser.$('[role="tab"][aria-label="Project"]').click();
       await pasteNativeText(app, project.$("#java-project-directory"), starter.project);
       await pasteNativeText(app, project.$('input[placeholder="Full JDK directory"]'), jdk);
       const settings = project.$(`.//details[summary='${gradleBuild ? "Gradle" : "Maven"} settings']`);
@@ -907,7 +907,7 @@ export class NativeJavaProjectScaffoldSession {
       }
 
       const synchronize = async (evaluate = false) => {
-        await browser.$('[role="tab"][aria-label="Java Project"]').click();
+        await browser.$('[role="tab"][aria-label="Project"]').click();
         await project.$(evaluate ? "button=Evaluate Gradle project" : "button=Synchronize project").click();
         let failure = "";
         await browser.waitUntil(async () => {
@@ -918,7 +918,7 @@ export class NativeJavaProjectScaffoldSession {
         if (failure) throw new Error(failure);
       };
       const selectSourceSet = async (sourceSet: "main" | "test") => {
-        await browser.$('[role="tab"][aria-label="Java Run"]').click();
+        await browser.$('[role="tab"][aria-label="Run"]').click();
         const field = execution.$("label=Synchronized module and source set").$("select");
         const options = await field.$$("option").getElements();
         const matches: number[] = [];
@@ -1412,7 +1412,7 @@ export class NativeJavaProjectScaffoldSession {
 
   async createJava27GradleStarters(): Promise<void> {
     const browser = this.app().browser();
-    await browser.$('[role="tab"][aria-label="Java Project"]').click();
+    await browser.$('[role="tab"][aria-label="Project"]').click();
     await browser.$("button=New Gradle project").click();
     await this.createJava27GradleStarter({
       artifactId: "gradle-java27-starter",
@@ -1573,7 +1573,7 @@ export class NativeJavaProjectScaffoldSession {
     this.#proof.java26StarterWrapperCreated = true;
     this.#proof.java26StarterUnbuilt = true;
 
-    await browser.$('[role="tab"][aria-label="Java Project"]').click();
+    await browser.$('[role="tab"][aria-label="Project"]').click();
     await browser.$("button=New Gradle project").click();
     const gradleDialog = browser.$('[role="dialog"][aria-labelledby="java-project-wizard-title"]');
     await gradleDialog.waitForDisplayed({ timeout: 5_000 });
@@ -1930,7 +1930,7 @@ export class NativeJavaProjectScaffoldSession {
     await browser
       .$(`[role="treeitem"][data-path="${artifactId}"]`)
       .waitForDisplayed({ timeout: 5_000 });
-    await browser.$('[role="tab"][aria-label="Java Project"]').click();
+    await browser.$('[role="tab"][aria-label="Project"]').click();
   }
 
   private async fullJdk(configured: string, label: string): Promise<string> {

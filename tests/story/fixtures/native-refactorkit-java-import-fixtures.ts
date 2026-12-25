@@ -11,6 +11,13 @@ export const NATIVE_JAVA_IMPORT_FIXTURE = `package example.imports;
 public final class ClipboardImportProof {
   public static final String REQUIREMENT = "${NATIVE_JAVA_IMPORT_REQUIREMENT}";
 }`;
+export const NATIVE_JAVA_IMPORT_COMMENT_FIXTURE = `// MIT License
+package incoming;
+
+/** Documentation retained with the imported type. */
+public final class ClipboardImportProof {
+  public static final String REQUIREMENT = "${NATIVE_JAVA_IMPORT_REQUIREMENT}";
+}`;
 
 function pythonLiteral(value: string): string {
   return JSON.stringify(value);
@@ -20,7 +27,7 @@ export function nativeClipboardOwnerScript(options: {
   readonly fixture: string;
   readonly statePath: string;
 }): string {
-  assert.equal(options.fixture, NATIVE_JAVA_IMPORT_FIXTURE);
+  assert.ok([NATIVE_JAVA_IMPORT_FIXTURE, NATIVE_JAVA_IMPORT_COMMENT_FIXTURE].includes(options.fixture));
   return `#!/usr/bin/python3
 import hashlib
 import json
@@ -79,6 +86,7 @@ export function nativeRefactorKitDaemonScript(options: {
   readonly workspacePath: string;
   readonly transcriptPath: string;
   readonly statePath: string;
+  readonly preservesLeadingSourceComments?: boolean;
 }): string {
   assert.equal(options.fixture, NATIVE_JAVA_IMPORT_FIXTURE);
   const targetPath = `${options.workspacePath}/${NATIVE_JAVA_IMPORT_PRIMARY_FILE}`;
@@ -261,6 +269,7 @@ try:
                         "apply": True,
                         "discard": True,
                         "rollback": True,
+                        ${options.preservesLeadingSourceComments === false ? "" : '"preservesLeadingSourceComments": True,'}
                     }},
                     {"name": "refactor.apply"},
                     {"name": "refactor.discard"},

@@ -1,4 +1,5 @@
 import { After, Given, Then, When } from "@cucumber/cucumber";
+import { matchesNativeArtifactEvidence } from "../support/native-artifact-evidence.js";
 import { NativeEditorDiskComparisonSession } from "../support/native-editor-disk-comparison.js";
 import {
   NativeEditorHistorySession,
@@ -8,16 +9,16 @@ import type { StoryWorld } from "../support/world.js";
 
 const comparisons = new WeakMap<StoryWorld, NativeEditorDiskComparisonSession>();
 const histories = new WeakMap<StoryWorld, NativeEditorHistorySession>();
-function requireNative(world: StoryWorld) {
+function requireNative(world: StoryWorld, packagedAllowed = false) {
   if (
     world.targetProfile.name !== "desktop" ||
     world.targetProfile.driver !== "tauri-webdriver" ||
     world.targetEvidence?.nativeGui !== true ||
     world.targetEvidence.e2e !== true ||
-    world.targetEvidence.packagedApplication !== false ||
-    world.targetEvidence.artifactKind !== "release-no-bundle"
+    !matchesNativeArtifactEvidence(world.targetEvidence) ||
+    (!packagedAllowed && world.targetEvidence.packagedApplication !== false)
   )
-    throw new Error("editor acceptance requires real release/no-bundle native GUI evidence");
+    throw new Error("Editor acceptance requires matching native GUI artifact evidence.");
 }
 function comparison(world: StoryWorld) {
   const value = comparisons.get(world);
@@ -32,7 +33,7 @@ function history(world: StoryWorld) {
 Given<StoryWorld>(
   "the disk-comparison GUI has two isolated deterministic source files",
   async function () {
-    requireNative(this);
+    requireNative(this, true);
     if (comparisons.has(this)) throw new Error("native comparison fixture already prepared");
     const value = new NativeEditorDiskComparisonSession();
     comparisons.set(this, value);
@@ -113,7 +114,7 @@ const comparisonActions: Step<NativeEditorDiskComparisonSession>[] = [
     (s) => s.freshAdoptionAndSave(),
   ],
   [
-    "the person explicitly discards the companion draft and closes the clean comparison IDE through X11",
+    "the person explicitly discards the companion draft and closes the clean comparison IDE",
     (s) => s.discardCompanionAndClose(),
   ],
   ["an external writer deletes the open comparison source", (s) => s.deleteSource()],

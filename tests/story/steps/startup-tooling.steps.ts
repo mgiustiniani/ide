@@ -58,20 +58,36 @@ When<StoryWorld>("the person creates and edits a Java file with the terminal ope
 
 Then<StoryWorld>(
   "the editor and terminal follow light and dark appearance changes without losing the draft",
+  { timeout: 15_000 },
   async function () {
     const page = this.standaloneWebApp().page();
     const palette = [
-      { scheme: "light", foreground: "rgb(30, 30, 30)", monaco: "vs" },
-      { scheme: "dark", foreground: "rgb(212, 212, 212)", monaco: "vs-dark" },
+      { scheme: "light", foreground: "rgb(30, 30, 30)", selection: "rgb(214, 233, 255)", monaco: "vs", status: "rgb(37, 99, 235)" },
+      { scheme: "dark", foreground: "rgb(212, 212, 212)", selection: "rgb(38, 79, 120)", monaco: "vs-dark", status: "rgb(0, 105, 173)" },
     ] as const;
     const terminal = page.locator(".xterm-rows");
     const mountedRows = await terminal.elementHandle();
     assert.ok(mountedRows);
-    for (const { scheme, foreground, monaco } of palette) {
+    const statusBar = page.locator(".statusbar");
+    const toggle = statusBar.getByRole("button", { name: "Collapse bottom panel" });
+    for (const { scheme, foreground, selection, monaco, status } of palette) {
       await page.emulateMedia({ colorScheme: scheme });
       await expect(page.locator("body")).toHaveCSS("color", foreground);
-      await expect(page.locator(`.monaco-editor.${monaco} .view-lines`)).toHaveText("class Theme {}");
+      const editor = page.locator(`.monaco-editor.${monaco}`);
+      await expect(editor.locator(".view-lines")).toHaveText("class Theme {}");
+      await editor.locator(".view-lines").click();
+      await page.keyboard.press("Control+a");
+      await expect(editor.locator(".selected-text").first()).toHaveCSS("background-color", selection);
+      const identifier = editor.locator(".view-line span:not(:has(span))").filter({ hasText: "Theme" });
+      await expect(identifier).toHaveCSS("color", foreground);
+      await page.keyboard.press("ArrowRight");
       await expect(terminal).toHaveCSS("color", foreground);
+      await expect(statusBar).toHaveCSS("background-color", status);
+      await expect(statusBar).toHaveCSS("background-image", "none");
+      await toggle.press("Tab");
+      await toggle.focus();
+      await expect(toggle).toHaveCSS("outline-color", "rgb(255, 255, 255)");
+      await expect(toggle).toHaveCSS("outline-offset", "-2px");
       assert.equal(await mountedRows.evaluate((element) => element.isConnected), true);
     }
     await mountedRows.dispose();

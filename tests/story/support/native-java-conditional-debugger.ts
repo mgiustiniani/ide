@@ -480,7 +480,7 @@ export class NativeJavaConditionalDebuggerSession {
   }
   private async open() {
     await this.#surface!.open(FILE, SOURCE);
-    await this.browser().$('[role="tab"][aria-label="Java Run"]').click();
+    await this.browser().$('[role="tab"][aria-label="Run"]').click();
     await this.panel().waitForDisplayed({ timeout: 10000 });
   }
   private async assertSaved() {

@@ -105,11 +105,63 @@ Business Need: Review Java drafts and restore saved changes with the selected pr
     When the person closes the SDK refactoring IDE
     Then the SDK refactoring IDE exits cleanly with the original sources preserved
 
+  @native-java-ordered-cleanup
+  Scenario: Organize imports and format one saved Maven file in a single transaction
+    Given the SDK refactoring GUI has a real Maven reference project with an unused import, workspace formatter profile and a capable daemon
+    When the person opens a saved Java source and synchronizes its selected project JDK
+    And the person reviews and applies both cleanup actions for the saved file, verifies the applied build and rolls back after a conflict
+    When the person closes the SDK refactoring IDE
+    Then the SDK refactoring IDE exits cleanly with the original sources preserved
+
+  @native-java-ordered-cleanup
+  Scenario: Organize imports and format one saved Gradle file in a single transaction
+    Given the SDK cleanup GUI has a real Gradle reference project with an unused import and a capable daemon
+    When the person opens builds and synchronizes the Gradle Java cleanup project
+    And the person reviews and applies both cleanup actions for the saved file, verifies the applied build and rolls back after a conflict
+    When the person closes the SDK refactoring IDE
+    Then the SDK refactoring IDE exits cleanly with the original sources preserved
+
+  @native-java-ordered-cleanup-project-style
+  Scenario: Review changed module formatter preferences before applying Maven Java cleanup
+    Given the SDK refactoring GUI has a real Maven reference project with an unused import, workspace formatter profile and a capable daemon
+    And the application module has saved Eclipse formatter preferences
+    When the person opens a saved Java source and synchronizes its selected project JDK
+    And the person reviews cleanup before and after the module preferences change
+    And the person closes the SDK refactoring IDE
+    Then the SDK refactoring IDE exits cleanly with the original sources preserved
+
+  @native-java-ordered-cleanup-project-style
+  Scenario: Review changed module formatter preferences before applying Gradle Java cleanup
+    Given the SDK cleanup GUI has a real Gradle reference project with an unused import and a capable daemon
+    And the application module has saved Eclipse formatter preferences
+    When the person opens builds and synchronizes the Gradle Java cleanup project
+    And the person reviews cleanup before and after the module preferences change
+    And the person closes the SDK refactoring IDE
+    Then the SDK refactoring IDE exits cleanly with the original sources preserved
+
   @native-java-gradle-batch-cleanup
   Scenario: Review a mixed saved Gradle Java cleanup batch and restore every selected source
     Given the SDK cleanup GUI has a real Gradle reference project with an unused import and a capable daemon
     When the person opens builds and synchronizes the Gradle Java cleanup project
     And the person refuses duplicate cleanup files and applies a mixed batch whose rollback preserves a later edit until retry
+    Then the Java cleanup batch source copy passes Gradle tests and the exact original inputs are restored
+    When the person closes the SDK refactoring IDE
+    Then the SDK refactoring IDE exits cleanly with the original sources preserved
+
+  @native-java-batch-group-selection
+  Scenario: Select a Maven cleanup group across workspace searches
+    Given the SDK refactoring GUI has a real Maven reference project with an unused import, workspace formatter profile and a capable daemon
+    When the person opens a saved Java source and synchronizes its selected project JDK
+    And the person chooses a cleanup group across two file searches and reviews applies and rolls it back
+    Then the Java cleanup batch source copy passes Maven tests and the exact original inputs are restored
+    When the person closes the SDK refactoring IDE
+    Then the SDK refactoring IDE exits cleanly with the original sources preserved
+
+  @native-java-batch-group-selection
+  Scenario: Select a Gradle cleanup group across workspace searches
+    Given the SDK cleanup GUI has a real Gradle reference project with an unused import and a capable daemon
+    When the person opens builds and synchronizes the Gradle Java cleanup project
+    And the person chooses a cleanup group across two file searches and reviews applies and rolls it back
     Then the Java cleanup batch source copy passes Gradle tests and the exact original inputs are restored
     When the person closes the SDK refactoring IDE
     Then the SDK refactoring IDE exits cleanly with the original sources preserved
@@ -179,6 +231,15 @@ Business Need: Review Java drafts and restore saved changes with the selected pr
     When the person opens a saved Java source and synchronizes its selected project JDK
     And the person applies and rolls back Inline Method from the saved Java cursor
     Then Inline Method passes Maven verify on a source copy and restores the original method on rollback
+    When the person closes the SDK refactoring IDE
+    Then the SDK refactoring IDE exits cleanly with the original sources preserved
+
+  @native-java-gradle-inline-method
+  Scenario: Apply and roll back Inline Method in a synchronized Gradle project
+    Given the SDK refactoring GUI has a real Gradle project with inline local and constant fixtures and a capable daemon
+    When the person opens a saved Java source, compiles the Gradle project and synchronizes its selected project JDK
+    And the person applies and rolls back Inline Method from the saved Java cursor
+    Then Inline Method passes the Gradle regression test on a source copy and restores the original inputs on rollback
     When the person closes the SDK refactoring IDE
     Then the SDK refactoring IDE exits cleanly with the original sources preserved
 
@@ -345,6 +406,34 @@ Business Need: Review Java drafts and restore saved changes with the selected pr
     Then the RefactorKit LSP visibility change is reviewed, compiles on a source copy, and leaves the saved source unchanged
     When the person closes the SDK refactoring IDE
     Then the SDK refactoring IDE exits cleanly with the original sources preserved
+
+  @native-java-lsp-field-review
+  Scenario: Review Java field refactorings across open drafts
+    Given the field-review AppImage synchronizes a Maven project and opens four Java drafts
+    When the person opens and dismisses the field review by keyboard in both color themes
+    And the person reviews and promotes the private method in its Java draft
+    Then RefactorKit refuses to widen the public final field and leaves its draft unchanged
+    When the person reviews and encapsulates the field in both open Java drafts
+    And the person reviews and widens the mutable field in its Java draft
+    Then the reviewed Java buffers compile on a copy and the person discards them and closes the IDE
+
+  @native-java-lsp-field-review
+  Scenario: Review Java visibility after applying field refactorings to drafts
+    Given the field-review AppImage synchronizes a Maven project and opens four Java drafts
+    When a saved POM edit retires the context and the person synchronizes from the field review search
+    When the person reviews and encapsulates the field in both open Java drafts
+    And the person reviews and widens the mutable field in its Java draft
+    Then visibility review refuses a genuinely unresolved reader draft and the person restores the valid draft
+    When the person reviews and promotes the private method in its Java draft
+    Then the reviewed Java buffers compile on a copy and the person discards them and closes the IDE
+
+  @native-java-lsp-field-review
+  Scenario: Protect Java drafts when an open file exceeds the RefactorKit LSP transport limit
+    Given the field-review AppImage synchronizes a Maven project containing an oversized Java peer
+    When the oversized peer blocks field review until the person closes it and retries
+    And the person reviews and widens the mutable field in its Java draft
+    And the person reviews and promotes the private method in its Java draft
+    Then the reviewed Java buffers compile on a copy and the person discards them and closes the IDE
 
   @native-java-make-public
   Scenario: Make a non-final private method public in a final class and roll it back
@@ -604,6 +693,24 @@ Business Need: Review Java drafts and restore saved changes with the selected pr
     When the person closes the SDK refactoring IDE
     Then the SDK refactoring IDE exits cleanly with the original sources preserved
 
+  @native-java-safe-delete-tab-reconciliation
+  Scenario: Close the clean editor for a type removed by Java Safe Delete
+    Given the SDK refactoring GUI has a real Maven project with an unreferenced Java type and a capable daemon
+    When the person opens a saved Java source and synchronizes its selected project JDK
+    And the person opens and deletes the unreferenced type through the Java Project review
+    Then the deleted file and its clean tab disappear, the other source stays open, and the applied Maven copy compiles
+    When the person retries rollback after removing a conflicting replacement and reopens the restored source
+    And the person closes the SDK refactoring IDE
+    Then the SDK refactoring IDE exits cleanly with the original sources preserved
+
+  @native-java-project-model-package-refactoring
+  Scenario: Review and move a Java package when the Maven project is at the workspace root
+    Given the SDK refactoring GUI has a real Maven package migration project at the workspace root
+    When the person synchronizes the workspace-root project and applies and rolls back a package move
+    Then project-model package moves pass offline project tests after Apply and restore every original source input on rollback
+    When the person closes the SDK refactoring IDE
+    Then the SDK refactoring IDE exits cleanly with the original sources preserved
+
   @native-java-project-model-package-refactoring
   Scenario: Move an exact package across Maven modules from the Java project model and roll it back
     Given the SDK refactoring GUI has a real Maven package migration project and a capable daemon
@@ -613,11 +720,41 @@ Business Need: Review Java drafts and restore saved changes with the selected pr
     When the person closes the SDK refactoring IDE
     Then the SDK refactoring IDE exits cleanly with the original sources preserved
 
+  @native-java-jpms-package-move
+  Scenario: Move a package and its service provider in a named Maven module
+    Given the SDK refactoring GUI has a named Maven module at the workspace root
+    When the person reviews and moves a package with its module directives and service bindings
+    And the person closes the SDK refactoring IDE
+    Then the SDK refactoring IDE exits cleanly with the original sources preserved
+
+  @native-java-jpms-package-review-only
+  Scenario: Keep a package move with a module descriptor error available for review only
+    Given the SDK refactoring GUI has a named Maven module at the workspace root
+    When the person reviews a Move Package plan with a module descriptor error
+    And the person closes the SDK refactoring IDE
+    Then the SDK refactoring IDE exits cleanly with the original sources preserved
+
+  @native-java-jpms-compiler-refusal
+  Scenario: Explain a package move that would introduce compiler errors
+    Given the SDK refactoring GUI has a named Maven module at the workspace root with a package to move into java.lang
+    When the person attempts a package move that introduces compiler errors
+    And the person closes the SDK refactoring IDE
+    Then the SDK refactoring IDE exits cleanly with the original sources preserved
+
   @native-java-project-model-package-refactoring-command-palette
   Scenario: Review, apply and roll back a package move from the Java command palette
     Given the SDK refactoring GUI has a real Maven package migration project and a capable daemon
     When the person opens a saved Java source and synchronizes its selected project JDK
     And the person applies and rolls back a package move from the command palette
+    Then project-model package moves pass offline project tests after Apply and restore every original source input on rollback
+    When the person closes the SDK refactoring IDE
+    Then the SDK refactoring IDE exits cleanly with the original sources preserved
+
+  @native-java-gradle-project-model-package-refactoring
+  Scenario: Correct a refused Java package destination in the same evaluated Gradle project
+    Given the SDK refactoring GUI has a real Gradle package migration project and a capable daemon
+    When the person opens a saved Java source and synchronizes its selected project JDK
+    And the person retries the package move with a valid destination without evaluating Gradle again
     Then project-model package moves pass offline project tests after Apply and restore every original source input on rollback
     When the person closes the SDK refactoring IDE
     Then the SDK refactoring IDE exits cleanly with the original sources preserved

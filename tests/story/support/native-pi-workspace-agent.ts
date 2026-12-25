@@ -18,8 +18,10 @@ import { promisify } from "node:util";
 
 import { remote } from "webdriverio";
 import { nativeArtifactEvidence } from "./native-artifact-evidence.js";
+import { contrast, rgb } from "./native-color-contrast.js";
 import { ownedApplicationDescendant } from "./native-desktop-application.js";
 import { NativeEditorSurface } from "./native-editor-surface.js";
+import { assertPiResizeDuringBackpressure } from "./native-pi-input-backpressure.js";
 
 import {
   NativeScenarioEnvironmentLease,
@@ -91,6 +93,7 @@ import select
 import signal
 import sys
 import termios
+import time
 import tty
 
 EVENT_CAP = 262144
@@ -214,6 +217,8 @@ def interactive(session_id):
     previous = termios.tcgetattr(0)
     tty.setraw(0)
     last_size = terminal_size()
+    pause_deadline = None
+    resume_input = os.path.join(STATE_DIR, session_id + ".resume-input")
     append_event("terminal-size", mode="interactive", sessionId=session_id, **last_size)
     try:
         while True:
@@ -221,6 +226,11 @@ def interactive(session_id):
             if current_size != last_size:
                 last_size = current_size
                 append_event("terminal-size", mode="interactive", sessionId=session_id, **current_size)
+            if pause_deadline is not None:
+                if time.monotonic() < pause_deadline and not os.path.exists(resume_input):
+                    time.sleep(0.02)
+                    continue
+                pause_deadline = None
             readable, _, _ = select.select([0], [], [], 0.1)
             if not readable:
                 continue
@@ -240,6 +250,9 @@ def interactive(session_id):
             )
             rendered = ("\x1b[32mPI_STORY_ECHO " + display_tail(history) + "\x1b[0m\r\n").encode("utf-8")
             emit_output(rendered)
+            if history.endswith(b"PAUSE-PTY-INPUT"):
+                pause_deadline = time.monotonic() + 5
+                append_event("input-paused", mode="interactive", sessionId=session_id)
     finally:
         termios.tcsetattr(0, termios.TCSANOW, previous)
     append_event("interactive-exit", mode="interactive", sessionId=session_id)
@@ -295,6 +308,42 @@ if __name__ == "__main__":
 `;
 
 type Browser = Awaited<ReturnType<typeof remote>>;
+type PiInputTestWindow = Window & { pendingPiInput?: { acknowledged: boolean; release(): void } };
+
+async function holdPiInputAcknowledgement(browser: Browser) {
+  await browser.execute(() => {
+    const view = window as PiInputTestWindow;
+    const fetch = view.fetch;
+    let resume!: () => void;
+    const held = new Promise<void>((resolve) => { resume = resolve; });
+    const pending = {
+      acknowledged: false,
+      release() {
+        resume();
+        view.fetch = fetch;
+        delete view.pendingPiInput;
+      },
+    };
+    view.pendingPiInput = pending;
+    view.fetch = async (input, options) => {
+      const request = fetch.call(view, input, options);
+      if (typeof input !== "string" || !input.endsWith("/write_pi_workspace_agent"))
+        return request;
+      view.fetch = fetch;
+      const response = await request;
+      pending.acknowledged = response.headers.get("Tauri-Response") === "ok";
+      await held;
+      return response;
+    };
+  });
+  return {
+    wait: () => browser.waitUntil(
+      () => browser.execute(() => (window as PiInputTestWindow).pendingPiInput?.acknowledged === true),
+      { timeout: UI_TIMEOUT_MS, timeoutMsg: "The original Pi writer did not acknowledge input" },
+    ),
+    release: () => browser.execute(() => (window as PiInputTestWindow).pendingPiInput?.release()),
+  };
+}
 type DriverExit = { readonly code: number | null; readonly signal: NodeJS.Signals | null };
 type ProviderEvent = Readonly<Record<string, unknown>> & {
   readonly event: string;
@@ -368,6 +417,9 @@ interface NativePiEvidence {
     resources: boolean;
     sessionsRootless: boolean;
     workspaceSwitches: boolean;
+    currentInputDuringRetiredAcknowledgement: boolean;
+    restartedInputDuringRetiredAcknowledgement: boolean;
+    resizeDuringInputBackpressure: boolean;
     staleAttachmentRefused: boolean;
     staleDetachRefused: boolean;
     staleResizeRefused: boolean;
@@ -386,6 +438,7 @@ interface NativePiEvidence {
     readonly undoRedoTracksSavedText: true;
   };
   detachedNavigation?: { dirtySwitchBlocked: true; switchAndRevealMs: number };
+  inputBackpressure?: Awaited<ReturnType<typeof assertPiResizeDuringBackpressure>>;
   rawTransport?: {
     readonly keyboard: true;
     readonly paste: true;
@@ -529,6 +582,9 @@ export class NativePiWorkspaceAgentStorySession implements PiWorkspaceAgentStory
       resources: false,
       sessionsRootless: false,
       workspaceSwitches: false,
+      currentInputDuringRetiredAcknowledgement: false,
+      restartedInputDuringRetiredAcknowledgement: false,
+      resizeDuringInputBackpressure: false,
       staleAttachmentRefused: false,
       staleDetachRefused: false,
       staleResizeRefused: false,
@@ -565,6 +621,7 @@ export class NativePiWorkspaceAgentStorySession implements PiWorkspaceAgentStory
   #detachedWindowHandle?: string;
   #activeWorkspaceId: PiWorkspaceAgentWorkspaceId = "workspace-a";
   #firstInputAuthority?: { processGeneration: number; attachmentGeneration: number };
+  #restartInputAcknowledgement?: Awaited<ReturnType<typeof holdPiInputAcknowledgement>>;
   #processIds = new Map<PiWorkspaceAgentWorkspaceId, number[]>();
   #markers = new Map<PiWorkspaceAgentWorkspaceId, string[]>();
   #dockedAgentRect?: { x: number; y: number; width: number; height: number };
@@ -614,7 +671,7 @@ export class NativePiWorkspaceAgentStorySession implements PiWorkspaceAgentStory
   async assertRegistryAndFiles(): Promise<void> {
     const browser = this.browser();
     await this.#switchToMainWindow();
-    await this.#clickActivity("Files");
+    await this.#selectFiles();
     const list = await browser.$('[role="listbox"][aria-label="Registered workspaces"]');
     await list.waitForDisplayed({ timeout: UI_TIMEOUT_MS, interval: 50 });
     const options = Array.from(await list.$$('[role="option"]').getElements());
@@ -664,7 +721,7 @@ export class NativePiWorkspaceAgentStorySession implements PiWorkspaceAgentStory
   async selectAgent(workspaceId: PiWorkspaceAgentWorkspaceId): Promise<void> {
     assert.equal(this.#activeWorkspaceId, workspaceId);
     await this.#switchToMainWindow();
-    await this.#clickActivity("Agent");
+    await this.#setAgentDockOpen(true);
     await this.#waitForAgent(workspaceId, "Running");
     const starts = await this.#waitForInteractiveStarts(workspaceId, 1);
     const processId = Number(starts.at(-1)?.pid);
@@ -1007,13 +1064,42 @@ export class NativePiWorkspaceAgentStorySession implements PiWorkspaceAgentStory
   }
 
   async switchTo(workspaceId: PiWorkspaceAgentWorkspaceId): Promise<void> {
+    if (this.#activeWorkspaceId === "workspace-a" && workspaceId === "workspace-b" &&
+        !this.#evidence.ui.currentInputDuringRetiredAcknowledgement) {
+      await this.#switchWhileInputPending();
+    } else {
+      await this.#showAgentInWorkspace(workspaceId);
+    }
+    this.#evidence.ui.workspaceSwitches = true;
+    await this.#capture(`switched-${workspaceId}`);
+  }
+
+  async #showAgentInWorkspace(workspaceId: PiWorkspaceAgentWorkspaceId): Promise<void> {
     await this.#switchWorkspaceThroughExplorer(workspaceId);
-    await this.#clickActivity("Agent");
+    await this.#setAgentDockOpen(true);
     await this.#waitForAgent(workspaceId, "Running");
     const starts = await this.#waitForInteractiveStarts(workspaceId, 1);
     this.#recordProcessId(workspaceId, Number(starts.at(-1)?.pid));
-    this.#evidence.ui.workspaceSwitches = true;
-    await this.#capture(`switched-${workspaceId}`);
+  }
+
+  async #switchWhileInputPending(): Promise<void> {
+    await this.#clickAgentTab("Pi");
+    const held = await holdPiInputAcknowledgement(this.browser());
+    const queued = Buffer.from("A-INPUT-RETIRED");
+    try {
+      await this.#pasteIntoTerminal("A-INPUT-ACK-HELD");
+      await held.wait();
+      await this.#waitForRawBytes("workspace-a", Buffer.from("A-INPUT-ACK-HELD"));
+      await this.#pasteIntoTerminal(queued.toString());
+      await this.#showAgentInWorkspace("workspace-b");
+      await this.#pasteIntoTerminal("B-INPUT-CURRENT");
+      await this.#waitForRawBytes("workspace-b", Buffer.from("B-INPUT-CURRENT"));
+    } finally {
+      await held.release();
+    }
+    for (const workspace of ["workspace-a", "workspace-b"] as const)
+      assert.equal((await this.#rawInput(workspace)).includes(queued), false);
+    this.#evidence.ui.currentInputDuringRetiredAcknowledgement = true;
   }
 
   async assertDetachedWithoutTermination(workspaceId: PiWorkspaceAgentWorkspaceId): Promise<void> {
@@ -1064,7 +1150,7 @@ export class NativePiWorkspaceAgentStorySession implements PiWorkspaceAgentStory
   async returnToAAfterB(markerB: string): Promise<void> {
     await this.interact("workspace-b", markerB);
     await this.#switchWorkspaceThroughExplorer("workspace-a");
-    await this.#clickActivity("Agent");
+    await this.#setAgentDockOpen(true);
     await this.#waitForAgent("workspace-a", "Running");
     this.#activeWorkspaceId = "workspace-a";
     await this.#assertNoUnexpectedPiAgentErrorAlert("workspace-return-a");
@@ -1168,7 +1254,7 @@ export class NativePiWorkspaceAgentStorySession implements PiWorkspaceAgentStory
 
   async openAFile(): Promise<void> {
     assert.equal(this.#activeWorkspaceId, "workspace-a");
-    await this.#clickActivity("Files");
+    await this.#selectFiles();
     const item = await this.#fileItem(A_MARKER_FILE);
     await item.waitForDisplayed({ timeout: UI_TIMEOUT_MS, interval: 50 });
     await item.click();
@@ -1225,7 +1311,7 @@ export class NativePiWorkspaceAgentStorySession implements PiWorkspaceAgentStory
   }
 
   async detachA(): Promise<void> {
-    await this.#clickActivity("Agent");
+    await this.#setAgentDockOpen(true);
     await this.#waitForAgent("workspace-a", "Running");
     const dockedSize = await (await this.#agentScreen("workspace-a")).getSize();
     this.#dockedAgentRect = { x: 0, y: 0, ...dockedSize };
@@ -1324,7 +1410,7 @@ export class NativePiWorkspaceAgentStorySession implements PiWorkspaceAgentStory
     const detached = this.detachedWindowHandle();
     const a = this.workspace("workspace-a"), b = this.workspace("workspace-b");
     await this.#switchToMainWindow();
-    await this.#clickActivity("Files");
+    await this.#selectFiles();
     await (await this.#fileItem(b.fileName)).click();
     const surface = new NativeEditorSurface(this);
     await surface.focus(b.fileName);
@@ -1401,8 +1487,8 @@ export class NativePiWorkspaceAgentStorySession implements PiWorkspaceAgentStory
     );
     assert.deepEqual(await this.browser().getWindowHandles(), [this.mainWindowHandle()]);
     await this.#switchToMainWindow();
-    await this.#clickActivity("Files");
-    await this.#clickActivity("Agent");
+    await this.#setAgentDockOpen(false);
+    await this.#setAgentDockOpen(true);
     await this.#waitForAgent("workspace-a", "Running");
     await this.#assertNoUnexpectedPiAgentErrorAlert("docked-reopen-a");
     await this.#capture("docked-reopened-after-detached-close");
@@ -1437,6 +1523,15 @@ export class NativePiWorkspaceAgentStorySession implements PiWorkspaceAgentStory
     const text = await this.#domText(dialog);
     assert.match(text, /Stop Pi for workspace-a\?/u);
     assert.match(text, /terminates the live Pi process for this workspace/u);
+    const palette = await this.browser().execute(() => {
+      const heading = document.getElementById("pi-stop-confirm-title")!;
+      const panel = heading.parentElement!;
+      return {
+        heading: getComputedStyle(heading).color,
+        panel: getComputedStyle(panel).backgroundColor,
+      };
+    });
+    assert.ok(contrast(rgb(palette.heading), rgb(palette.panel)) >= 4.5, JSON.stringify(palette));
     this.#evidence.ui.stopConfirmation = true;
   }
 
@@ -1457,16 +1552,28 @@ export class NativePiWorkspaceAgentStorySession implements PiWorkspaceAgentStory
 
   async confirmStopA(): Promise<void> {
     const processId = await this.processId("workspace-a");
-    await (await this.#button("Stop Pi")).click();
-    const dialog = await this.browser().$(
-      '[role="dialog"][aria-labelledby="pi-stop-confirm-title"]',
-    );
-    await dialog.waitForDisplayed({ timeout: UI_TIMEOUT_MS, interval: 50 });
-    await (await dialog.$("button=Stop Pi")).click();
-    await this.#waitForAgent("workspace-a", "Stopped");
-    const deadline = Date.now() + PROCESS_EXIT_TIMEOUT_MS;
-    while ((await processRunning(processId)) && Date.now() < deadline) await wait(50);
-    assert.equal(await processRunning(processId), false);
+    await this.#clickAgentTab("Pi");
+    const held = await holdPiInputAcknowledgement(this.browser());
+    try {
+      await this.#pasteIntoTerminal("A-RESTART-ACK-HELD");
+      await held.wait();
+      await this.#waitForRawBytes("workspace-a", Buffer.from("A-RESTART-ACK-HELD"));
+      await this.#pasteIntoTerminal("A-RESTART-INPUT-RETIRED");
+      await (await this.#button("Stop Pi")).click();
+      const dialog = await this.browser().$(
+        '[role="dialog"][aria-labelledby="pi-stop-confirm-title"]',
+      );
+      await dialog.waitForDisplayed({ timeout: UI_TIMEOUT_MS, interval: 50 });
+      await (await dialog.$("button=Stop Pi")).click();
+      await this.#waitForAgent("workspace-a", "Stopped");
+      const deadline = Date.now() + PROCESS_EXIT_TIMEOUT_MS;
+      while ((await processRunning(processId)) && Date.now() < deadline) await wait(50);
+      assert.equal(await processRunning(processId), false);
+      this.#restartInputAcknowledgement = held;
+    } catch (error) {
+      await held.release();
+      throw error;
+    }
   }
 
   async assertOnlyAStopped(): Promise<void> {
@@ -1480,6 +1587,21 @@ export class NativePiWorkspaceAgentStorySession implements PiWorkspaceAgentStory
   }
 
   async restartA(): Promise<void> {
+    const held = this.#restartInputAcknowledgement;
+    assert.ok(held);
+    try {
+      await this.#restartProcessA();
+      await this.#pasteIntoTerminal("A-RESTART-INPUT-CURRENT");
+      await this.#waitForRawBytes("workspace-a", Buffer.from("A-RESTART-INPUT-CURRENT"));
+    } finally {
+      this.#restartInputAcknowledgement = undefined;
+      await held.release();
+    }
+    assert.equal((await this.#rawInput("workspace-a")).includes(Buffer.from("A-RESTART-INPUT-RETIRED")), false);
+    this.#evidence.ui.restartedInputDuringRetiredAcknowledgement = true;
+  }
+
+  async #restartProcessA(): Promise<void> {
     await this.#clickAgentTab("Pi");
     const previous = this.#firstInputAuthority;
     assert.ok(previous);
@@ -1526,6 +1648,23 @@ export class NativePiWorkspaceAgentStorySession implements PiWorkspaceAgentStory
       assert.match(this.#logicalTerminalText(text), /PI_STORY_(?:RESTORED|ECHO)/u);
     this.#evidence.ui.restartHistory = true;
     await this.#capture("workspace-a-restarted-history");
+    await this.#verifyNativeInputBackpressure();
+  }
+
+  async #verifyNativeInputBackpressure(): Promise<void> {
+    const processId = await this.processId("workspace-a");
+    const authority = await this.#inputAuthority("workspace-a");
+    await this.#pasteIntoTerminal("PAUSE-PTY-INPUT");
+    try {
+      await this.browser().waitUntil(async () => (await this.#providerEvents())
+        .some((event) => event.event === "input-paused" && event.pid === processId),
+      { timeout: 2_000, timeoutMsg: "The deterministic Pi process did not pause reads" });
+      this.#evidence.inputBackpressure = await assertPiResizeDuringBackpressure(this.browser(), authority);
+      assert.ok((await this.#terminalSizes("workspace-a")).some(({ cols, rows }) => cols === 117 && rows === 37));
+    } finally {
+      await writeFile(path.join(this.providerStateDirectory(), "ide-workspace-a.resume-input"), "");
+    }
+    this.#evidence.ui.resizeDuringInputBackpressure = true;
   }
 
   async assertNoParallelAuthorities(): Promise<void> {
@@ -1925,7 +2064,7 @@ export class NativePiWorkspaceAgentStorySession implements PiWorkspaceAgentStory
   async #switchWorkspaceThroughExplorer(workspaceId: PiWorkspaceAgentWorkspaceId): Promise<void> {
     assert.notEqual(this.#activeWorkspaceId, workspaceId);
     await this.#switchToMainWindow();
-    await this.#clickActivity("Files");
+    await this.#selectFiles();
     const list = await this.browser().$('[role="listbox"][aria-label="Registered workspaces"]');
     await list.waitForDisplayed({ timeout: UI_TIMEOUT_MS, interval: 50 });
     const options = Array.from(await list.$$('[role="option"]').getElements());
@@ -1943,15 +2082,27 @@ export class NativePiWorkspaceAgentStorySession implements PiWorkspaceAgentStory
     await target.click();
     await this.#waitForWorkspace(workspaceId);
     await this.#assertFileVisible(workspaceId);
+    const toggle = this.browser().$('button[aria-label="Agent"]');
+    assert.equal(await toggle.getAttribute("aria-expanded"), "false");
     const registry = JSON.parse(
       await readFile(path.join(this.lease().paths.ideHome, "workspaces.json"), "utf8"),
     ) as { currentWorkspaceId: string };
     assert.equal(registry.currentWorkspaceId, workspaceId);
   }
 
-  async #clickActivity(label: "Files" | "Agent"): Promise<void> {
+  async #setAgentDockOpen(open: boolean): Promise<void> {
+    const browser = this.browser();
+    const button = browser.$('nav[aria-label="Primary activity"] button[aria-label="Agent"]');
+    await button.waitForEnabled({ timeout: UI_TIMEOUT_MS });
+    const target = String(open);
+    if (await button.getAttribute("aria-expanded") !== target) await button.click();
+    await browser.waitUntil(async () => await button.getAttribute("aria-expanded") === target,
+      { timeout: UI_TIMEOUT_MS, timeoutMsg: "Agent dock visibility did not change" });
+  }
+
+  async #selectFiles(): Promise<void> {
     const tab = await this.browser().$(
-      `nav[aria-label="Primary activity"] [role="tab"][aria-label="${label}"]`,
+      'nav[aria-label="Primary activity"] [role="tab"][aria-label="Files"]',
     );
     await tab.waitForDisplayed({ timeout: UI_TIMEOUT_MS, interval: 50 });
     if ((await tab.getAttribute("aria-selected")) !== "true") await tab.click();
@@ -1960,7 +2111,7 @@ export class NativePiWorkspaceAgentStorySession implements PiWorkspaceAgentStory
       {
         timeout: UI_TIMEOUT_MS,
         interval: 50,
-        timeoutMsg: `${label} activity did not become selected`,
+        timeoutMsg: "Files activity did not become selected",
       },
     );
   }

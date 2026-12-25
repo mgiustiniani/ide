@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Use real X11 keys in the owned export chooser on an isolated Story display."""
+"""Use real X11 keys in the owned file chooser on an isolated Story display."""
 import ctypes as C
 import json
 import os
@@ -12,14 +12,48 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk, Gdk
 
 TITLE = "Export HTTP collections (plain text)"
+TITLES = {
+    "http": TITLE,
+    "sql": "Export captured SQL result (plain text)",
+    "folder": "Open Workspace Folder",
+    "clone-parent": "Select a parent folder for the cloned repository",
+}
+
+
+def enter_folder_through_accessibility(pid, destination):
+    gi.require_version("Atspi", "2.0")
+    from gi.repository import Atspi, GLib
+
+    def children(widget):
+        return [child for index in range(min(widget.get_child_count(), 512))
+                if (child := widget.get_child_at_index(index)) is not None]
+
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        try:
+            applications = children(Atspi.get_desktop(0))
+            dialogs = [window for app in applications if app.get_process_id() == pid
+                       for window in children(app) if window.get_name() == TITLE]
+            queue = dialogs
+            visited = 0
+            while queue and visited < 2048:
+                widget = queue.pop()
+                visited += 1
+                states = widget.get_state_set()
+                if states.contains(Atspi.StateType.EDITABLE) and states.contains(Atspi.StateType.FOCUSED):
+                    if widget.set_text_contents(destination) and Atspi.Text.get_text(widget, 0, -1) == destination:
+                        return
+                queue.extend(children(widget))
+        except GLib.Error:
+            pass
+        time.sleep(0.05)
+    raise RuntimeError("Could not set the exact folder path in the owned X11 chooser")
 
 
 def main():
     global TITLE
     kind = sys.argv[4] if len(sys.argv) > 4 else "http"
-    if kind not in ("http", "sql"):
-        raise RuntimeError("unknown export chooser")
-    TITLE = "Export captured SQL result (plain text)" if kind == "sql" else "Export HTTP collections (plain text)"
+    TITLE = TITLES[kind]
     pid, destination, replace_existing = int(sys.argv[1]), sys.argv[2], sys.argv[3] == "replace"
     sandbox = os.environ.get("IDE_STORY_NATIVE_GUI_SANDBOX_PATH")
     if not sandbox or not os.environ.get("DISPLAY") or pid <= 1:
@@ -128,7 +162,7 @@ def main():
         while time.monotonic() < until:
             candidates = [value for value in windows() if value[1] == TITLE]
             if len(candidates) > 1:
-                raise RuntimeError("multiple owned export dialogs are present")
+                raise RuntimeError("multiple owned file dialogs are present")
             if candidates:
                 dialog = candidates[0][0]
                 break
@@ -139,7 +173,7 @@ def main():
                 pixels = Gdk.pixbuf_get_from_window(root, 0, 0, root.get_width(), root.get_height())
                 if pixels:
                     pixels.savev(str(Path(sandbox) / "artifacts/native-http-export-chooser-failure.png"), "png", [], [])
-            raise RuntimeError("the owned HTTP export save dialog was not shown; owned windows: " + repr(windows()))
+            raise RuntimeError("the owned file dialog was not shown; owned windows: " + repr(windows()))
 
         def keys(window, names):
             if not any(value[0] == window for value in windows()):
@@ -164,6 +198,10 @@ def main():
         confirmed = False
         if destination == "--cancel":
             keys(dialog, ["Escape"])
+        elif kind == "clone-parent":
+            keys(dialog, ["Control_L", "l"])
+            enter_folder_through_accessibility(pid, destination)
+            keys(dialog, ["Return"])
         else:
             clipboard.set_text(destination, -1)
             Gdk.flush()
@@ -172,7 +210,7 @@ def main():
             keys(dialog, ["Control_L", "v"])
             keys(dialog, ["Return"])
             if any(value[0] == dialog for value in windows()):
-                keys(dialog, ["Alt_L", "s"])
+                keys(dialog, ["Alt_L", "o" if kind == "folder" else "s"])
 
         until = time.monotonic() + 6
         while time.monotonic() < until:

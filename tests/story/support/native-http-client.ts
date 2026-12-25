@@ -61,10 +61,13 @@ export class NativeHttpClientSession {
   #url?: string;
   #captured?: CapturedRequest;
   #requestCount = 0;
+  #responseGate?: Promise<void>;
   #workspaceSnapshot?: string;
   #failure?: unknown;
   readonly #proof = {
     nativeGui: true,
+    artifactKind: null as "release-no-bundle" | "appimage" | null,
+    packagedApplication: false,
     oauthExplicitAcquisition: false,
     oauthTokenSelectedWithoutSend: false,
     oauthProtectedRequestPassed: false,
@@ -110,6 +113,8 @@ export class NativeHttpClientSession {
     invalidReferenceImportRefused: false,
     requestReachedLocalService: false,
     responsePresented: false,
+    requestDraftRetainedAcrossTools: false,
+    responseRetainedWhileCollapsed: false,
     workspaceUnchanged: false,
     cleanExit: false,
     serviceClosed: false,
@@ -128,9 +133,14 @@ export class NativeHttpClientSession {
     this.#failure = error;
   }
 
-  async prepare(profile: { driver: string; packagedApplication: boolean }): Promise<void> {
+  async prepare(profile: { driver: string; artifactKind?: string; packagedApplication?: boolean }): Promise<void> {
     assert.equal(profile.driver, "tauri-webdriver");
-    assert.equal(profile.packagedApplication, false);
+    const { artifactKind } = profile;
+    assert.ok(artifactKind === "release-no-bundle" || artifactKind === "appimage");
+    assert.equal(process.env.IDE_STORY_NATIVE_GUI_ARTIFACT_KIND, artifactKind);
+    assert.equal(profile.packagedApplication, artifactKind === "appimage");
+    this.#proof.artifactKind = artifactKind;
+    this.#proof.packagedApplication = artifactKind === "appimage";
     this.#lease = await NativeScenarioEnvironmentLease.acquire(HTTP_CLIENT_REQUIREMENT);
     this.#proof.workspace = this.#lease.paths.workspace;
     this.#server = createServer(async (request, response) => {
@@ -176,6 +186,7 @@ export class NativeHttpClientSession {
         response.statusCode = expected && request.headers.authorization !== expected ? 401 : 201;
         response.setHeader("content-type", "application/json; charset=utf-8");
         response.setHeader("connection", "close");
+        await this.#responseGate;
         response.end(JSON.stringify({ message: "Hello, IDE" }));
       } catch (error) {
         this.#failure = error;
@@ -215,7 +226,16 @@ export class NativeHttpClientSession {
     await browser.$('[aria-label="Header 1 value"]').setValue("application/json");
     await browser.$('[aria-label="Request body"]').setValue('{"name":"IDE"}');
 
-    await browser.$("button=Send").click();
+    await browser.$("button=Terminal").click();
+    await browser.$('[aria-label="HTTP client"]').waitForDisplayed({ reverse: true, timeout: 5_000 });
+    await tab.click();
+    await browser.$('[aria-label="HTTP client"]').waitForDisplayed({ timeout: 5_000 });
+    assert.equal(await browser.$('[aria-label="Request URL"]').getValue(), this.#url, "Changing tools lost the HTTP draft.");
+    assert.equal(await browser.$('[aria-label="Request body"]').getValue(), '{"name":"IDE"}');
+    assert.equal(this.#requestCount, 0);
+    this.#proof.requestDraftRetainedAcrossTools = true;
+
+    await this.submitFromCollapsiblePanel(browser);
     await browser.waitUntil(
       async () =>
         (await browser.$('[aria-label="HTTP response"]').getText()).includes("201 Created") &&
@@ -229,9 +249,31 @@ export class NativeHttpClientSession {
     assert.equal(captured.path, "/api/hello");
     assert.equal(captured.contentType, "application/json");
     assert.equal(captured.body, '{"name":"IDE"}');
+    assert.equal(this.#requestCount, 1, "Reopening HTTP must not resubmit the request.");
     this.#proof.requestSentOnlyAfterClick = true;
     this.#proof.requestReachedLocalService = true;
     this.#proof.responsePresented = true;
+  }
+
+  private async submitFromCollapsiblePanel(browser: ReturnType<NativeDesktopApplication["browser"]>) {
+    let release!: () => void;
+    this.#responseGate = new Promise<void>(resolve => { release = resolve; });
+    try {
+      await browser.$("button=Send").click();
+      await browser.waitUntil(() => this.#requestCount === 1, { timeout: 5_000 });
+      await browser.$('[aria-label="Collapse bottom panel"]').click();
+      await browser.$('[aria-label="HTTP client"]').waitForDisplayed({ reverse: true, timeout: 5_000 });
+      release();
+      await browser.waitUntil(() => browser.execute(() =>
+        document.querySelector('[aria-label="HTTP response"]')?.textContent?.includes("201 Created") ?? false),
+      { timeout: 10_000, timeoutMsg: "The response was lost while the HTTP tool window was collapsed." });
+      assert.equal(await browser.$('[aria-label="HTTP response"]').isDisplayed(), false);
+      await browser.$('[aria-label="Expand bottom panel"]').click();
+      this.#proof.responseRetainedWhileCollapsed = true;
+    } finally {
+      release();
+      this.#responseGate = undefined;
+    }
   }
 
   async sendAuthenticatedRequests(): Promise<void> {
@@ -408,7 +450,7 @@ Content-Type: application/json
       .$('[aria-label="HTTP file request preview"]')
       .waitForDisplayed({ timeout: 5_000 });
     assert.equal(this.#requestCount, 0);
-    await editor.replaceText(file, "@name = disk", "@name = buffer", edited);
+    await editor.replace(file, edited, true, { revealStart: true });
     await browser.waitUntil(
       async () => (await browser.$('[aria-label="HTTP file request"]').getValue()) === "",
       { timeout: 5_000 },
@@ -444,6 +486,7 @@ Content-Type: application/json
       path: "/api/hello?source=file",
       contentType: "application/json",
       variableHeader: "buffer",
+      parameterHeader: undefined,
       body: '{"name":"buffer"}\n',
     });
     assert.ok(
@@ -902,7 +945,7 @@ Content-Type: application/json
 
     assert.equal((await lstat(storedPath)).mode & 0o077, 0);
     assert.equal(await snapshotWorkspace(this.#lease.paths.workspace), this.#workspaceSnapshot);
-    await this.#application.closeWindow();
+    await this.#application.closeNativeWindow();
     await this.#application.dispose();
     this.#application = new NativeDesktopApplication();
     await this.#application.launch();
@@ -999,7 +1042,7 @@ Content-Type: application/json
 
   async closeNormally(): Promise<void> {
     assert.ok(this.#application);
-    await this.#application.closeWindow();
+    await this.#application.closeNativeWindow();
     this.#proof.cleanExit = true;
     assert.ok(this.#lease && this.#workspaceSnapshot !== undefined);
     assert.equal(
@@ -1014,7 +1057,9 @@ Content-Type: application/json
   async dispose(): Promise<void> {
     let cleanupError: unknown;
     try {
-      if (this.#application && !this.#proof.cleanExit) await this.#application.closeWindow();
+      if (this.#application && !this.#proof.cleanExit && !this.#failure) {
+        await this.#application.closeNativeWindow();
+      }
     } catch (error) {
       cleanupError = error;
     }

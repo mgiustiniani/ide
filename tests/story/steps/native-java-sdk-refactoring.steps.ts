@@ -293,15 +293,15 @@ Given<StoryWorld>(
   },
 );
 Given<StoryWorld>(
-  "the SDK refactoring GUI has a real Maven project with inline local and constant fixtures and a capable daemon",
+  /^the SDK refactoring GUI has a real (Maven|Gradle) project with inline local and constant fixtures and a capable daemon$/,
   { timeout: 40_000 },
-  async function () {
+  async function (buildTool: "Maven" | "Gradle") {
     await prepareSession(
       this,
       false,
       false,
       false,
-      "maven",
+      buildTool === "Gradle" ? "gradle" : "maven",
       false,
       false,
       false,
@@ -770,6 +770,20 @@ Given<StoryWorld>(
   },
 );
 Given<StoryWorld>(
+  "the SDK refactoring GUI has a real Maven project with an unreferenced Java type and a capable daemon",
+  { timeout: 40_000 },
+  async function () {
+    assert.equal(this.targetProfile.driver, "tauri-webdriver");
+    assert.ok(this.targetEvidence?.nativeGui && this.targetEvidence.e2e &&
+      matchesNativeArtifactEvidence(this.targetEvidence));
+    const value = new NativeJavaProjectContextSession(requirement);
+    sessions.set(this, value);
+    await value.prepare(false, "maven", undefined, false, false, false, false, false, false, false, {
+      safeDeleteTabFixture: true,
+    });
+  },
+);
+Given<StoryWorld>(
   "the SDK refactoring GUI has a real Gradle multi-module project and a capable daemon",
   { timeout: 40_000 },
   async function () {
@@ -784,6 +798,31 @@ Given<StoryWorld>(
     const gradle = tool === "Gradle";
     await prepareSession(this, false, false, false, gradle ? "gradle" : "maven", gradle);
     await session(this).preparePackageMoveTextControl();
+  },
+);
+Given<StoryWorld>(
+  "the SDK refactoring GUI has a real Maven package migration project at the workspace root",
+  { timeout: 40_000 },
+  async function () {
+    assert.ok(matchesNativeArtifactEvidence(this.targetEvidence));
+    const value = new NativeJavaProjectContextSession(requirement);
+    sessions.set(this, value);
+    await value.prepare(true, "maven", undefined, false, false, false, false, false, false, false, {
+      workspaceRootProject: "basic",
+    });
+    await value.preparePackageMoveTextControl("");
+  },
+);
+Given<StoryWorld>(
+  /^the SDK refactoring GUI has a named Maven module at the workspace root( with a package to move into java\.lang)?$/,
+  { timeout: 40_000 },
+  async function (platformConflict?: string) {
+    assert.ok(matchesNativeArtifactEvidence(this.targetEvidence));
+    const value = new NativeJavaProjectContextSession(requirement);
+    sessions.set(this, value);
+    await value.prepare(true, "maven", undefined, false, false, false, false, false, false, false, {
+      workspaceRootProject: platformConflict ? "named-module-source-conflict" : "named-module",
+    });
   },
 );
 Given<StoryWorld>(
@@ -849,6 +888,14 @@ const actions: readonly [
   [
     "the person opens a saved Java source and synchronizes its selected project JDK",
     (s) => s.launchSavedForRefactoring(),
+    180_000,
+  ],
+  [
+    "the person synchronizes the workspace-root project and applies and rolls back a package move",
+    async (s) => {
+      await s.launchForProjectContext();
+      await s.applyRollbackProjectModelPackageMove("project-model", "");
+    },
     180_000,
   ],
   [
@@ -1120,6 +1167,16 @@ const actions: readonly [
     180_000,
   ],
   [
+    "the person opens and deletes the unreferenced type through the Java Project review",
+    (s) => s.deleteUnusedClassWithOpenTab(),
+    120_000,
+  ],
+  [
+    "the person retries rollback after removing a conflicting replacement and reopens the restored source",
+    (s) => s.rollbackDeletedClassAndReopen(),
+    120_000,
+  ],
+  [
     "the person applies and rolls back class moves from the command palette, refuses Java-referenced deletion and keeps Maven-referenced safe delete review-only",
     (s) => s.applyRollbackProjectModelMoveAndSafeDelete("command-palette"),
     180_000,
@@ -1127,6 +1184,26 @@ const actions: readonly [
   [
     "the person applies and rolls back a package move from the Java project model",
     (s) => s.applyRollbackProjectModelPackageMove(),
+    180_000,
+  ],
+  [
+    "the person retries the package move with a valid destination without evaluating Gradle again",
+    (s) => s.applyRollbackProjectModelPackageMove("project-model", "gradle", true),
+    360_000,
+  ],
+  [
+    "the person reviews a Move Package plan with a module descriptor error",
+    (s) => s.exerciseNamedModulePackageMove("review-only"),
+    120_000,
+  ],
+  [
+    "the person attempts a package move that introduces compiler errors",
+    (s) => s.exerciseNamedModulePackageMove("compiler-refusal"),
+    120_000,
+  ],
+  [
+    "the person reviews and moves a package with its module directives and service bindings",
+    (s) => s.exerciseNamedModulePackageMove("apply"),
     180_000,
   ],
   [
@@ -1229,6 +1306,13 @@ Then<StoryWorld>(
   { timeout: 15_000 },
   async function () {
     await session(this).assertInlineRefactoring("inlineMethod");
+  },
+);
+Then<StoryWorld>(
+  "Inline Method passes the Gradle regression test on a source copy and restores the original inputs on rollback",
+  { timeout: 15_000 },
+  async function () {
+    await session(this).assertInlineRefactoring("inlineMethod", "gradle");
   },
 );
 Then<StoryWorld>(
@@ -1418,6 +1502,13 @@ Then<StoryWorld>(
   },
 );
 Then<StoryWorld>(
+  "the deleted file and its clean tab disappear, the other source stays open, and the applied Maven copy compiles",
+  { timeout: 45_000 },
+  async function () {
+    await session(this).assertDeletedClassTabClosed();
+  },
+);
+Then<StoryWorld>(
   "project-model class refactorings restore exact inputs after same-module and dependency-module moves, create the selected destination package, update the dependent source, and refuse unsafe deletion while the open Java tab follows the move and rollback",
   { timeout: 15_000 },
   async function () {
@@ -1460,6 +1551,26 @@ Then<StoryWorld>(
   },
 );
 When<StoryWorld>(
+  "the person reviews cleanup before and after the module preferences change",
+  { timeout: 240_000 },
+  async function () {
+    try { await session(this).reviewOrderedCleanupWithModulePreferences(); }
+    catch (error) { await session(this).captureFailure(error); throw error; }
+  },
+);
+Given<StoryWorld>(
+  "the application module has saved Eclipse formatter preferences",
+  async function () { await session(this).prepareCleanupModulePreferences(); },
+);
+When<StoryWorld>(
+  "the person reviews and applies both cleanup actions for the saved file, verifies the applied build and rolls back after a conflict",
+  { timeout: 240_000 },
+  async function () {
+    try { await session(this).reviewApplyRollbackOrderedCleanup(); }
+    catch (error) { await session(this).captureFailure(error); throw error; }
+  },
+);
+When<StoryWorld>(
   "the person refuses duplicate cleanup files and applies a mixed batch whose rollback preserves a later edit until retry",
   { timeout: 240_000 },
   async function () {
@@ -1468,10 +1579,18 @@ When<StoryWorld>(
   },
 );
 When<StoryWorld>(
+  "the person chooses a cleanup group across two file searches and reviews applies and rolls it back",
+  { timeout: 240_000 },
+  async function () {
+    try { await session(this).reviewApplyRollbackJavaCleanup({ useFileGroup: true }); }
+    catch (error) { await session(this).captureFailure(error); throw error; }
+  },
+);
+When<StoryWorld>(
   "the person selects the Team Java Eclipse profile and reviews applies and rolls back mixed Java cleanup",
   { timeout: 240_000 },
   async function () {
-    try { await session(this).reviewApplyRollbackJavaCleanup(true); }
+    try { await session(this).reviewApplyRollbackJavaCleanup({ withFormatterProfile: true }); }
     catch (error) { await session(this).captureFailure(error); throw error; }
   },
 );

@@ -688,6 +688,7 @@ export class RefactorKitJavaProjectModelStorySession {
         navigateToPoint(
           filePath: string,
           point: { lineNumber: number; column: number },
+          isCurrent: () => boolean,
         ): Promise<boolean>;
       }): JavaNavigationControllerSurface;
     };
@@ -714,7 +715,8 @@ export class RefactorKitJavaProjectModelStorySession {
         workspaceGeneration: 1,
         getWorkspaceContext: () => ({ ...this.#javaNavigationContext! }),
         getRelevantBuffers: () => [],
-        navigateToPoint: async (filePath, point) => {
+        navigateToPoint: async (filePath, point, isCurrent) => {
+          if (!isCurrent()) return false;
           this.#openedProjectLocation = { path: filePath, point };
           this.#navigationOpenCount += 1;
           return true;

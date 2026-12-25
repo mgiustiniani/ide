@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { lstat, readFile, readdir, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { NativeAppImageInstallation } from "./native-appimage-installation.js";
+import { nativeArtifactEvidence } from "./native-artifact-evidence.js";
 import { NativeDesktopApplication } from "./native-desktop-application.js";
 import { NativeScenarioEnvironmentLease } from "./native-scenario-environment.js";
 
@@ -25,11 +27,22 @@ interface Journal {
   version: number;
   entries: JournalEntry[];
 }
+interface WorkspaceIdentity {
+  id: string;
+  path: string;
+  name: string;
+  createdAt: string;
+}
 
 /** Real GUI interactions, real application termination/restart, and read-only storage evidence. */
 export class NativeEditorRecoverySession {
   #lease?: NativeScenarioEnvironmentLease;
   #application?: NativeDesktopApplication;
+  #installation?: NativeAppImageInstallation;
+  #workspaceIdentity?: WorkspaceIdentity;
+  #workspaceIdentityPreserved = false;
+  #previousTheme?: "light" | "dark";
+  #preferencesPreserved = false;
   readonly #launches: NativeDesktopApplication[] = [];
   #checkpointId?: string;
   #externalWritten = false;
@@ -38,8 +51,7 @@ export class NativeEditorRecoverySession {
     target: "desktop/tauri-webdriver",
     nativeGui: true,
     e2e: true,
-    packagedApplication: false,
-    artifactKind: "release-no-bundle",
+    ...nativeArtifactEvidence(),
     automaticCheckpointAcknowledged: false,
     restartUsedSameStorage: false,
     cancelPreservedBuffer: false,
@@ -62,14 +74,62 @@ export class NativeEditorRecoverySession {
   async launch(): Promise<void> {
     assert.ok(this.#lease);
     assert.equal(this.#application, undefined);
-    const application = new NativeDesktopApplication();
+    await this.#installation?.verify();
+    const application = new NativeDesktopApplication([], this.#installation?.file);
     this.#application = application;
     this.#launches.push(application);
     await application.launch();
     await application.waitForFileExplorer();
     await this.openFile(FILE, DISK);
     await this.assertDirty(FILE, false);
+    if (this.#workspaceIdentity) {
+      assert.deepEqual(await this.readWorkspaceIdentity(), this.#workspaceIdentity);
+      this.#workspaceIdentityPreserved = true;
+    }
     if (this.#launches.length === 2) this.#evidence.restartUsedSameStorage = true;
+  }
+  async installPreviousAppImage() {
+    assert.ok(this.#lease && nativeArtifactEvidence().packagedApplication);
+    this.#installation = new NativeAppImageInstallation(this.#lease.paths);
+    await this.#installation.install();
+  }
+  async replaceAppImage() {
+    assert.ok(this.#installation && this.#launches.length === 1 && !this.#application);
+    const previousJournal = await this.journal();
+    this.#workspaceIdentity = await this.readWorkspaceIdentity();
+    await this.#installation.replace();
+    assert.deepEqual(await this.journal(), previousJournal);
+    await this.assertSources();
+  }
+  async chooseTheme() {
+    await this.withThemeSelector(async (select) => {
+      const theme = (await select.getValue()) === "light" ? "dark" : "light";
+      await select.selectByAttribute("value", theme);
+      assert.equal(await select.getValue(), theme);
+      this.#previousTheme = theme;
+    });
+  }
+  async assertThemePreserved() {
+    const theme = this.#previousTheme;
+    assert.ok(theme && this.#launches.length === 2);
+    await this.withThemeSelector(async (select) => {
+      assert.equal(await select.getValue(), theme);
+    });
+    await this.browser().waitUntil(
+      async () => (await this.browser().execute(() => document.documentElement.dataset.colorScheme)) === theme,
+      { timeout: 5_000, timeoutMsg: "The restored theme was not applied to the workbench" },
+    );
+    this.#preferencesPreserved = true;
+  }
+  private async withThemeSelector(check: (select: WebdriverIO.Element) => Promise<void>) {
+    await this.button("Settings").click();
+    const panel = this.browser().$('[aria-labelledby="settings-panel-title"]');
+    await panel.$('.//button[@role="tab" and span[normalize-space(.)="Appearance"]]').click();
+    const select = await panel.$('select[aria-label="Color theme"]').getElement();
+    await select.waitForDisplayed({ timeout: 5_000 });
+    await check(select);
+    await panel.$('button[aria-label="Close settings"]').click();
+    await panel.waitForExist({ reverse: true, timeout: 5_000 });
   }
   async editUnsavedDraft(): Promise<void> {
     await this.typeBuffer(FILE, DRAFT);
@@ -149,6 +209,11 @@ export class NativeEditorRecoverySession {
   async cancel(): Promise<void> {
     await this.button("Keep editor buffer").click();
     await this.browser().$('[role="dialog"]').waitForExist({ reverse: true, timeout: 5_000 });
+    await this.browser().waitUntil(() => this.browser().execute((checkpointId) => {
+      const focused = document.activeElement;
+      return focused?.textContent?.trim() === "Review recovery-proof.txt" &&
+        focused.closest("[data-checkpoint-id]")?.getAttribute("data-checkpoint-id") === checkpointId;
+    }, this.#checkpointId), { timeout: 2_000, timeoutMsg: "Recovery review did not return focus to its checkpoint." });
     await this.assertBuffer(FILE, DISK);
     await this.assertDirty(FILE, false);
     await this.assertDirty(OTHER_FILE, true);
@@ -253,7 +318,7 @@ export class NativeEditorRecoverySession {
       await this.assertDirty(file, false);
     }
     await this.assertSources();
-    await this.app().closeWindow();
+    await this.app().closeNativeWindow();
     this.#evidence.cleanCloseAfterExplicitDiscard = true;
     assert.deepEqual((await readdir(this.workspace())).sort(), [".ide", OTHER_FILE, FILE].sort());
     assert.deepEqual(await readdir(path.join(this.workspace(), ".ide")), ["workspace.json"]);
@@ -262,6 +327,11 @@ export class NativeEditorRecoverySession {
   evidence() {
     return {
       ...this.#evidence,
+      ...(this.#installation && {
+        ...this.#installation.evidence(),
+        preferencesPreserved: this.#preferencesPreserved,
+        workspaceIdentityPreserved: this.#workspaceIdentityPreserved,
+      }),
       launches: this.#launches.map((app) => app.evidence()),
       scenarioEnvironment: this.#lease?.evidence(),
     };
@@ -304,6 +374,16 @@ export class NativeEditorRecoverySession {
   private workspace() {
     assert.ok(this.#lease);
     return this.#lease.paths.workspace;
+  }
+  private async readWorkspaceIdentity(): Promise<WorkspaceIdentity> {
+    const marker = await readFile(path.join(this.workspace(), ".ide", "workspace.json"), "utf8");
+    // Opening the workspace refreshes its activity timestamp.
+    const { id, path: root, name, createdAt } = JSON.parse(marker) as WorkspaceIdentity;
+    assert.ok(typeof id === "string" && id.length > 0);
+    assert.equal(root, await realpath(this.workspace()));
+    assert.equal(typeof name, "string");
+    assert.ok(Number.isFinite(Date.parse(createdAt)));
+    return { id, path: root, name, createdAt };
   }
   private source(file: string) {
     assert.ok([FILE, OTHER_FILE].includes(file));

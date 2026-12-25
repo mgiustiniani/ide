@@ -6,6 +6,18 @@
 
 import { vi } from "vitest";
 
+// jsdom models the open attribute. Native focus and keyboard behavior are
+// exercised in the desktop app.
+for (const [name, open] of [["showModal", true], ["close", false]] as const) {
+  if (typeof HTMLDialogElement.prototype[name] === "function") continue;
+  Object.defineProperty(HTMLDialogElement.prototype, name, {
+    configurable: true,
+    value(this: HTMLDialogElement) {
+      this.open = open;
+    },
+  });
+}
+
 // ── Mock matchMedia ─────────────────────────────────────────────────────
 
 Object.defineProperty(globalThis, "matchMedia", {

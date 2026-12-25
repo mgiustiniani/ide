@@ -17,13 +17,14 @@ Given<StoryWorld>(
     sessions.set(this, value);
     await value.prepare({
       driver: this.targetProfile.driver,
-      packagedApplication: this.targetEvidence?.packagedApplication ?? true,
+      artifactKind: this.targetEvidence?.artifactKind,
+      packagedApplication: this.targetEvidence?.packagedApplication,
     });
   },
 );
 
 When<StoryWorld>(
-  "the person sends a JSON request to the local API service",
+  "the person switches tools with a JSON draft and collapses the panel during submission",
   { timeout: 45_000 },
   async function () {
     const value = session(this);
@@ -143,7 +144,7 @@ Then<StoryWorld>(
   },
 );
 
-After<StoryWorld>({ tags: `@${HTTP_CLIENT_REQUIREMENT}` }, async function () {
+After<StoryWorld>({ tags: `@${HTTP_CLIENT_REQUIREMENT}`, timeout: 30_000 }, async function () {
   await sessions.get(this)?.dispose();
 });
 

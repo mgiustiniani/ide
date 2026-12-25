@@ -4,6 +4,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import type { NativeDesktopApplication } from "./native-desktop-application.js";
 import { bounded } from "./native-desktop-application.js";
+import { assertWaylandCompositorCopy } from "./native-wayland-compositor-copy.js";
 
 const CLIPBOARD_OWNER = `import signal, sys
 import gi
@@ -69,6 +70,11 @@ export async function assertNativeCopiedText(
   expected: string,
 ) {
   assert.ok(Buffer.byteLength(expected) <= 4096, "native copied text must be bounded");
+  if (nativeClipboardBackend() === "wayland") {
+    await assertWaylandCompositorCopy(application, expected);
+    await application.browser().keys(["Control", "Home"]);
+    return;
+  }
   const stdout = await readNativeCopiedText(application);
   assert.ok(
     stdout === expected,

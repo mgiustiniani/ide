@@ -28,11 +28,23 @@ Given<StoryWorld>("an isolated workspace with installed Pi and an explicitly sel
     await value.prepare("synthetic-lie");
   });
 
+Given<StoryWorld>("an isolated workspace with installed Pi and an explicitly selected Synapse-LIE runtime and weights",
+  { timeout: 195_000 }, async function () {
+    assert.equal(this.targetProfile.driver, "tauri-webdriver");
+    assert.equal(this.targetEvidence?.artifactKind, "appimage");
+    const value = new NativeRealPiAgent();
+    sessions.set(this, value);
+    await value.prepare("inference-lie");
+  });
+
 When<StoryWorld>("the person opens Pi in the native Agent activity and types without submitting",
   { timeout: 90_000 }, async function () { await session(this).openAndType(); });
 
 When<StoryWorld>("the person completes a synthetic LIE read round trip in the native Pi terminal",
   { timeout: 90_000 }, async function () { await session(this).openAndType(); });
+
+When<StoryWorld>("the person asks the local model to read the test file from the native Pi terminal",
+  { timeout: 300_000 }, async function () { await session(this).openAndType(); });
 
 Then<StoryWorld>("the same Pi process and unsent input remain when the Agent activity is reopened",
   { timeout: 45_000 }, async function () { await session(this).reopen(); });
@@ -67,6 +79,18 @@ Then<StoryWorld>("the workspace and synthetic LIE server are left intact and sto
   const evidence = session(this).evidence();
   assert.equal(evidence.lieSyntheticRoundTrip, true);
   assert.equal(evidence.lieSyntheticStopped, true);
+  assert.equal(evidence.inputRetained, true);
+  assert.equal(evidence.processStopped, true);
+  assert.equal(evidence.workspacePreserved, true);
+  assert.equal(evidence.cleanExit, true);
+});
+
+Then<StoryWorld>("Pi has received the file contents and the workspace and inference server are left intact and stopped", function () {
+  const evidence = session(this).evidence();
+  assert.equal(evidence.actualPi, true);
+  assert.equal(evidence.lieInferenceReply, true);
+  assert.equal(evidence.lieInferenceRoundTrip, true);
+  assert.equal(evidence.lieInferenceStopped, true);
   assert.equal(evidence.inputRetained, true);
   assert.equal(evidence.processStopped, true);
   assert.equal(evidence.workspacePreserved, true);

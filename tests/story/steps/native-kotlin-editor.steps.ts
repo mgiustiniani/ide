@@ -354,7 +354,7 @@ kotlin { sourceSets.named('test') { kotlin.srcDir('src/test/kotlin/fixture') } }
   }
   await app.waitForFileExplorer();
   const browser = app.browser();
-  await browser.$('[role="tab"][aria-label="Java Project"]').click();
+  await browser.$('[role="tab"][aria-label="Project"]').click();
   const jdkField = browser.$('section[aria-label="Java project context"] input[placeholder="Full JDK directory"]');
   await jdkField.waitForDisplayed();
   await jdkField.setValue(sdk);
@@ -505,7 +505,7 @@ Given<StoryWorld>("the packaged Kotlin editor has an isolated Maven JVM project 
     await prepare(this);
     const { app } = session(this);
     const browser = app.browser();
-    await browser.$('[role="tab"][aria-label="Java Project"]').click();
+    await browser.$('[role="tab"][aria-label="Project"]').click();
     const sdk = kotlinProjectJdkField(app);
     await sdk.waitForEnabled();
     await sdk.setValue(incompatibleJdk);
@@ -534,7 +534,7 @@ When<StoryWorld>("the person opens Java Project from the refusal and selects the
   const supportedJdk = process.env.IDE_KOTLIN_STRUCTURE_TEST_JDK;
   assert(supportedJdk);
   await kotlinDefinitionNotice(app).$("button=Open Java Project").click();
-  const activity = browser.$('[role="tab"][aria-label="Java Project"]');
+  const activity = browser.$('[role="tab"][aria-label="Project"]');
   await browser.waitUntil(async () => (await activity.getAttribute("aria-selected")) === "true",
     { timeout: 8_000, timeoutMsg: "The JDK recovery action did not open Java Project" });
   const sdk = kotlinProjectJdkField(app);
@@ -587,7 +587,8 @@ Then<StoryWorld>("the Kotlin project searches reopen compiler settings and recov
     const closeSettings = () => browser.$('button[aria-label="Close settings"]').click();
 
     await assert.rejects(access(configuration), { code: "ENOENT" });
-    await browser.$('[role="tab"][aria-label="Kotlin Project Symbols"]').click();
+    await browser.$('[role="tab"][aria-label="Navigation"]').click();
+    await browser.$('select[aria-label="Navigation view"]').selectByVisibleText("Kotlin Project Symbols");
     const panel = browser.$('section[aria-label="Kotlin Project Symbols"]');
     await panel.$('[aria-label="Kotlin symbol name"]').setValue("Greeter");
     await panel.$("button=Search").click();
@@ -675,7 +676,7 @@ When<StoryWorld>("the person adds Kotlin declarations that depend on a Java draf
   const surface = new NativeEditorSurface(app);
   if (buildTool === "maven") {
     const browser = app.browser();
-    await browser.$('[role="tab"][aria-label="Java Project"]').click();
+    await browser.$('[role="tab"][aria-label="Project"]').click();
     const panel = browser.$('section[aria-label="Java project context"]');
     await panel.$("button=Synchronize project").click();
     await browser.waitUntil(async () => (await panel.getText()).includes("maven-effective-v1 · available"),
@@ -705,7 +706,7 @@ function outlineSymbolSelector({ kind, name }: OutlineSymbol) {
 
 async function openKotlinOutlineSymbols(app: NativeDesktopApplication, text: string, symbols: readonly OutlineSymbol[]) {
   const browser = app.browser();
-  await browser.$('[role="tab"][aria-label="Kotlin Structure"]').click();
+  await browser.$('[role="tab"][aria-label="Structure"]').click();
   const panel = browser.$('section[aria-label="Kotlin Structure"]');
   const read = panel.$("button=Read Kotlin declarations");
   try {
@@ -782,7 +783,7 @@ When<StoryWorld>("the person saves those Kotlin declarations", { timeout: 55_000
         row.details.requestId === refresh.details.requestId && row.details.status === "available" &&
         Boolean(row.details.observedSnapshotHash) && row.details.observedSnapshotHash !== snapshot);
     }, { timeout: 30_000, timeoutMsg: "The Kotlin save did not refresh the existing Gradle context" });
-    await browser.$('[role="tab"][aria-label="Java Project"]').click();
+    await browser.$('[role="tab"][aria-label="Project"]').click();
     const project = browser.$('section[aria-label="Java project context"]');
     await browser.waitUntil(async () => (await project.getText()).includes("gradle-effective-v1 · available"),
       { timeout: 15_000, timeoutMsg: "Java Project did not publish the refreshed Gradle context" });
@@ -836,7 +837,7 @@ Then<StoryWorld>("Kotlin Structure opens the current declaration from the draft"
   await surface.replace(javaCaller, javaOutlineDraft.replace("draftOutlineNumber()", "differentOutlineNumber()"));
   await surface.tab(file).click();
   await highlight(false);
-  await browser.$('[role="tab"][aria-label="Kotlin Structure"]').click();
+  await browser.$('[role="tab"][aria-label="Structure"]').click();
   const read = panel.$("button=Read Kotlin declarations");
   await read.waitForEnabled({ timeout: 15_000 });
   await read.click();
@@ -881,7 +882,7 @@ Then<StoryWorld>("the IDE discards the outline drafts and closes cleanly", async
 async function openKotlinGradleSettings(app: NativeDesktopApplication) {
   const { executable, userHome } = gradleInputs();
   const browser = app.browser();
-  await browser.$('[role="tab"][aria-label="Java Project"]').click();
+  await browser.$('[role="tab"][aria-label="Project"]').click();
   const panel = browser.$('section[aria-label="Java project context"]');
   const settings = panel.$(".//details[summary='Gradle settings']");
   if ((await settings.getAttribute("open")) === null) await settings.$("summary").click();
@@ -920,7 +921,7 @@ async function loadKotlinClasspath(app: NativeDesktopApplication, buildTool: "ma
     return;
   }
   const browser = app.browser();
-  await browser.$('[role="tab"][aria-label="Java Project"]').click();
+  await browser.$('[role="tab"][aria-label="Project"]').click();
   const panel = browser.$('section[aria-label="Java project context"]');
   await panel.$("button=Synchronize project").click();
   await browser.waitUntil(async () => (await panel.getText()).includes("maven-effective-v1 · available"), { timeout: 60_000 });
@@ -2851,7 +2852,7 @@ When<StoryWorld>("the person changes the Gradle build script without saving", as
 
 async function assertBlockedGradleOutline(app: NativeDesktopApplication, notice: RegExp) {
   const browser = app.browser();
-  await browser.$('[role="tab"][aria-label="Kotlin Structure"]').click();
+  await browser.$('[role="tab"][aria-label="Structure"]').click();
   const panel = browser.$('section[aria-label="Kotlin Structure"]');
   await browser.waitUntil(async () => notice.test(await panel.getText()),
     { timeout: 10_000, timeoutMsg: "Kotlin Structure did not explain the build restriction" });
@@ -3147,7 +3148,7 @@ When<StoryWorld>("the person reads Kotlin Structure and opens the suffix declara
     await browser.waitUntil(async () => await cursor.getAttribute("aria-label") !== suffixLocation,
       { timeout: 8_000, timeoutMsg: "The Kotlin cursor stayed at the outline destination" });
   }
-  await browser.$('[role="tab"][aria-label="Kotlin Structure"]').click();
+  await browser.$('[role="tab"][aria-label="Structure"]').click();
   const read = browser.$("button=Read Kotlin declarations");
   await read.waitForEnabled();
   await read.click();
@@ -3186,7 +3187,7 @@ Then<StoryWorld>(/^Kotlin F12 interrupts the (automatic|manual) draft check and 
     const browser = app.browser();
     const surface = new NativeEditorSurface(app);
     if (buildTool === "maven") {
-      await browser.$('[role="tab"][aria-label="Java Project"]').click();
+      await browser.$('[role="tab"][aria-label="Project"]').click();
       const project = browser.$('section[aria-label="Java project context"]');
       await project.$("button=Synchronize project").click();
       await browser.waitUntil(async () => (await project.getText()).includes("maven-effective-v1 · available"),
@@ -3332,7 +3333,7 @@ Then<StoryWorld>(/^editing the Kotlin buffer cancels its (draft|saved) (definiti
     const panelSelector = command.panel ? `section[aria-label="${command.panel}"]` : undefined;
     const resultPanel = panelSelector ? browser.$(panelSelector) : undefined;
     if (buildTool === "maven") {
-      await browser.$('[role="tab"][aria-label="Java Project"]').click();
+      await browser.$('[role="tab"][aria-label="Project"]').click();
       const project = browser.$('section[aria-label="Java project context"]');
       await project.$("button=Synchronize project").click();
       await browser.waitUntil(async () => (await project.getText()).includes("maven-effective-v1 · available"),
@@ -3345,7 +3346,7 @@ Then<StoryWorld>(/^editing the Kotlin buffer cancels its (draft|saved) (definiti
     if (await collapseBottom.isDisplayed()) await collapseBottom.click();
     if (authority === "draft") await surface.replace(file, fixture.draft);
     await surface.assertDirty(file, authority === "draft");
-    await browser.$('[role="tab"][aria-label="Kotlin Structure"]').click();
+    await browser.$('[role="tab"][aria-label="Structure"]').click();
     await browser.$('section[aria-label="Kotlin Structure"]').$("button=Read Kotlin declarations").waitForEnabled({ timeout: 15_000 });
     await browser.$('[role="tab"][aria-label="Files"]').click();
     const firstText = authority === "draft" ? fixture.draft : kotlin;
@@ -3723,7 +3724,7 @@ Then<StoryWorld>(/^editing the script cancels its (draft|saved) (diagnostic chec
         return await status.isDisplayed() && (await status.getText()) === expected;
       }, { timeout: 35_000, timeoutMsg: "The initial script diagnostics did not settle" });
     } else {
-      await browser.$('[role="tab"][aria-label="Kotlin Structure"]').click();
+      await browser.$('[role="tab"][aria-label="Structure"]').click();
     }
     const read = diagnostic ? diagnosticButton(draft) : panel.$("button=Read Kotlin declarations");
     await read.waitForEnabled();

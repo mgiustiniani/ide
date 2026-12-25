@@ -125,9 +125,9 @@ Feature: Java language service lifecycle, document sync, and untrusted intellige
     When the person accepts a type completion that requests a Java import
     Then Monaco applies the completed type and import to the unsaved Java source
     When the person uses the editor shortcut to search for Java references at the repeat method
-    Then the panel lists the JDT LS declaration and call, opens the call site, and leaves the source unsaved
+    Then the panel lists the JDT LS declaration and call, opens the call site, retires the previous cursor results, and leaves the source unsaved
     When the person inspects JDT LS callers and calls made for Java methods
-    Then the panel shows JDT LS callers and callees, opens a call site, and preserves saved source
+    Then the panel shows JDT LS callers and callees, opens a call site, retires the previous cursor results, and preserves saved source
     When the person opens Java Structure from Commands and selects a filtered method
     Then Java Structure preserves the hierarchy, exact declaration cursor, and unsaved source
     When the person uses the JDT LS editor shortcut at a Java call site
@@ -170,9 +170,10 @@ Feature: Java language service lifecycle, document sync, and untrusted intellige
   @REQ-IDE-JAVA-LANGUAGE-001 @native-java-language-intelligence @native-java-search-everywhere @java @desktop @native-gui @e2e @functional-requirement
   Scenario: AC-010 - Search Everywhere combines file, Java symbol, and project text results
     Given the native Java language-intelligence GUI has an isolated Java project and installed JDT LS
+    And the real JDT LS workspace-symbol reply can be held
     When the person starts JDT LS and opens the Java language-intelligence source
     When the person searches for Completion in Search Everywhere
-    Then Search Everywhere presents the matching file, Java symbol, and project text
+    Then Search Everywhere lets the person select file and text results before the Java symbol arrives
     When the person selects the Java symbol result using the keyboard
     Then the native editor opens its Java declaration without changing the saved file
     When the person restores the Java source, stops JDT LS, and closes the IDE
@@ -183,5 +184,14 @@ Feature: Java language service lifecycle, document sync, and untrusted intellige
     Given the native Java language-intelligence GUI has an isolated Java project and installed JDT LS
     When the person tries an incompatible JDT LS runtime then saves a compatible runtime JDK preference
     Then the native service uses the saved runtime JDK independently of the project JDK after restart
+    When the person restores the Java source, stops JDT LS, and closes the IDE
+    Then the Java language-intelligence project is restored and the native application exits cleanly
+
+  @REQ-IDE-JAVA-LANGUAGE-001 @native-java-jdtls-compatible-path @java @desktop @native-gui @e2e @functional-requirement
+  Scenario: AC-014 - Discover a compatible JDT LS runtime after an older JDK on PATH
+    Given the native Java project has an older JDK before a compatible JDT LS runtime on PATH
+    When the person starts JDT LS and opens the Java language-intelligence source
+    When the person opens a Java source with an unresolved type
+    Then the Problems view presents the JDT LS diagnostic without changing saved source
     When the person restores the Java source, stops JDT LS, and closes the IDE
     Then the Java language-intelligence project is restored and the native application exits cleanly

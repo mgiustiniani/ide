@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { access, mkdir, readFile, realpath, symlink, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { delayedJdtlsRuntime } from "./delayed-jdtls-runtime.js";
 import { NativeDesktopApplication } from "./native-desktop-application.js";
 import { NativeEditorCheckpointJournal } from "./native-editor-checkpoint-journal.js";
 import { DISK_COMPARISON_REQUIREMENT } from "./native-editor-disk-comparison.js";
@@ -345,20 +346,8 @@ export class NativeJavaCodeActionsSession {
   async delayRealFormattingResponse() {
     assert.ok(this.#lease);
     const runtime = process.env.IDE_JDTLS_JAVA_HOME;
-    assert.ok(runtime && path.isAbsolute(runtime), "Select a real JDT LS runtime JDK.");
-    const java = await realpath(path.join(runtime, "bin/java"));
-    const javac = await realpath(path.join(runtime, "bin/javac"));
-    const home = path.join(this.#lease.paths.root, "delayed-jdtls-jdk");
-    await mkdir(path.join(home, "bin"), { recursive: true });
-    const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
-    const proxy = path.resolve("tests/story/support/delayed-jdtls-transport.py");
-    const stderr = path.join(this.#lease.paths.evidence, "format-proxy.stderr");
-    await writeFile(
-      path.join(home, "bin/java"),
-      `#!/bin/sh\ncase "$1" in\n  -Declipse.application=org.eclipse.jdt.ls.core.id1) exec /usr/bin/env -u PYTHONHOME -u PYTHONPATH /usr/bin/python3 ${quote(proxy)} ${quote(java)} ${quote(this.#lease.paths.evidence)} "$@" 2>>${quote(stderr)};;\n  *) exec ${quote(java)} "$@";;\nesac\n`,
-      { flag: "wx", mode: 0o700 },
-    );
-    await symlink(javac, path.join(home, "bin/javac"));
+    assert.ok(runtime, "Select a real JDT LS runtime JDK.");
+    const home = await delayedJdtlsRuntime(runtime, this.#lease.paths.root, this.#lease.paths.evidence, "format");
     this.#originalEnvironment.set("IDE_JDTLS_JAVA_HOME", process.env.IDE_JDTLS_JAVA_HOME);
     process.env.IDE_JDTLS_JAVA_HOME = home;
     this.#proxyHome = home;
@@ -405,7 +394,9 @@ export class NativeJavaCodeActionsSession {
       },
       { timeout: 10_000, interval: 50 },
     );
-    await this.surface().open(SOURCE_PATH, this.#source);
+    await this.surface().open(SOURCE_PATH, this.#source, "clipboard");
+    this.#proof.waylandCompositorClipboardVerified =
+      process.env.IDE_STORY_NATIVE_GUI_DISPLAY_BACKEND === "wayland";
     await this.surface().assertDirty(SOURCE_PATH, false);
     assert.equal(await readFile(this.file(SOURCE_PATH), "utf8"), this.#source);
     this.#proof.delayedFormattingRetiredAfterFileSwitch = true;
@@ -540,7 +531,7 @@ export class NativeJavaCodeActionsSession {
       await item.waitForDisplayed({ timeout: 10_000 });
       if ((await item.getAttribute("aria-expanded")) === "false") await item.click();
     }
-    await this.browser().$('[role="tab"][aria-label="Java Intelligence"]').click();
+    await this.browser().$('[role="tab"][aria-label="Navigation"]').click();
     const lifecycleActions = this.browser().$(
       '[role="group"][aria-label="Eclipse JDT LS lifecycle actions"]',
     );
@@ -580,7 +571,7 @@ export class NativeJavaCodeActionsSession {
       if ((await item.getAttribute("aria-expanded")) === "false") await item.click();
     }
     await this.surface().open(SOURCE_PATH, this.#source);
-    const problemsTab = this.browser().$('[role="tab"][aria-label^="Problems"]');
+    const problemsTab = this.browser().$('[role="tab"]#bottom-panel-tab-problems');
     await problemsTab.waitForDisplayed({ timeout: 10_000 });
     try {
       await this.browser().waitUntil(
@@ -907,7 +898,7 @@ export class NativeJavaCodeActionsSession {
   }
 
   async restartJdtlsWithEditedFormatterProfile() {
-    await this.browser().$('[role="tab"][aria-label="Java Intelligence"]').click();
+    await this.browser().$('[role="tab"][aria-label="Navigation"]').click();
     const actions = this.browser().$(
       '[role="group"][aria-label="Eclipse JDT LS lifecycle actions"]',
     );
@@ -2190,7 +2181,7 @@ export class NativeJavaCodeActionsSession {
       process.env.IDE_STORY_NATIVE_GUI_DISPLAY_BACKEND === "wayland";
     await this.surface().discardUsingDisk(SOURCE_PATH, this.#source, { verifyClipboard: !waylandDiskComparison });
     this.#proof.draftRestored = true;
-    await this.browser().$('[role="tab"][aria-label="Java Intelligence"]').click();
+    await this.browser().$('[role="tab"][aria-label="Navigation"]').click();
     const status = this.browser().$('[aria-label="Eclipse JDT LS lifecycle status"]');
     if ((await status.getText()).toLowerCase() !== "stopped") {
       await this.browser()

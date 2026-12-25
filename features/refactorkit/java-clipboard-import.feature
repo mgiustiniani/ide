@@ -60,5 +60,5 @@ Business Need: Controlled desktop import of one external Java class
     And only the backend-reported primary file is routed to the desktop editor
     And the editor composition receives the exact logical clipboard content intended for Monaco
     And the observable composition trace contains no direct IDE filesystem mutation, Pi or AI request, or clipboard-source-bearing log event
-    And cancellation or a stale workspace, selection, request, or plan generation prevents Apply, clears retained review state, and requests discard cleanup for each correlated retained or late plan
+    And before Apply is dispatched, cancellation or a stale workspace, selection, request, or plan generation prevents Apply, clears retained review state, and requests discard cleanup for each correlated retained or late plan
     And after cleanup failure the bounded observable trace contains no Apply request, imported target, restored review authority, or clipboard source

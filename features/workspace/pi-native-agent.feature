@@ -4,12 +4,15 @@ Business Need: Workspace-bound native Pi Agent continuity
 
   The existing Workspace Registry, File Explorer, editor, and Pi runtime remain the respective authorities for workspace identity, files, documents, and conversation behavior.
   Terminal input belongs to the process generation that received the user's keystrokes; input delayed past a restart is refused rather than delivered to a later process.
+  Queued input is bounded and retired with its attachment or process. Native replay verifies that input after a workspace switch or a restart can proceed while the renderer still waits for an earlier acknowledgement.
+  When the PTY stops accepting input on Linux, terminal resize and Stop remain available. A timed-out write reports when the PTY accepted part of the input.
   A Stop confirmation belongs to the process and attachment shown when it opened; a later session requires a fresh confirmation.
   Restart belongs to the stopped process and attachment selected by the person.
   A process that can no longer be adopted after a restart is terminated by its own handle; a cleanup failure is reported.
   An initial attachment that loses its workspace authority is withdrawn without detaching a newer view or stopping an existing Pi session.
   Application exit refuses new starts and attachments, retires owned processes and reports when pending startup cleanup cannot finish within the wait.
   Changes, Activity, Resources, and Sessions are read-only accessory views; they never mirror Pi messages or act as chat, tool, model, trust, command, extension, compaction, or history authority.
+  The docked Changes view keeps the latest file or hunk selection and retires pending selections when the view closes or its workspace changes.
   A docked or detached renderer is only an attachment. Closing either view must not stop Pi; termination requires the separate confirmed Stop Pi action.
   A delayed detach belongs to its original view attachment and must not remove a later attachment to the same workspace.
   A delayed resize belongs to its original process and attachment and must not resize a later terminal.
@@ -29,11 +32,11 @@ Business Need: Workspace-bound native Pi Agent continuity
     And the same Agent screen exposes Changes, Activity, Resources, and Sessions as read-only accessory views
     And Resources includes every installed Pi package even when a package registers no slash command
     And Sessions identifies the workspace-bound Pi session without projecting its conversation
-    When the person uses the existing Workspace Explorer to switch to workspace B
+    When the person switches to workspace B through the Workspace Explorer and opens the Agent dock
     Then the Agent screen detaches from workspace A without EOF, signal, or termination
     And it attaches to a distinct backend-owned Pi pseudoterminal rooted at the exact registered root of workspace B
     And no workspace A input or output is delivered to workspace B
-    When the person enters a distinctive workspace B interaction and returns through the existing Workspace Explorer to workspace A
+    When the person enters a distinctive workspace B interaction, returns to workspace A and opens the Agent dock
     Then the original live workspace A Pi process and bounded transcript are reattached
     And no workspace B input or output is delivered to workspace A
     When the person selects workspace A's distinct file in the Files activity
@@ -79,3 +82,11 @@ Business Need: Workspace-bound native Pi Agent continuity
     Then the same Pi process and unsent input remain when the Agent activity is reopened
     When the person confirms stopping the real Pi process and closes the IDE
     Then the workspace and synthetic LIE server are left intact and stopped
+
+  @REQ-PI-WORKSPACE-AGENT-001 @desktop @native-gui @native-real-pi @native-inference-lie @functional-requirement @resilience @partial
+  Scenario: Read a workspace file with a local Synapse-LIE model through the installed Pi terminal
+    Given an isolated workspace with installed Pi and an explicitly selected Synapse-LIE runtime and weights
+    When the person asks the local model to read the test file from the native Pi terminal
+    Then the same Pi process and unsent input remain when the Agent activity is reopened
+    When the person confirms stopping the real Pi process and closes the IDE
+    Then Pi has received the file contents and the workspace and inference server are left intact and stopped

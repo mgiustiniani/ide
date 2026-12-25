@@ -81,7 +81,7 @@ export class NativeJavaTextSearchSession {
     await this.#app.launch();
     await this.#app.waitForFileExplorer();
     const browser = this.browser();
-    const tab = browser.$('[role="tab"][aria-label="Java Project"]');
+    const tab = browser.$('[role="tab"][aria-label="Project"]');
     await tab.waitForDisplayed({ timeout: 10_000 });
     await tab.click();
     const context = browser.$('section[aria-label="Java project context"]');

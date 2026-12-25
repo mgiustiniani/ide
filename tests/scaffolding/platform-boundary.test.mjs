@@ -17,6 +17,22 @@ test("the Tauri adapter may depend on the native IPC API", async () => {
   assert.equal(result.errorCount, 0);
 });
 
+test("saved Kotlin review consumes its provider port instead of native adapters", async () => {
+  const filePath = "apps/desktop/src/features/kotlin/boundary-probe.ts";
+  for (const dependency of [source, 'export { applyKotlinEdit } from "@ide/tauri-adapters";']) {
+    const [result] = await lint.lintText(dependency, { filePath });
+    assert.ok(result.messages.some(({ ruleId }) => ruleId === "no-restricted-imports"));
+  }
+});
+
+test("Java refactoring reviews consume provider ports instead of native adapters", async () => {
+  const filePath = "apps/desktop/src/features/refactorkit-java/boundary-probe.ts";
+  for (const dependency of [source, 'export { TauriJavaLspRefactoringAdapter } from "@ide/tauri-adapters";']) {
+    const [result] = await lint.lintText(dependency, { filePath });
+    assert.ok(result.messages.some(({ ruleId }) => ruleId === "no-restricted-imports"));
+  }
+});
+
 test("the shared agent terminal cannot depend on Pi wire types", async () => {
   const [result] = await lint.lintText(
     'export type { PiWorkspaceAgentAttachment } from "@ide/contracts";',

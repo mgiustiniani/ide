@@ -10,30 +10,43 @@ function session(world: StoryWorld) {
   return value;
 }
 
+async function prepareSession(world: StoryWorld, discoverCompatiblePathRuntime = false) {
+  const evidence = world.targetEvidence;
+  const releaseNoBundle =
+    evidence?.packagedApplication === false && evidence?.artifactKind === "release-no-bundle";
+  const appImage =
+    evidence?.packagedApplication === true && evidence?.artifactKind === "appimage";
+  if (
+    world.targetProfile.driver !== "tauri-webdriver" ||
+    evidence?.kind !== "tauri-webdriver" ||
+    evidence?.nativeGui !== true ||
+    evidence?.e2e !== true ||
+    (!releaseNoBundle && !appImage)
+  )
+    throw new Error(
+      "Java language-intelligence qualification requires release/no-bundle or AppImage native GUI evidence",
+    );
+  const value = new NativeJavaLanguageIntelligenceSession();
+  sessions.set(world, value);
+  await value.prepare({
+    discoverInstalledTools: appImage && process.env.IDE_STORY_NATIVE_GUI_STANDARD_JAVA_TOOLS === "1",
+    discoverCompatiblePathRuntime,
+  });
+}
+
 Given<StoryWorld>(
   "the native Java language-intelligence GUI has an isolated Java project and installed JDT LS",
   { timeout: 20_000 },
   async function () {
-    const evidence = this.targetEvidence;
-    const releaseNoBundle =
-      evidence?.packagedApplication === false && evidence?.artifactKind === "release-no-bundle";
-    const appImage =
-      evidence?.packagedApplication === true && evidence?.artifactKind === "appimage";
-    if (
-      this.targetProfile.driver !== "tauri-webdriver" ||
-      evidence?.kind !== "tauri-webdriver" ||
-      evidence?.nativeGui !== true ||
-      evidence?.e2e !== true ||
-      (!releaseNoBundle && !appImage)
-    )
-      throw new Error(
-        "Java language-intelligence qualification requires release/no-bundle or AppImage native GUI evidence",
-      );
-    const value = new NativeJavaLanguageIntelligenceSession();
-    sessions.set(this, value);
-    await value.prepare({
-      discoverInstalledTools: appImage && process.env.IDE_STORY_NATIVE_GUI_STANDARD_JAVA_TOOLS === "1",
-    });
+    await prepareSession(this);
+  },
+);
+
+Given<StoryWorld>(
+  "the native Java project has an older JDK before a compatible JDT LS runtime on PATH",
+  { timeout: 20_000 },
+  async function () {
+    await prepareSession(this, true);
   },
 );
 
@@ -83,9 +96,13 @@ Then<StoryWorld>(
   },
 );
 
+Given<StoryWorld>("the real JDT LS workspace-symbol reply can be held", async function () {
+  await session(this).holdWorkspaceSymbolResponse();
+});
+
 When<StoryWorld>(
   "the person searches for Completion in Search Everywhere",
-  { timeout: 35_000 },
+  { timeout: 45_000 },
   async function () {
     const value = session(this);
     try {
@@ -99,10 +116,11 @@ When<StoryWorld>(
 );
 
 Then<StoryWorld>(
-  "Search Everywhere presents the matching file, Java symbol, and project text",
+  "Search Everywhere lets the person select file and text results before the Java symbol arrives",
   async function () {
-    if (!session(this).evidence().searchEverywhereCategoriesPresented)
-      throw new Error("Search Everywhere did not present all three Java project result types");
+    const evidence = session(this).evidence();
+    if (!evidence.searchEverywhereIndependentResults || !evidence.searchEverywhereCategoriesPresented)
+      throw new Error("Search Everywhere did not publish independent results before the real Java symbol reply");
   },
 );
 
@@ -425,7 +443,7 @@ When<StoryWorld>(
 );
 
 Then<StoryWorld>(
-  "the panel lists the JDT LS declaration and call, opens the call site, and leaves the source unsaved",
+  "the panel lists the JDT LS declaration and call, opens the call site, retires the previous cursor results, and leaves the source unsaved",
   async function () {
     const evidence = session(this).evidence();
     if (
@@ -453,7 +471,7 @@ When<StoryWorld>(
 );
 
 Then<StoryWorld>(
-  "the panel shows JDT LS callers and callees, opens a call site, and preserves saved source",
+  "the panel shows JDT LS callers and callees, opens a call site, retires the previous cursor results, and preserves saved source",
   async function () {
     const evidence = session(this).evidence();
     if (
@@ -552,7 +570,7 @@ Then<StoryWorld>(
 
 After<StoryWorld>(
   {
-    tags: "@native-java-language-intelligence or @native-java-templates or @native-java-jdtls-runtime-preference",
+    tags: "@native-java-language-intelligence or @native-java-templates or @native-java-jdtls-runtime-preference or @native-java-jdtls-compatible-path",
     timeout: 20_000,
   },
   async function () {

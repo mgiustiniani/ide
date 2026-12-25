@@ -100,8 +100,8 @@ Then<StoryWorld>(
 );
 
 When<StoryWorld>(
-  "the person uses the existing Workspace Explorer to switch to workspace B",
-  { timeout: 30_000 },
+  "the person switches to workspace B through the Workspace Explorer and opens the Agent dock",
+  { timeout: 45_000 },
   async function () {
     await agent(this).switchTo("workspace-b");
   },
@@ -129,7 +129,7 @@ Then<StoryWorld>("no workspace A input or output is delivered to workspace B", a
 });
 
 When<StoryWorld>(
-  "the person enters a distinctive workspace B interaction and returns through the existing Workspace Explorer to workspace A",
+  "the person enters a distinctive workspace B interaction, returns to workspace A and opens the Agent dock",
   { timeout: 30_000 },
   async function () {
     await agent(this).returnToAAfterB("B-DISTINCTIVE");
@@ -224,7 +224,7 @@ Then<StoryWorld>("cancelling the confirmation leaves Pi running", async function
   await agent(this).cancelStop();
 });
 
-When<StoryWorld>("the person confirms Stop Pi", { timeout: 30_000 }, async function () {
+When<StoryWorld>("the person confirms Stop Pi", { timeout: 45_000 }, async function () {
   await agent(this).confirmStopA();
 });
 
@@ -237,12 +237,13 @@ Then<StoryWorld>("workspace B's Pi process and session remain unaffected", async
   await agent(this).assertSessionMetadataOnly("workspace-b");
 });
 
-When<StoryWorld>("Pi is started again for workspace A", { timeout: 30_000 }, async function () {
+When<StoryWorld>("Pi is started again for workspace A", { timeout: 45_000 }, async function () {
   await agent(this).restartA();
 });
 
 Then<StoryWorld>(
   "the same deterministic Pi session identifier restores Pi-owned session history",
+  { timeout: 20_000 },
   async function () {
     await agent(this).assertRestoredDeterministicSession();
   },

@@ -130,7 +130,7 @@ export class NativeJavaBuildToolsSession {
     await this.#app.waitForFileExplorer();
     await this.openSource(this.editorPath(BUILD_TOOL_TEST), this.#fixture.test("1"));
     await this.openSource(this.editorPath(BUILD_TOOL_MAIN), this.#fixture.main("0"));
-    await this.browser().$('[role="tab"][aria-label="Java Run"]').click();
+    await this.browser().$('[role="tab"][aria-label="Run"]').click();
     await this.panel().waitForDisplayed({ timeout: 10_000 });
     assert.equal(await this.panel().$("label=Build tool").$("select").getValue(), "auto");
     await this.panel().$('input[placeholder="Workspace root"]').setValue(this.projectPath);
@@ -480,7 +480,7 @@ export class NativeJavaBuildToolsSession {
     await this.app().waitForFileExplorer();
     await this.openSource(this.editorPath(BUILD_TOOL_TEST), this.#fixture.test("1"));
     await this.openSource(this.editorPath(BUILD_TOOL_MAIN), this.#fixture.main("0"));
-    await this.browser().$('[role="tab"][aria-label="Java Run"]').click();
+    await this.browser().$('[role="tab"][aria-label="Run"]').click();
     await this.panel().waitForDisplayed({ timeout: 5_000 });
   }
   async assertRestoredConfigurations() {
@@ -1099,14 +1099,11 @@ export class NativeJavaBuildToolsSession {
   }
   private async openSource(file: string, expected: string) {
     const parts = file.split("/");
+    const surface = this.surface();
     for (let i = 1; i < parts.length; i++) {
-      const folder = this.browser().$(
-        `[role="treeitem"][data-path="${parts.slice(0, i).join("/")}"]`,
-      );
-      await folder.waitForDisplayed({ timeout: 5_000 });
-      if ((await folder.getAttribute("aria-expanded")) === "false") await folder.click();
+      await surface.activateTreeItem(parts.slice(0, i).join("/"), "aria-expanded");
     }
-    await this.surface().open(file, expected);
+    await surface.open(file, expected);
   }
   private async activate(file: string, expected: string) {
     await this.surface().tab(file).click();

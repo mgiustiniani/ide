@@ -166,7 +166,7 @@ export class NativeJavaJdkTestNgSession {
     await this.#app.waitForFileExplorer();
     await this.openSource(this.fixture.mainFile, this.fixture.mainSource);
     await this.openSource(this.fixture.testFile, this.fixture.testSource);
-    await this.browser().$('[role="tab"][aria-label="Java Run"]').click();
+    await this.browser().$('[role="tab"][aria-label="Run"]').click();
     await this.panel().waitForDisplayed({ timeout: 10_000 });
     await this.panel().$("label=Build tool").$("select").selectByAttribute("value", "jdk");
     await pasteNativeText(this.app(), this.panel().$('input[placeholder="com.example.Main"]'), this.fixture.mainClass);

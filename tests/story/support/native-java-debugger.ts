@@ -273,7 +273,7 @@ export class NativeJavaDebuggerSession {
     await this.app().launch();
     await this.app().waitForFileExplorer();
     await this.openSource();
-    await this.browser().$('[role="tab"][aria-label="Java Run"]').click();
+    await this.browser().$('[role="tab"][aria-label="Run"]').click();
     await this.panel().waitForDisplayed({ timeout: 10_000 });
     await this.panel().$("label=Build tool").$("select").selectByAttribute("value", "jdk");
     await this.panel().$('input[placeholder="com.example.Main"]').setValue("Main");
@@ -320,7 +320,7 @@ export class NativeJavaDebuggerSession {
       await this.browser().refresh();
       await this.app().waitForFileExplorer();
       await this.openSource();
-      await this.browser().$('[role="tab"][aria-label="Java Run"]').click();
+      await this.browser().$('[role="tab"][aria-label="Run"]').click();
       await this.panel().waitForDisplayed({ timeout: 10_000 });
       await this.sourceReady(true);
       assert.ok(
@@ -344,7 +344,7 @@ export class NativeJavaDebuggerSession {
         await this.app().launch();
         await this.app().waitForFileExplorer();
         await this.openSource();
-        await this.browser().$('[role="tab"][aria-label="Java Run"]').click();
+        await this.browser().$('[role="tab"][aria-label="Run"]').click();
         await this.panel().waitForDisplayed({ timeout: 10_000 });
         await this.sourceReady(true);
         assert.ok(

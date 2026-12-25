@@ -113,7 +113,7 @@ Then<StoryWorld>(
   },
 );
 
-Then<StoryWorld>("no TypeScript- or JavaScript-specific panel is introduced", function () {
+Then<StoryWorld>("symbol navigation uses the shared Search activity", function () {
   this.refactorKit070SnapshotProtocolFixture().assertNoScriptSpecificPanel();
 });
 

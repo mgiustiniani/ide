@@ -19,7 +19,13 @@ When<StoryWorld>("the person browses, filters and inspects a dedicated local {wo
 });
 
 Then<StoryWorld>("key inspection preserves data and closes connections on disconnect and workspace change", function () {
-  if (!session(this).evidence().localKeysBrowsed) throw new Error("Local key browsing evidence is incomplete");
+  const { localKeysBrowsed, keyValueCollectionSamples, keyBrowserSurvivesPanelCollapse } = session(this).evidence();
+  if (!localKeysBrowsed || !keyValueCollectionSamples || !keyBrowserSurvivesPanelCollapse)
+    throw new Error("Local key browsing evidence is incomplete");
+});
+
+Then<StoryWorld>("the native workspace transition closes the key browser before the current view changes", async function () {
+  await session(this).assertNativeKeyBrowserRetirement();
 });
 
 Then<StoryWorld>("a refused connection is cleaned up before reconnecting", function () {
@@ -50,6 +56,51 @@ Given<StoryWorld>("the native database workbench has an isolated workspace", { t
   const value = new NativeJavaDatabaseSession();
   sessions.set(this, value);
   await value.prepare({ driver: this.targetProfile.driver }, false);
+});
+
+Given<StoryWorld>("the native Java database tool has an isolated workspace and SQLite JDBC driver", { timeout: 15_000 }, async function () {
+  if (!matchesNativeArtifactEvidence(this.targetEvidence))
+    throw new Error("Database acceptance requires the artifact selected by the native runner.");
+  const value = new NativeJavaDatabaseSession();
+  sessions.set(this, value);
+  await value.prepare({ driver: this.targetProfile.driver }, true, "sqlite");
+});
+
+Given<StoryWorld>("the native Java database tool has an isolated workspace and PostgreSQL JDBC driver", { timeout: 15_000 }, async function () {
+  if (!matchesNativeArtifactEvidence(this.targetEvidence))
+    throw new Error("Database acceptance requires the artifact selected by the native runner.");
+  const value = new NativeJavaDatabaseSession();
+  sessions.set(this, value);
+  await value.prepare({ driver: this.targetProfile.driver }, true, "postgresql");
+});
+
+When<StoryWorld>("the person connects to a dedicated PostgreSQL database and inspects its schema", { timeout: 60_000 }, async function () {
+  const value = session(this);
+  try { await value.connectAndInspect(); }
+  catch (error) { value.setFailure(error); await value.captureFailure(); throw error; }
+});
+
+Then<StoryWorld>("a PostgreSQL planner error leaves the earlier pending work usable", function () {
+  if (!session(this).evidence().postgresqlPlannerErrorContained)
+    throw new Error("PostgreSQL pending work was not verified after the planner error");
+});
+
+When<StoryWorld>("the person connects to the empty SQLite database and inspects its schema", { timeout: 60_000 }, async function () {
+  const value = session(this);
+  try { await value.connectAndInspect(); }
+  catch (error) { value.setFailure(error); await value.captureFailure(); throw error; }
+});
+
+When<StoryWorld>("the person inspects indexes on a selected table during a manual transaction",
+  { timeout: 90_000 }, async function () {
+    const value = session(this);
+    try { await value.inspectTableIndexes(); }
+    catch (error) { value.setFailure(error); await value.captureFailure(); throw error; }
+  });
+
+Then<StoryWorld>("index inspection preserves the SQL draft, captured result and pending work", function () {
+  if (!session(this).evidence().tableIndexesPreservedSession)
+    throw new Error("Index inspection did not establish preservation of the JDBC session.");
 });
 
 When<StoryWorld>(
@@ -172,7 +223,7 @@ After<StoryWorld>({ tags: "@REQ-IDE-JAVA-DATABASE-001 or @REQ-IDE-DATABASE-KEY-V
 });
 
 When<StoryWorld>(
-  "the person commits and rolls back on the same connection with pending work protected across provider changes",
+  "the person commits and rolls back on the same connection with pending work protected across panel and provider changes",
   { timeout: 90_000 },
   async function () {
     const value = session(this);
@@ -195,6 +246,7 @@ Then<StoryWorld>(
       !proof.pendingWorkspaceSwitchRefused ||
       !proof.cleanWorkspaceSwitchAccepted ||
       !proof.sessionSurvivesPanelSwitch ||
+      !proof.sessionSurvivesPanelCollapse ||
       !proof.rollbackConfirmed ||
       !proof.commitConfirmed ||
       !proof.explicitDisconnectRollsBack ||
@@ -207,12 +259,12 @@ Then<StoryWorld>(
 );
 
 When<StoryWorld>(
-  "the person stops a running JDBC query and reconnects explicitly",
+  "the person stops a running JDBC query and a pending JDBC connection, then reconnects explicitly",
   { timeout: 90_000 },
   async function () {
     const value = session(this);
     try {
-      await value.stopRunningQuery();
+      await value.stopRunningQueryAndPendingConnection();
     } catch (error) {
       value.setFailure(error);
       await value.captureFailure();
@@ -221,7 +273,7 @@ When<StoryWorld>(
   },
 );
 Then<StoryWorld>(
-  "the query worker exits with an unknown database outcome and the SQL draft remains reviewable",
+  "both JDBC workers stop with an unknown database outcome and the SQL draft remains reviewable",
   async function () {
     const proof = session(this).evidence();
     if (
@@ -229,6 +281,8 @@ Then<StoryWorld>(
       !proof.stopConfirmed ||
       !proof.stopReportsUnknownOutcome ||
       !proof.stoppedWorkerGone ||
+      !proof.unconfirmedOpeningStopKeptBlocked ||
+      !proof.stoppedOpeningSocketClosed ||
       !proof.queryDraftRetainedAfterStop ||
       !proof.reconnectAfterStop
     )
@@ -296,5 +350,24 @@ Then<StoryWorld>(
       !p.planRefusalRecovered
     )
       throw new Error("Estimated JDBC plan acceptance is incomplete");
+  },
+);
+When<StoryWorld>(
+  "the person creates nested savepoints, partially rolls back and commits the retained changes",
+  { timeout: 150_000 },
+  async function () {
+    const value = session(this);
+    try { await value.useSavepoints(); }
+    catch (error) { value.setFailure(error); await value.captureFailure(); throw error; }
+  },
+);
+Then<StoryWorld>(
+  "savepoints protect the workspace and only explicitly committed changes survive reconnection",
+  function () {
+    const proof = session(this).evidence();
+    if (!proof.savepointGuardVerified || !proof.partialRollbackVerified ||
+        !proof.savepointReleaseVerified || !proof.savepointOutcomePersists) {
+      throw new Error("Savepoint acceptance is incomplete");
+    }
   },
 );

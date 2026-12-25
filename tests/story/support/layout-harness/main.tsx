@@ -84,7 +84,6 @@ function DesktopPanelLayoutContractHarness(): JSX.Element {
           leftSidebar={
             <LeftSidebar
               isVisible={layout.visibility.leftSidebar.visible}
-              onToggle={() => toggleVisibility("leftSidebar")}
             >
               <div>Desktop workspace files</div>
             </LeftSidebar>
