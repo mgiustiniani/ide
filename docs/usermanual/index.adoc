@@ -1,0 +1,114 @@
+= Paranoid IDE — User Manual
+:doctype: article
+:toc: left
+:toclevels: 3
+:icons: font
+:sectlinks:
+:imagesdir: images
+
+This guide covers installation, everyday workflows, settings, and troubleshooting
+for end users of the Paranoid IDE desktop application. For system architecture,
+ADRs, C4 views, and appendices (roadmap, runbooks, verification evidence, and
+requirements), see link:../arc42/arc42-template.adoc[arc42 Architecture Documentation].
+
+== Getting Started
+
+=== Install on Linux (AppImage)
+
+Download the Linux x86-64 AppImage release, mark it executable, and install it
+for the current user:
+
+[source,sh]
+----
+chmod u+x ./IDE_0.1.0-alpha_amd64.AppImage
+./IDE_0.1.0-alpha_amd64.AppImage --install-appimage
+----
+
+To replace an existing installation, close the IDE and run the new AppImage
+with `--replace-appimage`. For macOS, Windows, and container build details, see
+the link:../runbooks/packaging-and-verification.md[Packaging Runbook].
+
+=== First Launch and Opening a Workspace
+
+From the **Welcome** screen you can:
+
+* **Open Folder** — select a local project directory using the native chooser.
+* **Clone Repository** — clone a Git repository to a chosen parent directory (Linux) and open it when ready.
+* **New Project** — start a Maven/Gradle Java or Kotlin starter, or open XCOM 2 Project Foundry.
+* **Recent Workspaces** — reopen previously registered workspaces.
+
+NOTE: TODO (Screenshot): capture `images/01-welcome-screen.png` from a running desktop release showing the Welcome view and workspace actions.
+
+== Workbench Layout, Appearance, and Keymap
+
+The workbench groups tools around task activities on the left rail (`Files`,
+`Navigation`, `Structure`, `Run`, `Project`, `Git`, `Search`, `XCOM 2`), keeps
+the editor central, shows optional bottom tools (`Terminal`, `Problems`,
+`HTTP Client`, `Database`) underneath, and hosts the optional **Agent** dock on
+the right.
+
+* **Appearance:** open **Settings → Appearance** to switch between `System`, `Light`, and `Dark`. Monaco, terminals, and diff views update together without losing unsaved edits.
+* **Keymap:** open **Settings → Keymap** to switch between `Default` and `IntelliJ IDEA (Windows/Linux)` presets or customize workbench shortcuts.
+* **Panel layout:** drag separators or use keyboard controls; sizes and visibility persist across restarts. Use **Reset Panel Layout** in Commands to restore defaults.
+
+NOTE: TODO (Screenshot): capture `images/02-workbench-layout-dark.png` and `images/03-settings-appearance-keymap.png` from a running desktop release (clean demo workspace, no private paths).
+
+== Editing, Saving, and Recovery
+
+* **Open & navigate:** use the File Explorer, **Go to File**, **Navigate Back/Forward**, and **Search Everywhere**.
+* **Save & conflicts:** saves verify disk revisions before writing. If a file changes externally (e.g., via Git or an agent), the IDE warns you and lets you inspect the disk diff without silently overwriting your draft.
+* **Crash recovery:** acknowledged unsaved drafts are stored as workspace-scoped checkpoints and offered explicitly when you reopen the workspace after an unexpected exit.
+
+NOTE: TODO (Screenshot): capture `images/04-editor-disk-conflict.png` showing the editor warning and unified diff view.
+
+== Language Tooling and Refactoring
+
+* **Java:** uses Eclipse JDT LS for synchronized editor assistance (diagnostics, completion, hover, signatures, semantic tokens) and RefactorKit for project context, cursor navigation, and reviewed refactoring.
+* **Kotlin, TypeScript/JavaScript, and C:** scoped navigation, structure, and provider-qualified refactoring are available when the corresponding external toolchain/runtime is configured.
+* **Reviewed refactoring:** every managed refactoring shows a preview bound to exact source and project revisions before **Apply**. Clean tabs reload automatically; dirty buffers are preserved.
+
+To select an extracted RefactorKit runtime on Linux, open **Settings → Languages → RefactorKit runtime**, set the absolute path containing `bin`, save, and restart the IDE.
+
+NOTE: TODO (Screenshot): capture `images/05-java-refactoring-review.png` showing a RefactorKit diff preview with Apply/Cancel controls.
+
+== Build, Run, Test, and Debug (JVM)
+
+1. Open **Project** to select your JDK and synchronize Maven or Gradle metadata.
+2. Open **Run** to configure launch arguments, environment, working directory, or test suites (JUnit/TestNG).
+3. Run tests to browse structured reports, rerun failures, or measure JaCoCo coverage.
+4. Start a debugging session using the JDK `jdb` console or the structured **JDI** debugger (breakpoints, stack frames, watches, locals, external JVM attach, and explicit class reload).
+
+NOTE: TODO (Screenshot): capture `images/06-java-run-and-jdi-debug.png` showing a suspended JDI frame, breakpoints, and variables view.
+
+== Local Git, HTTP Client, and Database Workbench
+
+* **Git:** inspect diffs and history, stage/unstage, commit, switch branches, review local merges, run linear rebases, and delete local branches. Unsaved editor buffers are never silently overwritten.
+* **HTTP Client:** send explicit HTTP/HTTPS requests, import bounded OpenAPI definitions, and authorize browser OAuth via native PKCE loopback callback.
+* **Database Workbench:** connect explicitly to JDBC databases (SQL console, indexes, estimated plans for H2/SQLite/PostgreSQL, captured-result export), browse local read-only Redis/Valkey keys, or inspect local MongoDB metadata and documents (optional Linux package).
+
+NOTE: TODO (Screenshot): capture `images/07-git-review.png`, `images/08-http-client.png`, and `images/09-database-workbench.png` from a demo workspace.
+
+== Agent Workbench (Pi and Codex)
+
+Toggle **Agent** on the right side of the workbench to:
+
+* Attach to the workspace-scoped **Pi** terminal session (docked or detached).
+* Launch discovered terminal agents inside bounded workspace PTYs.
+* Browse saved **Codex App Server** conversations and send authorized read-only turns.
+* Configure a per-launch loopback **Synapse-LIE** model profile for Pi.
+
+NOTE: TODO (Screenshot): capture `images/10-agent-workbench.png` showing the right Agent dock beside an open file.
+
+== XCOM 2 Tooling
+
+First-party XCOM 2 support includes machine setup monitoring, digest-approved
+vanilla SDK setup transactions, **Project Foundry** scaffolding, and lexical
+UnrealScript syntax highlighting.
+
+NOTE: TODO (Screenshot): capture `images/11-xcom2-editor.png` showing an UnrealScript file with syntax highlighting.
+
+== Troubleshooting
+
+* **External tool unavailable:** check `Settings → Languages` or verify that JDK, Maven/Gradle, JDT LS, RefactorKit, Git, Pi, or Codex is installed and discoverable on `PATH`.
+* **Stale refactoring plan:** refresh or reopen the review after editing a file, switching branches, or running external tools.
+* **Linux startup or package issues:** consult the link:../runbooks/packaging-and-verification.md[Packaging, Build & Verification Runbook].
