@@ -182,3 +182,15 @@ export interface GitWorkspaceWorktreesSnapshot {
   repositoryRoot: string;
   worktrees: GitWorkspaceWorktree[];
 }
+
+export interface GitWorkspaceAddWorktreeRequest extends GitWorkspaceScope {
+  activation: number;
+  path: string;
+  branch: string;
+  createBranch: boolean;
+}
+
+export interface GitWorkspaceRemoveWorktreeRequest extends GitWorkspaceScope {
+  activation: number;
+  worktreePath: string;
+}

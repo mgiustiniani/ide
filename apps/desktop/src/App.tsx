@@ -1058,6 +1058,8 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     isDirty: path => editorStore.getState().tabs.some(tab => tab.filePath === path && tab.isDirty),
     canMutate: () => !javaWritesInProgressRef.current,
     openFile: async path => desktopEditorController.openFileProgrammatically({ id: path, name: path.split("/").at(-1) ?? path, path, type: "file" }),
+    registeredWorkspaces: workspaceRegistry?.workspaces ?? [],
+    openWorkspaceById: handleSwitchWorkspace,
     openBlameLocation: (path, line, fingerprint, isCurrent) => openSavedBlameLocation(path, line, fingerprint, {
       isCurrent,
       openFile: async path => desktopEditorController.openFileProgrammatically({ id: path, name: path.split("/").at(-1) ?? path, path, type: "file" }),

@@ -1,4 +1,5 @@
 import type {
+  GitWorkspaceAddWorktreeRequest,
   GitWorkspaceBranchDeletePlan,
   GitWorkspaceBranchDeletePlanRequest,
   GitWorkspaceHistory,
@@ -8,6 +9,7 @@ import type {
   GitWorkspaceBlame,
   GitWorkspaceBlameRequest,
   GitWorkspaceMutationRequest,
+  GitWorkspaceRemoveWorktreeRequest,
   GitWorkspaceRequest,
   GitWorkspaceRebasePlan,
   GitWorkspaceRebasePlanRequest,
@@ -26,6 +28,34 @@ const hash = (value: unknown): value is string =>
 const oid = (value: unknown) =>
   typeof value === "string" && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value);
 const text = (value: unknown) => typeof value === "string" && value.length <= 4096;
+function parseWorktreesSnapshot(
+  value: unknown,
+  expectedActivation?: number,
+): GitWorkspaceWorktreesSnapshot {
+  if (
+    !record(value) ||
+    !Number.isSafeInteger(value.activation) ||
+    Number(value.activation) < 0 ||
+    (expectedActivation !== undefined && value.activation !== expectedActivation) ||
+    typeof value.repositoryRoot !== "string" ||
+    !Array.isArray(value.worktrees) ||
+    value.worktrees.length > 256 ||
+    !value.worktrees.every(
+      (item) =>
+        record(item) &&
+        typeof item.path === "string" &&
+        item.path.length > 0 &&
+        item.path.length <= 32768 &&
+        (item.head === null || oid(item.head)) &&
+        (item.branch === null || text(item.branch)) &&
+        [item.bare, item.detached, item.locked, item.prunable, item.isCurrent].every(
+          (flag) => typeof flag === "boolean",
+        ),
+    )
+  )
+    throw new Error("Git returned invalid worktree metadata. Refresh before retrying.");
+  return value as unknown as GitWorkspaceWorktreesSnapshot;
+}
 function validHistoryScope(value: unknown, request: GitWorkspaceHistoryRequest) {
   return (
     record(value) &&
@@ -271,29 +301,23 @@ export class TauriGitWorkspaceAdapter implements GitWorkspacePort {
     return value as unknown as GitWorkspaceBlame;
   }
   async worktrees(request: GitWorkspaceRequest): Promise<GitWorkspaceWorktreesSnapshot> {
-    const value = await invokeTauri<unknown>("git_workspace_worktrees", { request });
-    if (
-      !record(value) ||
-      !Number.isSafeInteger(value.activation) ||
-      Number(value.activation) < 0 ||
-      typeof value.repositoryRoot !== "string" ||
-      !Array.isArray(value.worktrees) ||
-      value.worktrees.length > 256 ||
-      !value.worktrees.every(
-        (item) =>
-          record(item) &&
-          typeof item.path === "string" &&
-          item.path.length > 0 &&
-          item.path.length <= 32768 &&
-          (item.head === null || oid(item.head)) &&
-          (item.branch === null || text(item.branch)) &&
-          [item.bare, item.detached, item.locked, item.prunable, item.isCurrent].every(
-            (flag) => typeof flag === "boolean",
-          ),
-      )
-    )
-      throw new Error("Git returned invalid worktree metadata. Refresh before retrying.");
-    return value as unknown as GitWorkspaceWorktreesSnapshot;
+    return parseWorktreesSnapshot(await invokeTauri<unknown>("git_workspace_worktrees", { request }));
+  }
+  async addWorktree(
+    request: GitWorkspaceAddWorktreeRequest,
+  ): Promise<GitWorkspaceWorktreesSnapshot> {
+    return parseWorktreesSnapshot(
+      await invokeTauri<unknown>("git_workspace_add_worktree", { request }),
+      request.activation,
+    );
+  }
+  async removeWorktree(
+    request: GitWorkspaceRemoveWorktreeRequest,
+  ): Promise<GitWorkspaceWorktreesSnapshot> {
+    return parseWorktreesSnapshot(
+      await invokeTauri<unknown>("git_workspace_remove_worktree", { request }),
+      request.activation,
+    );
   }
   async inspect(request: GitWorkspaceRequest) {
     return snapshot(await invokeTauri<unknown>("git_workspace_status", { request }));

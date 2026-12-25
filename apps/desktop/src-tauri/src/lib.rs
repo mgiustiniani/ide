@@ -156,6 +156,8 @@ pub fn run() {
             commands::git_workspace::history::git_workspace_commit_review,
             commands::git_workspace::rebase::git_workspace_rebase_plan,
             commands::git_workspace::worktrees::git_workspace_worktrees,
+            commands::git_workspace::worktrees::git_workspace_add_worktree,
+            commands::git_workspace::worktrees::git_workspace_remove_worktree,
             commands::git_workspace::git_workspace_mutate,
             commands::git_diff_review::git_diff_hunks,
             commands::git_diff_review::editor_open_range,
