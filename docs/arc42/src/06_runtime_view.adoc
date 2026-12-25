@@ -11,7 +11,17 @@ For complete workflow details, guards, and edge cases, see
 link:../../runtime-reference.md[Appendix F: Detailed Runtime & Workflow Reference].
 For user-facing instructions, see the link:../../usermanual/index.adoc[User Manual].
 
-NOTE: TODO (PDF export): export C4 dynamic diagram PNGs to `docs/c4/images/` and embed key scenarios inline.
+.Workspace Folder Opening (`WorkspaceFolderOpening`)
+image::../../c4/images/WorkspaceFolderOpening.png[Workspace Folder Opening Runtime Flow,width=640]
+
+.Java Cursor Navigation (`JavaCursorNavigationRuntime`)
+image::../../c4/images/JavaCursorNavigationRuntime.png[Java Cursor Navigation Runtime Flow,width=640]
+
+.Managed Java Refactoring Review and Apply (`JavaSavedCleanupReviewAndApply`)
+image::../../c4/images/JavaSavedCleanupReviewAndApply.png[Java Saved Cleanup Review and Apply Runtime Flow,width=640]
+
+.Pi Workspace Agent Reattachment (`PiWorkspaceReattachmentRuntime`)
+image::../../c4/images/PiWorkspaceReattachmentRuntime.png[Pi Workspace Agent Reattachment Runtime Flow,width=640]
 
 === Critical Runtime Scenarios
 
