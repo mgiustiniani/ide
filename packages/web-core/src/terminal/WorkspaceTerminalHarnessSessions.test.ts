@@ -137,3 +137,51 @@ it("keeps a failed Stop retryable and ignores a late failure after workspace ret
     expect(terminal.getState().error).toBeNull();
   } finally { terminal.dispose(); }
 });
+
+it("derives working/idle activity from observed PTY cursor advances and flags background exits", async () => {
+  vi.useFakeTimers();
+  let clock = 1_000;
+  const { port, terminal, start } = fixture();
+  const pendingReads: Array<(value: Awaited<ReturnType<typeof port.read>>) => void> = [];
+  vi.mocked(port.read).mockImplementation(() => new Promise((resolve) => { pendingReads.push(resolve); }));
+  const tracked = new WorkspaceTerminalHarnessSessions(terminal, () => clock, 5_000);
+  const listener = vi.fn();
+  const unsubscribe = tracked.subscribe(listener);
+  try {
+    await start();
+    expect(tracked.getSnapshot().sessions[0]).toMatchObject({ activity: "idle", unseenExit: false });
+    const admitted = terminal.getState().sessions[0].snapshot;
+
+    await vi.advanceTimersByTimeAsync(150);
+    clock = 2_000;
+    pendingReads.shift()?.({
+      ...admitted, firstCursor: 0, nextCursor: 2, endCursor: 2, dataBase64: btoa("ok"),
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(tracked.getSnapshot().sessions[0].activity).toBe("working");
+
+    clock = 7_500;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(tracked.getSnapshot().sessions[0].activity).toBe("idle");
+
+    await terminal.start(".");
+    expect(terminal.getState().activeSessionId).toBe("shell");
+    const agentRead = pendingReads.pop();
+    expect(agentRead).toBeDefined();
+    agentRead?.({
+      ...admitted, sessionId: "agent", state: "exited", exitCode: 0, firstCursor: 2, nextCursor: 2, endCursor: 2,
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(tracked.getSnapshot().sessions[0]).toMatchObject({
+      state: "exited", activity: "exited", unseenExit: true,
+    });
+    expect(tracked.select("agent", tracked.getSnapshot())).toBe(true);
+    expect(tracked.getSnapshot().sessions[0].unseenExit).toBe(false);
+  } finally {
+    unsubscribe();
+    terminal.dispose();
+    vi.useRealTimers();
+  }
+});
