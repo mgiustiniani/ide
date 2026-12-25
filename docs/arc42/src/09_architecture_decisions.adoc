@@ -186,4 +186,8 @@ its context, decision, and consequences. This chapter is the authoritative index
 |Reattach live workspace terminals on renderer reload
 |Accepted
 
+|link:../../adr/0045-self-upgrade-release-manifest-and-appimage-channel.adoc[0045]
+|Self-upgrade release manifest and AppImage channel
+|Accepted
+
 |===

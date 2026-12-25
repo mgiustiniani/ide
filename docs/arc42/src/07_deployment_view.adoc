@@ -30,3 +30,6 @@ not automatically redistributed:
 Step-by-step installation (`--install-appimage`, `--replace-appimage`), build
 container setup, and M0 regression gate commands live in
 link:../../runbooks/packaging-and-verification.md[Appendix C: Packaging, Build & Verification Runbook].
+The self-upgrade release manifest pipeline (`preview` / `stable` channels,
+SHA-256 verification, optional PKI signing and S3 upload) lives in
+link:../../runbooks/self-upgrade.md[Appendix G: Self-Upgrade Release Pipeline Runbook].
