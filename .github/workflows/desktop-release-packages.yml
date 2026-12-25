@@ -3,7 +3,13 @@ name: Desktop release packages
 on:
   push:
     branches: ['release/**']
+    tags: ['v*']
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Publish built packages to a GitHub prerelease (uses tag ref or prerelease-<run>)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -122,3 +128,50 @@ jobs:
           path: apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/${{ matrix.bundle }}/*.${{ matrix.extension }}
           if-no-files-found: error
           retention-days: 7
+
+  publish-github-release:
+    name: Publish GitHub Release
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release)
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Download built release artifacts and create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          REF_NAME: ${{ github.ref_name }}
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        run: |
+          set -euo pipefail
+          staging=$(mktemp -d)
+          trap 'rm -rf -- "$staging"' EXIT
+          gh run download "$RUN_ID" --dir "$staging"
+          assets_dir="$staging/assets"
+          mkdir -p "$assets_dir"
+          find "$staging" -maxdepth 2 -type f \( -name '*.AppImage' -o -name '*.exe' -o -name '*.dmg' \) -exec mv -t "$assets_dir" -- {} +
+          if [[ -z "$(ls -A "$assets_dir")" ]]; then
+            echo 'No release package files were downloaded.' >&2
+            exit 1
+          fi
+          (cd "$assets_dir" && sha256sum -- * > SHA256SUMS.txt)
+          if [[ "$IS_TAG" == 'true' ]]; then
+            tag="$REF_NAME"
+          else
+            tag="preview-run-$RUN_ID"
+          fi
+          prerelease_flag=()
+          if [[ "$tag" == *-* ]]; then
+            prerelease_flag=(--prerelease)
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "$assets_dir"/* --clobber
+          else
+            gh release create "$tag" "$assets_dir"/* \
+              --title "Paranoid IDE $tag" \
+              --notes "Automated desktop packages (Linux AppImage, Windows x64 NSIS installer, macOS arm64 DMG) with SHA256SUMS.txt." \
+              "${prerelease_flag[@]}"
+          fi
