@@ -27,6 +27,7 @@ pub mod refactorkit;
 pub mod refactorkit_daemon;
 pub mod refactorkit_lsp;
 mod rooted_file;
+pub mod self_upgrade;
 pub mod terminal;
 pub mod workspace_registry;
 pub mod xcom2_module_configuration;

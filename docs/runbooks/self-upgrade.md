@@ -7,6 +7,7 @@
 ## Components Used
 
 - **Builder:** `scripts/ubuntu24-appimage.Containerfile` (`podman`) + `scripts/check-linux-package-glibc.mjs`
+- **In-IDE check:** **Settings → Updates** invokes the read-only `check_for_ide_update` command against an explicit local manifest path, HTTPS URL, or loopback HTTP URL, displaying digest, `glibcMax`, and signature presence without performing background downloads.
 - **Storage (`magrathea/objectstorage`):** S3-compatible bucket storing immutable versioned AppImage binaries and channel manifests
 - **Signing (`magrathea/pki`):** optional external signer hook producing detached manifest signatures
 - **Channel pointer (`magrathea/registry` semantics):** atomic `channels/preview.json` and `channels/stable.json` updates

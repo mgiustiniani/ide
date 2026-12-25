@@ -32,4 +32,8 @@ unsigned artifacts.
   second updater binary.
 * Live S3 upload and PKI signature endpoints remain explicit opt-in parameters;
   nothing simulates a remote server when offline.
-* An in-IDE UI trigger for checking/applying updates remains a follow-up slice.
+* An in-IDE **Settings → Updates** read-only check (`check_for_ide_update`)
+  validates schema v1 manifests from an explicit local path, HTTPS URL, or
+  loopback HTTP URL without performing background downloads or in-place
+  replacement. Applying the AppImage remains an explicit `apply-update.mjs --apply`
+  step after closing the IDE.
