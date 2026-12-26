@@ -10,8 +10,12 @@ use crate::workspace::{resolve_existing_path_in_root, workspace_root};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static TMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 pub const EDITOR_SESSION_VERSION: u32 = 1;
 pub const MAX_OPEN_TABS: usize = 64;
@@ -118,8 +122,15 @@ fn read_session_at(ide_home: &Path, root: &Path) -> Result<EditorSessionSnapshot
         .canonicalize()
         .map_err(|e| format!("Cannot resolve workspace root: {e}"))?;
     let path = session_file_path(ide_home, &canonical_root);
-    if !path.exists() {
-        return Ok(EditorSessionSnapshot::default());
+    match fs::symlink_metadata(&path) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(EditorSessionSnapshot::default());
+        }
+        Err(err) => return Err(format!("Cannot inspect editor session: {err}")),
+        Ok(meta) if meta.file_type().is_symlink() || !meta.is_file() => {
+            return Err("Editor session file must be a regular file.".into());
+        }
+        Ok(_) => {}
     }
     ensure_safe_file_target(&path)?;
     let bytes = fs::read(&path).map_err(|e| format!("Cannot read editor session: {e}"))?;
@@ -145,8 +156,25 @@ fn save_session_at(
     let mut bytes = serde_json::to_vec_pretty(&clean)
         .map_err(|e| format!("Cannot serialize editor session: {e}"))?;
     bytes.push(b'\n');
-    let tmp = path.with_extension(format!("json.tmp-{}", std::process::id()));
-    fs::write(&tmp, &bytes).map_err(|e| format!("Cannot write temporary editor session: {e}"))?;
+    let seq = TMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_extension(format!("json.tmp-{}-{seq}", std::process::id()));
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts
+        .open(&tmp)
+        .map_err(|e| format!("Cannot write temporary editor session: {e}"))?;
+    if let Err(err) = file.write_all(&bytes).and_then(|_| file.sync_all()) {
+        drop(file);
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("Cannot flush temporary editor session: {err}"));
+    }
+    drop(file);
+    ensure_safe_file_target(&path)?;
     if let Err(err) = fs::rename(&tmp, &path) {
         let _ = fs::remove_file(&tmp);
         return Err(format!("Cannot commit editor session: {err}"));
@@ -268,5 +296,31 @@ mod tests {
         let _ = fs::remove_dir_all(home);
         let _ = fs::remove_dir_all(ws);
         let _ = fs::remove_dir_all(outside);
+    }
+
+    #[test]
+    fn handles_corrupt_json_wrong_version_and_refuses_symlinks() {
+        let home = temp_dir("corrupt-home");
+        let root = temp_dir("corrupt-root");
+        let canonical = root.canonicalize().unwrap();
+        let path = session_file_path(&home, &canonical);
+        ensure_parent_dir(&path).unwrap();
+
+        fs::write(&path, b"{not valid json").unwrap();
+        assert_eq!(read_session_at(&home, &root).unwrap(), EditorSessionSnapshot::default());
+
+        fs::write(&path, br#"{"version":99,"openFiles":["a.txt"]}"#).unwrap();
+        assert_eq!(read_session_at(&home, &root).unwrap(), EditorSessionSnapshot::default());
+
+        #[cfg(unix)]
+        {
+            fs::remove_file(&path).unwrap();
+            std::os::unix::fs::symlink(root.join("missing.json"), &path).unwrap();
+            assert!(read_session_at(&home, &root).is_err());
+            assert!(save_session_at(&home, &root, EditorSessionSnapshot::default()).is_err());
+        }
+
+        let _ = fs::remove_dir_all(home);
+        let _ = fs::remove_dir_all(root);
     }
 }
