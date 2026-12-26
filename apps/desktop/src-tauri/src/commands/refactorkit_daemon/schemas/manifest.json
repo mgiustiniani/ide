@@ -1,0 +1,22 @@
+{
+  "schemaBundleVersion": 1,
+  "product": "refactorkit",
+  "version": "0.8.0",
+  "schemas": [
+    "api-0.2-diagnostics-v2-schema.json",
+    "api-0.2-intelligence-query-schema.json",
+    "api-0.2-java-context-authority-schema.json",
+    "api-0.2-java-gradle-sync-schema.json",
+    "api-0.2-kotlin-symbols-schema.json",
+    "api-0.2-project-context-request-schema.json",
+    "api-0.2-project-context-schema.json",
+    "api-0.2-project-context-v2-schema.json",
+    "api-0.2-project-context-v3-schema.json",
+    "api-0.2-project-context-v4-schema.json",
+    "api-0.2-project-context-v5-schema.json",
+    "api-0.2-project-context-v6-schema.json",
+    "api-0.2-project-context-v7-schema.json",
+    "api-0.2-workspace-refresh-schema.json",
+    "java-declared-project-v1-schema.json"
+  ]
+}

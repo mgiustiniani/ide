@@ -1,0 +1,371 @@
+//! Zero-dependency JSON Schema (Draft 2020-12 subset) validator for pinned
+//! RefactorKit API contracts (`schemas/`).
+//!
+//! Schemas are synced at build/CI time from RefactorKit's official export
+//! (`scripts/export-api-schemas.py`). Runtime validation never trusts a schema
+//! returned by the daemon itself. Dynamic session correlation (`requestId`,
+//! `semanticLease`, `snapshotHash`, unsaved editor buffers, path safety, user
+//! approval) remains in explicit Rust policy guards alongside schema validation.
+
+use regex::Regex;
+use serde_json::Value;
+
+const SAFE_RELATIVE_POSIX_PATH_PATTERN: &str =
+    r"^(?!/)(?![A-Za-z]:)(?!.*\\)(?!.*(?:^|/)\.\.(?:/|$)).+$";
+
+pub(super) const KOTLIN_SYMBOLS_SCHEMA_JSON: &str =
+    include_str!("schemas/api-0.2-kotlin-symbols-schema.json");
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct SchemaError {
+    pub path: String,
+    pub message: String,
+}
+
+impl std::fmt::Display for SchemaError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.path, self.message)
+    }
+}
+
+pub(super) fn validate_against_schema(root_schema: &Value, instance: &Value) -> Result<(), SchemaError> {
+    validate_node(root_schema, root_schema, instance, "$")
+}
+
+pub(super) fn validate_kotlin_symbols_response(instance: &Value) -> Result<(), SchemaError> {
+    let schema: Value = serde_json::from_str(KOTLIN_SYMBOLS_SCHEMA_JSON).map_err(|err| SchemaError {
+        path: "$".into(),
+        message: format!("failed to parse embedded kotlin-symbols schema: {err}"),
+    })?;
+    validate_against_schema(&schema, instance)
+}
+
+fn err(path: &str, message: impl Into<String>) -> SchemaError {
+    SchemaError {
+        path: path.to_string(),
+        message: message.into(),
+    }
+}
+
+fn resolve_ref<'a>(root: &'a Value, reference: &str) -> Result<&'a Value, String> {
+    let Some(pointer) = reference.strip_prefix('#') else {
+        return Err(format!("unsupported external schema ref '{reference}'"));
+    };
+    if pointer.is_empty() {
+        return Ok(root);
+    }
+    root.pointer(pointer)
+        .ok_or_else(|| format!("unresolved schema ref '{reference}'"))
+}
+
+fn matches_type(value: &Value, expected: &str) -> bool {
+    match expected {
+        "null" => value.is_null(),
+        "boolean" => value.is_boolean(),
+        "integer" => value.as_i64().is_some() || value.as_u64().is_some(),
+        "number" => value.is_number(),
+        "string" => value.is_string(),
+        "array" => value.is_array(),
+        "object" => value.is_object(),
+        _ => false,
+    }
+}
+
+fn is_safe_relative_posix_path(s: &str) -> bool {
+    if s.is_empty() || s.starts_with('/') || s.contains('\\') {
+        return false;
+    }
+    let bytes = s.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return false;
+    }
+    !s.split('/').any(|seg| seg == "..")
+}
+
+fn matches_pattern(s: &str, pattern: &str, path: &str) -> Result<(), SchemaError> {
+    if pattern == SAFE_RELATIVE_POSIX_PATH_PATTERN {
+        return if is_safe_relative_posix_path(s) {
+            Ok(())
+        } else {
+            Err(err(path, "string must be a safe relative POSIX path"))
+        };
+    }
+    let regex = Regex::new(pattern)
+        .map_err(|e| err(path, format!("unsupported schema pattern '{pattern}': {e}")))?;
+    if regex.is_match(s) {
+        Ok(())
+    } else {
+        Err(err(path, format!("string does not match pattern '{pattern}'")))
+    }
+}
+
+fn validate_node(
+    root: &Value,
+    schema: &Value,
+    instance: &Value,
+    path: &str,
+) -> Result<(), SchemaError> {
+    let Some(obj) = schema.as_object() else {
+        if let Some(allowed) = schema.as_bool() {
+            return if allowed {
+                Ok(())
+            } else {
+                Err(err(path, "value disallowed by false schema"))
+            };
+        }
+        return Err(err(path, "schema node must be an object or boolean"));
+    };
+
+    if let Some(reference) = obj.get("$ref").and_then(Value::as_str) {
+        let target = resolve_ref(root, reference).map_err(|m| err(path, m))?;
+        validate_node(root, target, instance, path)?;
+    }
+
+    if let Some(expected_const) = obj.get("const") {
+        if instance != expected_const {
+            return Err(err(path, format!("expected constant {expected_const}")));
+        }
+    }
+
+    if let Some(enum_values) = obj.get("enum").and_then(Value::as_array) {
+        if !enum_values.iter().any(|candidate| candidate == instance) {
+            return Err(err(path, "value is not in allowed enum"));
+        }
+    }
+
+    if let Some(type_spec) = obj.get("type") {
+        let ok = match type_spec {
+            Value::String(t) => matches_type(instance, t),
+            Value::Array(list) => list
+                .iter()
+                .filter_map(Value::as_str)
+                .any(|t| matches_type(instance, t)),
+            _ => false,
+        };
+        if !ok {
+            return Err(err(path, format!("expected type {type_spec}")));
+        }
+    }
+
+    if let Some(s) = instance.as_str() {
+        let char_len = s.chars().count();
+        if let Some(min) = obj.get("minLength").and_then(Value::as_u64) {
+            if (char_len as u64) < min {
+                return Err(err(path, format!("string shorter than minLength {min}")));
+            }
+        }
+        if let Some(max) = obj.get("maxLength").and_then(Value::as_u64) {
+            if (char_len as u64) > max {
+                return Err(err(path, format!("string longer than maxLength {max}")));
+            }
+        }
+        if let Some(pattern) = obj.get("pattern").and_then(Value::as_str) {
+            matches_pattern(s, pattern, path)?;
+        }
+    }
+
+    if let Some(num) = instance.as_f64() {
+        if let Some(min) = obj.get("minimum").and_then(Value::as_f64) {
+            if num < min {
+                return Err(err(path, format!("number {num} below minimum {min}")));
+            }
+        }
+        if let Some(max) = obj.get("maximum").and_then(Value::as_f64) {
+            if num > max {
+                return Err(err(path, format!("number {num} above maximum {max}")));
+            }
+        }
+    }
+
+    if let Some(items_arr) = instance.as_array() {
+        if let Some(min) = obj.get("minItems").and_then(Value::as_u64) {
+            if (items_arr.len() as u64) < min {
+                return Err(err(path, format!("array has fewer than minItems {min}")));
+            }
+        }
+        if let Some(max) = obj.get("maxItems").and_then(Value::as_u64) {
+            if (items_arr.len() as u64) > max {
+                return Err(err(path, format!("array exceeds maxItems {max}")));
+            }
+        }
+        if obj.get("uniqueItems").and_then(Value::as_bool) == Some(true) {
+            for i in 0..items_arr.len() {
+                for j in (i + 1)..items_arr.len() {
+                    if items_arr[i] == items_arr[j] {
+                        return Err(err(path, "array items must be unique"));
+                    }
+                }
+            }
+        }
+        if let Some(item_schema) = obj.get("items") {
+            for (idx, item) in items_arr.iter().enumerate() {
+                let child_path = format!("{path}[{idx}]");
+                validate_node(root, item_schema, item, &child_path)?;
+            }
+        }
+    }
+
+    if let Some(map) = instance.as_object() {
+        if let Some(max_props) = obj.get("maxProperties").and_then(Value::as_u64) {
+            if (map.len() as u64) > max_props {
+                return Err(err(path, format!("object exceeds maxProperties {max_props}")));
+            }
+        }
+        if let Some(required) = obj.get("required").and_then(Value::as_array) {
+            for key in required.iter().filter_map(Value::as_str) {
+                if !map.contains_key(key) {
+                    return Err(err(path, format!("missing required property '{key}'")));
+                }
+            }
+        }
+        if let Some(dep_req) = obj.get("dependentRequired").and_then(Value::as_object) {
+            for (trigger, needed) in dep_req {
+                if map.contains_key(trigger) {
+                    if let Some(list) = needed.as_array() {
+                        for req_key in list.iter().filter_map(Value::as_str) {
+                            if !map.contains_key(req_key) {
+                                return Err(err(
+                                    path,
+                                    format!("property '{trigger}' requires '{req_key}'"),
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let props = obj.get("properties").and_then(Value::as_object);
+        let additional = obj.get("additionalProperties");
+        for (key, value) in map {
+            let child_path = format!("{path}.{key}");
+            if let Some(prop_schema) = props.and_then(|p| p.get(key)) {
+                validate_node(root, prop_schema, value, &child_path)?;
+            } else if let Some(add_schema) = additional {
+                validate_node(root, add_schema, value, &child_path)?;
+            }
+        }
+    }
+
+    if let Some(all_of) = obj.get("allOf").and_then(Value::as_array) {
+        for sub in all_of {
+            validate_node(root, sub, instance, path)?;
+        }
+    }
+
+    if let Some(any_of) = obj.get("anyOf").and_then(Value::as_array) {
+        if !any_of
+            .iter()
+            .any(|sub| validate_node(root, sub, instance, path).is_ok())
+        {
+            return Err(err(path, "value did not match any branch in anyOf"));
+        }
+    }
+
+    if let Some(one_of) = obj.get("oneOf").and_then(Value::as_array) {
+        let matches = one_of
+            .iter()
+            .filter(|sub| validate_node(root, sub, instance, path).is_ok())
+            .count();
+        if matches != 1 {
+            return Err(err(
+                path,
+                format!("value matched {matches} branches in oneOf (expected 1)"),
+            ));
+        }
+    }
+
+    if let Some(not_schema) = obj.get("not") {
+        if validate_node(root, not_schema, instance, path).is_ok() {
+            return Err(err(path, "value matched forbidden 'not' schema"));
+        }
+    }
+
+    if let Some(if_schema) = obj.get("if") {
+        if validate_node(root, if_schema, instance, path).is_ok() {
+            if let Some(then_schema) = obj.get("then") {
+                validate_node(root, then_schema, instance, path)?;
+            }
+        } else if let Some(else_schema) = obj.get("else") {
+            validate_node(root, else_schema, instance, path)?;
+        }
+    }
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn valid_kotlin_symbols_ready() -> Value {
+        json!({
+            "schemaVersion": 1,
+            "requestId": "req-1",
+            "languageId": "kotlin",
+            "status": "ready",
+            "semanticLease": "lease-1",
+            "snapshotHash": "a".repeat(64),
+            "backend": "kotlin-compiler-jvm-declarations-k2-v1",
+            "toolchainProjectionHash": "b".repeat(64),
+            "buildProjectionHash": "c".repeat(64),
+            "kotlinVersion": "2.0.21",
+            "javaVersion": "21",
+            "process": {
+                "executableSha256": "d".repeat(64),
+                "argumentsSha256": "e".repeat(64),
+                "processId": 1234
+            },
+            "failure": null,
+            "symbols": [{
+                "id": format!("kotlin-jvm-type-v1:{}", "f".repeat(64)),
+                "name": "Greeter",
+                "kind": "class",
+                "file": "src/main/kotlin/Greeter.kt",
+                "startLine": 1,
+                "startCharacter": 0,
+                "endLine": 1,
+                "endCharacter": 13
+            }],
+            "truncated": false
+        })
+    }
+
+    #[test]
+    fn accepts_valid_kotlin_symbols_payload() {
+        assert!(validate_kotlin_symbols_response(&valid_kotlin_symbols_ready()).is_ok());
+    }
+
+    #[test]
+    fn rejects_extra_fields_and_conditional_failure_mismatch() {
+        let mut extra = valid_kotlin_symbols_ready();
+        extra["unexpected"] = json!(true);
+        assert!(validate_kotlin_symbols_response(&extra).is_err());
+
+        let mut bad_ready = valid_kotlin_symbols_ready();
+        bad_ready["failure"] = json!({"code": "kotlin.timeout", "message": "oops"});
+        assert!(validate_kotlin_symbols_response(&bad_ready).is_err());
+
+        let mut bad_error = valid_kotlin_symbols_ready();
+        bad_error["status"] = json!("error");
+        bad_error["failure"] = json!(null);
+        assert!(validate_kotlin_symbols_response(&bad_error).is_err());
+    }
+
+    #[test]
+    fn rejects_unsafe_paths_and_oversized_symbols_array() {
+        let mut traversal = valid_kotlin_symbols_ready();
+        traversal["symbols"][0]["file"] = json!("../secret/Greeter.kt");
+        assert!(validate_kotlin_symbols_response(&traversal).is_err());
+
+        let mut win_abs = valid_kotlin_symbols_ready();
+        win_abs["symbols"][0]["file"] = json!("C:/src/Greeter.kt");
+        assert!(validate_kotlin_symbols_response(&win_abs).is_err());
+
+        let mut too_many = valid_kotlin_symbols_ready();
+        let sym = too_many["symbols"][0].clone();
+        too_many["symbols"] = Value::Array(vec![sym; 201]);
+        let err = validate_kotlin_symbols_response(&too_many).unwrap_err();
+        assert!(err.message.contains("maxItems 200"));
+    }
+}

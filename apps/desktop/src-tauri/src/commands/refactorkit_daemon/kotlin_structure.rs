@@ -2051,6 +2051,10 @@ fn validate_legacy_symbols(result: &Value, request: &Request, started: &Value) -
     {
         return Err(INVALID_RESPONSE.into());
     }
+    if result["status"] == "ready" {
+        super::schema_validator::validate_kotlin_symbols_response(result)
+            .map_err(|_| INVALID_RESPONSE.to_string())?;
+    }
     validate_symbol_result(result)
 }
 
