@@ -5,16 +5,19 @@ import { useVisibleToolTab } from "./useVisibleToolTab";
 
 function railIconForId(id: string): IconType {
   const key = id.toLowerCase();
-  if (key.includes("file") || key.includes("explorer") || key.includes("workspace")) return "folder";
+  if (key === "explorer" || key.includes("file") || key.includes("workspace")) return "folder";
+  if (key === "navigation" || key.includes("nav") || key.includes("symbol")) return "compass";
+  if (key === "run" || key.includes("exec") || key.includes("debug") || key.includes("build")) return "play";
+  if (key === "project" || key.includes("xcom") || key.includes("module")) return "layers";
   if (key.includes("git") || key.includes("source") || key.includes("scm")) return "git-branch";
-  if (key.includes("search") || key.includes("symbol")) return "search";
+  if (key.includes("search")) return "search";
   if (key.includes("db") || key.includes("data")) return "database";
-  if (key.includes("http") || key.includes("api") || key.includes("net")) return "globe";
+  if (key.includes("http") || key.includes("api") || key.includes("request")) return "globe";
   if (key.includes("term")) return "terminal";
   if (key.includes("agent") || key.includes("ai")) return "sparkle";
-  if (key.includes("lang") || key.includes("refactor") || key.includes("java") || key.includes("tool")) return "wrench";
+  if (key.includes("lang") || key.includes("refactor") || key.includes("java") || key.includes("kotlin") || key.includes("tool")) return "wrench";
   if (key.includes("sidebar")) return "sidebar";
-  return "ellipsis";
+  return "layers";
 }
 
 interface RailAction {
@@ -49,7 +52,7 @@ function RailButton({ label, caption = label, title, controls, expanded, disable
   return (
     <button
       type="button"
-      className={`activity-rail-tab flex-col gap-0.5 ${expanded ? "activity-rail-tab--active" : ""}`}
+      className={`activity-rail-tab ${expanded ? "activity-rail-tab--active" : ""}`}
       aria-label={label}
       aria-expanded={expanded}
       aria-controls={controls}
@@ -57,8 +60,8 @@ function RailButton({ label, caption = label, title, controls, expanded, disable
       title={title ?? label}
       onClick={onToggle}
     >
-      <Icon type={icon ?? railIconForId(label)} size={15} />
-      <span className="activity-rail-label" aria-hidden="true">{caption}</span>
+      <Icon type={icon ?? railIconForId(label)} size={19} />
+      <span className="sr-only">{caption}</span>
     </button>
   );
 }
@@ -89,7 +92,7 @@ export function ActivityRail({ elementRef, tabs, selectedId, idPrefix, panelId, 
                 else tabRefs.current.delete(tab.id);
               }}
               type="button"
-              className={`activity-rail-tab flex-col gap-0.5 ${selected ? "activity-rail-tab--active" : ""}`}
+              className={`activity-rail-tab ${selected ? "activity-rail-tab--active" : ""}`}
               role="tab"
               tabIndex={selected ? 0 : -1}
               aria-selected={selected}
@@ -99,8 +102,8 @@ export function ActivityRail({ elementRef, tabs, selectedId, idPrefix, panelId, 
               onClick={() => onSelect(tab.id)}
               onKeyDown={event => navigate(event, index)}
             >
-              <Icon type={railIconForId(tab.id)} size={15} />
-              <span className="activity-rail-label" aria-hidden="true">{tab.label}</span>
+              <Icon type={railIconForId(tab.id)} size={19} />
+              <span className="sr-only">{tab.label}</span>
             </button>
           );
         })}
