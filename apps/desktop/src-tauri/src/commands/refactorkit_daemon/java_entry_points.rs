@@ -288,6 +288,8 @@ pub(super) fn prepare_bound(
                 {
                     return Err("RefactorKit returned uncorrelated main-class discovery.".into());
                 }
+                super::schema_validator::validate_entry_points_response(request.modern(), &raw)
+                    .map_err(|_| "RefactorKit main-class discovery does not satisfy the pinned contract schema.")?;
                 if request.modern() {
                     modern::validate_and_remap(&mut raw, &request, &root, &sdk)?;
                 }

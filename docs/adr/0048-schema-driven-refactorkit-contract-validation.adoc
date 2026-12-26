@@ -74,7 +74,9 @@ approve its own invalid payloads.
       `project.context*` params via `validated_context_params` in
       `java_project_context.rs`),
     * `api-0.2-intelligence-query-schema.json` (`#/$defs/cSavedPositionNavigation`
-      inbound response validation in `c_symbol_query/cursor.rs`).
+      inbound response validation in `c_symbol_query/cursor.rs` and
+      `#/$defs/entryPoints` / `#/$defs/entryPointsV2` inbound response
+      validation in `java_entry_points.rs`).
   - Tested helpers covering **all remaining 8 pinned schemas**:
     `api-0.2-java-context-authority-schema.json` (legacy
     `java-project-context-v1` serde default remains accepted by
