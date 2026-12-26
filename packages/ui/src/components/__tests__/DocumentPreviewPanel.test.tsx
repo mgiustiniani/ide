@@ -89,6 +89,51 @@ describe("DocumentPreviewPanel", () => {
     expect(within(list).getByText("Alpha")).toBeDefined();
     expect(within(list).getByText("Beta")).toBeDefined();
     expect(screen.getByText("export const ok = true;")).toBeDefined();
+    expect(screen.getByText("ts")).toBeDefined();
+  });
+
+  it("renders rich arc42 AsciiDoc tables, admonitions, attributes, directives, and links", () => {
+    render(
+      React.createElement(DocumentPreviewPanel, {
+        filePath: "/workspace/docs/arc42/src/01_introduction_and_goals.adoc",
+        kind: "asciidoc",
+        content: [
+          ":toc: left",
+          ":imagesdir: images",
+          "// Internal comment",
+          "",
+          "= Architecture *Goals*",
+          "",
+          "See https://arc42.org[arc42 overview] and _italic_ text.",
+          "",
+          ".Quality Goals",
+          "[cols=\"1,2\",options=\"header\"]",
+          "|===",
+          "| Goal | Description",
+          "",
+          "| Speed | Fast startup",
+          "|===",
+          "",
+          "NOTE: Important architectural constraint.",
+          "",
+          "include::02_constraints.adoc[]",
+        ].join("\n"),
+      }),
+    );
+
+    expect(screen.queryByText(/:toc:/)).toBeNull();
+    expect(screen.queryByText(/Internal comment/)).toBeNull();
+    expect(screen.getByRole("heading", { level: 1, name: "Architecture Goals" })).toBeDefined();
+    expect(screen.getByRole("link", { name: "arc42 overview" }).getAttribute("href")).toBe(
+      "https://arc42.org",
+    );
+    expect(screen.getByText("italic").tagName).toBe("EM");
+    expect(screen.getByText("Quality Goals")).toBeDefined();
+    expect(screen.getByRole("table")).toBeDefined();
+    expect(screen.getByRole("columnheader", { name: "Goal" })).toBeDefined();
+    expect(screen.getByRole("cell", { name: "Fast startup" })).toBeDefined();
+    expect(screen.getByText("Important architectural constraint.")).toBeDefined();
+    expect(screen.getByText("02_constraints.adoc")).toBeDefined();
   });
 
   it("renders reStructuredText headings and emphasis from underline syntax", () => {
