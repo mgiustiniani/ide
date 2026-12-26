@@ -115,6 +115,22 @@ pub(super) fn validate_entry_points_response(
 }
 
 #[cfg(test)]
+pub(super) fn validate_java_navigation_response(
+    kind: &str,
+    instance: &Value,
+) -> Result<(), SchemaError> {
+    let def_name = match kind {
+        "typeDefinition" => "typeDefinition",
+        "typeHierarchy" => "typeHierarchy",
+        "callHierarchy" => "callHierarchy",
+        "implementations" => "implementations",
+        "hover" => "javaHover",
+        _ => return Err(err("$", format!("unsupported java navigation kind '{kind}'"))),
+    };
+    validate_embedded(INTELLIGENCE_QUERY_SCHEMA_JSON, Some(def_name), instance)
+}
+
+#[cfg(test)]
 pub(super) fn validate_project_context_response_for_version(
     schema_version: &str,
     instance: &Value,
@@ -806,7 +822,7 @@ mod tests {
             "contextHash": "b".repeat(64),
             "contextSchemaVersion": "java-project-context-v5",
             "providerId": "java-jdt-bindings-v1",
-            "backend": "eclipse-jdt",
+            "backend": "eclipse-jdt-3.44-bindings-v1",
             "evidence": "compiler",
             "provenanceHash": "c".repeat(64),
             "scope": {
@@ -875,5 +891,168 @@ mod tests {
         let mut bad_v2 = v2.clone();
         bad_v2["launcherRelease"] = json!(21);
         assert!(validate_entry_points_response(true, &bad_v2).is_err());
+    }
+
+    #[test]
+    fn validates_java_navigation_response_defs() {
+        let base_location = json!({
+            "path": "src/main/java/example/Helper.java",
+            "range": {
+                "start": { "line": 1, "character": 0 },
+                "end": { "line": 1, "character": 6 }
+            }
+        });
+        let base_symbol = json!({
+            "id": "sym-1",
+            "name": "Helper",
+            "symbolKind": "class",
+            "languageId": "java",
+            "providerId": "java-jdt-bindings-v1",
+            "backend": "eclipse-jdt-3.44-bindings-v1",
+            "evidence": "compiler",
+            "completeness": "semantic",
+            "location": base_location
+        });
+        let cache = json!({ "entries": 1, "hits": 0, "misses": 1 });
+        let source_authority = json!({
+            "kind": "saved-snapshot",
+            "path": "src/main/java/example/Main.java",
+            "contentSha256": "a".repeat(64)
+        });
+
+        let type_def = json!({
+            "schemaVersion": 1,
+            "requestId": "req-td",
+            "status": "ready",
+            "kind": "typeDefinition",
+            "snapshotHash": "b".repeat(64),
+            "indexGeneration": 1,
+            "providerId": "java-jdt-bindings-v1",
+            "backend": "eclipse-jdt-3.44-bindings-v1",
+            "evidence": "compiler",
+            "completeness": "semantic",
+            "provenanceHash": "c".repeat(64),
+            "sourceAuthority": source_authority,
+            "cache": cache,
+            "target": base_symbol,
+            "locations": [base_location],
+            "scope": "workspace-source"
+        });
+        assert!(validate_java_navigation_response("typeDefinition", &type_def).is_ok());
+        let mut bad_td = type_def.clone();
+        bad_td["scope"] = json!("wrong-scope");
+        assert!(validate_java_navigation_response("typeDefinition", &bad_td).is_err());
+
+        let impls = json!({
+            "schemaVersion": 1,
+            "requestId": "req-impl",
+            "status": "ready",
+            "kind": "implementations",
+            "snapshotHash": "b".repeat(64),
+            "indexGeneration": 1,
+            "providerId": "java-jdt-bindings-v1",
+            "backend": "eclipse-jdt-3.44-bindings-v1",
+            "evidence": "compiler",
+            "completeness": "semantic",
+            "provenanceHash": "c".repeat(64),
+            "sourceAuthority": source_authority,
+            "cache": cache,
+            "root": base_symbol,
+            "targetKind": "method",
+            "scope": "workspace-source",
+            "complete": true,
+            "warningCount": 0,
+            "total": 0,
+            "returned": 0,
+            "truncated": false,
+            "items": []
+        });
+        assert!(validate_java_navigation_response("implementations", &impls).is_ok());
+        let mut bad_impl = impls.clone();
+        bad_impl["locations"] = json!([]);
+        assert!(validate_java_navigation_response("implementations", &bad_impl).is_err());
+
+        let type_hierarchy = json!({
+            "schemaVersion": 1,
+            "requestId": "req-th",
+            "status": "ready",
+            "kind": "typeHierarchy",
+            "snapshotHash": "b".repeat(64),
+            "indexGeneration": 1,
+            "providerId": "java-jdt-bindings-v1",
+            "backend": "eclipse-jdt-3.44-bindings-v1",
+            "evidence": "compiler",
+            "completeness": "semantic",
+            "provenanceHash": "c".repeat(64),
+            "sourceAuthority": source_authority,
+            "cache": cache,
+            "root": base_symbol,
+            "direction": "both",
+            "scope": "workspace-source",
+            "complete": true,
+            "warningCount": 0,
+            "total": 0,
+            "returned": 0,
+            "truncated": false,
+            "items": []
+        });
+        assert!(validate_java_navigation_response("typeHierarchy", &type_hierarchy).is_ok());
+        let mut bad_th = type_hierarchy.clone();
+        bad_th["direction"] = json!("sideways");
+        assert!(validate_java_navigation_response("typeHierarchy", &bad_th).is_err());
+
+        let call_hierarchy = json!({
+            "schemaVersion": 1,
+            "requestId": "req-ch",
+            "status": "ready",
+            "kind": "callHierarchy",
+            "snapshotHash": "b".repeat(64),
+            "indexGeneration": 1,
+            "providerId": "java-jdt-bindings-v1",
+            "backend": "eclipse-jdt-3.44-bindings-v1",
+            "evidence": "compiler",
+            "completeness": "semantic",
+            "provenanceHash": "c".repeat(64),
+            "sourceAuthority": source_authority,
+            "cache": cache,
+            "root": base_symbol,
+            "direction": "incoming",
+            "scope": "workspace-direct-invocations",
+            "targetScope": "workspace-source+resolved-classpath",
+            "complete": true,
+            "warningCount": 0,
+            "total": 0,
+            "returned": 0,
+            "truncated": false,
+            "items": []
+        });
+        assert!(validate_java_navigation_response("callHierarchy", &call_hierarchy).is_ok());
+        let mut bad_ch = call_hierarchy.clone();
+        bad_ch.as_object_mut().unwrap().remove("targetScope");
+        assert!(validate_java_navigation_response("callHierarchy", &bad_ch).is_err());
+
+        let hover = json!({
+            "schemaVersion": 1,
+            "requestId": "req-hover",
+            "status": "ready",
+            "kind": "hover",
+            "snapshotHash": "b".repeat(64),
+            "indexGeneration": 1,
+            "providerId": "java-jdt-bindings-v1",
+            "backend": "eclipse-jdt-3.44-bindings-v1",
+            "evidence": "compiler",
+            "completeness": "semantic",
+            "provenanceHash": "c".repeat(64),
+            "sourceAuthority": source_authority,
+            "cache": cache,
+            "range": base_location["range"],
+            "contents": [{ "format": "markdown", "value": "class Helper" }],
+            "complete": true,
+            "warningCount": 0
+        });
+        assert!(validate_java_navigation_response("hover", &hover).is_ok());
+        let mut bad_hover = hover.clone();
+        bad_hover["contents"] = json!([{ "format": "html", "value": "<b>Helper</b>" }]);
+        assert!(validate_java_navigation_response("hover", &bad_hover).is_err());
     }
 }
