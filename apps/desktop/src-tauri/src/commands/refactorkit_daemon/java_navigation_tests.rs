@@ -2084,14 +2084,45 @@ fn normalization_binds_compiler_evidence_to_snapshot_source_and_utf16_ranges() {
     .is_err());
 }
 
+fn nav_symbol(name: &str, kind: &str, location: Value) -> Value {
+    json!({
+        "id": format!("sym-{name}"),
+        "name": name,
+        "symbolKind": kind,
+        "languageId": "java",
+        "providerId": "java-jdt-bindings-v1",
+        "backend": BACKEND,
+        "evidence": "compiler",
+        "completeness": "semantic",
+        "location": location
+    })
+}
+
+fn nav_cache() -> Value {
+    json!({ "entries": 1, "hits": 0, "misses": 1 })
+}
+
 #[test]
 fn semantic_type_and_call_navigation_normalize_direction_partial_coverage_and_locations() {
     let fixture = Fixture::new();
     let source_hash = digest(MAIN.as_bytes());
+    let helper_line = HELPER.lines().nth(1).unwrap();
+    let helper_start = helper_line.find("Helper").unwrap() as u64;
+    let helper_location = json!({
+        "path": HELPER_PATH,
+        "range": {"start": {"line": 1, "character": helper_start}, "end": {"line": 1, "character": helper_start + 6}}
+    });
+    let main_line = MAIN.lines().nth(1).unwrap();
+    let method_start = main_line.find("run").unwrap() as u64;
+    let main_method_location = json!({
+        "path": MAIN_PATH,
+        "range": {"start": {"line": 1, "character": method_start}, "end": {"line": 1, "character": method_start + 3}}
+    });
     let mut type_definition = fixture.request("typeDefinition");
     let mut raw = definition_raw(&type_definition);
     raw["kind"] = json!("typeDefinition");
-    raw["target"] = json!({"name":"Helper"});
+    raw["cache"] = nav_cache();
+    raw["target"] = nav_symbol("Helper", "class", helper_location.clone());
     raw["scope"] = json!("workspace-source");
     let decoded = normalize(
         raw,
@@ -2109,16 +2140,14 @@ fn semantic_type_and_call_navigation_normalize_direction_partial_coverage_and_lo
 
     let mut type_hierarchy = fixture.request("typeHierarchy");
     type_hierarchy.direction = Some("supertypes".into());
-    let helper_line = HELPER.lines().nth(1).unwrap();
-    let helper_start = helper_line.find("Helper").unwrap() as u64;
     let raw = json!({"schemaVersion":1,"requestId":type_hierarchy.request_id,"kind":"typeHierarchy","status":"ready",
         "snapshotHash":"a".repeat(64),"indexGeneration":2,"providerId":"java-jdt-bindings-v1","backend":BACKEND,
         "evidence":"compiler","completeness":"semantic","provenanceHash":"b".repeat(64),
         "sourceAuthority":{"kind":"saved-snapshot","path":MAIN_PATH,"contentSha256":source_hash},
-        "root":{"name":"Main"},"direction":"supertypes","scope":"workspace-source","complete":true,
+        "cache":nav_cache(),
+        "root":nav_symbol("Main", "class", main_method_location.clone()),"direction":"supertypes","scope":"workspace-source","complete":true,
         "warningCount":0,"total":1,"returned":1,"truncated":false,
-        "items":[{"relation":"supertype","symbol":{"name":"Helper","location":{"path":HELPER_PATH,
-            "range":{"start":{"line":1,"character":helper_start},"end":{"line":1,"character":helper_start+6}}}}}]});
+        "items":[{"relation":"supertype","symbol":nav_symbol("Helper", "class", helper_location.clone())}]});
     let decoded = normalize(
         raw,
         &type_hierarchy,
@@ -2134,8 +2163,6 @@ fn semantic_type_and_call_navigation_normalize_direction_partial_coverage_and_lo
 
     let mut call_hierarchy = fixture.request("callHierarchy");
     call_hierarchy.direction = Some("incoming".into());
-    let main_line = MAIN.lines().nth(1).unwrap();
-    let method_start = main_line.find("run").unwrap() as u64;
     let call_start = call_hierarchy.position.character;
     let raw = json!({
         "schemaVersion": 1,
@@ -2150,19 +2177,26 @@ fn semantic_type_and_call_navigation_normalize_direction_partial_coverage_and_lo
         "completeness": "partial",
         "provenanceHash": "b".repeat(64),
         "sourceAuthority": {"kind": "saved-snapshot", "path": MAIN_PATH, "contentSha256": source_hash},
-        "root": {"name": "sum"},
+        "cache": nav_cache(),
+        "root": nav_symbol("sum", "method", helper_location),
         "direction": "incoming",
         "scope": "workspace-direct-invocations",
+        "targetScope": "workspace-source+resolved-classpath",
         "complete": false,
         "warningCount": 1,
         "total": 1,
         "returned": 1,
         "truncated": false,
         "items": [{
-            "method": {"name": "run", "location": {"path": MAIN_PATH, "range": {
-                "start": {"line": 1, "character": method_start},
-                "end": {"line": 1, "character": method_start + 3},
-            }}},
+            "method": nav_symbol("run", "method", main_method_location.clone()),
+            "methodIdentity": {
+                "schemaVersion": "java-method-binding-identity-v1",
+                "name": "run",
+                "qualifiedName": "example.Main#run()",
+                "bindingKey": "Lexample/Main;.run()V",
+                "jvmIdentity": null
+            },
+            "sourceNavigation": {"status": "available", "location": main_method_location},
             "callSites": [{"path": MAIN_PATH, "range": {
                 "start": {"line": 1, "character": call_start},
                 "end": {"line": 1, "character": call_start + 3},
@@ -2180,7 +2214,7 @@ fn semantic_type_and_call_navigation_normalize_direction_partial_coverage_and_lo
     )
     .unwrap();
     assert_eq!(decoded["complete"], false);
-    assert_eq!(decoded["items"][0]["label"], "run");
+    assert_eq!(decoded["items"][0]["label"], "example.Main#run()");
     assert_eq!(
         decoded["items"][0]["callSites"].as_array().unwrap().len(),
         1
@@ -2234,7 +2268,8 @@ fn classpath_call_hierarchy_preserves_binary_identity_without_fabricating_source
         "completeness": "partial",
         "provenanceHash": "b".repeat(64),
         "sourceAuthority": {"kind": "saved-snapshot", "path": MAIN_PATH, "contentSha256": source_hash},
-        "root": {"name": "Caller#invoke()"},
+        "cache": nav_cache(),
+        "root": nav_symbol("Caller#invoke()", "method", method_location.clone()),
         "direction": "outgoing",
         "scope": "workspace-direct-invocations",
         "targetScope": "workspace-source+resolved-classpath",
@@ -2245,7 +2280,7 @@ fn classpath_call_hierarchy_preserves_binary_identity_without_fabricating_source
         "truncated": false,
         "items": [
             {
-                "method": {"name": "run", "location": method_location},
+                "method": nav_symbol("run", "method", method_location.clone()),
                 "methodIdentity": {
                     "schemaVersion": "java-method-binding-identity-v1",
                     "name": "run",
@@ -2344,8 +2379,14 @@ fn implementation_results_require_exact_target_kind_scope_and_concrete_relations
     let method_start = method_line.find("sum(int").unwrap() as u64;
     let source_hash = digest(MAIN.as_bytes());
     let mut raw = definition_raw(&request);
+    raw.as_object_mut().unwrap().remove("locations");
+    raw["cache"] = nav_cache();
     raw["completeness"] = json!("semantic");
-    raw["root"] = json!({"name":"example.Base#sum(int)"});
+    let impl_location = json!({"path":HELPER_PATH,"range":{
+        "start":{"line":1,"character":method_start},
+        "end":{"line":1,"character":method_start+3}
+    }});
+    raw["root"] = nav_symbol("example.Base#sum(int)", "method", impl_location.clone());
     raw["targetKind"] = json!("method");
     raw["scope"] = json!("workspace-source");
     raw["complete"] = json!(true);
@@ -2355,10 +2396,7 @@ fn implementation_results_require_exact_target_kind_scope_and_concrete_relations
     raw["truncated"] = json!(false);
     raw["items"] = json!([{
         "relation":"concreteMethod",
-        "symbol":{"name":"example.Helper#sum(int)","location":{"path":HELPER_PATH,"range":{
-            "start":{"line":1,"character":method_start},
-            "end":{"line":1,"character":method_start+3}
-        }}}
+        "symbol":nav_symbol("example.Helper#sum(int)", "method", impl_location)
     }]);
     let decoded = normalize(
         raw.clone(),

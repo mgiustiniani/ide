@@ -78,9 +78,12 @@ approve its own invalid payloads.
       `#/$defs/entryPoints` / `#/$defs/entryPointsV2` inbound response
       validation in `java_entry_points.rs`, `#/$defs/signatureHelp` inbound
       response validation in `java_signature_help.rs`, `#/$defs/completion`
-      inbound response validation in `java_static_completion.rs`, and
+      inbound response validation in `java_static_completion.rs`,
       `#/$defs/hover` / `#/$defs/kotlinQuickFix` inbound response validation in
-      `kotlin_structure.rs`).
+      `kotlin_structure.rs`, and `#/$defs/typeDefinition`,
+      `#/$defs/typeHierarchy`, `#/$defs/callHierarchy`,
+      `#/$defs/implementations`, and `#/$defs/javaHover` inbound response
+      validation in `java_navigation.rs`).
   - Tested helpers covering **all remaining 8 pinned schemas**:
     `api-0.2-java-context-authority-schema.json` (legacy
     `java-project-context-v1` serde default remains accepted by
@@ -91,12 +94,12 @@ approve its own invalid payloads.
     fixtures in `java_project_context_tests.rs` construct abbreviated payloads
     omitting `buildEvidence` and several required fields; live enforcement
     waits until those fixtures and live daemon responses are aligned).
-  - Tested helper `validate_java_navigation_response` for additional
-    `api-0.2-intelligence-query-schema.json` sub-schemas (`typeDefinition`,
-    `typeHierarchy`, `callHierarchy`, `implementations`, `javaHover`); live
-    enforcement in `java_navigation.rs` waits until abbreviated test fixtures
-    in `java_navigation_tests.rs` (missing `cache`, full `#/$defs/symbol`, and
-    `callHierarchy.targetScope`) are aligned with real daemon responses.
+  - Live enforcement of `validate_java_navigation_response` in
+    `java_navigation.rs` (`typeDefinition`, `typeHierarchy`, `callHierarchy`,
+    `implementations`, `javaHover`) is enabled after aligning the three
+    abbreviated fixtures in `java_navigation_tests.rs` with real daemon shapes
+    (`cache`, full `#/$defs/symbol`, `callHierarchy.targetScope`, and omitting
+    `locations` on `implementations`).
   - Tested helper `validate_java_editor_compiler_diagnostics_response` for
     `#/$defs/javaEditorCompilerDiagnostics`; live enforcement in
     `java_editor_diagnostics.rs` waits until the legacy

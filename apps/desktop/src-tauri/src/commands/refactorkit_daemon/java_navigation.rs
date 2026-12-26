@@ -1251,6 +1251,19 @@ fn normalize(
             );
         }
     }
+    if matches!(
+        request.kind.as_str(),
+        "typeDefinition" | "typeHierarchy" | "callHierarchy" | "implementations" | "hover"
+    ) {
+        super::schema_validator::validate_java_navigation_response(&request.kind, &raw).map_err(
+            |error| {
+                format!(
+                    "RefactorKit returned a Java {} response that failed contract validation at {}: {}.",
+                    request.kind, error.path, error.message
+                )
+            },
+        )?;
+    }
     if request.kind == "mutationSelection" {
         super::java_editor_refactoring::validate_selection(&raw, request)?;
         return Ok(raw);
