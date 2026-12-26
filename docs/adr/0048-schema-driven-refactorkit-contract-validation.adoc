@@ -85,8 +85,11 @@ approve its own invalid payloads.
       `#/$defs/implementations`, and `#/$defs/javaHover` inbound response
       validation in `java_navigation.rs`, `#/$defs/definition` /
       `#/$defs/references` for ordinary `v2`–`v7` and context-less Java
-      queries, and `#/$defs/javaEditorCompilerDiagnostics` for `v2`–`v7` Java
-      compiler diagnostics in `java_editor_diagnostics.rs`).
+      queries, `#/$defs/javaEditorCompilerDiagnostics` for `v2`–`v7` Java
+      compiler diagnostics in `java_editor_diagnostics.rs`,
+      `#/$defs/mutationSelection` for `v2`–`v7` selections in
+      `java_context_refactoring.rs`, and `#/$defs/editorMutationSelection` for
+      `v2`–`v7` draft selections in `java_editor_refactoring.rs`).
   - Tested helpers covering **all remaining 8 pinned schemas**:
     `api-0.2-java-context-authority-schema.json` (legacy
     `java-project-context-v1` serde default remains accepted by
@@ -107,13 +110,13 @@ approve its own invalid payloads.
     `java_editor_diagnostics.rs` covers `java-project-context-v2`–`v7` with the
     aligned `4096`-character message limit (legacy `java-project-context-v1`
     remains accepted strictly for `java-jdt-bindings-v1` compatibility).
-  - Tested helpers `validate_mutation_selection_response` and
-    `validate_editor_mutation_selection_response` for
-    `#/$defs/mutationSelection` and `#/$defs/editorMutationSelection`; live
-    enforcement in `java_context_refactoring.rs` waits until the legacy
-    `java-project-context-v1` test fixture in
-    `java_context_refactoring_tests.rs` and the `"constructor"` `symbolKind`
-    extension are reconciled with `#/$defs/javaMutationSelection`.
+  - Live enforcement of `validate_mutation_selection_response` in
+    `java_context_refactoring.rs` and
+    `validate_editor_mutation_selection_response` in
+    `java_editor_refactoring.rs` covers `java-project-context-v2`–`v7`
+    (including `"symbolKind": "constructor"` after the upstream schema fix);
+    legacy `java-project-context-v1` remains accepted under existing dedicated
+    checks.
   - Live enforcement of `validate_definition_response` and
     `validate_references_response` in `java_navigation.rs` applies to ordinary
     Java `v2`–`v7` and context-less queries (legacy `java-project-context-v1`
@@ -124,6 +127,10 @@ approve its own invalid payloads.
   - Total pinned schema coverage: **7/15 enforced live at runtime**, **8/15
     covered by tested validator helpers**.
 * **Upstream drift resolved:**
+  - Updated RefactorKit's `api-0.2-intelligence-query-schema.json` to declare
+    `"constructor"` in `#/$defs/javaMutationSelection.properties.symbolKind`,
+    matching `Symbol.Kind.CONSTRUCTOR` serialized by
+    `JavaMutationSelectionWire.render`, and re-synced the pinned bundle.
   - Updated RefactorKit's `api-0.2-intelligence-query-schema.json` to declare
     the optional Kotlin draft-assist envelope fields emitted by
     `DaemonSession.kt` (`sourceSetKind`, `javaEvidence`,

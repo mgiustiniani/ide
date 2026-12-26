@@ -146,7 +146,6 @@ pub(super) fn validate_kotlin_quick_fix_response(instance: &Value) -> Result<(),
     )
 }
 
-#[cfg(test)]
 pub(super) fn validate_mutation_selection_response(instance: &Value) -> Result<(), SchemaError> {
     validate_embedded(
         INTELLIGENCE_QUERY_SCHEMA_JSON,
@@ -155,7 +154,6 @@ pub(super) fn validate_mutation_selection_response(instance: &Value) -> Result<(
     )
 }
 
-#[cfg(test)]
 pub(super) fn validate_editor_mutation_selection_response(
     instance: &Value,
 ) -> Result<(), SchemaError> {
@@ -1256,6 +1254,10 @@ mod tests {
             "selection": selection
         });
         assert!(validate_mutation_selection_response(&saved).is_ok());
+
+        let mut ctor_saved = saved.clone();
+        ctor_saved["selection"]["symbolKind"] = json!("constructor");
+        assert!(validate_mutation_selection_response(&ctor_saved).is_ok());
 
         let mut bad_saved = saved.clone();
         bad_saved["contextSchemaVersion"] = json!("java-project-context-v1");

@@ -1030,7 +1030,10 @@ fn normalize_saved_mutation_selection(
         .filter(|value| value.len() <= 4096)
         .ok_or(PROTOCOL_FAILED)?;
     safe_path(declaration_path, project)?;
-    if raw["schemaVersion"] != 1
+    let schema_ok = raw["contextSchemaVersion"].as_str() == Some("java-project-context-v1")
+        || super::schema_validator::validate_mutation_selection_response(&raw).is_ok();
+    if !schema_ok
+        || raw["schemaVersion"] != 1
         || raw["requestId"] != request.request_id
         || raw["kind"] != "mutationSelection"
         || raw["status"] != "ready"
