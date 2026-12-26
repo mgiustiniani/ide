@@ -10,7 +10,7 @@ const MAXIMUM_DEPTH: usize = 8;
 const MAXIMUM_ENCOUNTERED_ENTRIES: usize = 20_000;
 const JS_MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 const MAX_CORRELATION_ID_BYTES: usize = 256;
-const IGNORED_DIRECTORY_NAMES: [&str; 8] = [
+const IGNORED_DIRECTORY_NAMES: [&str; 10] = [
     ".git",
     "node_modules",
     "target",
@@ -19,6 +19,8 @@ const IGNORED_DIRECTORY_NAMES: [&str; 8] = [
     "coverage",
     ".turbo",
     ".vite",
+    "worktrees",
+    ".refactorkit",
 ];
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]

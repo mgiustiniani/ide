@@ -123,6 +123,27 @@ describe("useFileExplorerController", () => {
     harness.fileTree.toggleFolder.mockRejectedValueOnce(failure);
 
     await expect(harness.hook.result.current.toggleFolder(folder)).rejects.toBe(failure);
+    expect(harness.hook.result.current.loadingPaths.has("src")).toBe(false);
+  });
+
+  it("tracks in-flight folder loads in loadingPaths until settled", async () => {
+    let finish!: (value?: undefined) => void;
+    const harness = createHarness();
+    harness.fileTree.toggleFolder.mockImplementationOnce(
+      () => new Promise<undefined>((resolve) => { finish = resolve; }),
+    );
+
+    let pending!: Promise<void>;
+    act(() => {
+      pending = harness.hook.result.current.toggleFolder(folder);
+    });
+    expect(harness.hook.result.current.loadingPaths.has("src")).toBe(true);
+
+    await act(async () => {
+      finish();
+      await pending;
+    });
+    expect(harness.hook.result.current.loadingPaths.has("src")).toBe(false);
   });
 
   it("creates files in the selected directory and re-reads the target for each request", async () => {

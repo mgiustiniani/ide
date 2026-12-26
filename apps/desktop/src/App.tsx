@@ -5988,6 +5988,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                 key={JSON.stringify([workspace.currentWorkspaceId, workspace.generation])}
                 nodes={fileTreeState.rootNodes}
                 expandedPaths={fileTreeState.expandedPaths}
+                loadingPaths={fileExplorer.loadingPaths}
                 selectedFilePath={fileTreeState.selectedFilePath}
                 onSelect={(node) => {
                   if (node.type === "file") retireKotlinNavigation();
