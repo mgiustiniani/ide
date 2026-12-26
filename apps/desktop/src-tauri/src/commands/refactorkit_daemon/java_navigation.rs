@@ -1861,8 +1861,15 @@ pub(super) fn java_context_authority_value(
     expected_context_hash: &str,
     context_schema_version: &str,
 ) -> Value {
-    json!({"sdkHome": sdk, "expectedContextHash": expected_context_hash,
-        "contextSchemaVersion": context_schema_version})
+    let authority = json!({"sdkHome": sdk, "expectedContextHash": expected_context_hash,
+        "contextSchemaVersion": context_schema_version});
+    if context_schema_version != "java-project-context-v1" {
+        debug_assert!(
+            super::schema_validator::validate_java_context_authority(&authority).is_ok(),
+            "java_context_authority_value violated api-0.2-java-context-authority-schema.json"
+        );
+    }
+    authority
 }
 
 pub(super) fn java_context_authority(context: &ProjectContext, sdk: &Path) -> Value {
