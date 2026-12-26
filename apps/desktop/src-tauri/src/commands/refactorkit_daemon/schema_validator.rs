@@ -28,6 +28,24 @@ pub(super) const PROJECT_CONTEXT_REQUEST_SCHEMA_JSON: &str =
 pub(super) const INTELLIGENCE_QUERY_SCHEMA_JSON: &str =
     include_str!("schemas/api-0.2-intelligence-query-schema.json");
 #[cfg(test)]
+pub(super) const PROJECT_CONTEXT_V1_SCHEMA_JSON: &str =
+    include_str!("schemas/api-0.2-project-context-schema.json");
+#[cfg(test)]
+pub(super) const PROJECT_CONTEXT_V2_SCHEMA_JSON: &str =
+    include_str!("schemas/api-0.2-project-context-v2-schema.json");
+#[cfg(test)]
+pub(super) const PROJECT_CONTEXT_V3_SCHEMA_JSON: &str =
+    include_str!("schemas/api-0.2-project-context-v3-schema.json");
+#[cfg(test)]
+pub(super) const PROJECT_CONTEXT_V4_SCHEMA_JSON: &str =
+    include_str!("schemas/api-0.2-project-context-v4-schema.json");
+#[cfg(test)]
+pub(super) const PROJECT_CONTEXT_V5_SCHEMA_JSON: &str =
+    include_str!("schemas/api-0.2-project-context-v5-schema.json");
+#[cfg(test)]
+pub(super) const PROJECT_CONTEXT_V6_SCHEMA_JSON: &str =
+    include_str!("schemas/api-0.2-project-context-v6-schema.json");
+#[cfg(test)]
 pub(super) const PROJECT_CONTEXT_V7_SCHEMA_JSON: &str =
     include_str!("schemas/api-0.2-project-context-v7-schema.json");
 #[cfg(test)]
@@ -86,6 +104,24 @@ pub(super) fn validate_c_saved_position_navigation_response(
         Some("cSavedPositionNavigation"),
         instance,
     )
+}
+
+#[cfg(test)]
+pub(super) fn validate_project_context_response_for_version(
+    schema_version: &str,
+    instance: &Value,
+) -> Result<(), SchemaError> {
+    let schema = match schema_version {
+        "java-project-context-v1" => PROJECT_CONTEXT_V1_SCHEMA_JSON,
+        "java-project-context-v2" => PROJECT_CONTEXT_V2_SCHEMA_JSON,
+        "java-project-context-v3" => PROJECT_CONTEXT_V3_SCHEMA_JSON,
+        "java-project-context-v4" => PROJECT_CONTEXT_V4_SCHEMA_JSON,
+        "java-project-context-v5" => PROJECT_CONTEXT_V5_SCHEMA_JSON,
+        "java-project-context-v6" => PROJECT_CONTEXT_V6_SCHEMA_JSON,
+        "java-project-context-v7" => PROJECT_CONTEXT_V7_SCHEMA_JSON,
+        _ => return Err(err("$", format!("unknown schema version '{schema_version}'"))),
+    };
+    validate_embedded(schema, None, instance)
 }
 
 #[cfg(test)]
@@ -708,5 +744,45 @@ mod tests {
         let mut extra = valid.clone();
         extra["unexpected"] = json!(true);
         assert!(validate_c_saved_position_navigation_response(&extra).is_err());
+    }
+
+    #[test]
+    fn validates_project_context_v1_through_v6_top_level_contracts() {
+        for version in [
+            "java-project-context-v1",
+            "java-project-context-v2",
+            "java-project-context-v3",
+            "java-project-context-v4",
+            "java-project-context-v5",
+            "java-project-context-v6",
+        ] {
+            let refused = json!({
+                "schemaVersion": version,
+                "status": "refused",
+                "snapshotHash": null,
+                "contextHash": null,
+                "sdk": [],
+                "providers": [],
+                "modules": [],
+                "buildEvidence": [],
+                "selectedSource": null,
+                "analysis": null,
+                "refusal": {
+                    "code": "java.context.unavailable",
+                    "message": "Context unavailable"
+                }
+            });
+            assert!(
+                validate_project_context_response_for_version(version, &refused).is_ok(),
+                "{version} refused payload should validate"
+            );
+
+            let mut extra = refused.clone();
+            extra["unexpected"] = json!(true);
+            assert!(
+                validate_project_context_response_for_version(version, &extra).is_err(),
+                "{version} should reject unexpected property"
+            );
+        }
     }
 }
