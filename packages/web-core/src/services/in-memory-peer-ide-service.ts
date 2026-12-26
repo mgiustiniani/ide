@@ -162,7 +162,6 @@ export class InMemoryPeerIdeService
       capabilities,
       pairedAt: new Date(this.now()).toISOString(),
       lastEndpoint: request.endpoint.trim(),
-      transport: request.transport,
       connectionState: "connected",
     };
     this.peers.set(peerId, peer);

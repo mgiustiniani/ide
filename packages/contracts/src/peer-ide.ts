@@ -4,7 +4,6 @@
 // ---------------------------------------------------------------------------
 
 import { LOCAL_DISCOVERY_SERVICE_TYPES } from "./local-discovery";
-import type { ConnectionTransportKind } from "./connection-profile";
 
 export const PEER_IDE_PROTOCOL_VERSION = 1 as const;
 export const PEER_IDE_MDNS_SERVICE_TYPE = LOCAL_DISCOVERY_SERVICE_TYPES.paranoidIde;
@@ -33,7 +32,6 @@ export interface PeerIdentity {
   capabilities: readonly PeerCapability[];
   pairedAt: string;
   lastEndpoint: string | null;
-  transport?: ConnectionTransportKind;
   connectionState: PeerConnectionState;
 }
 
@@ -50,7 +48,6 @@ export interface PeerPairingChallenge {
 export interface PeerPairingRequest {
   /** Candidate host:port or HTTPS endpoint (e.g. from libsynapse-mdns discovery). */
   endpoint: string;
-  transport?: ConnectionTransportKind;
   code: string;
   authMode: PeerAuthMode;
   requestedCapabilities: readonly PeerCapability[];

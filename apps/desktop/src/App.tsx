@@ -156,11 +156,8 @@ import {
 import { KeymapSettings } from "./features/keymap/KeymapSettings";
 import { UpdatesSettings } from "./features/self-upgrade/UpdatesSettings";
 import { LocalDiscoverySettings } from "./features/local-discovery/LocalDiscoverySettings";
-import { ConnectionProfilesSettings } from "./features/connection-profiles/ConnectionProfilesSettings";
-import type { WindowConnectionAssignment } from "@ide/contracts";
 import { useWorkspaceEditorSession } from "./features/editor/useWorkspaceEditorSession";
 import {
-  TauriConnectionProfileAdapter,
   TauriEditorSessionAdapter,
   TauriLocalDiscoveryAdapter,
   TauriSelfUpgradeAdapter,
@@ -493,22 +490,6 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
   const [databaseTransitionGuard] = useState(createDatabaseTransitionGuard);
   const selfUpgradeAdapter = useMemo(() => new TauriSelfUpgradeAdapter(), []);
   const localDiscoveryAdapter = useMemo(() => new TauriLocalDiscoveryAdapter(), []);
-  const connectionProfileAdapter = useMemo(() => new TauriConnectionProfileAdapter(), []);
-  const [connectionAssignment, setConnectionAssignment] = useState<WindowConnectionAssignment | null>(null);
-  useEffect(() => {
-    let active = true;
-    void connectionProfileAdapter
-      .getWindowAssignment("main")
-      .then((next) => {
-        if (active) setConnectionAssignment(next);
-      })
-      .catch(() => {
-        if (active) setConnectionAssignment(null);
-      });
-    return () => {
-      active = false;
-    };
-  }, [connectionProfileAdapter]);
   const editorSessionAdapter = useMemo(() => new TauriEditorSessionAdapter(), []);
   const gitTransitionBlockReasonRef = useRef<string | null>(null);
   const onGitTransitionBlockReason = useCallback((reason: string | null) => { gitTransitionBlockReasonRef.current = reason; }, []);
@@ -4628,10 +4609,6 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     settings.requestSection("java");
     handleOpenSettings();
   }, [settings.requestSection, handleOpenSettings]);
-  const openConnectionSettings = useCallback(() => {
-    settings.requestSection("connections");
-    handleOpenSettings();
-  }, [settings.requestSection, handleOpenSettings]);
   const openJavaProject = useCallback(() => {
     revealWorkbenchPanel("leftSidebar");
     setActiveActivity("java-project-model");
@@ -5882,20 +5859,6 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
         <DesktopWorkbenchLayout
           statusBarRight={
             <>
-              <button
-                type="button"
-                className="statusbar-item cursor-pointer hover:underline"
-                title={
-                  connectionAssignment
-                    ? `Dedicated window connection: ${connectionAssignment.profileId} (${connectionAssignment.effectiveTransport}, ${connectionAssignment.availability})${connectionAssignment.reason ? ` — ${connectionAssignment.reason}` : ""}`
-                    : "Window connection: Default (click to configure VPN, Thunderbolt, or Tor)"
-                }
-                onClick={openConnectionSettings}
-              >
-                {connectionAssignment
-                  ? `Conn: ${connectionAssignment.profileId} (${connectionAssignment.effectiveTransport} · ${connectionAssignment.availability})`
-                  : "Conn: Default"}
-              </button>
               {layoutSaveFailed && (
                 <span className="statusbar-item" role="status">Panel layout could not be saved.</span>
               )}
@@ -7024,12 +6987,6 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
         keymapSettings={<KeymapSettings {...keymap} />}
         updatesSettings={<UpdatesSettings port={selfUpgradeAdapter} />}
         localDiscoverySettings={<LocalDiscoverySettings port={localDiscoveryAdapter} />}
-        connectionProfilesSettings={
-          <ConnectionProfilesSettings
-            port={connectionProfileAdapter}
-            onAssignmentChange={setConnectionAssignment}
-          />
-        }
         aiAgentStatus={aiAgentStatus}
         workspaceInfo={workspaceInfo}
         workspaceEditorPreferences={workspaceEditorPreferences.preferences}
