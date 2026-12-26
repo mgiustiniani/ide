@@ -84,7 +84,10 @@ pub(super) fn advance_workspace_generation_for_test() {
 }
 
 use crate::app_config::{now_rfc3339, workspace_registry_path, write_json_pretty};
-use crate::workspace::{ensure_within_root, set_workspace_root_override, workspace_root};
+use crate::workspace::{
+    ensure_within_root, set_workspace_root_override, workspace_root,
+    workspace_root_override_current, WORKSPACE_ROOT_ENV,
+};
 
 pub const WORKSPACE_MARKER_FOLDER: &str = ".ide";
 pub const WORKSPACE_MARKER_FILE: &str = "workspace.json";
@@ -174,6 +177,45 @@ pub async fn ensure_current_workspace<R: Runtime>(
     .await
 }
 
+fn resolve_initial_workspace_root_with(
+    override_root: Option<PathBuf>,
+    env_is_set: bool,
+    registry_path: &Path,
+    fallback: impl FnOnce() -> Result<PathBuf, String>,
+) -> Result<PathBuf, String> {
+    if let Some(root) = override_root {
+        return Ok(root);
+    }
+    if env_is_set {
+        return fallback();
+    }
+    if let Ok(registry) = read_registry_at(registry_path) {
+        if let Some(current_id) = registry.current_workspace_id.as_deref() {
+            if let Some(entry) = registry
+                .workspaces
+                .iter()
+                .find(|ws| ws.id == current_id)
+            {
+                if let Ok(canonical) = Path::new(&entry.root_path).canonicalize() {
+                    if canonical.is_dir() {
+                        return Ok(canonical);
+                    }
+                }
+            }
+        }
+    }
+    fallback()
+}
+
+fn resolve_initial_workspace_root(registry_path: &Path) -> Result<PathBuf, String> {
+    resolve_initial_workspace_root_with(
+        workspace_root_override_current(),
+        std::env::var_os(WORKSPACE_ROOT_ENV).is_some(),
+        registry_path,
+        workspace_root,
+    )
+}
+
 fn ensure_current_workspace_impl(
     xcom2_activation: &crate::commands::xcom2_native_activation::Xcom2NativeActivationState,
 ) -> Result<WorkspaceInfo, String> {
@@ -181,8 +223,8 @@ fn ensure_current_workspace_impl(
 
     xcom2_activation.revoke(ActivationRevocationCode::WorkspaceActivationStarted);
     let result = (|| {
-        let root = workspace_root()?;
         let registry_path = workspace_registry_path()?;
+        let root = resolve_initial_workspace_root(&registry_path)?;
         ensure_current_workspace_at_with(root, &registry_path, set_workspace_root_override)
     })();
     if result.is_err() {
@@ -994,5 +1036,75 @@ mod tests {
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(outside);
         let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn restores_registered_current_workspace_when_env_is_unset() {
+        let home = temp_dir("ide-desktop-restore-ws-home");
+        let target = temp_dir("ide-desktop-restore-ws-target");
+        let override_dir = temp_dir("ide-desktop-restore-ws-override");
+        let fallback_dir = temp_dir("ide-desktop-restore-ws-fallback");
+        let registry_path = home.join("workspaces.json");
+        let target_canonical = target.canonicalize().unwrap();
+        let override_canonical = override_dir.canonicalize().unwrap();
+        let fallback_canonical = fallback_dir.canonicalize().unwrap();
+        let registry = WorkspaceRegistry {
+            version: WORKSPACE_REGISTRY_VERSION,
+            current_workspace_id: Some("ws-target".into()),
+            workspaces: vec![WorkspaceInfo {
+                id: "ws-target".into(),
+                name: "target".into(),
+                root_path: target.to_string_lossy().into_owned(),
+                marker_folder: Some(WORKSPACE_MARKER_FOLDER.into()),
+                created_at: None,
+                last_opened_at: None,
+            }],
+        };
+        write_json_pretty(&registry_path, &registry).unwrap();
+
+        // 1. Override always wins.
+        let resolved_override = resolve_initial_workspace_root_with(
+            Some(override_canonical.clone()),
+            true,
+            &registry_path,
+            || Ok(fallback_canonical.clone()),
+        )
+        .unwrap();
+        assert_eq!(resolved_override, override_canonical);
+
+        // 2. Explicit IDE_WORKSPACE_ROOT env delegates to fallback (workspace_root()).
+        let resolved_env = resolve_initial_workspace_root_with(
+            None,
+            true,
+            &registry_path,
+            || Ok(fallback_canonical.clone()),
+        )
+        .unwrap();
+        assert_eq!(resolved_env, fallback_canonical);
+
+        // 3. No override and no env restores currentWorkspaceId from workspaces.json.
+        let resolved_restored = resolve_initial_workspace_root_with(
+            None,
+            false,
+            &registry_path,
+            || Ok(fallback_canonical.clone()),
+        )
+        .unwrap();
+        assert_eq!(resolved_restored, target_canonical);
+
+        // 4. Missing directory falls back cleanly instead of failing startup.
+        let _ = fs::remove_dir_all(&target);
+        let resolved_missing = resolve_initial_workspace_root_with(
+            None,
+            false,
+            &registry_path,
+            || Ok(fallback_canonical.clone()),
+        )
+        .unwrap();
+        assert_eq!(resolved_missing, fallback_canonical);
+
+        let _ = fs::remove_dir_all(home);
+        let _ = fs::remove_dir_all(override_dir);
+        let _ = fs::remove_dir_all(fallback_dir);
     }
 }

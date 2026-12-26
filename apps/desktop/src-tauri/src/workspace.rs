@@ -28,6 +28,12 @@ pub fn set_workspace_root_override(path: PathBuf) -> Result<(), String> {
     Ok(())
 }
 
+pub fn workspace_root_override_current() -> Option<PathBuf> {
+    workspace_root_override()
+        .load_full()
+        .map(|root| (*root).clone())
+}
+
 pub fn workspace_root() -> Result<PathBuf, String> {
     if let Some(root) = workspace_root_override().load_full() {
         return Ok((*root).clone());
