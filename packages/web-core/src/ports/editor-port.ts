@@ -27,6 +27,9 @@ export interface EditorPort {
   /** Read preview text without registering a tab or creating/changing a save baseline. */
   readPreviewContent?(filePath: string): Promise<Readonly<EditorContent>>;
 
+  /** Read a safe raster preview image (PNG/JPEG/WebP/GIF, bounded) as a data URL. */
+  readPreviewImage?(filePath: string): Promise<string>;
+
   /** Save `content` to the file at `filePath`. Returns the updated OpenFile list. */
   saveContent(filePath: string, content: string): Promise<OpenFile[]>;
 

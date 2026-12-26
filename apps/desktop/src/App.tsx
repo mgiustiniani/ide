@@ -6709,6 +6709,23 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                             return null;
                           }
                         }}
+                        resolveImage={async (relativePath) => {
+                          const origin = getWorkspaceContext();
+                          if (!origin.workspaceId || !editorAdapter.readPreviewImage) return null;
+                          try {
+                            const dataUrl = await editorAdapter.readPreviewImage(relativePath);
+                            const current = getWorkspaceContext();
+                            if (
+                              current.workspaceId !== origin.workspaceId ||
+                              current.generation !== origin.generation
+                            ) {
+                              return null;
+                            }
+                            return dataUrl;
+                          } catch {
+                            return null;
+                          }
+                        }}
                       />
                     </div>
                   ) : null}

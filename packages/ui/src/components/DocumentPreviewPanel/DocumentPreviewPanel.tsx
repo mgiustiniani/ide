@@ -18,6 +18,8 @@ export interface DocumentPreviewPanelProps {
   onClose?: () => void;
   /** Optional read-only resolver for AsciiDoc `include::target[]` relative paths. */
   resolveInclude?: (resolvedRelativePath: string) => Promise<string | null>;
+  /** Optional read-only resolver for AsciiDoc `image::target[]` relative raster paths. */
+  resolveImage?: (resolvedRelativePath: string) => Promise<string | null>;
 }
 
 type InlineNode =
@@ -1068,14 +1070,56 @@ async function expandAsciiDocIncludes(
   return out.join("\n");
 }
 
+function isSafeImageDataUrl(value: string): boolean {
+  return /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(value);
+}
+
+function extractAsciiDocImagesDir(content: string): string | null {
+  for (const line of normalizeContent(content).split("\n")) {
+    const match = line.trim().match(/^:imagesdir:\s*(.+)$/);
+    if (match) {
+      const value = match[1].trim();
+      return value || null;
+    }
+  }
+  return null;
+}
+
+function renderBlockWithImages(
+  block: DocumentBlock,
+  index: number,
+  images: ReadonlyMap<string, string>,
+): ReactNode {
+  if (block.type === "directive" && block.kind === "image") {
+    const src = images.get(block.target);
+    if (src && isSafeImageDataUrl(src)) {
+      return (
+        <figure key={`image-${index}`} className="space-y-1.5">
+          <img
+            src={src}
+            alt={block.label ?? block.target}
+            className="max-w-full rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)]"
+          />
+          {block.label ? (
+            <figcaption className="text-xs text-[var(--text-secondary)]">{block.label}</figcaption>
+          ) : null}
+        </figure>
+      );
+    }
+  }
+  return renderBlock(block, index);
+}
+
 export function DocumentPreviewPanel({
   content,
   kind,
   filePath,
   onClose,
   resolveInclude,
+  resolveImage,
 }: DocumentPreviewPanelProps): JSX.Element {
   const [resolvedContent, setResolvedContent] = useState(content);
+  const [resolvedImages, setResolvedImages] = useState<ReadonlyMap<string, string>>(() => new Map());
 
   useEffect(() => {
     setResolvedContent(content);
@@ -1092,6 +1136,47 @@ export function DocumentPreviewPanel({
   }, [content, filePath, kind, resolveInclude]);
 
   const blocks = parseDocument(resolvedContent, kind);
+
+  useEffect(() => {
+    setResolvedImages(new Map());
+    if (kind !== "asciidoc" || !resolveImage) return;
+    const imageTargets = Array.from(
+      new Set(
+        blocks
+          .filter(
+            (block): block is Extract<DocumentBlock, { type: "directive" }> =>
+              block.type === "directive" && block.kind === "image",
+          )
+          .map((block) => block.target),
+      ),
+    ).slice(0, 24);
+    if (imageTargets.length === 0) return;
+
+    const imagesDir = extractAsciiDocImagesDir(resolvedContent);
+    let cancelled = false;
+    void (async () => {
+      const next = new Map<string, string>();
+      for (const target of imageTargets) {
+        const joined = imagesDir && !target.includes("/") ? `${imagesDir.replace(/\/+$/, "")}/${target}` : target;
+        const relativePath = resolveRelativeIncludePath(filePath, joined);
+        if (!relativePath) continue;
+        try {
+          const dataUrl = await resolveImage(relativePath);
+          if (dataUrl && isSafeImageDataUrl(dataUrl)) {
+            next.set(target, dataUrl);
+          }
+        } catch {
+          // Leave directive fallback badge in place on unreadable or refused images.
+        }
+      }
+      if (!cancelled && next.size > 0) setResolvedImages(next);
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resolvedContent, filePath, kind, resolveImage]);
+
   const fileName = getFileName(filePath);
   const kindLabel = kindLabels[kind];
 
@@ -1124,7 +1209,7 @@ export function DocumentPreviewPanel({
       <div className="min-h-0 flex-1 overflow-auto px-6 py-5">
         {blocks.length > 0 ? (
           <article className="mx-auto flex w-full max-w-4xl flex-col gap-4">
-            {blocks.map(renderBlock)}
+            {blocks.map((block, index) => renderBlockWithImages(block, index, resolvedImages))}
           </article>
         ) : (
           <div className="rounded-md border border-dashed border-[var(--border-default)] bg-[var(--surface-panel)] p-6 text-center text-sm text-[var(--text-secondary)]">
