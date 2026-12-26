@@ -77,8 +77,10 @@ approve its own invalid payloads.
       inbound response validation in `c_symbol_query/cursor.rs`,
       `#/$defs/entryPoints` / `#/$defs/entryPointsV2` inbound response
       validation in `java_entry_points.rs`, `#/$defs/signatureHelp` inbound
-      response validation in `java_signature_help.rs`, and `#/$defs/completion`
-      inbound response validation in `java_static_completion.rs`).
+      response validation in `java_signature_help.rs`, `#/$defs/completion`
+      inbound response validation in `java_static_completion.rs`, and
+      `#/$defs/hover` / `#/$defs/kotlinQuickFix` inbound response validation in
+      `kotlin_structure.rs`).
   - Tested helpers covering **all remaining 8 pinned schemas**:
     `api-0.2-java-context-authority-schema.json` (legacy
     `java-project-context-v1` serde default remains accepted by
@@ -107,17 +109,19 @@ approve its own invalid payloads.
     `java-project-context-v1` test fixture in
     `java_context_refactoring_tests.rs` and the `"constructor"` `symbolKind`
     extension are reconciled with `#/$defs/javaMutationSelection`.
-  - Tested helpers `validate_definition_response`,
-    `validate_references_response`, `validate_hover_response`, and
-    `validate_kotlin_quick_fix_response` for the remaining
-    `api-0.2-intelligence-query-schema.json` sub-schemas; live enforcement on
-    Kotlin draft-assist responses waits until optional `DaemonSession.kt`
-    envelope fields (`sourceSetKind`, `javaEvidence`,
-    `draftMainDependencyScope`, `draftMainDependencyScopes`) are declared in
-    the upstream schema.
+  - Tested helpers `validate_definition_response` and
+    `validate_references_response` for the remaining
+    `api-0.2-intelligence-query-schema.json` sub-schemas.
   - Total pinned schema coverage: **7/15 enforced live at runtime**, **8/15
     covered by tested validator helpers**.
 * **Upstream drift resolved:**
+  - Updated RefactorKit's `api-0.2-intelligence-query-schema.json` to declare
+    the optional Kotlin draft-assist envelope fields emitted by
+    `DaemonSession.kt` (`sourceSetKind`, `javaEvidence`,
+    `draftMainDependencyScope`, `draftMainDependencyScopes`) on `completion`,
+    `hover`, `signatureHelp`, and `kotlinQuickFix`, together with
+    `#/$defs/kotlinMainDependencyScope` and `#/$defs/kotlinGraphScope`, and
+    re-synced the pinned bundle.
   - Updated RefactorKit's `api-0.2-intelligence-query-schema.json` so all ten
     previously `v2`/`v3`-only `contextSchemaVersion` enums (`ready`,
     `definition`, `references`, `javaHover`, `mutationSelection`,
