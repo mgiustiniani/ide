@@ -3610,6 +3610,7 @@ fn editor_diagnostics_reject_stale_incomplete_or_out_of_inventory_errors() {
         ("/total", json!(0)),
         ("/items/0/severity", json!("warning")),
         ("/items/0/message", json!("")),
+        ("/items/0/message", json!("x".repeat(4097))),
         ("/items/0/location/path", json!("../outside.java")),
         ("/items/0/location/range/start/character", json!(5000)),
         ("/sourceAuthority/documents/1/version", json!(20)),

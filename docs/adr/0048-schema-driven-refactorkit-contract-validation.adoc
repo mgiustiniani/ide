@@ -83,9 +83,10 @@ approve its own invalid payloads.
       `kotlin_structure.rs`, `#/$defs/typeDefinition`,
       `#/$defs/typeHierarchy`, `#/$defs/callHierarchy`,
       `#/$defs/implementations`, and `#/$defs/javaHover` inbound response
-      validation in `java_navigation.rs`, and `#/$defs/definition` /
+      validation in `java_navigation.rs`, `#/$defs/definition` /
       `#/$defs/references` for ordinary `v2`–`v7` and context-less Java
-      queries).
+      queries, and `#/$defs/javaEditorCompilerDiagnostics` for `v2`–`v7` Java
+      compiler diagnostics in `java_editor_diagnostics.rs`).
   - Tested helpers covering **all remaining 8 pinned schemas**:
     `api-0.2-java-context-authority-schema.json` (legacy
     `java-project-context-v1` serde default remains accepted by
@@ -102,11 +103,10 @@ approve its own invalid payloads.
     abbreviated fixtures in `java_navigation_tests.rs` with real daemon shapes
     (`cache`, full `#/$defs/symbol`, `callHierarchy.targetScope`, and omitting
     `locations` on `implementations`).
-  - Tested helper `validate_java_editor_compiler_diagnostics_response` for
-    `#/$defs/javaEditorCompilerDiagnostics`; live enforcement in
-    `java_editor_diagnostics.rs` waits until the legacy
-    `java-project-context-v1` test fixture/compatibility policy and the message
-    length bound (`16_384` in Rust vs `4096` in schema) are reconciled.
+  - Live enforcement of `validate_java_editor_compiler_diagnostics_response` in
+    `java_editor_diagnostics.rs` covers `java-project-context-v2`–`v7` with the
+    aligned `4096`-character message limit (legacy `java-project-context-v1`
+    remains accepted strictly for `java-jdt-bindings-v1` compatibility).
   - Tested helpers `validate_mutation_selection_response` and
     `validate_editor_mutation_selection_response` for
     `#/$defs/mutationSelection` and `#/$defs/editorMutationSelection`; live
