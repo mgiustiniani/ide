@@ -25,6 +25,8 @@ pub(super) const JAVA_DECLARED_PROJECT_SCHEMA_JSON: &str =
     include_str!("schemas/java-declared-project-v1-schema.json");
 pub(super) const PROJECT_CONTEXT_REQUEST_SCHEMA_JSON: &str =
     include_str!("schemas/api-0.2-project-context-request-schema.json");
+pub(super) const INTELLIGENCE_QUERY_SCHEMA_JSON: &str =
+    include_str!("schemas/api-0.2-intelligence-query-schema.json");
 #[cfg(test)]
 pub(super) const PROJECT_CONTEXT_V7_SCHEMA_JSON: &str =
     include_str!("schemas/api-0.2-project-context-v7-schema.json");
@@ -74,6 +76,16 @@ pub(crate) fn validate_java_declared_project(instance: &Value) -> Result<(), Sch
 
 pub(super) fn validate_project_context_request(instance: &Value) -> Result<(), SchemaError> {
     validate_embedded(PROJECT_CONTEXT_REQUEST_SCHEMA_JSON, None, instance)
+}
+
+pub(super) fn validate_c_saved_position_navigation_response(
+    instance: &Value,
+) -> Result<(), SchemaError> {
+    validate_embedded(
+        INTELLIGENCE_QUERY_SCHEMA_JSON,
+        Some("cSavedPositionNavigation"),
+        instance,
+    )
 }
 
 #[cfg(test)]
@@ -656,5 +668,45 @@ mod tests {
         let mut extra = refused.clone();
         extra["unexpected"] = json!(true);
         assert!(validate_project_context_v7_response(&extra).is_err());
+    }
+
+    #[test]
+    fn validates_c_saved_position_navigation_def() {
+        let valid = json!({
+            "schemaVersion": 1,
+            "requestId": "req-1",
+            "snapshotHash": "a".repeat(64),
+            "indexGeneration": 1,
+            "status": "ready",
+            "kind": "definition",
+            "providerId": "clang.c-saved-position.v1",
+            "evidence": "compiler",
+            "coverage": "captured-family",
+            "symbolId": format!("c-decl:{}", "b".repeat(64)),
+            "compilationContextHash": "c".repeat(64),
+            "sourceAuthority": {
+                "kind": "saved-snapshot",
+                "path": "src/main.c",
+                "sha256": "d".repeat(64),
+                "position": { "line": 0, "character": 0 }
+            },
+            "items": [{
+                "path": "src/main.c",
+                "range": {
+                    "start": { "line": 0, "character": 0 },
+                    "end": { "line": 0, "character": 4 }
+                },
+                "translationUnits": ["src/main.c"]
+            }]
+        });
+        assert!(validate_c_saved_position_navigation_response(&valid).is_ok());
+
+        let mut bad_provider = valid.clone();
+        bad_provider["providerId"] = json!("guessed.c");
+        assert!(validate_c_saved_position_navigation_response(&bad_provider).is_err());
+
+        let mut extra = valid.clone();
+        extra["unexpected"] = json!(true);
+        assert!(validate_c_saved_position_navigation_response(&extra).is_err());
     }
 }

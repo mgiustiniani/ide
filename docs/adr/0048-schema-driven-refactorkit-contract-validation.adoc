@@ -56,7 +56,7 @@ approve its own invalid payloads.
     properties, conditional `status`/`failure` mismatches, path traversal,
     `maxItems: 200`, `uniqueItems`, `minimum`, `propertyNames`, and `$defs`
     sub-schemas.
-  - Live runtime wiring for 6 pinned schemas:
+  - Live runtime wiring for 7 pinned schemas:
     * `api-0.2-kotlin-symbols-schema.json` (`validate_legacy_symbols`),
     * `api-0.2-workspace-refresh-schema.json` (all 8 `workspace.refresh` call
       sites across `java_editor_transaction.rs`, `java_saved_symbols.rs`,
@@ -72,7 +72,9 @@ approve its own invalid payloads.
       `java_project_declaration.rs`),
     * `api-0.2-project-context-request-schema.json` (outbound
       `project.context*` params via `validated_context_params` in
-      `java_project_context.rs`).
+      `java_project_context.rs`),
+    * `api-0.2-intelligence-query-schema.json` (`#/$defs/cSavedPositionNavigation`
+      inbound response validation in `c_symbol_query/cursor.rs`).
   - Tested helpers for `api-0.2-java-context-authority-schema.json` (legacy
     `java-project-context-v1` serde default remains accepted by
     `java_navigation::java_context_authority_value`, so runtime enforcement
@@ -93,8 +95,8 @@ approve its own invalid payloads.
     `includeGradleKotlinSettingsNavigation`,
     `includeGradleKotlinIncludedBuildNavigation`) and re-synced the pinned
     bundle.
-* **Incremental migration:** existing hand-written checks across the other 8
-  pinned schemas migrate onto `schema_validator.rs` incrementally per feature
-  touch.
+* **Incremental migration:** existing hand-written checks across the other 7
+  pinned schemas (plus remaining `intelligence.query` sub-schemas) migrate
+  onto `schema_validator.rs` incrementally per feature touch.
 * No runtime safety invariant (`semanticLease`, unsaved-buffer protection,
   path confinement, or explicit `Apply` consent) is removed.
