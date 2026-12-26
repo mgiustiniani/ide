@@ -1263,6 +1263,33 @@ fn normalize(
                 )
             },
         )?;
+    } else if request.kind == "definition"
+        && raw.get("definitionOrigin").is_none()
+        && raw.get("contextSchemaVersion").and_then(Value::as_str)
+            != Some("java-project-context-v1")
+    {
+        super::schema_validator::validate_definition_response(&raw).map_err(|error| {
+            format!(
+                "RefactorKit returned a Java definition response that failed contract validation at {}: {}.",
+                error.path, error.message
+            )
+        })?;
+    } else if request.kind == "references"
+        && !cross_language_references
+        && raw.get("sameModuleMixedDraftCallersAnalyzed").is_none()
+        && raw.get("jvmStaticBridgeIdentity").is_none()
+        && raw.get("kotlinSourceName").is_none()
+        && raw.get("downstreamMainScope").is_none()
+        && raw.get("sourceSetKind").is_none()
+        && raw.get("contextSchemaVersion").and_then(Value::as_str)
+            != Some("java-project-context-v1")
+    {
+        super::schema_validator::validate_references_response(&raw).map_err(|error| {
+            format!(
+                "RefactorKit returned a Java references response that failed contract validation at {}: {}.",
+                error.path, error.message
+            )
+        })?;
     }
     if request.kind == "mutationSelection" {
         super::java_editor_refactoring::validate_selection(&raw, request)?;
