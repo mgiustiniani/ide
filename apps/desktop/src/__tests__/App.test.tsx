@@ -1195,6 +1195,21 @@ vi.mock("@ide/tauri-adapters", () => {
         records: [],
       }),
     })),
+    TauriConnectionProfileAdapter: vi.fn().mockImplementation(() => ({
+      listProfiles: vi.fn().mockResolvedValue([]),
+      saveProfile: vi.fn(async (profile: unknown) => profile),
+      removeProfile: vi.fn().mockResolvedValue(undefined),
+      getWindowAssignment: vi.fn().mockResolvedValue(null),
+      assignWindowProfile: vi.fn(),
+      probeTransportAvailability: vi.fn().mockResolvedValue({
+        transport: "direct",
+        availability: "available",
+        platform: "linux",
+        detectedInterfaces: [],
+        detectedProfiles: [],
+        reason: null,
+      }),
+    })),
     TauriLocalModelPresetPersistence: vi.fn().mockImplementation(() => ({
       read: vi.fn().mockResolvedValue(null),
       write: vi.fn().mockResolvedValue(undefined),

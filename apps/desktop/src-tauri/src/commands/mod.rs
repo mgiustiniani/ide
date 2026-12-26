@@ -1,6 +1,7 @@
 pub mod ai_agent;
 mod blocking;
 pub mod clipboard;
+pub mod connection_profiles;
 pub mod editor;
 pub mod editor_disk;
 pub mod editor_recovery;
