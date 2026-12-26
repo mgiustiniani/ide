@@ -31,6 +31,7 @@ pub(super) fn normalize(
     {
         return Err(INVALID.into());
     }
+    super::schema_validator::validate_completion_response(raw).map_err(|_| INVALID.to_string())?;
     let items = raw["items"]
         .as_array()
         .filter(|items| items.len() as u64 <= request.limit && items.len() as u64 <= LIMIT)
