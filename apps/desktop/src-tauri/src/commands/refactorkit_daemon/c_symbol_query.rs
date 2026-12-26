@@ -523,6 +523,72 @@ pub async fn query_saved_c_symbols<R: Runtime>(
     .await
 }
 
+#[derive(Debug, Default, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectedCToolchain {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clang: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clangd: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clang_format: Option<String>,
+}
+
+fn is_executable_file(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !metadata.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+fn find_executable_in_dirs(name: &str, dirs: &[PathBuf]) -> Option<String> {
+    let file_name = if cfg!(windows) {
+        format!("{name}.exe")
+    } else {
+        name.to_owned()
+    };
+    for dir in dirs {
+        if !dir.is_absolute() {
+            continue;
+        }
+        let candidate = dir.join(&file_name);
+        if is_executable_file(&candidate) {
+            return Some(candidate.to_string_lossy().into_owned());
+        }
+    }
+    None
+}
+
+fn detect_toolchain_from_dirs(dirs: &[PathBuf]) -> DetectedCToolchain {
+    DetectedCToolchain {
+        clang: find_executable_in_dirs("clang", dirs),
+        clangd: find_executable_in_dirs("clangd", dirs),
+        clang_format: find_executable_in_dirs("clang-format", dirs),
+    }
+}
+
+#[tauri::command]
+pub fn detect_saved_c_toolchain<R: Runtime>(
+    window: WebviewWindow<R>,
+) -> Result<DetectedCToolchain, String> {
+    main_linux(&window)?;
+    let dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|raw| std::env::split_paths(&raw).collect())
+        .unwrap_or_default();
+    Ok(detect_toolchain_from_dirs(&dirs))
+}
+
 #[tauri::command]
 pub fn cancel_saved_c_symbol_query<R: Runtime>(
     window: WebviewWindow<R>,
@@ -550,5 +616,33 @@ mod tests {
         assert!(!advertised(&caps, DEFINITION));
         caps["methods"][0]["writesWorkspace"] = json!(true);
         assert!(!advertised(&caps, SEARCH));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn detect_toolchain_finds_only_executable_files_in_absolute_path_dirs() {
+        use std::os::unix::fs::PermissionsExt;
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "ide-c-toolchain-test-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let clang = dir.join("clang");
+        std::fs::write(&clang, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&clang, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let non_exec = dir.join("clangd");
+        std::fs::write(&non_exec, "not executable").unwrap();
+        std::fs::set_permissions(&non_exec, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        let found = detect_toolchain_from_dirs(&[PathBuf::from("relative/dir"), dir.clone()]);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(found.clang, Some(clang.to_string_lossy().into_owned()));
+        assert_eq!(found.clangd, None);
+        assert_eq!(found.clang_format, None);
     }
 }

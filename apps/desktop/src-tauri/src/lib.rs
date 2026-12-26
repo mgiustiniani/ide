@@ -257,6 +257,7 @@ pub fn run() {
             commands::refactorkit_daemon::start_refactorkit_saved_snapshot_semantic_session,
             commands::refactorkit_daemon::java_context_commands::query_refactorkit_java_navigation,
             commands::refactorkit_daemon::c_symbol_query::approve_saved_c_symbol_session,
+            commands::refactorkit_daemon::c_symbol_query::detect_saved_c_toolchain,
             commands::refactorkit_daemon::c_symbol_query::withdraw_saved_c_symbol_session,
             commands::refactorkit_daemon::c_symbol_query::query_saved_c_symbols,
             commands::refactorkit_daemon::c_symbol_query::cancel_saved_c_symbol_query,
