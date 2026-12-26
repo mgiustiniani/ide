@@ -131,6 +131,16 @@ pub(super) fn validate_selection(
         .project_context
         .as_ref()
         .ok_or("Java drafts require a selected SDK.")?;
+    if raw["contextSchemaVersion"].as_str() != Some("java-project-context-v1") {
+        super::schema_validator::validate_editor_mutation_selection_response(raw).map_err(
+            |error| {
+                format!(
+                    "RefactorKit returned a Java draft selection that failed contract validation at {}: {}.",
+                    error.path, error.message
+                )
+            },
+        )?;
+    }
     if wrapper["schemaVersion"] != "java-editor-mutation-selection-v1"
         || wrapper["baseSnapshotHash"] != context.snapshot_hash
         || wrapper["overlayHash"] != raw["sourceAuthority"]["overlayHash"]
