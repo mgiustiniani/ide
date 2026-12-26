@@ -76,11 +76,19 @@ export function DesktopWorkbenchHeader(props: Props) {
               <span className="inline-flex items-center gap-1.5"><Icon type="wrench" size={13} />Java Refactor</span>
             </Button>
           )}
-          {props.xcomAvailable && (
-            <Button type="button" variant="ghost" size="sm" onClick={props.openXcom}>
-              New XCOM 2 Project
-            </Button>
-          )}
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            title={
+              props.xcomAvailable
+                ? undefined
+                : "Project Foundry preview is unavailable on this host"
+            }
+            onClick={props.openXcom}
+          >
+            New XCOM 2 Project
+          </Button>
         </div>
         {history.historyError && <span role="status" className="min-w-0 text-xs text-[var(--text-secondary)]">
           {history.historyError}
