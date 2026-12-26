@@ -218,6 +218,10 @@ import { captureSavedCCursor, cCursorCommands, hasUnsavedCInputs } from "./featu
 import { supportsSavedCCursorNavigation, supportsSavedCRenamePreview, supportsSavedCSymbolOperation } from "@ide/contracts";
 import { useSavedCRename } from "./features/refactorkit-c/useSavedCRename";
 import { CRenameReviewDialog } from "./features/refactorkit-c/CRenameReviewDialog";
+import {
+  RefactorHubDialog,
+  detectRefactorHubLanguage,
+} from "./features/refactorkit/RefactorHubDialog";
 import { useJavaProjectModelController } from "./features/refactorkit-java-project-model/useJavaProjectModelController";
 import { JavaProjectModelPanel } from "./features/refactorkit-java-project-model/JavaProjectModelPanel";
 import type { MavenModuleRenameTransaction } from "./features/refactorkit-java-project-model/MavenModuleRenamePreview";
@@ -497,6 +501,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     path: string; workspaceId: string; generation: number;
   } | null>(null);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [refactorHubOpen, setRefactorHubOpen] = useState(false);
   const [workspaceFileQuickOpen, setWorkspaceFileQuickOpen] = useState(false);
   const [searchEverywhereOpen, setSearchEverywhereOpen] = useState(false);
   const [javaWorkspaceSymbolSearchFocus, setJavaWorkspaceSymbolSearchFocus] = useState(0);
@@ -5819,6 +5824,15 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
       run: () => { javaRefactoring.reopenApplied(); },
     });
   }
+  if (!libraryDocument) {
+    commandPaletteCommands.push({
+      id: "workbench.refactor-hub",
+      label: "Refactor…",
+      category: "Refactor",
+      description: "Open refactoring actions for the active language and RefactorKit status",
+      run: () => setRefactorHubOpen(true),
+    });
+  }
 
   return (
     <div
@@ -5839,12 +5853,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
         openSearch={openSearchEverywhere}
         openCommands={() => setCommandPaletteOpen(true)}
         history={documentNavigation}
-        openJavaRefactoring={libraryDocument ? undefined : () => {
-          const path = editorViewModel.activeFilePath;
-          javaRefactoring.open("rename-class", {
-            kind: "class", path: path?.endsWith(".java") ? path : "", identity: "",
-          });
-        }}
+        openRefactoring={libraryDocument ? undefined : () => setRefactorHubOpen(true)}
       />
       <div className="min-h-0 flex-1">
         <DesktopWorkbenchLayout
@@ -6805,6 +6814,91 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
         navigateReference={(reference, isCurrent) => navigateJavaReference(reference, isCurrent, true)}
       />
       <CRenameReviewDialog controller={cRename} />
+      {refactorHubOpen && (
+        <RefactorHubDialog
+          activeFilePath={activeFilePath}
+          activeLanguage={detectRefactorHubLanguage(activeFilePath)}
+          engine={{
+            available: refactorKitStatus.status?.available === true,
+            checking: refactorKitStatus.isChecking,
+            version: refactorKitStatus.status?.version ?? refactorKitStatus.capabilities?.providerVersion ?? null,
+            apiVersion: refactorKitStatus.capabilities?.apiVersion ?? null,
+            error: refactorKitStatus.error,
+          }}
+          java={{
+            previewCount: javaRefactoringAvailabilityForDialog.preview.length,
+            applyCount: javaRefactoringAvailabilityForDialog.apply.length,
+            canOpenDialog: !libraryDocument,
+            onOpenDialog: () => {
+              const path = editorViewModel.activeFilePath;
+              javaRefactoring.open("rename-class", {
+                kind: "class",
+                path: path?.endsWith(".java") ? path : "",
+                identity: "",
+              });
+            },
+            canCleanupFile: Boolean(
+              activeFilePath?.endsWith(".java") &&
+              javaRefactoringAvailabilityForDialog.preview.includes("batch-cleanup"),
+            ),
+            onCleanupFile: () => {
+              if (!activeFilePath?.endsWith(".java")) return;
+              javaRefactoring.open("batch-cleanup", {
+                kind: "file",
+                path: activeFilePath,
+                identity: activeFilePath,
+              });
+            },
+            canReopenApplied: javaRefactoring.canReopenApplied,
+            onReopenApplied: () => javaRefactoring.reopenApplied(),
+            onOpenProjectModel: () => {
+              revealWorkbenchPanel("leftSidebar");
+              setActiveActivity("java-project-model");
+            },
+          }}
+          kotlin={{
+            actions: kotlinSavedReviewActions.map(({ id, label, available, run }) => ({
+              id,
+              label,
+              available,
+              detail: available
+                ? "Ready to preview with RefactorKit."
+                : "Requires a saved .kt file, active cursor (for symbol actions), and project context when needed.",
+              onRun: run,
+            })),
+            statusNote: kotlinDocument?.path.endsWith(".kt")
+              ? kotlinDiagnosticStatus ?? "Actions below reflect current RefactorKit capabilities for this Kotlin file."
+              : "Open a saved .kt file to review Kotlin refactoring actions.",
+          }}
+          c={{
+            previewAdvertised: supportsSavedCRenamePreview(refactorKitStatus.capabilities),
+            toolchainApproved: savedC.approved,
+            fileIsCSource: Boolean(activeFilePath?.endsWith(".c")),
+            fileDirty: Boolean(activeFilePath && editorState.tabs.some((tab) => tab.filePath === activeFilePath && tab.isDirty)),
+            canRenameAtCursor: Boolean(
+              cRenameAvailable &&
+              activeFilePath?.endsWith(".c") &&
+              !libraryDocument &&
+              !javaWritesInProgress &&
+              activeCursorPosition,
+            ),
+            onRenameAtCursor: () => {
+              if (!activeFilePath) return;
+              const point = editorViewModel.cursorPosition(activeFilePath);
+              if (!point) return;
+              const source = captureSavedCCursor(editorStore, activeFilePath, point);
+              if (source) cRename.open(source);
+            },
+            canUndoLastRename: Boolean(cRename.canOpenUndo && !javaWritesInProgress),
+            onUndoLastRename: () => cRename.openUndo(),
+            canConfigureToolchain: supportsSavedCSymbolOperation(refactorKitStatus.capabilities, "search"),
+            onConfigureToolchain: showSavedCSearch,
+          }}
+          onOpenSettings={handleOpenSettings}
+          onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+          onClose={() => setRefactorHubOpen(false)}
+        />
+      )}
       {javaLspIntent ? (
         <JavaLspRefactoringDialog
           key={javaLspIntent.id}

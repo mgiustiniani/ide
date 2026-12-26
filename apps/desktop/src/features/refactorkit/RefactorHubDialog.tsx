@@ -1,0 +1,392 @@
+import { useId, type ReactNode } from "react";
+import { Button, Icon, ModalDialog } from "@ide/ui";
+
+export type RefactorHubLanguage = "java" | "kotlin" | "c" | "typescript" | "other";
+
+export interface RefactorHubActionItem {
+  id: string;
+  label: string;
+  detail?: string;
+  shortcut?: string;
+  available: boolean;
+  onRun(): void;
+}
+
+export interface RefactorHubProps {
+  activeFilePath: string | null;
+  activeLanguage: RefactorHubLanguage;
+  engine: {
+    available: boolean;
+    checking: boolean;
+    version: string | null;
+    apiVersion: string | null;
+    error: string | null;
+  };
+  java: {
+    previewCount: number;
+    applyCount: number;
+    canOpenDialog: boolean;
+    onOpenDialog(): void;
+    canCleanupFile: boolean;
+    onCleanupFile(): void;
+    canReopenApplied: boolean;
+    onReopenApplied(): void;
+    onOpenProjectModel(): void;
+  };
+  kotlin: {
+    actions: readonly RefactorHubActionItem[];
+    statusNote: ReactNode;
+  };
+  c: {
+    previewAdvertised: boolean;
+    toolchainApproved: boolean;
+    fileIsCSource: boolean;
+    fileDirty: boolean;
+    canRenameAtCursor: boolean;
+    onRenameAtCursor(): void;
+    canUndoLastRename: boolean;
+    onUndoLastRename(): void;
+    canConfigureToolchain: boolean;
+    onConfigureToolchain(): void;
+  };
+  onOpenSettings(): void;
+  onOpenCommandPalette(): void;
+  onClose(): void;
+}
+
+interface SectionDescriptor {
+  id: Exclude<RefactorHubLanguage, "other">;
+  title: string;
+  badge: string;
+  render(): JSX.Element;
+}
+
+export function detectRefactorHubLanguage(filePath: string | null | undefined): RefactorHubLanguage {
+  if (!filePath) return "other";
+  const lower = filePath.toLowerCase();
+  if (lower.endsWith(".java")) return "java";
+  if (lower.endsWith(".kt") || lower.endsWith(".kts")) return "kotlin";
+  if (
+    lower.endsWith(".c") ||
+    lower.endsWith(".h") ||
+    lower.endsWith(".cc") ||
+    lower.endsWith(".cpp") ||
+    lower.endsWith(".cxx") ||
+    lower.endsWith(".hpp")
+  ) {
+    return "c";
+  }
+  if (
+    lower.endsWith(".ts") ||
+    lower.endsWith(".tsx") ||
+    lower.endsWith(".js") ||
+    lower.endsWith(".jsx") ||
+    lower.endsWith(".mjs") ||
+    lower.endsWith(".cjs")
+  ) {
+    return "typescript";
+  }
+  return "other";
+}
+
+function ActionRow({
+  label,
+  detail,
+  shortcut,
+  available,
+  onRun,
+}: RefactorHubActionItem) {
+  return (
+    <li className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2">
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-medium text-[var(--text-primary)]">{label}</p>
+        {detail ? (
+          <p className="text-xs text-[var(--text-secondary)]">{detail}</p>
+        ) : null}
+      </div>
+      <div className="flex items-center gap-2">
+        {shortcut ? (
+          <kbd className="rounded border border-[var(--border-default)] bg-[var(--surface-header)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
+            {shortcut}
+          </kbd>
+        ) : null}
+        <Button type="button" size="sm" variant={available ? "primary" : "secondary"} disabled={!available} onClick={onRun}>
+          Run
+        </Button>
+      </div>
+    </li>
+  );
+}
+
+export function RefactorHubDialog(props: RefactorHubProps) {
+  const titleId = useId();
+  const descriptionId = useId();
+  const { activeFilePath, activeLanguage, engine, java, kotlin, c } = props;
+
+  const cRenameDetail = !c.previewAdvertised
+    ? "The active RefactorKit runtime does not advertise c.preview. Update RefactorKit or check runtime settings."
+    : !c.toolchainApproved
+      ? "Approve clang, clangd, and clang-format paths in Search -> C symbols first."
+      : !c.fileIsCSource
+        ? "Open a saved .c source file and place the cursor on a symbol."
+        : c.fileDirty
+          ? "Save the active C file before previewing a rename."
+          : c.canRenameAtCursor
+            ? "Preview a compiler-backed C symbol rename at the active cursor position."
+            : "Place the cursor on a symbol in a saved .c source file.";
+
+  const sections: SectionDescriptor[] = [
+    {
+      id: "java",
+      title: "Java",
+      badge: `${java.previewCount} preview · ${java.applyCount} apply`,
+      render: () => (
+        <ul className="space-y-2">
+          <ActionRow
+            id="hub-java-open-dialog"
+            label="Open Java Refactor…"
+            detail={
+              java.previewCount > 0
+                ? `${java.previewCount} refactoring operations advertised by RefactorKit (${java.applyCount} apply-eligible).`
+                : "Open the full Java refactoring dialog to pick an operation or inspect why preview is unavailable."
+            }
+            available={java.canOpenDialog}
+            onRun={() => {
+              props.onClose();
+              java.onOpenDialog();
+            }}
+          />
+          <ActionRow
+            id="hub-java-cleanup"
+            label="Review Java File Cleanup"
+            detail={
+              java.canCleanupFile
+                ? "Review batch cleanup for the active saved Java file."
+                : "Requires an active saved Java file and advertised batch-cleanup capability."
+            }
+            available={java.canCleanupFile}
+            onRun={() => {
+              props.onClose();
+              java.onCleanupFile();
+            }}
+          />
+          <ActionRow
+            id="hub-java-last-applied"
+            label="Review Last Applied Java Refactoring"
+            detail={
+              java.canReopenApplied
+                ? "Reopen the last applied Java refactoring review or rollback."
+                : "No applied Java refactoring is currently retained in this session."
+            }
+            available={java.canReopenApplied}
+            onRun={() => {
+              props.onClose();
+              java.onReopenApplied();
+            }}
+          />
+          <ActionRow
+            id="hub-java-project-model"
+            label="Open Java Project Model"
+            detail="Inspect modules, package moves, class moves, and project context."
+            available
+            onRun={() => {
+              props.onClose();
+              java.onOpenProjectModel();
+            }}
+          />
+        </ul>
+      ),
+    },
+    {
+      id: "kotlin",
+      title: "Kotlin",
+      badge: `${kotlin.actions.filter((action) => action.available).length} ready`,
+      render: () => (
+        <div className="space-y-2">
+          <p className="text-xs text-[var(--text-secondary)]">{kotlin.statusNote}</p>
+          {kotlin.actions.length > 0 ? (
+            <ul className="space-y-2">
+              {kotlin.actions.map((action) => (
+                <ActionRow
+                  key={action.id}
+                  {...action}
+                  onRun={() => {
+                    props.onClose();
+                    action.onRun();
+                  }}
+                />
+              ))}
+            </ul>
+          ) : (
+            <p className="rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+              Open a saved <code>.kt</code> file to review Kotlin rename, extract, inline, import organization, or formatting actions.
+            </p>
+          )}
+        </div>
+      ),
+    },
+    {
+      id: "c",
+      title: "C / C++",
+      badge: c.previewAdvertised ? (c.toolchainApproved ? "Toolchain approved" : "Setup required") : "Not advertised",
+      render: () => (
+        <ul className="space-y-2">
+          <ActionRow
+            id="hub-c-rename"
+            label="Rename C Symbol"
+            detail={cRenameDetail}
+            shortcut="F2"
+            available={c.canRenameAtCursor}
+            onRun={() => {
+              props.onClose();
+              c.onRenameAtCursor();
+            }}
+          />
+          <ActionRow
+            id="hub-c-undo"
+            label="Undo Last C Rename"
+            detail={
+              c.canUndoLastRename
+                ? "Reopen and undo the last confirmed C rename transaction."
+                : "No applied C rename transaction is available to undo."
+            }
+            available={c.canUndoLastRename}
+            onRun={() => {
+              props.onClose();
+              c.onUndoLastRename();
+            }}
+          />
+          <ActionRow
+            id="hub-c-configure"
+            label="Configure C Toolchain…"
+            detail={
+              c.canConfigureToolchain
+                ? "Open Search -> C symbols to approve clang, clangd, and clang-format paths."
+                : "The active RefactorKit runtime does not advertise saved C symbol discovery."
+            }
+            available={c.canConfigureToolchain}
+            onRun={() => {
+              props.onClose();
+              c.onConfigureToolchain();
+            }}
+          />
+        </ul>
+      ),
+    },
+    {
+      id: "typescript",
+      title: "TypeScript / JavaScript",
+      badge: "Preview UI pending",
+      render: () => (
+        <p className="rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+          Dedicated guided TypeScript/JavaScript refactoring review is not wired into this desktop workbench yet.
+          Use the Command Palette for currently available editor actions.
+        </p>
+      ),
+    },
+  ];
+
+  const orderedSections =
+    activeLanguage === "other"
+      ? sections
+      : [
+          ...sections.filter((section) => section.id === activeLanguage),
+          ...sections.filter((section) => section.id !== activeLanguage),
+        ];
+
+  const engineLabel = engine.checking
+    ? "Checking RefactorKit runtime…"
+    : engine.available
+      ? `RefactorKit ${engine.version ?? "available"}${engine.apiVersion ? ` (API ${engine.apiVersion})` : ""}`
+      : "RefactorKit unavailable";
+
+  return (
+    <ModalDialog
+      labelledBy={titleId}
+      describedBy={descriptionId}
+      initialFocusSelector="button"
+      onDismiss={props.onClose}
+    >
+      <div className="flex max-h-[80vh] w-[min(680px,92vw)] flex-col gap-4 overflow-hidden">
+        <header className="flex items-start justify-between gap-3 border-b border-[var(--border-default)] pb-3">
+          <div className="min-w-0">
+            <h2 id={titleId} className="flex items-center gap-2 text-lg font-semibold text-[var(--text-primary)]">
+              <Icon type="wrench" size={16} />
+              Refactor
+            </h2>
+            <p id={descriptionId} className="mt-0.5 truncate text-xs text-[var(--text-secondary)]">
+              {activeFilePath ? `Active file: ${activeFilePath}` : "No active editor file selected"}
+            </p>
+          </div>
+          <Button type="button" variant="ghost" size="sm" onClick={props.onClose} aria-label="Close">
+            <Icon type="close" size={14} />
+          </Button>
+        </header>
+
+        <section
+          aria-label="RefactorKit engine status"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--border-default)] bg-[var(--surface-header)] px-3 py-2 text-xs"
+        >
+          <div className="min-w-0">
+            <p className="font-medium text-[var(--text-primary)]">{engineLabel}</p>
+            {engine.error ? (
+              <p role="alert" className="text-[var(--text-secondary)]">{engine.error}</p>
+            ) : null}
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                props.onClose();
+                props.onOpenCommandPalette();
+              }}
+            >
+              Commands…
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                props.onClose();
+                props.onOpenSettings();
+              }}
+            >
+              Settings…
+            </Button>
+          </div>
+        </section>
+
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
+          {orderedSections.map((section) => {
+            const isActive = section.id === activeLanguage;
+            return (
+              <section key={section.id} aria-label={`${section.title} refactoring`} className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
+                    {section.title}
+                    {isActive ? (
+                      <span className="rounded bg-[var(--button-bg)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--button-text)]">
+                        Active file
+                      </span>
+                    ) : null}
+                  </h3>
+                  <span className="text-xs text-[var(--text-secondary)]">{section.badge}</span>
+                </div>
+                {section.render()}
+              </section>
+            );
+          })}
+        </div>
+
+        <footer className="flex justify-end border-t border-[var(--border-default)] pt-3">
+          <Button type="button" variant="secondary" onClick={props.onClose}>
+            Close
+          </Button>
+        </footer>
+      </div>
+    </ModalDialog>
+  );
+}

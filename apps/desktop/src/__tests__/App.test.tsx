@@ -9360,7 +9360,9 @@ describe("App", () => {
     render(<App />);
     await screen.findByText("Workspace: Workspace One");
 
-    fireEvent.click(screen.getByRole("button", { name: "Java Refactor" }));
+    fireEvent.click(screen.getByRole("button", { name: "Refactor" }));
+    await screen.findByRole("dialog", { name: "Refactor" });
+    fireEvent.click(within(screen.getByText("Open Java Refactor…").closest("li")!).getByRole("button", { name: "Run" }));
     await screen.findByRole("dialog", { name: "Java Refactor" });
     expect((screen.getByRole("button", { name: "Preview" }) as HTMLButtonElement).disabled).toBe(
       true,
@@ -9381,7 +9383,9 @@ describe("App", () => {
     render(<App />);
     await screen.findByText("Workspace: Workspace One");
 
-    fireEvent.click(screen.getByRole("button", { name: "Java Refactor" }));
+    fireEvent.click(screen.getByRole("button", { name: "Refactor" }));
+    await screen.findByRole("dialog", { name: "Refactor" });
+    fireEvent.click(within(screen.getByText("Open Java Refactor…").closest("li")!).getByRole("button", { name: "Run" }));
     await screen.findByRole("dialog", { name: "Java Refactor" });
     // Enter a real semantic target through the dialog inputs.
     fireEvent.change(screen.getByLabelText("Source path"), {
@@ -9456,7 +9460,9 @@ describe("App", () => {
     render(<App />);
     await screen.findByText("Workspace: Workspace One");
 
-    fireEvent.click(screen.getByRole("button", { name: "Java Refactor" }));
+    fireEvent.click(screen.getByRole("button", { name: "Refactor" }));
+    await screen.findByRole("dialog", { name: "Refactor" });
+    fireEvent.click(within(screen.getByText("Open Java Refactor…").closest("li")!).getByRole("button", { name: "Run" }));
     await screen.findByRole("dialog", { name: "Java Refactor" });
     fireEvent.change(screen.getByLabelText("Source path"), {
       target: { value: "src/main/java/example/A.java" },
