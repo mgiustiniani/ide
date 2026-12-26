@@ -156,6 +156,33 @@ describe("DocumentPreviewPanel", () => {
     expect(screen.getByRole("link", { name: "Goals link" }).getAttribute("href")).toBe("#section-goals");
   });
 
+  it("resolves safe relative AsciiDoc raster images honoring :imagesdir:", async () => {
+    const sampleDataUrl = "data:image/png;base64,iVBORw0KGgo=";
+    const resolveImage = vi.fn(async (path: string) =>
+      path === "docs/arc42/images/context.png" ? sampleDataUrl : null,
+    );
+
+    render(
+      React.createElement(DocumentPreviewPanel, {
+        filePath: "docs/arc42/03_context.adoc",
+        kind: "asciidoc",
+        resolveImage,
+        content: [
+          ":imagesdir: images",
+          "",
+          "image::context.png[System Context]",
+          "image::../../../outside.png[Blocked]",
+        ].join("\n"),
+      }),
+    );
+
+    const img = await screen.findByRole("img", { name: "System Context" });
+    expect(img.getAttribute("src")).toBe(sampleDataUrl);
+    expect(resolveImage).toHaveBeenCalledTimes(1);
+    expect(resolveImage).toHaveBeenCalledWith("docs/arc42/images/context.png");
+    expect(screen.queryByRole("img", { name: "Blocked" })).toBeNull();
+  });
+
   it("expands safe relative AsciiDoc includes while refusing escapes and cycles", async () => {
     const files: Record<string, string> = {
       "docs/arc42/config.adoc": ":toc: left",

@@ -199,6 +199,7 @@ pub fn run() {
             commands::java_database::session::cancel_java_database_session,
             commands::clipboard::read_clipboard_text,
             commands::editor::read_file,
+            commands::editor::read_preview_image,
             commands::editor::write_file,
             commands::editor_disk::inspect_editor_disk_status,
             commands::editor_disk::read_kotlin_style_revisions,

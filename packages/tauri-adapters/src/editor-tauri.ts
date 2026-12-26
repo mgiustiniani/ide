@@ -176,6 +176,12 @@ export class TauriEditorAdapter implements EditorPort {
     });
   }
 
+  async readPreviewImage(filePath: string): Promise<string> {
+    if (!isNormalizedWorkspaceRelativePath(filePath))
+      throw new TauriAdapterError("read_preview_image", "Invalid workspace preview image path");
+    return invokeTauri<string>("read_preview_image", { path: filePath });
+  }
+
   /** Load the content of the file at `filePath`. */
   async loadContent(filePath: string): Promise<EditorContent> {
     this.inspectionEpochs.set(filePath, {});

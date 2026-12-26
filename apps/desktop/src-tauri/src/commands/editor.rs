@@ -7,7 +7,10 @@ use std::sync::{
 };
 
 use serde_json::{json, Value};
+use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use sha2::{Digest, Sha256};
+
+const MAX_PREVIEW_IMAGE_BYTES: u64 = 5 * 1024 * 1024;
 
 use crate::workspace::{resolve_existing_path_in_root, resolve_new_path_in_root, workspace_root};
 
@@ -57,6 +60,44 @@ pub async fn read_file(path: String) -> Result<Value, String> {
 
 pub fn read_file_in_root(root: &Path, path: &str) -> Result<Value, String> {
     read_resolved_file(&resolve_existing_path_in_root(root, path)?, path)
+}
+
+fn preview_image_mime(path: &Path) -> Option<&'static str> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "webp" => Some("image/webp"),
+        "gif" => Some("image/gif"),
+        _ => None,
+    }
+}
+
+pub fn read_preview_image_in_root(root: &Path, path: &str) -> Result<String, String> {
+    let resolved = resolve_existing_path_in_root(root, path)?;
+    let mime = preview_image_mime(&resolved)
+        .ok_or_else(|| "Only PNG, JPEG, WebP, and GIF images are supported in preview.".to_owned())?;
+    let metadata = fs::metadata(&resolved).map_err(|_| "Image file could not be inspected.")?;
+    if !metadata.is_file() {
+        return Err("Preview image path is not a regular file.".to_owned());
+    }
+    if metadata.len() > MAX_PREVIEW_IMAGE_BYTES {
+        return Err("Preview image exceeds the 5 MiB limit.".to_owned());
+    }
+    let bytes = fs::read(&resolved).map_err(|_| "Image file could not be read.")?;
+    if (bytes.len() as u64) > MAX_PREVIEW_IMAGE_BYTES {
+        return Err("Preview image exceeds the 5 MiB limit.".to_owned());
+    }
+    Ok(format!("data:{mime};base64,{}", BASE64_STANDARD.encode(bytes)))
+}
+
+#[tauri::command]
+pub async fn read_preview_image(path: String) -> Result<Value, String> {
+    let root = workspace_root()?;
+    file_io(file_workers(), move || {
+        read_preview_image_in_root(&root, &path).map(Value::String)
+    })
+    .await
 }
 
 fn revision(bytes: &[u8]) -> String {
@@ -312,6 +353,21 @@ mod tests {
         assert!(write_atomically(&path, b"class Overwrite {}", None).is_err());
         assert_eq!(fs::read(&path).unwrap(), b"class Base {}");
         assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn preview_image_allows_bounded_raster_and_refuses_svg_or_traversal() {
+        let root = root();
+        let png = root.join("diagram.png");
+        fs::write(&png, b"\x89PNG\r\n\x1a\n").unwrap();
+        let data_url = read_preview_image_in_root(&root, "diagram.png").unwrap();
+        assert!(data_url.starts_with("data:image/png;base64,"));
+
+        let svg = root.join("evil.svg");
+        fs::write(&svg, "<svg><script>alert(1)</script></svg>").unwrap();
+        assert!(read_preview_image_in_root(&root, "evil.svg").is_err());
+        assert!(read_preview_image_in_root(&root, "../secret.png").is_err());
         fs::remove_dir_all(root).unwrap();
     }
 }
