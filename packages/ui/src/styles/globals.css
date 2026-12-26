@@ -358,13 +358,13 @@
     contain: layout;
   }
 
-  /* ─── Workbench activity rail (IntelliJ New UI compact rail) ─── */
+  /* ─── Workbench activity rail (IntelliJ New UI 44px icon rail) ─── */
   .activity-rail {
-    width: min(4.6rem, 16vw);
+    width: 44px;
     height: 100%;
     display: flex;
     flex-direction: column;
-    align-items: stretch;
+    align-items: center;
     background: var(--surface-activity);
     border-right: 1px solid var(--border-default);
     user-select: none;
@@ -375,10 +375,12 @@
   }
 
   .activity-rail-tabs {
+    width: 100%;
     display: flex;
     flex-direction: column;
-    gap: 2px;
-    padding: 4px;
+    align-items: center;
+    gap: 4px;
+    padding: 6px 4px;
     scroll-padding-block: 6px;
     min-height: 0;
     overflow-y: auto;
@@ -386,29 +388,32 @@
   }
 
   .activity-rail-actions {
+    width: 100%;
     display: flex;
     flex-direction: column;
+    align-items: center;
     flex-shrink: 0;
-    gap: 2px;
+    gap: 4px;
     margin-top: auto;
-    padding: 4px;
+    padding: 6px 4px;
     border-top: 1px solid var(--border-default);
   }
 
   .activity-rail-tab {
     position: relative;
-    min-height: 38px;
+    width: 34px;
+    height: 34px;
     flex-shrink: 0;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    padding: 4px;
+    padding: 0;
     color: var(--text-secondary);
     background: transparent;
     border-radius: 6px;
     transition:
-      background 120ms ease,
-      color 120ms ease;
+      background 100ms ease,
+      color 100ms ease;
     cursor: pointer;
   }
 
@@ -1322,10 +1327,8 @@
     width: 85%;
   }
 
-  /* ─── Glassmorphism panels ─── */
+  /* ─── Opaque flat panel utility (no expensive WebKitGTK software blur) ─── */
   .glass-panel {
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
     border: 1px solid var(--border-default);
   }
 

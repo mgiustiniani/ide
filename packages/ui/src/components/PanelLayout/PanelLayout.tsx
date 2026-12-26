@@ -163,7 +163,7 @@ export function PanelLayout({
         {/* Left sidebar with smooth width transition */}
         <div
           id={activityPanelId}
-          className="ide-sidebar relative min-h-0 overflow-hidden bg-[var(--surface-sidebar)] panel-transition-width glass-panel panel-shadow"
+          className="ide-sidebar relative min-h-0 overflow-hidden bg-[var(--surface-sidebar)]"
           role="tabpanel"
           aria-labelledby={`${activityIdPrefix}-${selectedActivity}-tab`}
           aria-hidden={!sidebarVisible}
@@ -265,7 +265,7 @@ export function PanelLayout({
           <div
             ref={bottomDisclosure.panel}
             id={bottomPanelId}
-            className="ide-bottom-panel min-w-0 overflow-hidden bg-[var(--surface-panel)] panel-transition-height glass-panel panel-shadow"
+            className="ide-bottom-panel min-w-0 overflow-hidden bg-[var(--surface-panel)]"
             role="region"
             aria-label="Bottom tool windows"
             tabIndex={-1}

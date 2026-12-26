@@ -48,7 +48,10 @@ export type IconType =
   | "yaml"
   | "toml"
   | "shell"
-  | "gradle";
+  | "gradle"
+  | "compass"
+  | "play"
+  | "layers";
 
 export interface IconProps {
   /** Which icon to render. */
@@ -606,6 +609,30 @@ export function Icon({ type, className, style, size = 16 }: IconProps): JSX.Elem
         <svg {...svgProps}>
           <rect x="1.5" y="1.5" width="13" height="13" rx="3" opacity="0.18" />
           <text x="8" y="11" textAnchor="middle" fontSize="8" fontWeight="700" fontFamily="ui-monospace, monospace">G</text>
+        </svg>
+      );
+
+    case "compass":
+      return (
+        <svg {...svgProps} fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round">
+          <circle cx="8" cy="8" r="5.5" />
+          <polygon points="10.4,5.6 9.1,9.1 5.6,10.4 6.9,6.9" fill="currentColor" fillOpacity="0.25" />
+        </svg>
+      );
+
+    case "play":
+      return (
+        <svg {...svgProps} fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round">
+          <polygon points="5,3.5 12.5,8 5,12.5" fill="currentColor" fillOpacity="0.25" />
+        </svg>
+      );
+
+    case "layers":
+      return (
+        <svg {...svgProps} fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+          <polygon points="8,2.5 13.5,5.5 8,8.5 2.5,5.5" />
+          <polyline points="2.5,8.5 8,11.5 13.5,8.5" />
+          <polyline points="2.5,11 8,14 13.5,11" />
         </svg>
       );
 
