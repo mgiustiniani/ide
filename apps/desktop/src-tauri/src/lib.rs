@@ -262,6 +262,7 @@ pub fn run() {
             commands::refactorkit_daemon::discard_refactorkit_refactoring,
             commands::refactorkit_daemon::shutdown_refactorkit_daemon,
             commands::refactorkit_daemon::start_refactorkit_saved_snapshot_semantic_session,
+            commands::refactorkit_daemon::list_refactorkit_typescript_refactorings,
             commands::refactorkit_daemon::java_context_commands::query_refactorkit_java_navigation,
             commands::refactorkit_daemon::c_symbol_query::approve_saved_c_symbol_session,
             commands::refactorkit_daemon::c_symbol_query::detect_saved_c_toolchain,

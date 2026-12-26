@@ -138,4 +138,30 @@ describe("RefactorHubDialog", () => {
     expect(onClose).toHaveBeenCalledOnce();
     expect(onConfigureToolchain).toHaveBeenCalledOnce();
   });
+
+  it("loads and renders the read-only TypeScript refactoring catalogue", async () => {
+    const onListRefactorings = vi.fn().mockResolvedValue([
+      { id: "rename-symbol", label: "Rename Symbol", riskLevel: "MEDIUM" },
+    ]);
+    render(
+      <RefactorHubDialog
+        {...makeProps({
+          activeFilePath: "src/app.ts",
+          activeLanguage: "typescript",
+          typescript: {
+            onOpenSymbolSearch: vi.fn(),
+            canCheckDiagnostics: true,
+            onCheckDiagnostics: vi.fn(),
+            onListRefactorings,
+          },
+        })}
+      />,
+    );
+
+    const row = screen.getByText("Inspect TS/JS Refactoring Catalogue").closest("li");
+    fireEvent.click(row!.querySelector("button")!);
+    await screen.findByText(/Rename Symbol/);
+    expect(screen.getByText("MEDIUM")).toBeDefined();
+    expect(onListRefactorings).toHaveBeenCalledOnce();
+  });
 });

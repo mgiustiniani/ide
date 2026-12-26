@@ -1,4 +1,5 @@
-import { useId, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
+import type { TypeScriptRefactoringDescriptor } from "@ide/contracts";
 import { Button, Icon, ModalDialog } from "@ide/ui";
 
 export type RefactorHubLanguage = "java" | "kotlin" | "c" | "typescript" | "other";
@@ -53,6 +54,7 @@ export interface RefactorHubProps {
     onOpenSymbolSearch(): void;
     canCheckDiagnostics: boolean;
     onCheckDiagnostics(): void;
+    onListRefactorings?: () => Promise<readonly TypeScriptRefactoringDescriptor[]>;
   };
   onOpenSettings(): void;
   onOpenCommandPalette(): void;
@@ -127,6 +129,28 @@ export function RefactorHubDialog(props: RefactorHubProps) {
   const titleId = useId();
   const descriptionId = useId();
   const { activeFilePath, activeLanguage, engine, java, kotlin, c, typescript } = props;
+  const [tsCatalogue, setTsCatalogue] = useState<readonly TypeScriptRefactoringDescriptor[] | null>(null);
+  const [tsCatalogueError, setTsCatalogueError] = useState<string | null>(null);
+  const [loadingTsCatalogue, setLoadingTsCatalogue] = useState(false);
+
+  const handleInspectTsRefactorings = async () => {
+    if (!typescript.onListRefactorings) return;
+    setLoadingTsCatalogue(true);
+    setTsCatalogueError(null);
+    setTsCatalogue(null);
+    try {
+      const items = await typescript.onListRefactorings();
+      setTsCatalogue(items);
+    } catch (reason) {
+      setTsCatalogueError(
+        reason instanceof Error
+          ? reason.message.replace(/^\[tauri:[^\]]+\]\s*/, "")
+          : "Could not load TypeScript/JavaScript refactorings. Ensure a semantic session is active.",
+      );
+    } finally {
+      setLoadingTsCatalogue(false);
+    }
+  };
 
   const cRenameDetail = !c.previewAdvertised
     ? "The active RefactorKit runtime does not advertise c.preview. Update RefactorKit or check runtime settings."
@@ -308,8 +332,40 @@ export function RefactorHubDialog(props: RefactorHubProps) {
               typescript.onCheckDiagnostics();
             }}
           />
+          <ActionRow
+            id="hub-ts-catalogue"
+            label={loadingTsCatalogue ? "Inspecting TS/JS Refactorings…" : "Inspect TS/JS Refactoring Catalogue"}
+            detail="Query RefactorKit's read-only typescript.refactorings list from the active semantic session."
+            available={Boolean(typescript.onListRefactorings) && !loadingTsCatalogue}
+            onRun={() => {
+              void handleInspectTsRefactorings();
+            }}
+          />
+          {tsCatalogueError ? (
+            <li role="alert" className="rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-red-400">
+              {tsCatalogueError}
+            </li>
+          ) : null}
+          {tsCatalogue ? (
+            <li className="rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-primary)]">
+              {tsCatalogue.length === 0 ? (
+                <span>No TypeScript/JavaScript refactorings were returned for this session.</span>
+              ) : (
+                <ul className="space-y-1">
+                  {tsCatalogue.map((item) => (
+                    <li key={item.id} className="flex items-center justify-between gap-2">
+                      <span>{item.label} <code className="text-[var(--text-muted)]">({item.id})</code></span>
+                      <span className="rounded border border-[var(--border-default)] px-1.5 py-0.5 text-[10px] uppercase text-[var(--text-secondary)]">
+                        {item.riskLevel}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </li>
+          ) : null}
           <li className="rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-secondary)]">
-            Guided TypeScript/JavaScript refactoring review (rename / extract) is not wired into this desktop workbench yet.
+            Guided TypeScript/JavaScript refactoring preview/apply review is not wired into this desktop workbench yet.
           </li>
         </ul>
       ),

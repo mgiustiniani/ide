@@ -297,6 +297,14 @@ pub async fn read_refactorkit_typescript_document_symbols(
 }
 
 #[tauri::command]
+pub fn list_refactorkit_typescript_refactorings(
+    language_id: String,
+    state: State<'_, SavedSnapshotSemanticState>,
+) -> Result<Value, SavedSnapshotSemanticError> {
+    saved_snapshot_semantic::list_refactorings(&language_id, &state)
+}
+
+#[tauri::command]
 pub fn resolve_refactorkit_saved_snapshot_definition(
     request: ResolveSavedSnapshotDefinitionRequest,
     state: State<'_, SavedSnapshotSemanticState>,

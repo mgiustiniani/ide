@@ -440,6 +440,84 @@ pub fn stop(
     Ok(result)
 }
 
+fn normalize_typescript_refactorings(value: &Value) -> SemanticResult<Value> {
+    let entries = value.as_array().ok_or_else(|| {
+        SavedSnapshotSemanticError::response(
+            "REFACTORKIT_TS_REFACTORINGS_INVALID_RESPONSE",
+            "typescript-refactorings",
+        )
+    })?;
+    if entries.len() > 256 {
+        return Err(SavedSnapshotSemanticError::response(
+            "REFACTORKIT_TS_REFACTORINGS_INVALID_RESPONSE",
+            "typescript-refactorings",
+        ));
+    }
+    let mut normalized = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let obj = entry.as_object().ok_or_else(|| {
+            SavedSnapshotSemanticError::response(
+                "REFACTORKIT_TS_REFACTORINGS_INVALID_RESPONSE",
+                "typescript-refactorings",
+            )
+        })?;
+        let id = obj.get("id").and_then(Value::as_str).map(str::trim).unwrap_or("");
+        let label = obj.get("label").and_then(Value::as_str).map(str::trim).unwrap_or("");
+        let risk_level = obj
+            .get("riskLevel")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("UNKNOWN");
+        if id.is_empty() || id.len() > 128 || label.is_empty() || label.len() > 256 {
+            return Err(SavedSnapshotSemanticError::response(
+                "REFACTORKIT_TS_REFACTORINGS_INVALID_RESPONSE",
+                "typescript-refactorings",
+            ));
+        }
+        normalized.push(json!({
+            "id": id,
+            "label": label,
+            "riskLevel": risk_level,
+        }));
+    }
+    Ok(Value::Array(normalized))
+}
+
+pub fn list_refactorings(
+    language_id: &str,
+    state: &SavedSnapshotSemanticState,
+) -> SemanticResult<Value> {
+    if !matches!(language_id, "typescript" | "javascript") {
+        return Err(SavedSnapshotSemanticError::request(
+            "REFACTORKIT_TS_REFACTORINGS_REQUEST_REJECTED",
+            "typescript-refactorings",
+        ));
+    }
+    let mut manager = lock(state, "typescript-refactorings")?;
+    ensure_live(&mut manager, "typescript-refactorings")?;
+    let authority = manager.authority.as_ref().ok_or_else(|| {
+        SavedSnapshotSemanticError::request(
+            "REFACTORKIT_TS_REFACTORINGS_NO_SESSION",
+            "typescript-refactorings",
+        )
+    })?;
+    authorize_current_workspace(authority, "typescript-refactorings")?;
+    if authority.language_id != language_id {
+        return Err(SavedSnapshotSemanticError::request(
+            "REFACTORKIT_TS_REFACTORINGS_LANGUAGE_MISMATCH",
+            "typescript-refactorings",
+        ));
+    }
+    let raw = call_active(
+        &mut manager,
+        "typescript.refactorings",
+        json!({"languageId": language_id}),
+        "REFACTORKIT_TS_REFACTORINGS_FAILED",
+        "typescript-refactorings",
+    )?;
+    normalize_typescript_refactorings(&raw)
+}
+
 pub fn search(
     request: SearchSavedSnapshotSymbolsRequest,
     state: &SavedSnapshotSemanticState,
@@ -4402,5 +4480,20 @@ for line in sys.stdin:
         );
         fs::remove_dir_all(root).unwrap();
         fs::remove_dir_all(registry_home).unwrap();
+    }
+
+    #[test]
+    fn normalizes_typescript_refactoring_catalogue_and_rejects_malformed_entries() {
+        let valid = json!([
+            {"id": "rename-symbol", "label": "Rename Symbol", "riskLevel": "MEDIUM"},
+            {"id": "extract-const", "label": "Extract Constant", "riskLevel": "LOW"}
+        ]);
+        let normalized = normalize_typescript_refactorings(&valid).unwrap();
+        assert_eq!(normalized.as_array().unwrap().len(), 2);
+        assert_eq!(normalized[0]["id"], "rename-symbol");
+
+        let bad_missing = json!([{"id": "", "label": "Broken", "riskLevel": "LOW"}]);
+        assert!(normalize_typescript_refactorings(&bad_missing).is_err());
+        assert!(normalize_typescript_refactorings(&json!({"not": "an array"})).is_err());
     }
 }

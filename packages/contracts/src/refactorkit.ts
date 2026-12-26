@@ -417,6 +417,12 @@ export interface RefactorKitGeneralRefactoringCapability {
 }
 
 /** Capabilities are authoritative; the IDE must not infer them from a version number. */
+export interface TypeScriptRefactoringDescriptor {
+  readonly id: string;
+  readonly label: string;
+  readonly riskLevel: string;
+}
+
 export interface RefactorKitCapabilities {
   api: string;
   apiVersion: string;

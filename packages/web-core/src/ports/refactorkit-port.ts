@@ -33,6 +33,7 @@ import type {
   SavedSnapshotSymbolSearchResult,
   TypeScriptDiagnosticsRequest,
   TypeScriptDiagnosticsResponse,
+  TypeScriptRefactoringDescriptor,
   JavaEditorTransactionRequest,
   JavaEditorTransactionResult,
   JavaEditorRenameSelection,
@@ -56,6 +57,9 @@ export class RefactorRollbackNotStartedError extends Error {
 
 /** Provider-neutral boundary. Adapters alone translate these calls to an installed API. */
 export interface RefactorKitPort {
+  listTypeScriptRefactorings?(
+    languageId: "typescript" | "javascript",
+  ): Promise<readonly TypeScriptRefactoringDescriptor[]>;
   detectSavedCToolchain?(): Promise<Partial<CSavedToolchain>>;
   approveSavedCSymbolSession?(approval: SavedCSymbolApproval): Promise<void>;
   withdrawSavedCSymbolSession?(approvalId: string): Promise<void>;

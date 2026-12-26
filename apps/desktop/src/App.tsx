@@ -6964,6 +6964,15 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
             onCheckDiagnostics: () => {
               void refactorKitDiagnostics.request();
             },
+            onListRefactorings:
+              activeFilePath &&
+              /\.(?:ts|tsx|js|jsx|mjs|cjs)$/i.test(activeFilePath) &&
+              refactorKitAdapter.listTypeScriptRefactorings
+                ? () =>
+                    refactorKitAdapter.listTypeScriptRefactorings!(
+                      /\.(?:js|jsx|mjs|cjs)$/i.test(activeFilePath) ? "javascript" : "typescript",
+                    )
+                : undefined,
           }}
           onOpenSettings={handleOpenSettings}
           onOpenCommandPalette={() => setCommandPaletteOpen(true)}
