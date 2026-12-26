@@ -33,7 +33,30 @@ export function DesktopWorkbenchHeader(props: Props) {
   return (
     <header className="flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-x-3 border-b border-[var(--border-default)] bg-[var(--surface-header)] px-3 py-1 text-[var(--text-primary)]">
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-        <span className="mr-1 text-sm font-semibold tracking-tight">IDE</span>
+        <span
+          aria-hidden="true"
+          className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-[var(--button-bg)] text-xs font-bold tracking-tight text-[var(--button-text)]"
+        >
+          P
+        </span>
+        <span className="mr-1 text-xs font-semibold tracking-tight text-[var(--text-secondary)]">IDE</span>
+        {loading ? <span role="status" title={workspace?.rootPath}
+          className="text-xs text-[var(--text-muted)]">Workspace: loading…</span> : (
+          <Button type="button" variant="secondary" size="sm"
+            className="min-w-0 max-w-64 rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] font-medium [&>span]:truncate"
+            title={workspace?.rootPath} aria-haspopup="dialog" disabled={!props.openWorkspaces}
+            onClick={event => {
+              const button = event.currentTarget;
+              button.focus();
+              props.openWorkspaces?.(() => {
+                if (button.isConnected && !button.disabled && !button.ownerDocument.querySelector("dialog[open]"))
+                  button.focus({ preventScroll: true });
+              });
+            }}>
+            {workspace ? `Workspace: ${workspace.name}` : "Workspaces"}
+          </Button>
+        )}
+        <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-[var(--border-default)]" />
         <div className="flex items-center gap-0.5" role="group" aria-label="Navigation">
           <Button type="button" variant="ghost" size="sm" aria-label="Navigate Back"
             {...shortcut("workbench.navigate-back", "Navigate Back")} disabled={!history.canGoBack}
@@ -42,16 +65,7 @@ export function DesktopWorkbenchHeader(props: Props) {
             {...shortcut("workbench.navigate-forward", "Navigate Forward")} disabled={!history.canGoForward}
             onClick={history.goForward}>→</Button>
         </div>
-        <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-[var(--border-default)]" />
-        <div className="flex items-center gap-1" role="group" aria-label="Quick actions">
-          <Button type="button" variant="ghost" size="sm" disabled={!props.ready} onClick={props.openSearch}
-            {...shortcut("workbench.search-everywhere", "Search commands, files, Java symbols, and project text")}>
-            Search
-          </Button>
-          <Button type="button" variant="ghost" size="sm" onClick={props.openCommands}
-            {...shortcut("workbench.commands", "Search commands")}>Commands</Button>
-        </div>
-        <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-[var(--border-default)]" />
+        <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-[var(--border-default)]" />
         <div className="flex items-center gap-1" role="group" aria-label="Project actions">
           {props.folderSupported && <Button type="button" variant="ghost" size="sm"
             onClick={props.openFolder} disabled={!props.openFolder}>Open Folder…</Button>}
@@ -70,22 +84,14 @@ export function DesktopWorkbenchHeader(props: Props) {
           {history.historyError}
         </span>}
       </div>
-      <div className="flex items-center gap-1.5">
-        {loading ? <span role="status" title={workspace?.rootPath}
-          className="text-xs text-[var(--text-muted)]">Workspace: loading…</span> : (
-          <Button type="button" variant="secondary" size="sm" className="min-w-0 max-w-72 [&>span]:truncate"
-            title={workspace?.rootPath} aria-haspopup="dialog" disabled={!props.openWorkspaces}
-            onClick={event => {
-              const button = event.currentTarget;
-              button.focus();
-              props.openWorkspaces?.(() => {
-                if (button.isConnected && !button.disabled && !button.ownerDocument.querySelector("dialog[open]"))
-                  button.focus({ preventScroll: true });
-              });
-            }}>
-            {workspace ? `Workspace: ${workspace.name}` : "Workspaces"}
-          </Button>
-        )}
+      <div className="flex items-center gap-1" role="group" aria-label="Quick actions">
+        <Button type="button" variant="ghost" size="sm" disabled={!props.ready} onClick={props.openSearch}
+          {...shortcut("workbench.search-everywhere", "Search commands, files, Java symbols, and project text")}>
+          Search
+        </Button>
+        <Button type="button" variant="ghost" size="sm" onClick={props.openCommands}
+          {...shortcut("workbench.commands", "Search commands")}>Commands</Button>
+        <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-[var(--border-default)]" />
         <Button type="button" variant="ghost" size="sm" onClick={props.openSettings}
           {...shortcut("workbench.settings", "Settings")}>Settings</Button>
       </div>
