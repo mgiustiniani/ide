@@ -33,6 +33,13 @@ impl HarnessDefinition {
 impl TerminalHarness {
     fn definition(self) -> HarnessDefinition {
         match self {
+            Self::Antigravity => HarnessDefinition {
+                executable: "agy",
+                label: "Antigravity",
+                arguments: &["--no-server"],
+                configure_model: None,
+                conversations: None,
+            },
             Self::Codex => HarnessDefinition {
                 executable: "codex",
                 label: "Codex",
@@ -102,6 +109,11 @@ mod tests {
                 "codex",
                 vec!["codex", "--no-daemon"],
             ),
+            (
+                TerminalHarness::Antigravity,
+                "agy",
+                vec!["agy", "--no-server"],
+            ),
         ] {
             let mut command = CommandBuilder::new(program);
             assert!(id
@@ -117,6 +129,10 @@ mod tests {
             .configure(&mut CommandBuilder::new("pi"), None, Path::new("/"))
             .is_err());
         assert_eq!(serde_json::to_value(TerminalHarness::Pi).unwrap(), "pi");
+        assert_eq!(
+            serde_json::to_value(TerminalHarness::Antigravity).unwrap(),
+            "antigravity"
+        );
         assert_eq!(
             serde_json::to_value(TerminalHarness::PiLocalModel.configuration()).unwrap(),
             "local-model"
