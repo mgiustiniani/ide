@@ -26,6 +26,46 @@ it("offers C cursor navigation only from the read-only position capability", () 
   expect(supportsSavedCCursorNavigation({ ...capabilities, methods: [cursorMethod] })).toBe(true);
 });
 
+it("pre-fills C toolchain paths from PATH detection without auto-approving", async () => {
+  const detect = vi.fn().mockResolvedValue({
+    clang: "/usr/bin/clang",
+    clangd: "/usr/bin/clangd",
+    clangFormat: "/usr/bin/clang-format",
+  });
+  const approve = vi.fn<(approval: SavedCSymbolApproval) => Promise<void>>().mockResolvedValue();
+  const hook = renderHook(useSavedCSymbolQueries, {
+    initialProps: {
+      port: {
+        detectSavedCToolchain: detect,
+        approveSavedCSymbolSession: approve,
+        withdrawSavedCSymbolSession: vi.fn(async () => {}),
+        querySavedCSymbols: vi.fn(),
+        cancelSavedCSymbolQuery: vi.fn(async () => {}),
+      },
+      capabilities,
+      active: true,
+      workspaceInfo: { id: "c-project", name: "C Project", rootPath: "/workspace", authorityRevision: 1 },
+      workspaceGeneration: 1,
+      getWorkspaceContext: () => ({
+        workspaceId: "c-project", generation: 1, isMetadataLoading: false, isSwitching: false,
+      }),
+      hasUnsavedInputs: () => false,
+      openLocation: vi.fn(),
+    } satisfies SavedCSymbolDependencies,
+  });
+
+  await act(() => hook.result.current.detectToolchain());
+  expect(detect).toHaveBeenCalledOnce();
+  expect(hook.result.current.toolchain).toEqual({
+    clang: "/usr/bin/clang",
+    clangd: "/usr/bin/clangd",
+    clangFormat: "/usr/bin/clang-format",
+  });
+  expect(hook.result.current.approved).toBe(false);
+  expect(approve).not.toHaveBeenCalled();
+  expect(hook.result.current.canApprove).toBe(true);
+});
+
 function setup() {
   const approve = vi.fn<(approval: SavedCSymbolApproval) => Promise<void>>().mockResolvedValue();
   const withdraw = vi.fn(async (_id: string) => {});

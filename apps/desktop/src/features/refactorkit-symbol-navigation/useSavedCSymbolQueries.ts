@@ -14,8 +14,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { isNavigationWorkspaceCurrent, type SymbolNavigationWorkspace } from "./symbolNavigationWorkspace";
 
 export interface SavedCSymbolDependencies extends Omit<SymbolNavigationWorkspace, "navigateToPoint"> {
-  port: Pick<RefactorKitPort, "approveSavedCSymbolSession" | "withdrawSavedCSymbolSession" |
-    "querySavedCSymbols" | "cancelSavedCSymbolQuery">;
+  port: Pick<RefactorKitPort, "detectSavedCToolchain" | "approveSavedCSymbolSession" |
+    "withdrawSavedCSymbolSession" | "querySavedCSymbols" | "cancelSavedCSymbolQuery">;
   capabilities: RefactorKitCapabilities | null;
   active: boolean;
   hasUnsavedInputs(): boolean;
@@ -76,6 +76,8 @@ export function useSavedCSymbolQueries(dependencies: SavedCSymbolDependencies) {
   const running = useRef<Job | null>(null);
   const approval = useRef<Approval | null>(null);
   const [toolchain, setToolchain] = useState<CSavedToolchain>({ clang: "", clangd: "", clangFormat: "" });
+  const [detectingToolchain, setDetectingToolchain] = useState(false);
+  const [detectStatus, setDetectStatus] = useState<string | null>(null);
   const [approved, setApproved] = useState(false);
   const [approving, setApproving] = useState(false);
   const [query, setQuery] = useState("");
@@ -247,8 +249,55 @@ export function useSavedCSymbolQueries(dependencies: SavedCSymbolDependencies) {
     };
   }, []);
 
+  const detectToolchain = useCallback(async () => {
+    const detect = latest.current.port.detectSavedCToolchain;
+    if (!detect) return;
+    setDetectingToolchain(true);
+    setDetectStatus(null);
+    setError(null);
+    try {
+      const detected = await detect();
+      if (!mounted.current) return;
+      const found: string[] = [];
+      const missing: string[] = [];
+      setToolchain((previous) => {
+        const next: CSavedToolchain = { ...previous };
+        for (const [key, label] of [
+          ["clang", "clang"],
+          ["clangd", "clangd"],
+          ["clangFormat", "clang-format"],
+        ] as const) {
+          const candidate = detected[key]?.trim();
+          if (candidate) {
+            next[key] = candidate;
+            found.push(label);
+          } else if (!next[key].trim()) {
+            missing.push(label);
+          }
+        }
+        return next;
+      });
+      if (found.length > 0) {
+        resetApproval();
+        setDetectStatus(
+          missing.length > 0
+            ? `Detected ${found.join(", ")}. Missing: ${missing.join(", ")}. Review paths before approving.`
+            : `Detected ${found.join(", ")}. Review the paths and check the box to approve.`,
+        );
+      } else {
+        setDetectStatus("No clang, clangd, or clang-format executables were found on PATH.");
+      }
+    } catch (failure) {
+      if (mounted.current) setError(safeError(failure));
+    } finally {
+      if (mounted.current) setDetectingToolchain(false);
+    }
+  }, [resetApproval]);
+
   return {
     approved, approving, busy, error, query, references, search, toolchain, unsaved, submit, approve, captureApproval,
+    detectingToolchain, detectStatus, detectToolchain,
+    canDetectToolchain: active && Boolean(dependencies.port.detectSavedCToolchain),
     canApprove: active && Boolean(workspaceInfo?.authorityRevision) &&
       Object.values(toolchain).every((path) => path.trim().length > 0),
     canNavigateAtCursor: active && approved && !unsaved && supportsSavedCCursorNavigation(dependencies.capabilities),
@@ -258,6 +307,7 @@ export function useSavedCSymbolQueries(dependencies: SavedCSymbolDependencies) {
     updateQuery(value: string) { invalidate(); setQuery(value); },
     updateToolchain(key: keyof CSavedToolchain, value: string) {
       resetApproval();
+      setDetectStatus(null);
       setToolchain((paths) => ({ ...paths, [key]: value }));
     },
   };

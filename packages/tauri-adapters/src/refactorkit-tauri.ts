@@ -79,6 +79,7 @@ import type {
   JavaFormatterProfile,
   RollbackRefactorKitTransactionRequest,
   RollbackRefactorKitTransactionResult,
+  CSavedToolchain,
   SavedCSymbolApproval,
   SavedCSymbolRequest,
   SavedCSymbolResult,
@@ -3958,6 +3959,10 @@ export class TauriRefactorKitAdapter implements RefactorKitPort {
   private currentSavedSnapshotSymbolSearchResult:
     Readonly<SavedSnapshotSymbolSearchResult> | undefined;
   private savedSnapshotSearchSequence = 0;
+
+  detectSavedCToolchain(): Promise<Partial<CSavedToolchain>> {
+    return invokeTauri("detect_saved_c_toolchain");
+  }
 
   approveSavedCSymbolSession(approval: SavedCSymbolApproval): Promise<void> {
     return invokeTauri("approve_saved_c_symbol_session", { approval });

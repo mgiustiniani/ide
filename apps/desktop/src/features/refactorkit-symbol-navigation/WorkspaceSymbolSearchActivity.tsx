@@ -32,7 +32,20 @@ function SavedCSymbolSearch({ state, capabilities }: {
         if (state.canSubmit) void state.submit({ kind: "search", query: state.query });
       }}>
         <fieldset className="space-y-2">
-          <legend className="text-sm font-semibold">C toolchain</legend>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <legend className="text-sm font-semibold">C toolchain</legend>
+            {state.canDetectToolchain && (
+              <button
+                type="button"
+                className={button}
+                disabled={state.detectingToolchain || state.approving}
+                onClick={() => void state.detectToolchain()}
+              >
+                {state.detectingToolchain ? "Detecting…" : "Detect from PATH"}
+              </button>
+            )}
+          </div>
+          {state.detectStatus && <p role="status">{state.detectStatus}</p>}
           {(Object.keys(toolLabels) as (keyof CSavedToolchain)[]).map((key) => (
             <label key={key} className="block" htmlFor={`${ids}-${key}`}>
               {toolLabels[key]}

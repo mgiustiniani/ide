@@ -17,6 +17,7 @@ import type {
   RollbackRefactorKitTransactionRequest,
   RollbackRefactorKitTransactionResult,
   SavedSnapshotDefinitionRequest,
+  CSavedToolchain,
   SavedCSymbolApproval,
   SavedCSymbolRequest,
   SavedCSymbolResult,
@@ -55,6 +56,7 @@ export class RefactorRollbackNotStartedError extends Error {
 
 /** Provider-neutral boundary. Adapters alone translate these calls to an installed API. */
 export interface RefactorKitPort {
+  detectSavedCToolchain?(): Promise<Partial<CSavedToolchain>>;
   approveSavedCSymbolSession?(approval: SavedCSymbolApproval): Promise<void>;
   withdrawSavedCSymbolSession?(approvalId: string): Promise<void>;
   querySavedCSymbols?(request: SavedCSymbolRequest): Promise<SavedCSymbolResult>;
