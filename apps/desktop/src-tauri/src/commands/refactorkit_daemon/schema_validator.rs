@@ -23,6 +23,8 @@ pub(super) const JAVA_GRADLE_SYNC_SCHEMA_JSON: &str =
     include_str!("schemas/api-0.2-java-gradle-sync-schema.json");
 pub(super) const JAVA_DECLARED_PROJECT_SCHEMA_JSON: &str =
     include_str!("schemas/java-declared-project-v1-schema.json");
+pub(super) const PROJECT_CONTEXT_REQUEST_SCHEMA_JSON: &str =
+    include_str!("schemas/api-0.2-project-context-request-schema.json");
 #[cfg(test)]
 pub(super) const JAVA_CONTEXT_AUTHORITY_SCHEMA_JSON: &str =
     include_str!("schemas/api-0.2-java-context-authority-schema.json");
@@ -65,6 +67,10 @@ pub(super) fn validate_java_gradle_sync_result(instance: &Value) -> Result<(), S
 
 pub(crate) fn validate_java_declared_project(instance: &Value) -> Result<(), SchemaError> {
     validate_embedded(JAVA_DECLARED_PROJECT_SCHEMA_JSON, None, instance)
+}
+
+pub(super) fn validate_project_context_request(instance: &Value) -> Result<(), SchemaError> {
+    validate_embedded(PROJECT_CONTEXT_REQUEST_SCHEMA_JSON, None, instance)
 }
 
 #[cfg(test)]
@@ -585,5 +591,33 @@ mod tests {
         dup_roots["modules"][0]["sourceSets"][0]["sourceRoots"] =
             json!(["src/main/java", "src/main/java"]);
         assert!(validate_java_declared_project(&dup_roots).is_err());
+    }
+
+    #[test]
+    fn validates_project_context_request_schema() {
+        let valid = json!({
+            "expectedSnapshotHash": "a".repeat(64),
+            "sdkHome": "/usr/lib/jvm/java-21",
+            "includeGradleKotlinSourceOwnership": true,
+            "includeGradleKotlinBuildScripts": true,
+            "includeGradleKotlinBuildScriptDependencies": true,
+            "includeGradleKotlinSettingsNavigation": true,
+            "includeGradleKotlinIncludedBuildNavigation": true
+        });
+        assert!(validate_project_context_request(&valid).is_ok());
+
+        let mut bad_both_selectors = valid.clone();
+        bad_both_selectors["moduleId"] = json!("app");
+        bad_both_selectors["sourceSetId"] = json!("main");
+        bad_both_selectors["sourceSetKind"] = json!("main");
+        assert!(validate_project_context_request(&bad_both_selectors).is_err());
+
+        let mut missing_module = valid.clone();
+        missing_module["providerId"] = json!("gradle-effective-v1");
+        assert!(validate_project_context_request(&missing_module).is_err());
+
+        let mut extra_field = valid.clone();
+        extra_field["unexpected"] = json!(true);
+        assert!(validate_project_context_request(&extra_field).is_err());
     }
 }
