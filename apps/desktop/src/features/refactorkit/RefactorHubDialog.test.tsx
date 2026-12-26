@@ -1,0 +1,136 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import {
+  RefactorHubDialog,
+  detectRefactorHubLanguage,
+  type RefactorHubProps,
+} from "./RefactorHubDialog";
+
+function makeProps(overrides: Partial<RefactorHubProps> = {}): RefactorHubProps {
+  return {
+    activeFilePath: "src/main.c",
+    activeLanguage: "c",
+    engine: {
+      available: true,
+      checking: false,
+      version: "0.7.0",
+      apiVersion: "0.2",
+      error: null,
+    },
+    java: {
+      previewCount: 0,
+      applyCount: 0,
+      canOpenDialog: true,
+      onOpenDialog: vi.fn(),
+      canCleanupFile: false,
+      onCleanupFile: vi.fn(),
+      canReopenApplied: false,
+      onReopenApplied: vi.fn(),
+      onOpenProjectModel: vi.fn(),
+    },
+    kotlin: {
+      actions: [],
+      statusNote: "Open a .kt file to review Kotlin refactoring actions.",
+    },
+    c: {
+      previewAdvertised: false,
+      toolchainApproved: false,
+      fileIsCSource: true,
+      fileDirty: false,
+      canRenameAtCursor: false,
+      onRenameAtCursor: vi.fn(),
+      canUndoLastRename: false,
+      onUndoLastRename: vi.fn(),
+      canConfigureToolchain: false,
+      onConfigureToolchain: vi.fn(),
+    },
+    onOpenSettings: vi.fn(),
+    onOpenCommandPalette: vi.fn(),
+    onClose: vi.fn(),
+    ...overrides,
+  };
+}
+
+describe("detectRefactorHubLanguage", () => {
+  it("maps source extensions to the expected refactoring group", () => {
+    expect(detectRefactorHubLanguage("src/App.java")).toBe("java");
+    expect(detectRefactorHubLanguage("src/Main.kt")).toBe("kotlin");
+    expect(detectRefactorHubLanguage("build.gradle.kts")).toBe("kotlin");
+    expect(detectRefactorHubLanguage("src/affine4_tiled.c")).toBe("c");
+    expect(detectRefactorHubLanguage("src/artifact_sha256.h")).toBe("c");
+    expect(detectRefactorHubLanguage("src/index.tsx")).toBe("typescript");
+    expect(detectRefactorHubLanguage("docs/arc42/arc42-template.adoc")).toBe("other");
+    expect(detectRefactorHubLanguage(null)).toBe("other");
+  });
+});
+
+describe("RefactorHubDialog", () => {
+  it("orders the active file language first and explains unavailable C capabilities honestly", () => {
+    const props = makeProps();
+    render(<RefactorHubDialog {...props} />);
+
+    const headings = screen.getAllByRole("heading", { level: 3 });
+    expect(headings[0]?.textContent).toContain("C / C++");
+    expect(headings[0]?.textContent).toContain("Active file");
+    expect(screen.getByText(/RefactorKit 0\.7\.0 \(API 0\.2\)/)).toBeDefined();
+    expect(screen.getByText(/does not advertise c\.preview/)).toBeDefined();
+  });
+
+  it("launches the Java Refactor dialog and closes the hub", () => {
+    const onOpenDialog = vi.fn();
+    const onClose = vi.fn();
+    const props = makeProps({
+      activeFilePath: "src/main/java/example/A.java",
+      activeLanguage: "java",
+      java: {
+        previewCount: 12,
+        applyCount: 8,
+        canOpenDialog: true,
+        onOpenDialog,
+        canCleanupFile: false,
+        onCleanupFile: vi.fn(),
+        canReopenApplied: false,
+        onReopenApplied: vi.fn(),
+        onOpenProjectModel: vi.fn(),
+      },
+      onClose,
+    });
+    render(<RefactorHubDialog {...props} />);
+
+    const runButtons = screen.getAllByRole("button", { name: "Run" });
+    fireEvent.click(runButtons[0]!);
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(onOpenDialog).toHaveBeenCalledOnce();
+  });
+
+  it("lets the user jump directly to C toolchain configuration when advertised", () => {
+    const onConfigureToolchain = vi.fn();
+    const onClose = vi.fn();
+    render(
+      <RefactorHubDialog
+        {...makeProps({
+          c: {
+            previewAdvertised: true,
+            toolchainApproved: false,
+            fileIsCSource: true,
+            fileDirty: false,
+            canRenameAtCursor: false,
+            onRenameAtCursor: vi.fn(),
+            canUndoLastRename: false,
+            onUndoLastRename: vi.fn(),
+            canConfigureToolchain: true,
+            onConfigureToolchain,
+          },
+          onClose,
+        })}
+      />,
+    );
+
+    const configureRow = screen.getByText("Configure C Toolchain…").closest("li");
+    const button = configureRow?.querySelector("button");
+    expect(button?.disabled).toBe(false);
+    fireEvent.click(button!);
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(onConfigureToolchain).toHaveBeenCalledOnce();
+  });
+});

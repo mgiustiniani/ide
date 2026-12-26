@@ -15,7 +15,7 @@ interface Props {
   openSettings(): void;
   openSearch(): void;
   openCommands(): void;
-  openJavaRefactoring?: () => void;
+  openRefactoring?: () => void;
   history: {
     canGoBack: boolean;
     canGoForward: boolean;
@@ -71,9 +71,15 @@ export function DesktopWorkbenchHeader(props: Props) {
             onClick={props.openFolder} disabled={!props.openFolder}>
             <span className="inline-flex items-center gap-1.5"><Icon type="folder-open" size={13} />Open Folder…</span>
           </Button>}
-          {props.openJavaRefactoring && (
-            <Button type="button" variant="ghost" size="sm" onClick={props.openJavaRefactoring}>
-              <span className="inline-flex items-center gap-1.5"><Icon type="wrench" size={13} />Java Refactor</span>
+          {props.openRefactoring && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              title="Open refactoring actions for the active language and RefactorKit status"
+              onClick={props.openRefactoring}
+            >
+              <span className="inline-flex items-center gap-1.5"><Icon type="wrench" size={13} />Refactor</span>
             </Button>
           )}
           <Button
