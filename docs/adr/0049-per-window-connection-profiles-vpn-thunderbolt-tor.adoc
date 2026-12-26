@@ -89,7 +89,8 @@ provider-neutral port (`ConnectionProfilePort`) in `@ide/web-core`:
     `packages/tauri-adapters/src/connection-profile-tauri.ts`.
   - **Settings → IDE → Connections** panel (`ConnectionProfilesSettings.tsx`)
     for probing transports, creating/removing profiles, and assigning a profile
-    to the current window.
+    to the current window, plus a clickable per-window connection status badge
+    in the status bar.
   - Unit tests verifying fail-closed defaults, Tor DNS/mDNS leak refusal,
     `.onion` host validation, VPN/Thunderbolt validation, atomic persistence,
     and Settings UI interactions.
@@ -98,7 +99,7 @@ provider-neutral port (`ConnectionProfilePort`) in `@ide/web-core`:
     Extension) and Windows.
   - Actual OS route binding, Tor SOCKS5 (`socks5h`) HTTP/WebSocket/peer dialing
     with circuit isolation, and mTLS peer transport over Thunderbolt/VPN/Tor.
-  - Per-window status bar badge and multi-window profile launch selector.
+  - Multi-window profile launch selector.
 * No OS routing table, VPN credential, or Tor daemon configuration is mutated
   automatically, and no fallback route is substituted for an unavailable
   dedicated transport.
