@@ -111,6 +111,8 @@ fn refresh(active: &mut Active, context: &ProjectContext) -> Result<Option<u64>,
         REQUEST_TIMEOUT,
     )
     .map_err(|_| "RefactorKit could not refresh the Java workspace.")?;
+    super::schema_validator::validate_workspace_refresh_response(&result)
+        .map_err(|_| "RefactorKit did not confirm the saved Java snapshot.".to_string())?;
     if result["snapshotHash"] != context.snapshot_hash {
         return Ok(None);
     }

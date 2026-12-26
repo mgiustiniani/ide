@@ -15,6 +15,14 @@ const SAFE_RELATIVE_POSIX_PATH_PATTERN: &str =
 
 pub(super) const KOTLIN_SYMBOLS_SCHEMA_JSON: &str =
     include_str!("schemas/api-0.2-kotlin-symbols-schema.json");
+pub(super) const WORKSPACE_REFRESH_SCHEMA_JSON: &str =
+    include_str!("schemas/api-0.2-workspace-refresh-schema.json");
+#[cfg(test)]
+pub(super) const JAVA_CONTEXT_AUTHORITY_SCHEMA_JSON: &str =
+    include_str!("schemas/api-0.2-java-context-authority-schema.json");
+#[cfg(test)]
+pub(super) const DIAGNOSTICS_V2_SCHEMA_JSON: &str =
+    include_str!("schemas/api-0.2-diagnostics-v2-schema.json");
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct SchemaError {
@@ -28,16 +36,50 @@ impl std::fmt::Display for SchemaError {
     }
 }
 
+#[cfg(test)]
 pub(super) fn validate_against_schema(root_schema: &Value, instance: &Value) -> Result<(), SchemaError> {
     validate_node(root_schema, root_schema, instance, "$")
 }
 
 pub(super) fn validate_kotlin_symbols_response(instance: &Value) -> Result<(), SchemaError> {
-    let schema: Value = serde_json::from_str(KOTLIN_SYMBOLS_SCHEMA_JSON).map_err(|err| SchemaError {
+    validate_embedded(KOTLIN_SYMBOLS_SCHEMA_JSON, None, instance)
+}
+
+pub(super) fn validate_workspace_refresh_response(instance: &Value) -> Result<(), SchemaError> {
+    validate_embedded(WORKSPACE_REFRESH_SCHEMA_JSON, None, instance)
+}
+
+#[cfg(test)]
+pub(super) fn validate_java_context_authority(instance: &Value) -> Result<(), SchemaError> {
+    validate_embedded(JAVA_CONTEXT_AUTHORITY_SCHEMA_JSON, None, instance)
+}
+
+#[cfg(test)]
+pub(super) fn validate_diagnostics_v2_request(instance: &Value) -> Result<(), SchemaError> {
+    validate_embedded(DIAGNOSTICS_V2_SCHEMA_JSON, Some("request"), instance)
+}
+
+#[cfg(test)]
+pub(super) fn validate_diagnostics_v2_response(instance: &Value) -> Result<(), SchemaError> {
+    validate_embedded(DIAGNOSTICS_V2_SCHEMA_JSON, Some("response"), instance)
+}
+
+fn validate_embedded(
+    schema_json: &str,
+    def_name: Option<&str>,
+    instance: &Value,
+) -> Result<(), SchemaError> {
+    let root: Value = serde_json::from_str(schema_json).map_err(|err| SchemaError {
         path: "$".into(),
-        message: format!("failed to parse embedded kotlin-symbols schema: {err}"),
+        message: format!("failed to parse embedded schema: {err}"),
     })?;
-    validate_against_schema(&schema, instance)
+    let target = match def_name {
+        Some(name) => root
+            .pointer(&format!("/$defs/{name}"))
+            .ok_or_else(|| err("$", format!("missing $defs/{name} in embedded schema")))?,
+        None => &root,
+    };
+    validate_node(&root, target, instance, "$")
 }
 
 fn err(path: &str, message: impl Into<String>) -> SchemaError {
@@ -367,5 +409,80 @@ mod tests {
         too_many["symbols"] = Value::Array(vec![sym; 201]);
         let err = validate_kotlin_symbols_response(&too_many).unwrap_err();
         assert!(err.message.contains("maxItems 200"));
+    }
+
+    #[test]
+    fn validates_workspace_refresh_and_context_authority_schemas() {
+        let valid_refresh = json!({
+            "status": "ready",
+            "snapshotHash": "a".repeat(64),
+            "generation": 1,
+            "invalidatedProviders": ["java"],
+            "stoppedSemanticLanguages": []
+        });
+        assert!(validate_workspace_refresh_response(&valid_refresh).is_ok());
+
+        let mut bad_refresh = valid_refresh.clone();
+        bad_refresh["generation"] = json!(0);
+        assert!(validate_workspace_refresh_response(&bad_refresh).is_err());
+
+        let mut dup_refresh = valid_refresh.clone();
+        dup_refresh["invalidatedProviders"] = json!(["java", "java"]);
+        assert!(validate_workspace_refresh_response(&dup_refresh).is_err());
+
+        let valid_ctx = json!({
+            "sdkHome": "/usr/lib/jvm/java-21",
+            "expectedContextHash": "b".repeat(64),
+            "contextSchemaVersion": "java-project-context-v7"
+        });
+        assert!(validate_java_context_authority(&valid_ctx).is_ok());
+
+        let mut bad_ctx = valid_ctx.clone();
+        bad_ctx["contextSchemaVersion"] = json!("java-project-context-v99");
+        assert!(validate_java_context_authority(&bad_ctx).is_err());
+    }
+
+    #[test]
+    fn validates_diagnostics_v2_request_and_response_defs() {
+        let req = json!({
+            "requestId": "req-1",
+            "languageId": "typescript",
+            "expectedSnapshotHash": "a".repeat(64),
+            "semanticLease": "semantic-00000000-0000-0000-0000-000000000001",
+            "sourceAuthority": { "kind": "saved-disk" }
+        });
+        assert!(validate_diagnostics_v2_request(&req).is_ok());
+
+        let mut bad_req = req.clone();
+        bad_req["languageId"] = json!("python");
+        assert!(validate_diagnostics_v2_request(&bad_req).is_err());
+
+        let resp = json!({
+            "schemaVersion": 2,
+            "requestId": "req-1",
+            "languageId": "typescript",
+            "status": "ready",
+            "provider": {},
+            "backend": "typescript-compiler-exact-v1",
+            "semanticLease": "semantic-00000000-0000-0000-0000-000000000001",
+            "projectSnapshotHash": "a".repeat(64),
+            "providerSnapshotHash": "b".repeat(64),
+            "sourceAuthority": { "kind": "saved-disk" },
+            "rangeEncoding": "utf-16",
+            "rangeCapability": "exact-utf16-or-explicit-partial",
+            "runtime": {},
+            "compilerAttestation": null,
+            "failure": null,
+            "diagnostics": [],
+            "diagnosticsTotal": 0,
+            "diagnosticsReturned": 0,
+            "truncated": false,
+            "responseBytes": 128
+        });
+        assert!(validate_diagnostics_v2_response(&resp).is_ok());
+
+        let mut bad_resp = resp.clone();
+        bad_resp["responseBytes"] = json!(0);
+        assert!(validate_diagnostics_v2_response(&bad_resp).is_err());
     }
 }
