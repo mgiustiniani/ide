@@ -164,4 +164,85 @@ describe("RefactorHubDialog", () => {
     expect(screen.getByText("MEDIUM")).toBeDefined();
     expect(onListRefactorings).toHaveBeenCalledOnce();
   });
+
+  it("previews organizeImports read-only and keeps Apply disabled", async () => {
+    const onPreviewOrganizeImports = vi.fn().mockResolvedValue({
+      planId: "plan-1",
+      operation: "organizeImports",
+      status: "PREVIEW",
+      summary: "Organize imports in src/app.ts using RemoveUnused",
+      riskLevel: "LOW",
+      evidence: "COMPILER_PROVEN",
+      affectedFiles: ["src/app.ts"],
+      renderedDiff: "--- a/src/app.ts\n+++ b/src/app.ts\n-import unused from './unused';\n",
+      diffTruncated: false,
+      snapshotHash: "a".repeat(64),
+      semanticLease: "semantic-00000000-0000-4000-8000-000000000001",
+      applySupported: false,
+    });
+    render(
+      <RefactorHubDialog
+        {...makeProps({
+          activeFilePath: "src/app.ts",
+          activeLanguage: "typescript",
+          typescript: {
+            onOpenSymbolSearch: vi.fn(),
+            canCheckDiagnostics: true,
+            onCheckDiagnostics: vi.fn(),
+            onPreviewOrganizeImports,
+          },
+        })}
+      />,
+    );
+
+    const select = screen.getByLabelText("Organize mode:") as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: "RemoveUnused" } });
+    const row = screen.getByText("Preview Organize Imports (Read-Only)").closest("li");
+    fireEvent.click(row!.querySelector("button")!);
+
+    await screen.findByText(/organizeImports — PREVIEW/);
+    expect(onPreviewOrganizeImports).toHaveBeenCalledWith("RemoveUnused");
+    expect(screen.getByText(/Affected files: src\/app\.ts/)).toBeDefined();
+    expect(screen.getByText(/-import unused from/)).toBeDefined();
+    const applyButton = screen.getByRole("button", { name: "Apply (unavailable)" }) as HTMLButtonElement;
+    expect(applyButton.disabled).toBe(true);
+  });
+
+  it("surfaces refused organizeImports previews with their refusalCode", async () => {
+    const onPreviewOrganizeImports = vi.fn().mockResolvedValue({
+      planId: "plan-2",
+      operation: "organizeImports",
+      status: "REFUSED",
+      summary: "No compiler import changes",
+      riskLevel: "HIGH",
+      evidence: "LANGUAGE_SERVER",
+      affectedFiles: [],
+      renderedDiff: "",
+      diffTruncated: false,
+      snapshotHash: "a".repeat(64),
+      semanticLease: "semantic-00000000-0000-4000-8000-000000000001",
+      applySupported: false,
+      refusalCode: "typescript.organizeImportsNoChange",
+    });
+    render(
+      <RefactorHubDialog
+        {...makeProps({
+          activeFilePath: "src/app.ts",
+          activeLanguage: "typescript",
+          typescript: {
+            onOpenSymbolSearch: vi.fn(),
+            canCheckDiagnostics: true,
+            onCheckDiagnostics: vi.fn(),
+            onPreviewOrganizeImports,
+          },
+        })}
+      />,
+    );
+
+    const row = screen.getByText("Preview Organize Imports (Read-Only)").closest("li");
+    fireEvent.click(row!.querySelector("button")!);
+
+    await screen.findByText(/organizeImports — REFUSED \(typescript\.organizeImportsNoChange\)/);
+    expect(screen.getByText("No compiler import changes")).toBeDefined();
+  });
 });

@@ -6912,31 +6912,69 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
             canConfigureToolchain: supportsSavedCSymbolOperation(refactorKitStatus.capabilities, "search"),
             onConfigureToolchain: showSavedCSearch,
           }}
-          typescript={{
-            onOpenSymbolSearch: () => {
-              setShowCSearch(false);
-              revealWorkbenchPanel("leftSidebar");
-              setActiveActivity("search");
-            },
-            canCheckDiagnostics: Boolean(
+          typescript={(() => {
+            const isTsOrJs = Boolean(
+              activeFilePath && /\.(?:ts|tsx|js|jsx|mjs|cjs)$/i.test(activeFilePath),
+            );
+            const activeTsLang =
+              activeFilePath && /\.(?:js|jsx|mjs|cjs)$/i.test(activeFilePath)
+                ? "javascript"
+                : "typescript";
+            const activeTabDirty = Boolean(
               activeFilePath &&
-              /\.(?:ts|tsx|js|jsx|mjs|cjs)$/i.test(activeFilePath) &&
-              !libraryDocument &&
-              !workspace.isLoading,
-            ),
-            onCheckDiagnostics: () => {
-              void refactorKitDiagnostics.request();
-            },
-            onListRefactorings:
-              activeFilePath &&
-              /\.(?:ts|tsx|js|jsx|mjs|cjs)$/i.test(activeFilePath) &&
-              refactorKitAdapter.listTypeScriptRefactorings
-                ? () =>
-                    refactorKitAdapter.listTypeScriptRefactorings!(
-                      /\.(?:js|jsx|mjs|cjs)$/i.test(activeFilePath) ? "javascript" : "typescript",
-                    )
-                : undefined,
-          }}
+                editorState.tabs.some((tab) => tab.filePath === activeFilePath && tab.isDirty),
+            );
+            const accepted = refactorKitSymbolNavigation.acceptedSession;
+            const matchingSession =
+              accepted && accepted.languageId === activeTsLang ? accepted : null;
+            const canPreviewOrganizeImports = Boolean(
+              isTsOrJs &&
+                activeFilePath &&
+                !libraryDocument &&
+                !activeTabDirty &&
+                matchingSession &&
+                refactorKitAdapter.previewTypeScriptRefactoring,
+            );
+            const organizeImportsDisabledReason = !isTsOrJs
+              ? "Open a saved TypeScript or JavaScript file first."
+              : activeTabDirty
+                ? "Save the active file before previewing organizeImports."
+                : !matchingSession
+                  ? `Start a ${activeTsLang} semantic session in Search first.`
+                  : "The active RefactorKit adapter does not expose previewTypeScriptRefactoring.";
+            return {
+              onOpenSymbolSearch: () => {
+                setShowCSearch(false);
+                revealWorkbenchPanel("leftSidebar");
+                setActiveActivity("search");
+              },
+              canCheckDiagnostics: Boolean(
+                isTsOrJs && !libraryDocument && !workspace.isLoading,
+              ),
+              onCheckDiagnostics: () => {
+                void refactorKitDiagnostics.request();
+              },
+              onListRefactorings:
+                isTsOrJs && refactorKitAdapter.listTypeScriptRefactorings
+                  ? () => refactorKitAdapter.listTypeScriptRefactorings!(activeTsLang)
+                  : undefined,
+              onPreviewOrganizeImports:
+                canPreviewOrganizeImports && activeFilePath && matchingSession
+                  ? (mode) =>
+                      refactorKitAdapter.previewTypeScriptRefactoring!({
+                        languageId: activeTsLang,
+                        operation: "organizeImports",
+                        arguments: { file: activeFilePath, mode },
+                        expectedSnapshotHash: matchingSession.startSnapshotHash.replace(
+                          /^sha256:/,
+                          "",
+                        ),
+                        semanticLease: matchingSession.semanticLease,
+                      })
+                  : undefined,
+              organizeImportsDisabledReason,
+            };
+          })()}
           onOpenSettings={handleOpenSettings}
           onOpenCommandPalette={() => setCommandPaletteOpen(true)}
           onClose={() => setRefactorHubOpen(false)}
