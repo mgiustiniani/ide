@@ -1,5 +1,8 @@
 import { useId, useState, type ReactNode } from "react";
-import type { TypeScriptRefactoringDescriptor } from "@ide/contracts";
+import type {
+  TypeScriptRefactoringDescriptor,
+  TypeScriptRefactoringPreviewResult,
+} from "@ide/contracts";
 import { Button, Icon, ModalDialog } from "@ide/ui";
 
 export type RefactorHubLanguage = "java" | "kotlin" | "c" | "typescript" | "other";
@@ -55,6 +58,10 @@ export interface RefactorHubProps {
     canCheckDiagnostics: boolean;
     onCheckDiagnostics(): void;
     onListRefactorings?: () => Promise<readonly TypeScriptRefactoringDescriptor[]>;
+    onPreviewOrganizeImports?: (
+      mode: "All" | "SortAndCombine" | "RemoveUnused",
+    ) => Promise<TypeScriptRefactoringPreviewResult>;
+    organizeImportsDisabledReason?: string;
   };
   onOpenSettings(): void;
   onOpenCommandPalette(): void;
@@ -132,6 +139,29 @@ export function RefactorHubDialog(props: RefactorHubProps) {
   const [tsCatalogue, setTsCatalogue] = useState<readonly TypeScriptRefactoringDescriptor[] | null>(null);
   const [tsCatalogueError, setTsCatalogueError] = useState<string | null>(null);
   const [loadingTsCatalogue, setLoadingTsCatalogue] = useState(false);
+  const [tsOrganizeMode, setTsOrganizeMode] = useState<"All" | "SortAndCombine" | "RemoveUnused">("All");
+  const [tsPreview, setTsPreview] = useState<TypeScriptRefactoringPreviewResult | null>(null);
+  const [tsPreviewError, setTsPreviewError] = useState<string | null>(null);
+  const [loadingTsPreview, setLoadingTsPreview] = useState(false);
+
+  const handlePreviewTsOrganizeImports = async () => {
+    if (!typescript.onPreviewOrganizeImports) return;
+    setLoadingTsPreview(true);
+    setTsPreviewError(null);
+    setTsPreview(null);
+    try {
+      const plan = await typescript.onPreviewOrganizeImports(tsOrganizeMode);
+      setTsPreview(plan);
+    } catch (reason) {
+      setTsPreviewError(
+        reason instanceof Error
+          ? reason.message.replace(/^\[tauri:[^\]]+\]\s*/, "")
+          : "Could not preview organizeImports. Ensure a matching saved-snapshot semantic session is active.",
+      );
+    } finally {
+      setLoadingTsPreview(false);
+    }
+  };
 
   const handleInspectTsRefactorings = async () => {
     if (!typescript.onListRefactorings) return;
@@ -364,8 +394,85 @@ export function RefactorHubDialog(props: RefactorHubProps) {
               )}
             </li>
           ) : null}
+          <ActionRow
+            id="hub-ts-organize-imports-preview"
+            label={
+              loadingTsPreview
+                ? "Previewing Organize Imports…"
+                : "Preview Organize Imports (Read-Only)"
+            }
+            detail={
+              typescript.onPreviewOrganizeImports
+                ? `Run a lease-bound refactor.preview (mode: ${tsOrganizeMode}) without modifying workspace files.`
+                : typescript.organizeImportsDisabledReason ??
+                  "Open a saved TypeScript/JavaScript file with an active semantic session to preview organizeImports."
+            }
+            available={Boolean(typescript.onPreviewOrganizeImports) && !loadingTsPreview}
+            onRun={() => {
+              void handlePreviewTsOrganizeImports();
+            }}
+          />
+          {typescript.onPreviewOrganizeImports ? (
+            <li className="flex flex-wrap items-center gap-2 rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+              <label htmlFor={`${titleId}-ts-organize-mode`}>Organize mode:</label>
+              <select
+                id={`${titleId}-ts-organize-mode`}
+                value={tsOrganizeMode}
+                onChange={(event) =>
+                  setTsOrganizeMode(
+                    event.target.value as "All" | "SortAndCombine" | "RemoveUnused",
+                  )
+                }
+                className="rounded border border-[var(--border-default)] bg-[var(--surface-header)] px-2 py-1 text-xs text-[var(--text-primary)]"
+              >
+                <option value="All">All</option>
+                <option value="SortAndCombine">SortAndCombine</option>
+                <option value="RemoveUnused">RemoveUnused</option>
+              </select>
+            </li>
+          ) : null}
+          {tsPreviewError ? (
+            <li role="alert" className="rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-red-400">
+              {tsPreviewError}
+            </li>
+          ) : null}
+          {tsPreview ? (
+            <li className="space-y-2 rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-primary)]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-medium">
+                  {tsPreview.operation} — {tsPreview.status}
+                  {tsPreview.refusalCode ? ` (${tsPreview.refusalCode})` : ""}
+                </span>
+                <span className="rounded border border-[var(--border-default)] px-1.5 py-0.5 text-[10px] uppercase text-[var(--text-secondary)]">
+                  {tsPreview.riskLevel} · {tsPreview.evidence}
+                </span>
+              </div>
+              <p className="text-[var(--text-secondary)]">{tsPreview.summary}</p>
+              {tsPreview.affectedFiles.length > 0 ? (
+                <p className="text-[var(--text-secondary)]">
+                  Affected files: {tsPreview.affectedFiles.join(", ")}
+                </p>
+              ) : null}
+              {tsPreview.renderedDiff ? (
+                <pre className="max-h-48 overflow-auto rounded border border-[var(--border-default)] bg-[var(--surface-header)] p-2 font-mono text-[11px] leading-snug text-[var(--text-primary)]">
+                  {tsPreview.renderedDiff}
+                </pre>
+              ) : null}
+              {tsPreview.diffTruncated ? (
+                <p className="text-[var(--text-muted)]">Diff output was truncated by the provider.</p>
+              ) : null}
+              <div className="flex items-center justify-between gap-2 border-t border-[var(--border-default)] pt-2">
+                <span className="text-[var(--text-muted)]">
+                  Read-only preview — Apply is not enabled for TypeScript/JavaScript yet.
+                </span>
+                <Button type="button" size="sm" variant="secondary" disabled>
+                  Apply (unavailable)
+                </Button>
+              </div>
+            </li>
+          ) : null}
           <li className="rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-secondary)]">
-            Guided TypeScript/JavaScript refactoring preview/apply review is not wired into this desktop workbench yet.
+            Guided Apply/Undo review for TypeScript/JavaScript refactorings is not wired into this desktop workbench yet.
           </li>
         </ul>
       ),
