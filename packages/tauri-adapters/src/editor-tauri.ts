@@ -37,6 +37,22 @@ const EXTENSION_LANG_MAP: Record<string, Language> = {
   yml: "yaml",
   toml: "toml",
   sh: "shell",
+  c: "c",
+  h: "cpp",
+  cpp: "cpp",
+  hpp: "cpp",
+  cc: "cpp",
+  py: "python",
+  go: "go",
+  sql: "sql",
+  xml: "xml",
+  adoc: "asciidoc",
+  asciidoc: "asciidoc",
+  rst: "rst",
+  ini: "ini",
+  properties: "ini",
+  diff: "plaintext",
+  patch: "plaintext",
 };
 
 function detectLanguage(filePath: string): Language {

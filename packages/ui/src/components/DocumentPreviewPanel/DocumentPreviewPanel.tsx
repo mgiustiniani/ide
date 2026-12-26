@@ -25,11 +25,18 @@ type InlineNode =
   | { type: "em"; children: InlineNode[] }
   | { type: "link"; text: string; href: string; isSafe: boolean };
 
+type AdmonitionKind = "NOTE" | "TIP" | "IMPORTANT" | "WARNING" | "CAUTION";
+
 type DocumentBlock =
   | { type: "heading"; level: number; children: InlineNode[] }
   | { type: "paragraph"; children: InlineNode[] }
   | { type: "list"; ordered: boolean; items: InlineNode[][] }
-  | { type: "code"; language?: string; text: string };
+  | { type: "code"; language?: string; text: string }
+  | { type: "table"; title?: string; headers: InlineNode[][]; rows: InlineNode[][][] }
+  | { type: "admonition"; kind: AdmonitionKind; title?: string; blocks: DocumentBlock[] }
+  | { type: "quote"; title?: string; children: InlineNode[] }
+  | { type: "directive"; kind: "include" | "image"; target: string; label?: string }
+  | { type: "rule" };
 
 type InlineMode = "markdown" | "asciidoc";
 
@@ -177,6 +184,49 @@ function getSingleDelimitedCandidate(
   };
 }
 
+function getAsciiDocLinkCandidate(text: string, fromIndex: number): InlineCandidate | null {
+  const regex = /(?:(https?:\/\/[^\s\[\]]+)|(link|xref):([^\s\[\]]+))\[([^\]]*)\]/g;
+  regex.lastIndex = fromIndex;
+  const match = regex.exec(text);
+  if (!match) return null;
+
+  const fullUrl = match[1];
+  const directive = match[2];
+  const target = match[3];
+  const label = match[4];
+  const href = fullUrl ?? target ?? "";
+  const isExternal = Boolean(fullUrl) && isSafeHref(href);
+
+  return {
+    start: match.index,
+    end: match.index + match[0].length,
+    priority: 1,
+    node: {
+      type: "link",
+      text: label || (directive === "xref" ? target : href),
+      href,
+      isSafe: isExternal,
+    },
+  };
+}
+
+function getAsciiDocXrefCandidate(text: string, fromIndex: number): InlineCandidate | null {
+  const start = text.indexOf("<<", fromIndex);
+  if (start === -1) return null;
+  const end = text.indexOf(">>", start + 2);
+  if (end === -1 || end === start + 2) return null;
+  const body = text.slice(start + 2, end);
+  const comma = body.indexOf(",");
+  const target = (comma === -1 ? body : body.slice(0, comma)).trim();
+  const label = (comma === -1 ? target : body.slice(comma + 1)).trim();
+  return {
+    start,
+    end: end + 2,
+    priority: 1,
+    node: { type: "link", text: label || target, href: `#${target}`, isSafe: false },
+  };
+}
+
 function getNextInlineCandidate(
   text: string,
   fromIndex: number,
@@ -194,7 +244,13 @@ function getNextInlineCandidate(
       getSingleDelimitedCandidate(text, fromIndex, "_", "em", mode, depth, 3),
     );
   } else {
-    candidates.push(getSingleDelimitedCandidate(text, fromIndex, "*", "strong", mode, depth, 2));
+    candidates.push(
+      getAsciiDocLinkCandidate(text, fromIndex),
+      getAsciiDocXrefCandidate(text, fromIndex),
+      getDelimitedCandidate(text, fromIndex, "**", "strong", mode, depth, 2),
+      getSingleDelimitedCandidate(text, fromIndex, "*", "strong", mode, depth, 2),
+      getSingleDelimitedCandidate(text, fromIndex, "_", "em", mode, depth, 3),
+    );
   }
 
   return (
@@ -325,28 +381,99 @@ function isAsciiDocHeading(line: string): boolean {
   return /^={1,6}\s+/.test(line.trimStart());
 }
 
-function isAsciiDocSourceBlockStart(lines: string[], index: number): boolean {
-  const trimmed = lines[index].trim();
-  return (
-    trimmed === "----" ||
-    (/^\[source(?:,.+)?\]$/i.test(trimmed) && lines[index + 1]?.trim() === "----")
+function isAsciiDocAttribute(line: string): boolean {
+  return /^:[A-Za-z0-9_-]+!?:(?:\s.*)?$/.test(line.trim());
+}
+
+function isAsciiDocCommentLine(line: string): boolean {
+  const trimmed = line.trim();
+  return trimmed.startsWith("//") && !trimmed.startsWith("////");
+}
+
+function isAsciiDocBlockAttrLine(line: string): boolean {
+  const trimmed = line.trim();
+  return /^\[(?:cols|options|role|id|float|width|align|format|subs|caption|stem)[^\]]*\]$/i.test(
+    trimmed,
   );
 }
 
+function isAsciiDocAdmonitionLine(line: string): { kind: AdmonitionKind; text: string } | null {
+  const match = line.trim().match(/^(NOTE|TIP|IMPORTANT|WARNING|CAUTION):\s+(.+)$/);
+  return match ? { kind: match[1] as AdmonitionKind, text: match[2] } : null;
+}
+
+function isAsciiDocAdmonitionBlockStart(lines: string[], index: number): AdmonitionKind | null {
+  const match = lines[index].trim().match(/^\[(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]$/i);
+  if (match && lines[index + 1]?.trim() === "====") {
+    return match[1].toUpperCase() as AdmonitionKind;
+  }
+  return null;
+}
+
+function isAsciiDocSourceBlockStart(lines: string[], index: number): { language?: string } | null {
+  const trimmed = lines[index].trim();
+  if (trimmed === "----") return {};
+  const match = trimmed.match(/^\[source(?:\s*,\s*([^,\]]+))?[^\]]*\]$/i);
+  if (match && lines[index + 1]?.trim() === "----") {
+    return { language: match[1]?.trim() || undefined };
+  }
+  return null;
+}
+
+function isAsciiDocDirective(
+  line: string,
+): { kind: "include" | "image"; target: string; label?: string } | null {
+  const match = line.trim().match(/^(include|image)::([^\[]+)\[([^\]]*)\]$/);
+  if (!match) return null;
+  return {
+    kind: match[1] as "include" | "image",
+    target: match[2].trim(),
+    label: match[3].trim() || undefined,
+  };
+}
+
 function getAsciiDocListMatch(line: string): { ordered: boolean; text: string } | null {
-  const unordered = line.match(/^\s*[-*]\s+(.+)$/);
+  const unordered = line.match(/^\s*(?:\*+|-)\s+(.+)$/);
   if (unordered) return { ordered: false, text: unordered[1] };
 
-  const ordered = line.match(/^\s*(?:\.|\d+\.)\s+(.+)$/);
+  const ordered = line.match(/^\s*(?:\.+|\d+\.)\s+(.+)$/);
   if (ordered) return { ordered: true, text: ordered[1] };
 
   return null;
 }
 
+function parseAsciiDocTableCells(lines: string[]): string[] {
+  const cells: string[] = [];
+  for (const raw of lines) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    if (trimmed.startsWith("|")) {
+      const parts = trimmed.slice(1).split(/(?<!\\)\|/);
+      for (const part of parts) {
+        cells.push(part.trim());
+      }
+    } else if (cells.length > 0) {
+      cells[cells.length - 1] = `${cells[cells.length - 1]} ${trimmed}`;
+    }
+  }
+  return cells;
+}
+
 function isAsciiDocBlockStart(lines: string[], index: number): boolean {
+  const trimmed = lines[index].trim();
   return (
-    isAsciiDocSourceBlockStart(lines, index) ||
+    isAsciiDocSourceBlockStart(lines, index) !== null ||
+    isAsciiDocAdmonitionBlockStart(lines, index) !== null ||
+    isAsciiDocAdmonitionLine(lines[index]) !== null ||
     isAsciiDocHeading(lines[index]) ||
+    isAsciiDocAttribute(lines[index]) ||
+    isAsciiDocCommentLine(lines[index]) ||
+    isAsciiDocBlockAttrLine(lines[index]) ||
+    isAsciiDocDirective(lines[index]) !== null ||
+    trimmed === "////" ||
+    trimmed === "|===" ||
+    trimmed === "____" ||
+    trimmed === "'''" ||
     getAsciiDocListMatch(lines[index]) !== null
   );
 }
@@ -355,6 +482,7 @@ function parseAsciiDoc(content: string): DocumentBlock[] {
   const lines = normalizeContent(content).split("\n");
   const blocks: DocumentBlock[] = [];
   let index = 0;
+  let pendingTitle: string | undefined;
 
   while (index < lines.length) {
     const line = lines[index];
@@ -365,18 +493,128 @@ function parseAsciiDoc(content: string): DocumentBlock[] {
       continue;
     }
 
-    if (isAsciiDocSourceBlockStart(lines, index)) {
+    if (trimmed === "////") {
+      index += 1;
+      while (index < lines.length && lines[index].trim() !== "////") index += 1;
+      if (index < lines.length) index += 1;
+      continue;
+    }
+
+    if (isAsciiDocCommentLine(line) || isAsciiDocAttribute(line) || isAsciiDocBlockAttrLine(line)) {
+      index += 1;
+      continue;
+    }
+
+    if (/^\.[^.\s].*$/.test(trimmed)) {
+      pendingTitle = trimmed.slice(1).trim();
+      index += 1;
+      continue;
+    }
+
+    if (trimmed === "'''") {
+      blocks.push({ type: "rule" });
+      pendingTitle = undefined;
+      index += 1;
+      continue;
+    }
+
+    const directive = isAsciiDocDirective(line);
+    if (directive) {
+      blocks.push({ type: "directive", ...directive });
+      pendingTitle = undefined;
+      index += 1;
+      continue;
+    }
+
+    const sourceStart = isAsciiDocSourceBlockStart(lines, index);
+    if (sourceStart !== null) {
       if (trimmed !== "----") index += 1;
       index += 1;
-
       const codeLines: string[] = [];
       while (index < lines.length && lines[index].trim() !== "----") {
         codeLines.push(lines[index]);
         index += 1;
       }
-
       if (index < lines.length) index += 1;
-      blocks.push({ type: "code", text: codeLines.join("\n") });
+      blocks.push({ type: "code", language: sourceStart.language, text: codeLines.join("\n") });
+      pendingTitle = undefined;
+      continue;
+    }
+
+    const admonitionKind = isAsciiDocAdmonitionBlockStart(lines, index);
+    if (admonitionKind !== null) {
+      index += 2;
+      const bodyLines: string[] = [];
+      while (index < lines.length && lines[index].trim() !== "====") {
+        bodyLines.push(lines[index]);
+        index += 1;
+      }
+      if (index < lines.length) index += 1;
+      blocks.push({
+        type: "admonition",
+        kind: admonitionKind,
+        title: pendingTitle,
+        blocks: parseAsciiDoc(bodyLines.join("\n")),
+      });
+      pendingTitle = undefined;
+      continue;
+    }
+
+    const inlineAdmonition = isAsciiDocAdmonitionLine(line);
+    if (inlineAdmonition) {
+      blocks.push({
+        type: "admonition",
+        kind: inlineAdmonition.kind,
+        title: pendingTitle,
+        blocks: [{ type: "paragraph", children: parseInline(inlineAdmonition.text, "asciidoc") }],
+      });
+      pendingTitle = undefined;
+      index += 1;
+      continue;
+    }
+
+    if (trimmed === "____") {
+      index += 1;
+      const quoteLines: string[] = [];
+      while (index < lines.length && lines[index].trim() !== "____") {
+        quoteLines.push(lines[index].trim());
+        index += 1;
+      }
+      if (index < lines.length) index += 1;
+      blocks.push({
+        type: "quote",
+        title: pendingTitle,
+        children: parseInline(quoteLines.filter(Boolean).join(" "), "asciidoc"),
+      });
+      pendingTitle = undefined;
+      continue;
+    }
+
+    if (trimmed === "|===") {
+      index += 1;
+      const rawGroups: string[][] = [];
+      let currentGroup: string[] = [];
+      while (index < lines.length && lines[index].trim() !== "|===") {
+        if (!lines[index].trim()) {
+          if (currentGroup.length > 0) {
+            rawGroups.push(currentGroup);
+            currentGroup = [];
+          }
+        } else {
+          currentGroup.push(lines[index]);
+        }
+        index += 1;
+      }
+      if (currentGroup.length > 0) rawGroups.push(currentGroup);
+      if (index < lines.length) index += 1;
+
+      const parsedRows = rawGroups.map((group) =>
+        parseAsciiDocTableCells(group).map((cell) => parseInline(cell, "asciidoc")),
+      );
+      const headers = parsedRows[0] ?? [];
+      const rows = parsedRows.slice(1);
+      blocks.push({ type: "table", title: pendingTitle, headers, rows });
+      pendingTitle = undefined;
       continue;
     }
 
@@ -387,6 +625,7 @@ function parseAsciiDoc(content: string): DocumentBlock[] {
         level: heading[1].length,
         children: parseInline(heading[2].trim(), "asciidoc"),
       });
+      pendingTitle = undefined;
       index += 1;
       continue;
     }
@@ -404,6 +643,7 @@ function parseAsciiDoc(content: string): DocumentBlock[] {
       }
 
       blocks.push({ type: "list", ordered, items });
+      pendingTitle = undefined;
       continue;
     }
 
@@ -414,6 +654,7 @@ function parseAsciiDoc(content: string): DocumentBlock[] {
     }
 
     blocks.push({ type: "paragraph", children: parseInline(paragraphLines.join(" "), "asciidoc") });
+    pendingTitle = undefined;
   }
 
   return blocks;
@@ -493,7 +734,7 @@ function renderInline(nodes: InlineNode[], keyPrefix: string): ReactNode[] {
       return (
         <code
           key={key}
-          className="rounded bg-black/30 px-1 py-0.5 font-mono text-[0.92em] text-amber-100"
+          className="rounded border border-[var(--border-default)] bg-[var(--surface-panel)] px-1.5 py-0.5 font-mono text-[0.9em] text-[var(--text-primary)]"
         >
           {node.text}
         </code>
@@ -538,6 +779,14 @@ function renderInline(nodes: InlineNode[], keyPrefix: string): ReactNode[] {
   });
 }
 
+const admonitionStyles: Record<AdmonitionKind, string> = {
+  NOTE: "border-l-[#3574f0] bg-[var(--surface-panel)]",
+  TIP: "border-l-[#57965c] bg-[var(--surface-panel)]",
+  IMPORTANT: "border-l-[#a571e6] bg-[var(--surface-panel)]",
+  WARNING: "border-l-[#f2c55c] bg-[var(--surface-panel)]",
+  CAUTION: "border-l-[#db5c5c] bg-[var(--surface-panel)]",
+};
+
 function renderBlock(block: DocumentBlock, index: number): ReactNode {
   if (block.type === "heading") {
     const level = Math.min(Math.max(block.level, 1), 6);
@@ -546,7 +795,7 @@ function renderBlock(block: DocumentBlock, index: number): ReactNode {
     return (
       <HeadingTag
         key={`heading-${index}`}
-        className={`${headingClassNames[level]} mt-5 first:mt-0`}
+        className={`${headingClassNames[level]} mt-5 first:mt-0 ${level <= 2 ? "border-b border-[var(--border-default)] pb-1.5" : ""}`}
       >
         {renderInline(block.children, `heading-${index}`)}
       </HeadingTag>
@@ -558,6 +807,100 @@ function renderBlock(block: DocumentBlock, index: number): ReactNode {
       <p key={`paragraph-${index}`} className="leading-7 text-[var(--text-primary)]">
         {renderInline(block.children, `paragraph-${index}`)}
       </p>
+    );
+  }
+
+  if (block.type === "rule") {
+    return <hr key={`rule-${index}`} className="my-2 border-[var(--border-default)]" />;
+  }
+
+  if (block.type === "directive") {
+    return (
+      <div
+        key={`directive-${index}`}
+        className="flex items-center gap-2 rounded-md border border-dashed border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-secondary)]"
+      >
+        <span className="rounded bg-[var(--highlight-bg)] px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wide text-[var(--text-primary)]">
+          {block.kind}
+        </span>
+        <span className="truncate font-mono">{block.target}</span>
+        {block.label ? <span className="truncate text-[var(--text-muted)]">({block.label})</span> : null}
+      </div>
+    );
+  }
+
+  if (block.type === "quote") {
+    return (
+      <blockquote
+        key={`quote-${index}`}
+        className="space-y-1 border-l-2 border-[var(--border-default)] pl-4 italic text-[var(--text-secondary)]"
+      >
+        {block.title ? (
+          <div className="text-xs font-semibold not-italic text-[var(--text-primary)]">
+            {block.title}
+          </div>
+        ) : null}
+        <p className="leading-7">{renderInline(block.children, `quote-${index}`)}</p>
+      </blockquote>
+    );
+  }
+
+  if (block.type === "admonition") {
+    return (
+      <aside
+        key={`admonition-${index}`}
+        className={`space-y-1.5 rounded-r-md border border-l-4 border-[var(--border-default)] px-4 py-3 ${admonitionStyles[block.kind]}`}
+      >
+        <div className="text-xs font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
+          {block.title ?? block.kind}
+        </div>
+        <div className="space-y-2 text-sm">{block.blocks.map(renderBlock)}</div>
+      </aside>
+    );
+  }
+
+  if (block.type === "table") {
+    return (
+      <div key={`table-${index}`} className="space-y-1.5">
+        {block.title ? (
+          <div className="text-xs font-semibold text-[var(--text-secondary)]">{block.title}</div>
+        ) : null}
+        <div className="overflow-x-auto rounded-md border border-[var(--border-default)]">
+          <table className="w-full border-collapse text-left text-sm">
+            {block.headers.length > 0 ? (
+              <thead className="bg-[var(--surface-header)]">
+                <tr>
+                  {block.headers.map((cell, colIndex) => (
+                    <th
+                      key={`th-${index}-${colIndex}`}
+                      className="border-b border-r border-[var(--border-default)] px-3 py-2 font-semibold text-[var(--text-primary)] last:border-r-0"
+                    >
+                      {renderInline(cell, `th-${index}-${colIndex}`)}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+            ) : null}
+            <tbody>
+              {block.rows.map((row, rowIndex) => (
+                <tr
+                  key={`tr-${index}-${rowIndex}`}
+                  className="border-b border-[var(--border-default)] bg-[var(--surface-editor)] last:border-b-0 odd:bg-[var(--surface-panel)]"
+                >
+                  {row.map((cell, colIndex) => (
+                    <td
+                      key={`td-${index}-${rowIndex}-${colIndex}`}
+                      className="border-r border-[var(--border-default)] px-3 py-2 align-top text-[var(--text-primary)] last:border-r-0"
+                    >
+                      {renderInline(cell, `td-${index}-${rowIndex}-${colIndex}`)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
     );
   }
 
@@ -581,11 +924,11 @@ function renderBlock(block: DocumentBlock, index: number): ReactNode {
   return (
     <pre
       key={`code-${index}`}
-      className="overflow-x-auto rounded-md border border-[var(--border-default)] bg-[#111827] p-3 text-xs leading-6 text-slate-100 shadow-inner"
+      className="overflow-x-auto rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] p-3 text-xs leading-6 text-[var(--text-primary)]"
     >
       <code className="font-mono">
         {block.language ? (
-          <span className="mb-2 block select-none text-[10px] uppercase tracking-wide text-slate-400">
+          <span className="mb-2 block select-none text-[10px] uppercase tracking-wide text-[var(--text-muted)]">
             {block.language}
           </span>
         ) : null}
