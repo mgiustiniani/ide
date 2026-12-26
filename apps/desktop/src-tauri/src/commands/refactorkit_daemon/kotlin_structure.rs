@@ -4329,6 +4329,8 @@ fn read_draft_with_line_range(
             if actions.is_empty() {
                 return Ok(Value::Null);
             }
+            super::schema_validator::validate_kotlin_quick_fix_response(&result)
+                .map_err(|_| invalid.to_string())?;
             let [action] = actions.as_slice() else {
                 return Err(invalid.into());
             };
@@ -4361,6 +4363,8 @@ fn read_draft_with_line_range(
             &result, &mut response, |range, _, _| check_range(range),
         )?,
         DraftKind::Hover => {
+            super::schema_validator::validate_hover_response(&result)
+                .map_err(|_| invalid.to_string())?;
             let range = &result["range"];
             check_range(range)?;
             let contents = result["contents"]

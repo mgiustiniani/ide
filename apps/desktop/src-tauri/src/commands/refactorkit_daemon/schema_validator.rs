@@ -136,12 +136,10 @@ pub(super) fn validate_references_response(instance: &Value) -> Result<(), Schem
     validate_embedded(INTELLIGENCE_QUERY_SCHEMA_JSON, Some("references"), instance)
 }
 
-#[cfg(test)]
 pub(super) fn validate_hover_response(instance: &Value) -> Result<(), SchemaError> {
     validate_embedded(INTELLIGENCE_QUERY_SCHEMA_JSON, Some("hover"), instance)
 }
 
-#[cfg(test)]
 pub(super) fn validate_kotlin_quick_fix_response(instance: &Value) -> Result<(), SchemaError> {
     validate_embedded(
         INTELLIGENCE_QUERY_SCHEMA_JSON,
@@ -1465,6 +1463,30 @@ mod tests {
             }]
         });
         assert!(validate_kotlin_quick_fix_response(&quick_fix).is_ok());
+        let mut scoped_qf = quick_fix.clone();
+        scoped_qf["sourceSetKind"] = json!("test");
+        scoped_qf["javaEvidence"] = json!("draft-main-source-classes");
+        scoped_qf["draftMainDependencyScope"] = json!({
+            "buildModelProviderId": "gradle-model-v1",
+            "ownerModuleId": ":core",
+            "ownerSourceSetId": ":core:main",
+            "consumerModuleId": ":app",
+            "javaSourceSetId": ":app:main:java",
+            "kotlinSourceSetId": ":app:main:kotlin"
+        });
+        scoped_qf["draftMainDependencyScopes"] = json!([{
+            "buildModelProviderId": "gradle-model-v1",
+            "ownerModuleId": ":core",
+            "ownerSourceSetId": ":core:main",
+            "consumerModuleId": ":app",
+            "javaSourceSetId": ":app:main:java",
+            "kotlinSourceSetId": ":app:main:kotlin",
+            "compileModuleIds": [":core"]
+        }]);
+        assert!(validate_kotlin_quick_fix_response(&scoped_qf).is_ok());
+        let mut bad_scoped_qf = scoped_qf.clone();
+        bad_scoped_qf["draftMainDependencyScope"]["unexpected"] = json!(true);
+        assert!(validate_kotlin_quick_fix_response(&bad_scoped_qf).is_err());
         let mut empty_qf = quick_fix.clone();
         empty_qf["actions"] = json!([]);
         assert!(validate_kotlin_quick_fix_response(&empty_qf).is_err());
