@@ -9,7 +9,7 @@ use crate::workspace::{
     validate_child_name, workspace_root,
 };
 
-const MAX_DIRECTORY_DEPTH: usize = 2;
+const MAX_DIRECTORY_DEPTH: usize = 1;
 const MAX_FILE_SEARCH_DEPTH: usize = 64;
 const MAX_FILE_SEARCH_ENTRIES: usize = 50_000;
 const MAX_FILE_SEARCH_RESULTS: usize = 200;
@@ -973,7 +973,10 @@ mod tests {
             .iter()
             .find(|entry| entry.name == "source code")
             .unwrap();
-        let package = sources
+        assert!(sources.children.as_ref().unwrap().is_empty());
+        let sources_opened =
+            read_directory_recursive(&root, &root.join("source code"), 0, None).unwrap();
+        let package = sources_opened
             .children
             .as_ref()
             .unwrap()
