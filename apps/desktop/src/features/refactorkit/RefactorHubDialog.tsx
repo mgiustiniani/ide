@@ -61,6 +61,9 @@ export interface RefactorHubProps {
     onPreviewOrganizeImports?: (
       mode: "All" | "SortAndCombine" | "RemoveUnused",
     ) => Promise<TypeScriptRefactoringPreviewResult>;
+    onPreviewSourceFileRelocation?: (
+      targetFile: string,
+    ) => Promise<TypeScriptRefactoringPreviewResult>;
     organizeImportsDisabledReason?: string;
   };
   onOpenSettings(): void;
@@ -140,9 +143,45 @@ export function RefactorHubDialog(props: RefactorHubProps) {
   const [tsCatalogueError, setTsCatalogueError] = useState<string | null>(null);
   const [loadingTsCatalogue, setLoadingTsCatalogue] = useState(false);
   const [tsOrganizeMode, setTsOrganizeMode] = useState<"All" | "SortAndCombine" | "RemoveUnused">("All");
+  const [tsRelocationTarget, setTsRelocationTarget] = useState<string>(activeFilePath ?? "");
   const [tsPreview, setTsPreview] = useState<TypeScriptRefactoringPreviewResult | null>(null);
   const [tsPreviewError, setTsPreviewError] = useState<string | null>(null);
   const [loadingTsPreview, setLoadingTsPreview] = useState(false);
+
+  const handlePreviewTsRelocation = async () => {
+    if (!typescript.onPreviewSourceFileRelocation) return;
+    const target = tsRelocationTarget.trim();
+    if (
+      !target ||
+      target === activeFilePath ||
+      target.startsWith("/") ||
+      target.includes("\\") ||
+      target.includes("\0") ||
+      /^[A-Za-z]:/.test(target) ||
+      target.split("/").some((seg) => seg === "" || seg === "." || seg === "..")
+    ) {
+      setTsPreview(null);
+      setTsPreviewError(
+        "Enter a safe workspace-relative target file path distinct from the active file.",
+      );
+      return;
+    }
+    setLoadingTsPreview(true);
+    setTsPreviewError(null);
+    setTsPreview(null);
+    try {
+      const plan = await typescript.onPreviewSourceFileRelocation(target);
+      setTsPreview(plan);
+    } catch (reason) {
+      setTsPreviewError(
+        reason instanceof Error
+          ? reason.message.replace(/^\[tauri:[^\]]+\]\s*/, "")
+          : "Could not preview sourceFileRelocation. Ensure a matching saved-snapshot semantic session is active.",
+      );
+    } finally {
+      setLoadingTsPreview(false);
+    }
+  };
 
   const handlePreviewTsOrganizeImports = async () => {
     if (!typescript.onPreviewOrganizeImports) return;
@@ -429,6 +468,37 @@ export function RefactorHubDialog(props: RefactorHubProps) {
                 <option value="SortAndCombine">SortAndCombine</option>
                 <option value="RemoveUnused">RemoveUnused</option>
               </select>
+            </li>
+          ) : null}
+          <ActionRow
+            id="hub-ts-relocation-preview"
+            label={
+              loadingTsPreview
+                ? "Previewing TS/JS Preview…"
+                : "Preview Source File Relocation (Read-Only)"
+            }
+            detail={
+              typescript.onPreviewSourceFileRelocation
+                ? "Preview compiler-proven import/export updates via getEditsForFileRename without modifying workspace files."
+                : typescript.organizeImportsDisabledReason ??
+                  "Open a saved TypeScript/JavaScript file with an active semantic session to preview sourceFileRelocation."
+            }
+            available={Boolean(typescript.onPreviewSourceFileRelocation) && !loadingTsPreview}
+            onRun={() => {
+              void handlePreviewTsRelocation();
+            }}
+          />
+          {typescript.onPreviewSourceFileRelocation ? (
+            <li className="flex flex-wrap items-center gap-2 rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+              <label htmlFor={`${titleId}-ts-relocation-target`}>Target path:</label>
+              <input
+                id={`${titleId}-ts-relocation-target`}
+                type="text"
+                value={tsRelocationTarget}
+                onChange={(event) => setTsRelocationTarget(event.target.value)}
+                placeholder="src/moved/file.ts"
+                className="min-w-0 flex-1 rounded border border-[var(--border-default)] bg-[var(--surface-header)] px-2 py-1 font-mono text-xs text-[var(--text-primary)]"
+              />
             </li>
           ) : null}
           {tsPreviewError ? (

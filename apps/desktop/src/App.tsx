@@ -6972,6 +6972,20 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                         semanticLease: matchingSession.semanticLease,
                       })
                   : undefined,
+              onPreviewSourceFileRelocation:
+                canPreviewOrganizeImports && activeFilePath && matchingSession
+                  ? (targetFile) =>
+                      refactorKitAdapter.previewTypeScriptRefactoring!({
+                        languageId: activeTsLang,
+                        operation: "sourceFileRelocation",
+                        arguments: { file: activeFilePath, targetFile },
+                        expectedSnapshotHash: matchingSession.startSnapshotHash.replace(
+                          /^sha256:/,
+                          "",
+                        ),
+                        semanticLease: matchingSession.semanticLease,
+                      })
+                  : undefined,
               organizeImportsDisabledReason,
             };
           })()}
