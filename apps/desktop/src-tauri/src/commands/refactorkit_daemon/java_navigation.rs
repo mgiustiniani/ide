@@ -1816,9 +1816,17 @@ fn qualify_project_paths(value: &mut Value, context: &ProjectContext) {
     }
 }
 
+pub(super) fn java_context_authority_value(
+    sdk: &Path,
+    expected_context_hash: &str,
+    context_schema_version: &str,
+) -> Value {
+    json!({"sdkHome": sdk, "expectedContextHash": expected_context_hash,
+        "contextSchemaVersion": context_schema_version})
+}
+
 pub(super) fn java_context_authority(context: &ProjectContext, sdk: &Path) -> Value {
-    json!({"sdkHome":sdk,"expectedContextHash":context.context_hash,
-        "contextSchemaVersion":context.context_schema_version})
+    java_context_authority_value(sdk, &context.context_hash, &context.context_schema_version)
 }
 
 fn navigation_context_verification_request(

@@ -226,7 +226,7 @@ pub(super) fn prepare_bound(
                         }
                     })
                     .transpose()?;
-                let mut params = json!({"requestId":request.request_id,"kind":"entryPoints","languageId":"java","expectedSnapshotHash":context.snapshot_hash,"expectedIndexGeneration":refresh["generation"],"scope":request.scope,"javaContext":{"sdkHome":sdk,"expectedContextHash":context.context_hash,"contextSchemaVersion":context.context_schema_version},"launchProfile":request.profile(),"limit":request.limit});
+                let mut params = json!({"requestId":request.request_id,"kind":"entryPoints","languageId":"java","expectedSnapshotHash":context.snapshot_hash,"expectedIndexGeneration":refresh["generation"],"scope":request.scope,"javaContext":super::java_navigation::java_context_authority(&context, &sdk),"launchProfile":request.profile(),"limit":request.limit});
                 if request.modern() {
                     params["entryPointSchemaVersion"] = json!("java-entry-points-v2");
                 }

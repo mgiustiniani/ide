@@ -54,13 +54,31 @@ approve its own invalid payloads.
     `apps/desktop/src-tauri/src/commands/refactorkit_daemon/schemas/`.
   - `schema_validator.rs` with unit tests covering valid payloads, extra
     properties, conditional `status`/`failure` mismatches, path traversal,
-    `maxItems: 200`, `uniqueItems`, `minimum`, and `$defs` sub-schemas.
-  - Live runtime wiring for 4 schemas: `api-0.2-kotlin-symbols-schema.json`
-    (`validate_legacy_symbols`), `api-0.2-workspace-refresh-schema.json`
-    (`java_editor_transaction::snapshot`, `java_saved_symbols::refresh`), plus
-    tested helpers for `api-0.2-java-context-authority-schema.json` and
-    `api-0.2-diagnostics-v2-schema.json`.
-* **Incremental migration:** existing hand-written checks across the other 11
+    `maxItems: 200`, `uniqueItems`, `minimum`, `propertyNames`, and `$defs`
+    sub-schemas.
+  - Live runtime wiring for 4 pinned schemas:
+    * `api-0.2-kotlin-symbols-schema.json` (`validate_legacy_symbols`),
+    * `api-0.2-workspace-refresh-schema.json` (all 8 `workspace.refresh` call
+      sites across `java_editor_transaction.rs`, `java_saved_symbols.rs`,
+      `java_entry_points.rs`, `java_execution_context.rs`,
+      `java_project_context.rs`, `java_project_dependency_cycles.rs`, and
+      `java_context_refactoring.rs`),
+    * `api-0.2-diagnostics-v2-schema.json` (outbound request and inbound
+      response in `saved_snapshot_diagnostics.rs`),
+    * `api-0.2-java-gradle-sync-schema.json` (outbound request and inbound
+      `synchronized` receipt in `java_project_context.rs`).
+  - Tested helper for `api-0.2-java-context-authority-schema.json` (legacy
+    `java-project-context-v1` serde default remains accepted by
+    `java_navigation::java_context_authority_value`, so runtime enforcement
+    waits until `v1` is retired).
+* **Upstream drift identified for RefactorKit handoff:**
+  - `api-0.2-java-gradle-sync-schema.json` (`$defs/result`, `refused` branch)
+    sets `additionalProperties: false` on `error` without declaring the
+    optional `error.cause` object (`evidence: "process-output"`,
+    `code: "gradle.sync.cause.*"`) already produced by the daemon and read by
+    `java_project_context.rs`. Refused receipts therefore keep explicit Rust
+    validation until RefactorKit updates that schema.
+* **Incremental migration:** existing hand-written checks across the other 10
   pinned schemas migrate onto `schema_validator.rs` incrementally per feature
   touch.
 * No runtime safety invariant (`semanticLease`, unsaved-buffer protection,
