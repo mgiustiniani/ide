@@ -80,18 +80,25 @@ provider-neutral port (`ConnectionProfilePort`) in `@ide/web-core`:
     `packages/contracts/src/peer-ide.ts`.
   - Provider-neutral `ConnectionProfilePort` interface in
     `packages/web-core/src/ports/connection-profile-port.ts`.
+  - Atomic Rust persistence (`<ide_home>/connection-profiles.json`), server-side
+    invariant validation, and read-only OS transport probing (Linux
+    `/sys/class/net` tunnel/Thunderbolt detection, `nmcli` VPN profile listing,
+    and loopback-only Tor SOCKS5 reachability check) in
+    `apps/desktop/src-tauri/src/commands/connection_profiles.rs`.
+  - `TauriConnectionProfileAdapter` in
+    `packages/tauri-adapters/src/connection-profile-tauri.ts`.
+  - **Settings → IDE → Connections** panel (`ConnectionProfilesSettings.tsx`)
+    for probing transports, creating/removing profiles, and assigning a profile
+    to the current window.
   - Unit tests verifying fail-closed defaults, Tor DNS/mDNS leak refusal,
-    `.onion` host validation, VPN field validation, and Thunderbolt zone ID
-    rules.
+    `.onion` host validation, VPN/Thunderbolt validation, atomic persistence,
+    and Settings UI interactions.
 * **Not yet implemented (planned / unavailable):**
-  - Persistent profile storage and per-window assignment state in the desktop
-    backend.
-  - Platform adapters for macOS Network Extension / `scutil --nc`, Linux
-    NetworkManager / WireGuard / `ip link`, Thunderbolt interface discovery,
-    and Windows equivalents.
-  - Tor SOCKS5 (`socks5h`) HTTP/WebSocket/peer transport dialing with stream
-    isolation and live proxy reachability checks.
-  - Settings UI and per-window connection status badge.
+  - OS-specific VPN/Thunderbolt probing on macOS (`scutil --nc` / Network
+    Extension) and Windows.
+  - Actual OS route binding, Tor SOCKS5 (`socks5h`) HTTP/WebSocket/peer dialing
+    with circuit isolation, and mTLS peer transport over Thunderbolt/VPN/Tor.
+  - Per-window status bar badge and multi-window profile launch selector.
 * No OS routing table, VPN credential, or Tor daemon configuration is mutated
   automatically, and no fallback route is substituted for an unavailable
   dedicated transport.

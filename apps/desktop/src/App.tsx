@@ -156,8 +156,10 @@ import {
 import { KeymapSettings } from "./features/keymap/KeymapSettings";
 import { UpdatesSettings } from "./features/self-upgrade/UpdatesSettings";
 import { LocalDiscoverySettings } from "./features/local-discovery/LocalDiscoverySettings";
+import { ConnectionProfilesSettings } from "./features/connection-profiles/ConnectionProfilesSettings";
 import { useWorkspaceEditorSession } from "./features/editor/useWorkspaceEditorSession";
 import {
+  TauriConnectionProfileAdapter,
   TauriEditorSessionAdapter,
   TauriLocalDiscoveryAdapter,
   TauriSelfUpgradeAdapter,
@@ -490,6 +492,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
   const [databaseTransitionGuard] = useState(createDatabaseTransitionGuard);
   const selfUpgradeAdapter = useMemo(() => new TauriSelfUpgradeAdapter(), []);
   const localDiscoveryAdapter = useMemo(() => new TauriLocalDiscoveryAdapter(), []);
+  const connectionProfileAdapter = useMemo(() => new TauriConnectionProfileAdapter(), []);
   const editorSessionAdapter = useMemo(() => new TauriEditorSessionAdapter(), []);
   const gitTransitionBlockReasonRef = useRef<string | null>(null);
   const onGitTransitionBlockReason = useCallback((reason: string | null) => { gitTransitionBlockReasonRef.current = reason; }, []);
@@ -6945,6 +6948,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
         keymapSettings={<KeymapSettings {...keymap} />}
         updatesSettings={<UpdatesSettings port={selfUpgradeAdapter} />}
         localDiscoverySettings={<LocalDiscoverySettings port={localDiscoveryAdapter} />}
+        connectionProfilesSettings={<ConnectionProfilesSettings port={connectionProfileAdapter} />}
         aiAgentStatus={aiAgentStatus}
         workspaceInfo={workspaceInfo}
         workspaceEditorPreferences={workspaceEditorPreferences.preferences}
