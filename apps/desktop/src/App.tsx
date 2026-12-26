@@ -6645,6 +6645,23 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                         kind={documentNavigation.preview.kind}
                         filePath={documentNavigation.preview.filePath}
                         onClose={documentNavigation.closeDisplayedPreview}
+                        resolveInclude={async (relativePath) => {
+                          const origin = getWorkspaceContext();
+                          if (!origin.workspaceId) return null;
+                          try {
+                            const included = await editorAdapter.readPreviewContent(relativePath);
+                            const current = getWorkspaceContext();
+                            if (
+                              current.workspaceId !== origin.workspaceId ||
+                              current.generation !== origin.generation
+                            ) {
+                              return null;
+                            }
+                            return included.content;
+                          } catch {
+                            return null;
+                          }
+                        }}
                       />
                     </div>
                   ) : null}

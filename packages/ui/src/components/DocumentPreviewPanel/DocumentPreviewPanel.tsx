@@ -3,7 +3,7 @@
 // Presentation-only Markdown/AsciiDoc preview with a small safe React parser.
 // ---------------------------------------------------------------------------
 
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 export type DocumentPreviewKind = "markdown" | "asciidoc" | "rst" | "unknown";
 
@@ -16,6 +16,8 @@ export interface DocumentPreviewPanelProps {
   filePath: string;
   /** Optional close action owned by the host application. */
   onClose?: () => void;
+  /** Optional read-only resolver for AsciiDoc `include::target[]` relative paths. */
+  resolveInclude?: (resolvedRelativePath: string) => Promise<string | null>;
 }
 
 type InlineNode =
@@ -474,6 +476,8 @@ function isAsciiDocBlockStart(lines: string[], index: number): boolean {
     trimmed === "|===" ||
     trimmed === "____" ||
     trimmed === "'''" ||
+    trimmed === "***" ||
+    trimmed === "<<<<" ||
     getAsciiDocListMatch(lines[index]) !== null
   );
 }
@@ -511,9 +515,14 @@ function parseAsciiDoc(content: string): DocumentBlock[] {
       continue;
     }
 
-    if (trimmed === "'''") {
+    if (trimmed === "'''" || trimmed === "***") {
       blocks.push({ type: "rule" });
       pendingTitle = undefined;
+      index += 1;
+      continue;
+    }
+
+    if (trimmed === "<<<<") {
       index += 1;
       continue;
     }
@@ -938,13 +947,100 @@ function renderBlock(block: DocumentBlock, index: number): ReactNode {
   );
 }
 
+const MAX_INCLUDE_DEPTH = 4;
+const MAX_INCLUDED_FILES = 32;
+
+function resolveRelativeIncludePath(baseFilePath: string, target: string): string | null {
+  const trimmed = target.trim();
+  if (!trimmed || trimmed.includes("\0") || trimmed.includes("\\")) return null;
+  if (trimmed.startsWith("/") || /^[A-Za-z]:/.test(trimmed)) return null;
+  const baseParts = baseFilePath.replace(/\\/g, "/").split("/");
+  baseParts.pop();
+  const combined = [...baseParts.filter((part) => part.length > 0 && part !== "."), ...trimmed.split("/")];
+  const resolved: string[] = [];
+  for (const part of combined) {
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      if (resolved.length === 0) return null;
+      resolved.pop();
+    } else {
+      resolved.push(part);
+    }
+  }
+  return resolved.length > 0 ? resolved.join("/") : null;
+}
+
+async function expandAsciiDocIncludes(
+  content: string,
+  baseFilePath: string,
+  resolveInclude: (path: string) => Promise<string | null>,
+  depth = 0,
+  visited = new Set<string>([baseFilePath]),
+  budget = { remaining: MAX_INCLUDED_FILES },
+): Promise<string> {
+  if (depth >= MAX_INCLUDE_DEPTH) return content;
+  const lines = normalizeContent(content).split("\n");
+  const out: string[] = [];
+  for (const line of lines) {
+    const directive = isAsciiDocDirective(line);
+    if (!directive || directive.kind !== "include" || budget.remaining <= 0) {
+      out.push(line);
+      continue;
+    }
+    const targetPath = resolveRelativeIncludePath(baseFilePath, directive.target);
+    if (!targetPath || visited.has(targetPath)) {
+      out.push(line);
+      continue;
+    }
+    let included: string | null = null;
+    try {
+      included = await resolveInclude(targetPath);
+    } catch {
+      included = null;
+    }
+    if (included === null) {
+      out.push(line);
+      continue;
+    }
+    budget.remaining -= 1;
+    visited.add(targetPath);
+    const expanded = await expandAsciiDocIncludes(
+      included,
+      targetPath,
+      resolveInclude,
+      depth + 1,
+      visited,
+      budget,
+    );
+    out.push(expanded);
+  }
+  return out.join("\n");
+}
+
 export function DocumentPreviewPanel({
   content,
   kind,
   filePath,
   onClose,
+  resolveInclude,
 }: DocumentPreviewPanelProps): JSX.Element {
-  const blocks = parseDocument(content, kind);
+  const [resolvedContent, setResolvedContent] = useState(content);
+
+  useEffect(() => {
+    setResolvedContent(content);
+    if (kind !== "asciidoc" || !resolveInclude || !content.includes("include::")) {
+      return;
+    }
+    let cancelled = false;
+    void expandAsciiDocIncludes(content, filePath, resolveInclude).then((expanded) => {
+      if (!cancelled) setResolvedContent(expanded);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [content, filePath, kind, resolveInclude]);
+
+  const blocks = parseDocument(resolvedContent, kind);
   const fileName = getFileName(filePath);
   const kindLabel = kindLabels[kind];
 
