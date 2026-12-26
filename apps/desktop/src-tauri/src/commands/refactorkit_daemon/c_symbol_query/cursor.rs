@@ -254,6 +254,8 @@ fn decode(
     {
         return Err(INVALID.to_owned());
     }
+    super::super::schema_validator::validate_c_saved_position_navigation_response(response)
+        .map_err(|_| INVALID.to_owned())?;
     let symbol = projection::field(response, "symbolId", 72)?;
     if !projection::is_symbol(symbol) {
         return Err(INVALID.to_owned());
