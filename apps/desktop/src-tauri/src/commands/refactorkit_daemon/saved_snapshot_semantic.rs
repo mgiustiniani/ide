@@ -483,6 +483,213 @@ fn normalize_typescript_refactorings(value: &Value) -> SemanticResult<Value> {
     Ok(Value::Array(normalized))
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TypeScriptRefactoringPreviewRequest {
+    pub language_id: String,
+    pub operation: String,
+    #[serde(default)]
+    pub symbol: Option<String>,
+    #[serde(default)]
+    pub arguments: std::collections::BTreeMap<String, String>,
+    pub expected_snapshot_hash: String,
+    pub semantic_lease: String,
+}
+
+fn is_safe_ts_relative_path(path: &str) -> bool {
+    if path.is_empty()
+        || path.len() > 1024
+        || path.starts_with('/')
+        || path.contains('\\')
+        || path.contains('\0')
+    {
+        return false;
+    }
+    let bytes = path.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return false;
+    }
+    !path.split('/').any(|seg| seg.is_empty() || seg == "." || seg == "..")
+}
+
+fn validate_typescript_preview_request(
+    request: &TypeScriptRefactoringPreviewRequest,
+) -> SemanticResult<()> {
+    if !matches!(request.language_id.as_str(), "typescript" | "javascript")
+        || request.operation.is_empty()
+        || request.operation.len() > 64
+        || request.operation == "renameSymbol"
+        || !valid_semantic_lease(&request.semantic_lease)
+        || request.expected_snapshot_hash.len() != 64
+        || !request
+            .expected_snapshot_hash
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit())
+        || request.arguments.len() > 16
+        || request.symbol.as_deref().is_some_and(|s| s.is_empty() || s.len() > 256)
+    {
+        return Err(SavedSnapshotSemanticError::request(
+            "REFACTORKIT_TS_PREVIEW_REQUEST_REJECTED",
+            "typescript-refactoring-preview",
+        ));
+    }
+    for (key, value) in &request.arguments {
+        if key.is_empty() || key.len() > 64 || value.len() > 4096 || key.contains('\0') || value.contains('\0') {
+            return Err(SavedSnapshotSemanticError::request(
+                "REFACTORKIT_TS_PREVIEW_REQUEST_REJECTED",
+                "typescript-refactoring-preview",
+            ));
+        }
+        if matches!(key.as_str(), "file" | "targetFile") && !is_safe_ts_relative_path(value) {
+            return Err(SavedSnapshotSemanticError::request(
+                "REFACTORKIT_TS_PREVIEW_UNSAFE_PATH",
+                "typescript-refactoring-preview",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn normalize_typescript_preview_plan(
+    raw: &Value,
+    expected_operation: &str,
+    expected_snapshot_hash: &str,
+    semantic_lease: &str,
+) -> SemanticResult<Value> {
+    let invalid = || {
+        SavedSnapshotSemanticError::response(
+            "REFACTORKIT_TS_PREVIEW_INVALID_RESPONSE",
+            "typescript-refactoring-preview",
+        )
+    };
+    let obj = raw.as_object().ok_or_else(invalid)?;
+    let plan_id = obj
+        .get("planId")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty() && s.len() <= 128)
+        .ok_or_else(invalid)?;
+    let operation = obj
+        .get("operation")
+        .and_then(Value::as_str)
+        .filter(|s| *s == expected_operation)
+        .ok_or_else(invalid)?;
+    let status = obj
+        .get("status")
+        .and_then(Value::as_str)
+        .filter(|s| matches!(*s, "PREVIEW" | "REFUSED"))
+        .ok_or_else(invalid)?;
+    let summary = obj
+        .get("summary")
+        .and_then(Value::as_str)
+        .filter(|s| s.len() <= 4096)
+        .ok_or_else(invalid)?;
+    let risk_level = obj
+        .get("riskLevel")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty() && s.len() <= 32)
+        .unwrap_or("UNKNOWN");
+    let evidence = obj
+        .get("evidence")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty() && s.len() <= 64)
+        .unwrap_or("UNKNOWN");
+    let affected_raw = obj
+        .get("affectedFiles")
+        .and_then(Value::as_array)
+        .filter(|items| items.len() <= 256)
+        .ok_or_else(invalid)?;
+    let mut affected_files = Vec::with_capacity(affected_raw.len());
+    for entry in affected_raw {
+        let path = entry
+            .as_str()
+            .filter(|s| is_safe_ts_relative_path(s))
+            .ok_or_else(invalid)?;
+        affected_files.push(Value::String(path.to_string()));
+    }
+    let rendered_diff = match obj.get("renderedDiff") {
+        Some(Value::String(diff)) if diff.len() <= 524_288 => diff.clone(),
+        Some(Value::String(_)) => return Err(invalid()),
+        None if status == "REFUSED" => String::new(),
+        _ => return Err(invalid()),
+    };
+    let diff_truncated = obj
+        .get("diffTruncated")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if let Some(snapshot_hash) = obj.get("snapshotHash").and_then(Value::as_str) {
+        if snapshot_hash != expected_snapshot_hash {
+            return Err(invalid());
+        }
+    }
+    let refusal_code = obj
+        .get("refusalCode")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty() && s.len() <= 128);
+    let mut normalized = json!({
+        "planId": plan_id,
+        "operation": operation,
+        "status": status,
+        "summary": summary,
+        "riskLevel": risk_level,
+        "evidence": evidence,
+        "affectedFiles": affected_files,
+        "renderedDiff": rendered_diff,
+        "diffTruncated": diff_truncated,
+        "snapshotHash": expected_snapshot_hash,
+        "semanticLease": semantic_lease,
+        "applySupported": false,
+    });
+    if let Some(code) = refusal_code {
+        normalized["refusalCode"] = json!(code);
+    }
+    Ok(normalized)
+}
+
+pub fn preview_typescript_refactoring(
+    request: TypeScriptRefactoringPreviewRequest,
+    state: &SavedSnapshotSemanticState,
+) -> SemanticResult<Value> {
+    validate_typescript_preview_request(&request)?;
+    let mut manager = lock(state, "typescript-refactoring-preview")?;
+    ensure_live(&mut manager, "typescript-refactoring-preview")?;
+    let authority = manager.authority.as_ref().ok_or_else(|| {
+        SavedSnapshotSemanticError::request(
+            "REFACTORKIT_TS_PREVIEW_NO_SESSION",
+            "typescript-refactoring-preview",
+        )
+    })?;
+    authorize_current_workspace(authority, "typescript-refactoring-preview")?;
+    if authority.language_id != request.language_id
+        || authority.semantic_lease != request.semantic_lease
+        || authority.start_snapshot_hash != request.expected_snapshot_hash
+    {
+        return Err(SavedSnapshotSemanticError::request(
+            "REFACTORKIT_TS_PREVIEW_AUTHORITY_STALE",
+            "typescript-refactoring-preview",
+        ));
+    }
+    let snapshot_hash = authority.start_snapshot_hash.clone();
+    let semantic_lease = authority.semantic_lease.clone();
+    let mut params = json!({
+        "languageId": request.language_id,
+        "operation": request.operation,
+        "expectedSnapshotHash": snapshot_hash,
+        "semanticLease": semantic_lease,
+        "arguments": request.arguments,
+    });
+    if let Some(symbol) = &request.symbol {
+        params["symbol"] = json!(symbol);
+    }
+    let raw = call_active(
+        &mut manager,
+        "refactor.preview",
+        params,
+        "REFACTORKIT_TS_PREVIEW_FAILED",
+        "typescript-refactoring-preview",
+    )?;
+    normalize_typescript_preview_plan(&raw, &request.operation, &snapshot_hash, &semantic_lease)
+}
+
 pub fn list_refactorings(
     language_id: &str,
     state: &SavedSnapshotSemanticState,
@@ -4495,5 +4702,68 @@ for line in sys.stdin:
         let bad_missing = json!([{"id": "", "label": "Broken", "riskLevel": "LOW"}]);
         assert!(normalize_typescript_refactorings(&bad_missing).is_err());
         assert!(normalize_typescript_refactorings(&json!({"not": "an array"})).is_err());
+    }
+
+    #[test]
+    fn validates_and_normalizes_typescript_refactoring_preview_plan() {
+        let lease = "semantic-00000000-0000-4000-8000-000000000001";
+        let snapshot = "a".repeat(64);
+        let valid_req = TypeScriptRefactoringPreviewRequest {
+            language_id: "typescript".into(),
+            operation: "organizeImports".into(),
+            symbol: None,
+            arguments: [("file".into(), "src/index.ts".into()), ("mode".into(), "All".into())]
+                .into_iter()
+                .collect(),
+            expected_snapshot_hash: snapshot.clone(),
+            semantic_lease: lease.into(),
+        };
+        assert!(validate_typescript_preview_request(&valid_req).is_ok());
+
+        let mut bad_lang = valid_req.clone();
+        bad_lang.language_id = "java".into();
+        assert!(validate_typescript_preview_request(&bad_lang).is_err());
+
+        let mut bad_op = valid_req.clone();
+        bad_op.operation = "renameSymbol".into();
+        assert!(validate_typescript_preview_request(&bad_op).is_err());
+
+        let mut unsafe_file = valid_req.clone();
+        unsafe_file.arguments.insert("file".into(), "../outside.ts".into());
+        assert!(validate_typescript_preview_request(&unsafe_file).is_err());
+
+        let plan = json!({
+            "planId": "plan-1",
+            "operation": "organizeImports",
+            "status": "PREVIEW",
+            "summary": "Organize imports in src/index.ts using All",
+            "riskLevel": "LOW",
+            "evidence": "COMPILER_PROVEN",
+            "affectedFiles": ["src/index.ts"],
+            "renderedDiff": "--- a/src/index.ts\n+++ b/src/index.ts\n",
+            "diffTruncated": false,
+            "snapshotHash": snapshot,
+        });
+        let normalized =
+            normalize_typescript_preview_plan(&plan, "organizeImports", &snapshot, lease).unwrap();
+        assert_eq!(normalized["status"], "PREVIEW");
+        assert_eq!(normalized["applySupported"], false);
+        assert_eq!(normalized["semanticLease"], lease);
+
+        assert!(
+            normalize_typescript_preview_plan(&plan, "extractConstant", &snapshot, lease).is_err()
+        );
+        let mut bad_path = plan.clone();
+        bad_path["affectedFiles"] = json!(["../escape.ts"]);
+        assert!(
+            normalize_typescript_preview_plan(&bad_path, "organizeImports", &snapshot, lease)
+                .is_err()
+        );
+        let mut bad_status = plan.clone();
+        bad_status["status"] = json!("APPLIED");
+        assert!(
+            normalize_typescript_preview_plan(&bad_status, "organizeImports", &snapshot, lease)
+                .is_err()
+        );
     }
 }

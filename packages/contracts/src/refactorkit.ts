@@ -423,6 +423,31 @@ export interface TypeScriptRefactoringDescriptor {
   readonly riskLevel: string;
 }
 
+export interface TypeScriptRefactoringPreviewRequest {
+  readonly languageId: "typescript" | "javascript";
+  readonly operation: string;
+  readonly symbol?: string;
+  readonly arguments: Readonly<Record<string, string>>;
+  readonly expectedSnapshotHash: string;
+  readonly semanticLease: string;
+}
+
+export interface TypeScriptRefactoringPreviewResult {
+  readonly planId: string;
+  readonly operation: string;
+  readonly status: "PREVIEW" | "REFUSED";
+  readonly summary: string;
+  readonly riskLevel: string;
+  readonly evidence: string;
+  readonly affectedFiles: readonly string[];
+  readonly renderedDiff: string;
+  readonly diffTruncated: boolean;
+  readonly snapshotHash: string;
+  readonly semanticLease: string;
+  readonly applySupported: false;
+  readonly refusalCode?: string;
+}
+
 export interface RefactorKitCapabilities {
   api: string;
   apiVersion: string;

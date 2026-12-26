@@ -305,6 +305,14 @@ pub fn list_refactorkit_typescript_refactorings(
 }
 
 #[tauri::command]
+pub fn preview_refactorkit_typescript_refactoring(
+    request: saved_snapshot_semantic::TypeScriptRefactoringPreviewRequest,
+    state: State<'_, SavedSnapshotSemanticState>,
+) -> Result<Value, SavedSnapshotSemanticError> {
+    saved_snapshot_semantic::preview_typescript_refactoring(request, &state)
+}
+
+#[tauri::command]
 pub fn resolve_refactorkit_saved_snapshot_definition(
     request: ResolveSavedSnapshotDefinitionRequest,
     state: State<'_, SavedSnapshotSemanticState>,
