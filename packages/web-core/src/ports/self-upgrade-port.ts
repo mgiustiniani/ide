@@ -1,6 +1,7 @@
-import type { UpdateCheckRequest, UpdateCheckResult } from "@ide/contracts";
+import type { UpdateApplyResult, UpdateCheckRequest, UpdateCheckResult } from "@ide/contracts";
 
-/** Explicit release-manifest check for self-upgrade channels (no silent background fetches). */
+/** Explicit release-manifest check and verified update install (no silent background actions). */
 export interface SelfUpgradePort {
   checkForUpdate(request: UpdateCheckRequest): Promise<UpdateCheckResult>;
+  applyUpdate?(request: UpdateCheckRequest): Promise<UpdateApplyResult>;
 }

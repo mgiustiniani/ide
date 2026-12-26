@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
-import type { UpdateCheckResult } from "@ide/contracts";
+import type { UpdateApplyResult, UpdateCheckResult } from "@ide/contracts";
 import { UpdatesSettings } from "./UpdatesSettings";
 
 function sampleResult(updateAvailable: boolean, signature: string | null): UpdateCheckResult {
@@ -28,13 +28,24 @@ function sampleResult(updateAvailable: boolean, signature: string | null): Updat
   };
 }
 
+function sampleApplyResult(): UpdateApplyResult {
+  return {
+    installedVersion: "0.2.0-preview",
+    installedPath: "/home/demo/.local/share/paranoid-ide-appimage/Paranoid IDE.AppImage",
+    sha256: "a".repeat(64),
+    sizeBytes: 42000,
+    restartRequired: true,
+  };
+}
+
 beforeEach(() => {
   window.localStorage.clear();
 });
 
-it("checks a manifest explicitly and displays digest, signature presence, and apply command", async () => {
+it("checks a manifest explicitly and installs a verified update when requested", async () => {
   const port = {
     checkForUpdate: vi.fn(async () => sampleResult(true, "sig-abc")),
+    applyUpdate: vi.fn(async () => sampleApplyResult()),
   };
   render(<UpdatesSettings port={port} />);
 
@@ -51,9 +62,19 @@ it("checks a manifest explicitly and displays digest, signature presence, and ap
     manifestSource: "/tmp/releases/channels/preview.json",
     allowInsecureLanHttp: true,
   });
-  expect(screen.getByRole("status").textContent).toContain("Update available: 0.2.0-preview");
+  expect(screen.getByText(/Update available: 0.2.0-preview/)).toBeDefined();
   expect(screen.getByText(/Present \(verify with your PKI hook/)).toBeDefined();
-  expect(screen.getByText(/apply-update\.mjs --channel preview/)).toBeDefined();
+  expect(port.applyUpdate).not.toHaveBeenCalled();
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Download & install update" }));
+  });
+  expect(port.applyUpdate).toHaveBeenCalledWith({
+    channel: "preview",
+    manifestSource: "/tmp/releases/channels/preview.json",
+    allowInsecureLanHttp: true,
+  });
+  expect(screen.getByText(/Update 0.2.0-preview installed/)).toBeDefined();
 });
 
 it("reports up-to-date status and surfaces manifest failures honestly", async () => {

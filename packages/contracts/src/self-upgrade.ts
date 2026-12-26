@@ -37,3 +37,11 @@ export interface UpdateCheckResult {
   /** True only when a non-empty signature field is present; does not assert cryptographic verification. */
   signaturePresent: boolean;
 }
+
+export interface UpdateApplyResult {
+  installedVersion: string;
+  installedPath: string;
+  sha256: string;
+  sizeBytes: number;
+  restartRequired: true;
+}

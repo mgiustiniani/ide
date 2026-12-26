@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { ReleaseChannel, UpdateCheckResult } from "@ide/contracts";
+import type { ReleaseChannel, UpdateApplyResult, UpdateCheckResult } from "@ide/contracts";
 import type { SelfUpgradePort } from "@ide/web-core/ports";
 import { Button } from "@ide/ui";
 
@@ -53,14 +53,22 @@ function savePreferences(preferences: StoredPreferences): void {
   }
 }
 
+function errorText(reason: unknown, fallback: string): string {
+  return reason instanceof Error ? reason.message.replace(/^\[tauri:[^\]]+\]\s*/, "") : fallback;
+}
+
 export function UpdatesSettings({ port }: { port: SelfUpgradePort }) {
   const initial = loadPreferences();
   const [channel, setChannel] = useState<ReleaseChannel>(initial.channel);
   const [manifestSource, setManifestSource] = useState(initial.manifestSource);
   const [allowInsecureLanHttp, setAllowInsecureLanHttp] = useState(initial.allowInsecureLanHttp);
   const [checking, setChecking] = useState(false);
+  const [installing, setInstalling] = useState(false);
   const [result, setResult] = useState<UpdateCheckResult | null>(null);
+  const [installed, setInstalled] = useState<UpdateApplyResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const busy = checking || installing;
 
   const handleCheck = async () => {
     const trimmed = manifestSource.trim();
@@ -72,6 +80,7 @@ export function UpdatesSettings({ port }: { port: SelfUpgradePort }) {
     setChecking(true);
     setError(null);
     setResult(null);
+    setInstalled(null);
     try {
       const checked = await port.checkForUpdate({
         channel,
@@ -80,13 +89,28 @@ export function UpdatesSettings({ port }: { port: SelfUpgradePort }) {
       });
       setResult(checked);
     } catch (reason) {
-      setError(
-        reason instanceof Error
-          ? reason.message.replace(/^\[tauri:[^\]]+\]\s*/, "")
-          : "Could not check for updates.",
-      );
+      setError(errorText(reason, "Could not check for updates."));
     } finally {
       setChecking(false);
+    }
+  };
+
+  const handleApply = async () => {
+    if (!result || !port.applyUpdate || installing) return;
+    setInstalling(true);
+    setError(null);
+    setInstalled(null);
+    try {
+      const applied = await port.applyUpdate({
+        channel: result.channel,
+        manifestSource: result.manifestSource,
+        allowInsecureLanHttp,
+      });
+      setInstalled(applied);
+    } catch (reason) {
+      setError(errorText(reason, "Could not install the update."));
+    } finally {
+      setInstalling(false);
     }
   };
 
@@ -100,9 +124,9 @@ export function UpdatesSettings({ port }: { port: SelfUpgradePort }) {
           Self-Upgrade Channel Check
         </h3>
         <p className="mt-1 text-[var(--text-secondary)]">
-          Checks a schema v1 release manifest on demand. No background downloads or silent
-          replacements are performed; apply verified Linux AppImage updates explicitly using{" "}
-          <code>scripts/self-upgrade/apply-update.mjs</code>.
+          Checks a schema v1 release manifest on demand. Downloads and AppImage replacement run
+          only when you click <strong>Download &amp; install update</strong>, after verifying exact
+          byte size and SHA-256.
         </p>
       </div>
 
@@ -112,7 +136,7 @@ export function UpdatesSettings({ port }: { port: SelfUpgradePort }) {
           <select
             aria-label="Release channel"
             value={channel}
-            disabled={checking}
+            disabled={busy}
             onChange={(event) => {
               const next: ReleaseChannel =
                 event.target.value === "stable" ? "stable" : "preview";
@@ -121,6 +145,7 @@ export function UpdatesSettings({ port }: { port: SelfUpgradePort }) {
               }
               setChannel(next);
               setResult(null);
+              setInstalled(null);
             }}
             className="mt-1 block w-full rounded border border-[var(--border-default)] bg-[var(--surface-editor)] px-2 py-1.5"
           >
@@ -136,7 +161,7 @@ export function UpdatesSettings({ port }: { port: SelfUpgradePort }) {
             aria-label="Manifest URL or local path"
             placeholder="http://192.168.5.161/channels/preview.json"
             value={manifestSource}
-            disabled={checking}
+            disabled={busy}
             onChange={(event) => setManifestSource(event.target.value)}
             className="mt-1 block w-full rounded border border-[var(--border-default)] bg-[var(--surface-editor)] px-2 py-1.5"
           />
@@ -147,7 +172,7 @@ export function UpdatesSettings({ port }: { port: SelfUpgradePort }) {
         <input
           type="checkbox"
           checked={allowInsecureLanHttp}
-          disabled={checking}
+          disabled={busy}
           onChange={(event) => setAllowInsecureLanHttp(event.target.checked)}
         />
         Allow plain HTTP for private LAN IP addresses only (e.g. 192.168.x.x); public HTTP remains
@@ -156,7 +181,7 @@ export function UpdatesSettings({ port }: { port: SelfUpgradePort }) {
 
       <div className="flex flex-wrap items-center gap-2">
         <Button
-          disabled={checking || !manifestSource.trim()}
+          disabled={busy || !manifestSource.trim()}
           onClick={() => {
             void handleCheck();
           }}
@@ -169,6 +194,21 @@ export function UpdatesSettings({ port }: { port: SelfUpgradePort }) {
         <p role="alert" className="text-red-400">
           {error}
         </p>
+      )}
+
+      {installed && (
+        <div
+          role="status"
+          className="space-y-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-4 text-xs"
+        >
+          <p className="text-sm font-semibold text-emerald-300">
+            Update {installed.installedVersion} installed. Close and reopen Paranoid IDE to run the
+            new version.
+          </p>
+          <p className="break-all text-[var(--text-secondary)]">
+            Installed path: {installed.installedPath}
+          </p>
+        </div>
       )}
 
       {result && (
@@ -208,13 +248,29 @@ export function UpdatesSettings({ port }: { port: SelfUpgradePort }) {
             </div>
           </dl>
           {result.updateAvailable && (
-            <div className="space-y-1 pt-2">
-              <p className="text-[var(--text-secondary)]">
-                Close the IDE before applying the verified AppImage:
-              </p>
-              <pre className="overflow-x-auto rounded border border-[var(--border-default)] bg-[var(--surface-panel)] p-2 font-mono">
-                {`node scripts/self-upgrade/apply-update.mjs --channel ${result.channel} --manifest ${result.manifestSource} --apply`}
-              </pre>
+            <div className="space-y-2 pt-2">
+              {port.applyUpdate &&
+                result.manifest.platform === "linux-x86_64" &&
+                result.manifest.format === "appimage" && (
+                  <Button
+                    disabled={busy || Boolean(installed)}
+                    onClick={() => {
+                      void handleApply();
+                    }}
+                  >
+                    {installing
+                      ? "Downloading, verifying & installing…"
+                      : installed
+                        ? "Installed — restart IDE"
+                        : "Download & install update"}
+                  </Button>
+                )}
+              <details className="text-[var(--text-secondary)]">
+                <summary className="cursor-pointer">Manual CLI command</summary>
+                <pre className="mt-1 overflow-x-auto rounded border border-[var(--border-default)] bg-[var(--surface-panel)] p-2 font-mono">
+                  {`node scripts/self-upgrade/apply-update.mjs --channel ${result.channel} --manifest ${result.manifestSource} --apply`}
+                </pre>
+              </details>
             </div>
           )}
         </div>
