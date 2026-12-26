@@ -26,6 +26,9 @@ pub(super) const JAVA_DECLARED_PROJECT_SCHEMA_JSON: &str =
 pub(super) const PROJECT_CONTEXT_REQUEST_SCHEMA_JSON: &str =
     include_str!("schemas/api-0.2-project-context-request-schema.json");
 #[cfg(test)]
+pub(super) const PROJECT_CONTEXT_V7_SCHEMA_JSON: &str =
+    include_str!("schemas/api-0.2-project-context-v7-schema.json");
+#[cfg(test)]
 pub(super) const JAVA_CONTEXT_AUTHORITY_SCHEMA_JSON: &str =
     include_str!("schemas/api-0.2-java-context-authority-schema.json");
 
@@ -71,6 +74,11 @@ pub(crate) fn validate_java_declared_project(instance: &Value) -> Result<(), Sch
 
 pub(super) fn validate_project_context_request(instance: &Value) -> Result<(), SchemaError> {
     validate_embedded(PROJECT_CONTEXT_REQUEST_SCHEMA_JSON, None, instance)
+}
+
+#[cfg(test)]
+pub(super) fn validate_project_context_v7_response(instance: &Value) -> Result<(), SchemaError> {
+    validate_embedded(PROJECT_CONTEXT_V7_SCHEMA_JSON, None, instance)
 }
 
 #[cfg(test)]
@@ -619,5 +627,34 @@ mod tests {
         let mut extra_field = valid.clone();
         extra_field["unexpected"] = json!(true);
         assert!(validate_project_context_request(&extra_field).is_err());
+    }
+
+    #[test]
+    fn validates_project_context_v7_schema_top_level_contract() {
+        let refused = json!({
+            "schemaVersion": "java-project-context-v7",
+            "status": "refused",
+            "snapshotHash": null,
+            "contextHash": null,
+            "sdk": [],
+            "providers": [],
+            "modules": [],
+            "buildEvidence": [],
+            "selectedSource": null,
+            "analysis": null,
+            "refusal": {
+                "code": "java.context.unavailable",
+                "message": "Context unavailable"
+            }
+        });
+        assert!(validate_project_context_v7_response(&refused).is_ok());
+
+        let mut bad_version = refused.clone();
+        bad_version["schemaVersion"] = json!("java-project-context-v6");
+        assert!(validate_project_context_v7_response(&bad_version).is_err());
+
+        let mut extra = refused.clone();
+        extra["unexpected"] = json!(true);
+        assert!(validate_project_context_v7_response(&extra).is_err());
     }
 }

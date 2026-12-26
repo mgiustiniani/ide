@@ -136,6 +136,26 @@ describe("DocumentPreviewPanel", () => {
     expect(screen.getByText("02_constraints.adoc")).toBeDefined();
   });
 
+  it("renders AsciiDoc heading anchors and internal xref links", () => {
+    render(
+      React.createElement(DocumentPreviewPanel, {
+        filePath: "docs/arc42/01_intro.adoc",
+        kind: "asciidoc",
+        content: [
+          "[[section-goals]]",
+          "== Quality Goals",
+          "",
+          "See <<section-goals,the goals>> and xref:section-goals[Goals link].",
+        ].join("\n"),
+      }),
+    );
+
+    const heading = screen.getByRole("heading", { level: 2, name: "Quality Goals" });
+    expect(heading.getAttribute("id")).toBe("section-goals");
+    expect(screen.getByRole("link", { name: "the goals" }).getAttribute("href")).toBe("#section-goals");
+    expect(screen.getByRole("link", { name: "Goals link" }).getAttribute("href")).toBe("#section-goals");
+  });
+
   it("expands safe relative AsciiDoc includes while refusing escapes and cycles", async () => {
     const files: Record<string, string> = {
       "docs/arc42/config.adoc": ":toc: left",

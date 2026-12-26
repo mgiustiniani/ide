@@ -30,7 +30,7 @@ type InlineNode =
 type AdmonitionKind = "NOTE" | "TIP" | "IMPORTANT" | "WARNING" | "CAUTION";
 
 type DocumentBlock =
-  | { type: "heading"; level: number; children: InlineNode[] }
+  | { type: "heading"; level: number; id?: string; children: InlineNode[] }
   | { type: "paragraph"; children: InlineNode[] }
   | { type: "list"; ordered: boolean; items: InlineNode[][] }
   | { type: "code"; language?: string; text: string }
@@ -186,6 +186,23 @@ function getSingleDelimitedCandidate(
   };
 }
 
+function slugifyHeading(nodes: InlineNode[]): string | undefined {
+  const plain = nodes
+    .map((node) => ("text" in node ? node.text : slugifyHeading(node.children) ?? ""))
+    .join(" ")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s_-]+/g, "")
+    .trim()
+    .replace(/[\s_]+/g, "-");
+  return plain || undefined;
+}
+
+function getAsciiDocAnchorId(line: string): string | null {
+  const trimmed = line.trim();
+  const match = trimmed.match(/^(?:\[\[([A-Za-z0-9_.:-]+)(?:,[^\]]*)?\]\]|\[#([A-Za-z0-9_.:-]+)\])$/);
+  return match ? (match[1] ?? match[2] ?? null) : null;
+}
+
 function getAsciiDocLinkCandidate(text: string, fromIndex: number): InlineCandidate | null {
   const regex = /(?:(https?:\/\/[^\s\[\]]+)|(link|xref):([^\s\[\]]+))\[([^\]]*)\]/g;
   regex.lastIndex = fromIndex;
@@ -196,7 +213,9 @@ function getAsciiDocLinkCandidate(text: string, fromIndex: number): InlineCandid
   const directive = match[2];
   const target = match[3];
   const label = match[4];
-  const href = fullUrl ?? target ?? "";
+  const rawHref = fullUrl ?? target ?? "";
+  const isInternalXref = directive === "xref" && rawHref.length > 0 && !rawHref.includes("/") && !rawHref.includes(":");
+  const href = isInternalXref ? (rawHref.startsWith("#") ? rawHref : `#${rawHref}`) : rawHref;
   const isExternal = Boolean(fullUrl) && isSafeHref(href);
 
   return {
@@ -205,9 +224,9 @@ function getAsciiDocLinkCandidate(text: string, fromIndex: number): InlineCandid
     priority: 1,
     node: {
       type: "link",
-      text: label || (directive === "xref" ? target : href),
+      text: label || (directive === "xref" ? target : rawHref),
       href,
-      isSafe: isExternal,
+      isSafe: isExternal || isInternalXref,
     },
   };
 }
@@ -221,11 +240,12 @@ function getAsciiDocXrefCandidate(text: string, fromIndex: number): InlineCandid
   const comma = body.indexOf(",");
   const target = (comma === -1 ? body : body.slice(0, comma)).trim();
   const label = (comma === -1 ? target : body.slice(comma + 1)).trim();
+  const isAnchor = /^[A-Za-z0-9_.:-]+$/.test(target);
   return {
     start,
     end: end + 2,
     priority: 1,
-    node: { type: "link", text: label || target, href: `#${target}`, isSafe: false },
+    node: { type: "link", text: label || target, href: `#${target}`, isSafe: isAnchor },
   };
 }
 
@@ -471,6 +491,7 @@ function isAsciiDocBlockStart(lines: string[], index: number): boolean {
     isAsciiDocAttribute(lines[index]) ||
     isAsciiDocCommentLine(lines[index]) ||
     isAsciiDocBlockAttrLine(lines[index]) ||
+    getAsciiDocAnchorId(lines[index]) !== null ||
     isAsciiDocDirective(lines[index]) !== null ||
     trimmed === "////" ||
     trimmed === "|===" ||
@@ -487,6 +508,7 @@ function parseAsciiDoc(content: string): DocumentBlock[] {
   const blocks: DocumentBlock[] = [];
   let index = 0;
   let pendingTitle: string | undefined;
+  let pendingAnchorId: string | undefined;
 
   while (index < lines.length) {
     const line = lines[index];
@@ -505,6 +527,13 @@ function parseAsciiDoc(content: string): DocumentBlock[] {
     }
 
     if (isAsciiDocCommentLine(line) || isAsciiDocAttribute(line) || isAsciiDocBlockAttrLine(line)) {
+      index += 1;
+      continue;
+    }
+
+    const anchorId = getAsciiDocAnchorId(line);
+    if (anchorId) {
+      pendingAnchorId = anchorId;
       index += 1;
       continue;
     }
@@ -629,12 +658,15 @@ function parseAsciiDoc(content: string): DocumentBlock[] {
 
     const heading = line.trimStart().match(/^(={1,6})\s+(.+)$/);
     if (heading) {
+      const children = parseInline(heading[2].trim(), "asciidoc");
       blocks.push({
         type: "heading",
         level: heading[1].length,
-        children: parseInline(heading[2].trim(), "asciidoc"),
+        id: pendingAnchorId ?? slugifyHeading(children),
+        children,
       });
       pendingTitle = undefined;
+      pendingAnchorId = undefined;
       index += 1;
       continue;
     }
@@ -774,6 +806,24 @@ function renderInline(nodes: InlineNode[], keyPrefix: string): ReactNode[] {
       );
     }
 
+    if (node.href.startsWith("#")) {
+      const targetId = node.href.slice(1);
+      return (
+        <a
+          key={key}
+          className="text-[var(--text-accent)] underline underline-offset-2 hover:text-blue-300 focus-visible:rounded-sm"
+          href={node.href}
+          onClick={(event) => {
+            event.preventDefault();
+            const targetEl = event.currentTarget.ownerDocument.getElementById(targetId);
+            targetEl?.scrollIntoView({ behavior: "auto", block: "start" });
+          }}
+        >
+          {node.text}
+        </a>
+      );
+    }
+
     return (
       <a
         key={key}
@@ -804,6 +854,7 @@ function renderBlock(block: DocumentBlock, index: number): ReactNode {
     return (
       <HeadingTag
         key={`heading-${index}`}
+        id={block.id}
         className={`${headingClassNames[level]} mt-5 first:mt-0 ${level <= 2 ? "border-b border-[var(--border-default)] pb-1.5" : ""}`}
       >
         {renderInline(block.children, `heading-${index}`)}
