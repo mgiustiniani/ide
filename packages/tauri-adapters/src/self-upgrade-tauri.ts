@@ -82,4 +82,10 @@ export class TauriSelfUpgradeAdapter implements SelfUpgradePort {
     }
     return raw as unknown as UpdateApplyResult;
   }
+
+  async restartApp(installedPath?: string): Promise<void> {
+    await invokeTauri<void>("restart_ide_app", {
+      installedPath: installedPath ?? null,
+    });
+  }
 }

@@ -1172,6 +1172,7 @@ vi.mock("@ide/tauri-adapters", () => {
     TauriSelfUpgradeAdapter: vi.fn().mockImplementation(() => ({
       checkForUpdate: vi.fn().mockRejectedValue(new Error("Self-upgrade unavailable in test")),
       applyUpdate: vi.fn().mockRejectedValue(new Error("Self-upgrade unavailable in test")),
+      restartApp: vi.fn().mockResolvedValue(undefined),
     })),
     TauriEditorSessionAdapter: vi.fn().mockImplementation(() => ({
       readSession: vi.fn().mockResolvedValue({

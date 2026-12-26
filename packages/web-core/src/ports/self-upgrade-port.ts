@@ -4,4 +4,5 @@ import type { UpdateApplyResult, UpdateCheckRequest, UpdateCheckResult } from "@
 export interface SelfUpgradePort {
   checkForUpdate(request: UpdateCheckRequest): Promise<UpdateCheckResult>;
   applyUpdate?(request: UpdateCheckRequest): Promise<UpdateApplyResult>;
+  restartApp?(installedPath?: string): Promise<void>;
 }

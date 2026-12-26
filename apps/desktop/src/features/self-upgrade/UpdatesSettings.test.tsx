@@ -46,6 +46,7 @@ it("checks a manifest explicitly and installs a verified update when requested",
   const port = {
     checkForUpdate: vi.fn(async () => sampleResult(true, "sig-abc")),
     applyUpdate: vi.fn(async () => sampleApplyResult()),
+    restartApp: vi.fn(async () => undefined),
   };
   render(<UpdatesSettings port={port} />);
 
@@ -75,6 +76,14 @@ it("checks a manifest explicitly and installs a verified update when requested",
     allowInsecureLanHttp: true,
   });
   expect(screen.getByText(/Update 0.2.0-preview installed/)).toBeDefined();
+  expect(port.restartApp).not.toHaveBeenCalled();
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Restart now" }));
+  });
+  expect(port.restartApp).toHaveBeenCalledWith(
+    "/home/demo/.local/share/paranoid-ide-appimage/Paranoid IDE.AppImage",
+  );
 });
 
 it("reports up-to-date status and surfaces manifest failures honestly", async () => {
