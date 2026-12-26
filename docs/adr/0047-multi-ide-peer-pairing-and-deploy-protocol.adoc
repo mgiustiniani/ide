@@ -70,9 +70,11 @@ Define **Peer IDE Protocol v1** (`_paranoid-ide._tcp`, TXT `api=1`,
 
 * **Implemented in this slice:** TypeScript contracts and strict path/digest
   validators (`packages/contracts/src/peer-ide.ts`), port interfaces
-  (`packages/web-core/src/ports/peer-ide-port.ts`), and unit tests verifying
-  path normalization, traversal refusal, digest validation, and pairing-code
-  checks.
+  (`packages/web-core/src/ports/peer-ide-port.ts`), an in-process reference
+  implementation (`InMemoryPeerIdeService` in
+  `packages/web-core/src/services/in-memory-peer-ide-service.ts`), and unit
+  tests verifying path normalization, traversal refusal, digest validation,
+  one-time pairing codes, revocation disconnect, and two-phase deploy consent.
 * **Not yet implemented (planned):** `_paranoid-ide._tcp` opt-in mDNS
   publication, Windows DNS-SD backend, TLS/mTLS peer server and client
   adapters, `magrathea/pki` integration, remote view UI bindings, and the

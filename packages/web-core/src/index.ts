@@ -4,6 +4,8 @@
 
 export * from "./ports";
 export { ChangesReviewService } from "./services/changes-review-service";
+export { InMemoryPeerIdeService } from "./services/in-memory-peer-ide-service";
+export type { InMemoryPeerIdeServiceOptions } from "./services/in-memory-peer-ide-service";
 export {
   executeJavaEditorRefactoring,
   JavaEditorTransactionError,
