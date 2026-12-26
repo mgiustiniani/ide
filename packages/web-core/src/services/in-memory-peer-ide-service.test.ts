@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { PEER_IDE_PROTOCOL_VERSION, type PeerDeployManifest } from "@ide/contracts";
+import {
+  KNOWN_AGENT_HARNESS_IDS,
+  PEER_IDE_PROTOCOL_VERSION,
+  describeAgentHarness,
+  type PeerDeployManifest,
+} from "@ide/contracts";
 import { InMemoryPeerIdeService } from "./in-memory-peer-ide-service";
 
 const FINGERPRINT = "a".repeat(64);
@@ -95,5 +100,62 @@ describe("InMemoryPeerIdeService", () => {
     });
     expect(applied.outcome).toBe("applied");
     expect(applied.appliedFiles).toBe(1);
+  });
+
+  it("rejects expired pairing codes, traversal paths, and revoked peer deploys", async () => {
+    let clock = 1_000;
+    const service = new InMemoryPeerIdeService({
+      fingerprintSha256: FINGERPRINT,
+      challengeTtlMs: 5_000,
+      now: () => clock,
+    });
+    const expired = await service.createPairingChallenge();
+    clock += 10_000;
+    await expect(
+      service.requestPairing({
+        endpoint: "https://win-rig.local:8443",
+        code: expired.code,
+        authMode: "paired-token",
+        requestedCapabilities: ["deploy:plan"],
+      }),
+    ).rejects.toThrow(/expired/i);
+
+    const active = await service.createPairingChallenge();
+    const { peer } = await service.requestPairing({
+      endpoint: "https://win-rig.local:8443",
+      code: active.code,
+      authMode: "paired-token",
+      requestedCapabilities: ["deploy:plan", "deploy:apply"],
+    });
+    await expect(
+      service.planDeploy(peer.peerId, {
+        ...makeManifest(),
+        files: [{ relativePath: "../evil.ini", sizeBytes: 128, sha256: FILE_SHA_1 }],
+      }),
+    ).rejects.toThrow();
+
+    await service.revokePeer(peer.peerId);
+    await expect(service.planDeploy(peer.peerId, makeManifest())).rejects.toThrow();
+  });
+
+  it("describes implemented CLI harnesses separately from planned Synapse-LIE service", () => {
+    expect(KNOWN_AGENT_HARNESS_IDS).toEqual([
+      "pi",
+      "pi-local-model",
+      "codex",
+      "antigravity",
+      "synapse-lie",
+    ]);
+    expect(describeAgentHarness("pi")?.status).toBe("implemented");
+    expect(describeAgentHarness("codex")?.status).toBe("implemented");
+    expect(describeAgentHarness("antigravity")?.status).toBe("implemented");
+    expect(describeAgentHarness("synapse-lie")).toEqual({
+      id: "synapse-lie",
+      label: "Synapse-LIE",
+      kind: "inference-service",
+      status: "planned",
+      serviceType: "_synapse-lie._tcp",
+    });
+    expect(describeAgentHarness("unknown-harness")).toBeUndefined();
   });
 });
