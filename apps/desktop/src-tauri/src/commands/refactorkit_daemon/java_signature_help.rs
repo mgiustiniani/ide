@@ -56,6 +56,8 @@ pub(super) fn normalize(
     {
         return Err(INVALID.into());
     }
+    super::schema_validator::validate_signature_help_response(raw)
+        .map_err(|_| INVALID.to_string())?;
     let signature = signature(raw).ok_or(INVALID)?;
     let mut response = result(request, "ready", "");
     response["signatures"] = json!([signature]);

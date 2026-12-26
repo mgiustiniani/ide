@@ -114,6 +114,25 @@ pub(super) fn validate_entry_points_response(
     validate_embedded(INTELLIGENCE_QUERY_SCHEMA_JSON, Some(def_name), instance)
 }
 
+pub(super) fn validate_signature_help_response(instance: &Value) -> Result<(), SchemaError> {
+    validate_embedded(
+        INTELLIGENCE_QUERY_SCHEMA_JSON,
+        Some("signatureHelp"),
+        instance,
+    )
+}
+
+#[cfg(test)]
+pub(super) fn validate_java_editor_compiler_diagnostics_response(
+    instance: &Value,
+) -> Result<(), SchemaError> {
+    validate_embedded(
+        INTELLIGENCE_QUERY_SCHEMA_JSON,
+        Some("javaEditorCompilerDiagnostics"),
+        instance,
+    )
+}
+
 #[cfg(test)]
 pub(super) fn validate_java_navigation_response(
     kind: &str,
@@ -1054,5 +1073,99 @@ mod tests {
         let mut bad_hover = hover.clone();
         bad_hover["contents"] = json!([{ "format": "html", "value": "<b>Helper</b>" }]);
         assert!(validate_java_navigation_response("hover", &bad_hover).is_err());
+    }
+
+    #[test]
+    fn validates_signature_help_and_editor_compiler_diagnostics_defs() {
+        let overlay = json!({
+            "kind": "immutable-editor-overlay",
+            "baseSnapshotHash": "a".repeat(64),
+            "overlayHash": "f".repeat(64),
+            "documents": [{
+                "path": "src/main/java/example/Main.java",
+                "version": 3,
+                "contentSha256": "e".repeat(64)
+            }]
+        });
+
+        let sig = json!({
+            "schemaVersion": 1,
+            "requestId": "req-sig",
+            "status": "ready",
+            "kind": "signatureHelp",
+            "snapshotHash": "a".repeat(64),
+            "providerSnapshotHash": "b".repeat(64),
+            "indexGeneration": 1,
+            "providerId": "java-jdt-bindings-v1",
+            "backend": "eclipse-jdt-3.44-bindings-v1",
+            "evidence": "compiler",
+            "provenanceHash": "c".repeat(64),
+            "contextHash": "d".repeat(64),
+            "contextSchemaVersion": "java-project-context-v5",
+            "platformIdentities": ["1".repeat(64)],
+            "activeSignature": 0,
+            "activeParameter": 0,
+            "signatures": [{
+                "label": "void run(int value)",
+                "parameters": [{ "labelStart": 9, "labelEnd": 18 }]
+            }],
+            "sourceAuthority": overlay
+        });
+        assert!(validate_signature_help_response(&sig).is_ok());
+
+        let mut open_call = sig.clone();
+        open_call["openCallResolution"] = json!("unique-synthetic-completion");
+        assert!(validate_signature_help_response(&open_call).is_ok());
+
+        let mut bad_open_call = open_call.clone();
+        bad_open_call["providerId"] = json!("other-provider");
+        assert!(validate_signature_help_response(&bad_open_call).is_err());
+
+        let mut bad_sig = sig.clone();
+        bad_sig.as_object_mut().unwrap().remove("providerSnapshotHash");
+        assert!(validate_signature_help_response(&bad_sig).is_err());
+
+        let diag = json!({
+            "schemaVersion": 1,
+            "requestId": "req-diag",
+            "snapshotHash": "a".repeat(64),
+            "indexGeneration": 2,
+            "status": "ready",
+            "kind": "diagnostics",
+            "providerId": "java-jdt-bindings-v1",
+            "backend": "eclipse-jdt-3.44-bindings-v1",
+            "evidence": "compiler",
+            "coverage": "compiler-errors",
+            "complete": true,
+            "contextHash": "c".repeat(64),
+            "contextSchemaVersion": "java-project-context-v2",
+            "platformIdentities": ["d".repeat(64)],
+            "providerSnapshotHash": "e".repeat(64),
+            "provenanceHash": "b".repeat(64),
+            "sourceAuthority": overlay,
+            "analyzedSourceCount": 1,
+            "total": 1,
+            "items": [{
+                "severity": "error",
+                "code": "java.jdt.typeResolution",
+                "message": "The method missing(int) is undefined",
+                "location": {
+                    "path": "src/main/java/example/Main.java",
+                    "range": {
+                        "start": { "line": 1, "character": 0 },
+                        "end": { "line": 1, "character": 6 }
+                    }
+                }
+            }]
+        });
+        assert!(validate_java_editor_compiler_diagnostics_response(&diag).is_ok());
+
+        let mut v1_diag = diag.clone();
+        v1_diag["contextSchemaVersion"] = json!("java-project-context-v1");
+        assert!(validate_java_editor_compiler_diagnostics_response(&v1_diag).is_err());
+
+        let mut long_msg_diag = diag.clone();
+        long_msg_diag["items"][0]["message"] = json!("x".repeat(4097));
+        assert!(validate_java_editor_compiler_diagnostics_response(&long_msg_diag).is_err());
     }
 }

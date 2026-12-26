@@ -74,9 +74,10 @@ approve its own invalid payloads.
       `project.context*` params via `validated_context_params` in
       `java_project_context.rs`),
     * `api-0.2-intelligence-query-schema.json` (`#/$defs/cSavedPositionNavigation`
-      inbound response validation in `c_symbol_query/cursor.rs` and
+      inbound response validation in `c_symbol_query/cursor.rs`,
       `#/$defs/entryPoints` / `#/$defs/entryPointsV2` inbound response
-      validation in `java_entry_points.rs`).
+      validation in `java_entry_points.rs`, and `#/$defs/signatureHelp` inbound
+      response validation in `java_signature_help.rs`).
   - Tested helpers covering **all remaining 8 pinned schemas**:
     `api-0.2-java-context-authority-schema.json` (legacy
     `java-project-context-v1` serde default remains accepted by
@@ -93,6 +94,11 @@ approve its own invalid payloads.
     enforcement in `java_navigation.rs` waits until abbreviated test fixtures
     in `java_navigation_tests.rs` (missing `cache`, full `#/$defs/symbol`, and
     `callHierarchy.targetScope`) are aligned with real daemon responses.
+  - Tested helper `validate_java_editor_compiler_diagnostics_response` for
+    `#/$defs/javaEditorCompilerDiagnostics`; live enforcement in
+    `java_editor_diagnostics.rs` waits until the legacy
+    `java-project-context-v1` test fixture/compatibility policy and the message
+    length bound (`16_384` in Rust vs `4096` in schema) are reconciled.
   - Total pinned schema coverage: **7/15 enforced live at runtime**, **8/15
     covered by tested validator helpers**.
 * **Upstream drift resolved:**
