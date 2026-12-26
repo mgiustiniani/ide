@@ -81,6 +81,8 @@ import type {
   RollbackRefactorKitTransactionResult,
   CSavedToolchain,
   TypeScriptRefactoringDescriptor,
+  TypeScriptRefactoringPreviewRequest,
+  TypeScriptRefactoringPreviewResult,
   SavedCSymbolApproval,
   SavedCSymbolRequest,
   SavedCSymbolResult,
@@ -3965,6 +3967,12 @@ export class TauriRefactorKitAdapter implements RefactorKitPort {
     languageId: "typescript" | "javascript",
   ): Promise<readonly TypeScriptRefactoringDescriptor[]> {
     return invokeTauri("list_refactorkit_typescript_refactorings", { languageId });
+  }
+
+  previewTypeScriptRefactoring(
+    request: TypeScriptRefactoringPreviewRequest,
+  ): Promise<TypeScriptRefactoringPreviewResult> {
+    return invokeTauri("preview_refactorkit_typescript_refactoring", { request });
   }
 
   detectSavedCToolchain(): Promise<Partial<CSavedToolchain>> {

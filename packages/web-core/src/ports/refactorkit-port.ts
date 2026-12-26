@@ -34,6 +34,8 @@ import type {
   TypeScriptDiagnosticsRequest,
   TypeScriptDiagnosticsResponse,
   TypeScriptRefactoringDescriptor,
+  TypeScriptRefactoringPreviewRequest,
+  TypeScriptRefactoringPreviewResult,
   JavaEditorTransactionRequest,
   JavaEditorTransactionResult,
   JavaEditorRenameSelection,
@@ -60,6 +62,9 @@ export interface RefactorKitPort {
   listTypeScriptRefactorings?(
     languageId: "typescript" | "javascript",
   ): Promise<readonly TypeScriptRefactoringDescriptor[]>;
+  previewTypeScriptRefactoring?(
+    request: TypeScriptRefactoringPreviewRequest,
+  ): Promise<TypeScriptRefactoringPreviewResult>;
   detectSavedCToolchain?(): Promise<Partial<CSavedToolchain>>;
   approveSavedCSymbolSession?(approval: SavedCSymbolApproval): Promise<void>;
   withdrawSavedCSymbolSession?(approvalId: string): Promise<void>;
