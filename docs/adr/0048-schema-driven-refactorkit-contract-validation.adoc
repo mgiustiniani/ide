@@ -99,9 +99,23 @@ approve its own invalid payloads.
     `java_editor_diagnostics.rs` waits until the legacy
     `java-project-context-v1` test fixture/compatibility policy and the message
     length bound (`16_384` in Rust vs `4096` in schema) are reconciled.
+  - Tested helpers `validate_mutation_selection_response` and
+    `validate_editor_mutation_selection_response` for
+    `#/$defs/mutationSelection` and `#/$defs/editorMutationSelection`; live
+    enforcement in `java_context_refactoring.rs` waits until the legacy
+    `java-project-context-v1` test fixture in
+    `java_context_refactoring_tests.rs` and the `"constructor"` `symbolKind`
+    extension are reconciled with `#/$defs/javaMutationSelection`.
   - Total pinned schema coverage: **7/15 enforced live at runtime**, **8/15
     covered by tested validator helpers**.
 * **Upstream drift resolved:**
+  - Updated RefactorKit's `api-0.2-intelligence-query-schema.json` so all ten
+    previously `v2`/`v3`-only `contextSchemaVersion` enums (`ready`,
+    `definition`, `references`, `javaHover`, `mutationSelection`,
+    `editorMutationSelection`, `typeDefinition`, `typeHierarchy`,
+    `callHierarchy`, and `implementations`) declare `java-project-context-v4`
+    through `java-project-context-v7`, matching `DaemonSession.kt`, and
+    re-synced the pinned bundle.
   - Updated RefactorKit's `api-0.2-java-gradle-sync-schema.json` so the
     `refused` branch declares the optional `error.cause` object
     (`evidence: "process-output"` and the documented `gradle.sync.cause.*`
