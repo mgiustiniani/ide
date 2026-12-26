@@ -123,6 +123,26 @@ pub(super) fn validate_signature_help_response(instance: &Value) -> Result<(), S
 }
 
 #[cfg(test)]
+pub(super) fn validate_mutation_selection_response(instance: &Value) -> Result<(), SchemaError> {
+    validate_embedded(
+        INTELLIGENCE_QUERY_SCHEMA_JSON,
+        Some("mutationSelection"),
+        instance,
+    )
+}
+
+#[cfg(test)]
+pub(super) fn validate_editor_mutation_selection_response(
+    instance: &Value,
+) -> Result<(), SchemaError> {
+    validate_embedded(
+        INTELLIGENCE_QUERY_SCHEMA_JSON,
+        Some("editorMutationSelection"),
+        instance,
+    )
+}
+
+#[cfg(test)]
 pub(super) fn validate_java_editor_compiler_diagnostics_response(
     instance: &Value,
 ) -> Result<(), SchemaError> {
@@ -1167,5 +1187,98 @@ mod tests {
         let mut long_msg_diag = diag.clone();
         long_msg_diag["items"][0]["message"] = json!("x".repeat(4097));
         assert!(validate_java_editor_compiler_diagnostics_response(&long_msg_diag).is_err());
+    }
+
+    #[test]
+    fn validates_mutation_selection_and_editor_mutation_selection_defs() {
+        let selection = json!({
+            "schemaVersion": "java-mutation-selection-v1",
+            "snapshotHash": "a".repeat(64),
+            "contextHash": "b".repeat(64),
+            "path": "Example.java",
+            "position": { "line": 0, "character": 21 },
+            "symbolId": "method-id",
+            "symbolKind": "method",
+            "bindingKey": "LExample;.run()V",
+            "declaration": {
+                "path": "Example.java",
+                "range": {
+                    "start": { "line": 0, "character": 21 },
+                    "end": { "line": 0, "character": 24 }
+                }
+            },
+            "contentSha256": "c".repeat(64),
+            "provenanceHash": "d".repeat(64),
+            "selectorHash": "e".repeat(64)
+        });
+        let saved = json!({
+            "schemaVersion": 1,
+            "requestId": "req-sel",
+            "snapshotHash": "a".repeat(64),
+            "indexGeneration": 7,
+            "status": "ready",
+            "kind": "mutationSelection",
+            "providerId": "java-jdt-bindings-v1",
+            "backend": "eclipse-jdt-3.44-bindings-v1",
+            "evidence": "compiler",
+            "completeness": "semantic",
+            "provenanceHash": "d".repeat(64),
+            "contextHash": "b".repeat(64),
+            "contextSchemaVersion": "java-project-context-v7",
+            "platformIdentities": ["f".repeat(64)],
+            "sourceAuthority": {
+                "kind": "saved-snapshot",
+                "path": "Example.java",
+                "contentSha256": "c".repeat(64)
+            },
+            "selection": selection
+        });
+        assert!(validate_mutation_selection_response(&saved).is_ok());
+
+        let mut bad_saved = saved.clone();
+        bad_saved["contextSchemaVersion"] = json!("java-project-context-v1");
+        assert!(validate_mutation_selection_response(&bad_saved).is_err());
+
+        let docs = json!([{
+            "path": "Example.java",
+            "version": 3,
+            "contentSha256": "c".repeat(64)
+        }]);
+        let editor = json!({
+            "schemaVersion": 1,
+            "requestId": "req-esel",
+            "snapshotHash": "a".repeat(64),
+            "providerSnapshotHash": "1".repeat(64),
+            "indexGeneration": 7,
+            "status": "ready",
+            "kind": "mutationSelection",
+            "providerId": "java-jdt-bindings-v1",
+            "backend": "eclipse-jdt-3.44-bindings-v1",
+            "evidence": "compiler",
+            "completeness": "semantic",
+            "provenanceHash": "d".repeat(64),
+            "contextHash": "b".repeat(64),
+            "contextSchemaVersion": "java-project-context-v7",
+            "platformIdentities": ["f".repeat(64)],
+            "sourceAuthority": {
+                "kind": "immutable-editor-overlay",
+                "baseSnapshotHash": "a".repeat(64),
+                "overlayHash": "2".repeat(64),
+                "documents": docs
+            },
+            "selection": {
+                "schemaVersion": "java-editor-mutation-selection-v1",
+                "baseSnapshotHash": "a".repeat(64),
+                "overlayHash": "2".repeat(64),
+                "selectorHash": "e".repeat(64),
+                "documents": docs,
+                "selection": selection
+            }
+        });
+        assert!(validate_editor_mutation_selection_response(&editor).is_ok());
+
+        let mut bad_editor = editor.clone();
+        bad_editor.as_object_mut().unwrap().remove("providerSnapshotHash");
+        assert!(validate_editor_mutation_selection_response(&bad_editor).is_err());
     }
 }
