@@ -75,14 +75,18 @@ approve its own invalid payloads.
       `java_project_context.rs`),
     * `api-0.2-intelligence-query-schema.json` (`#/$defs/cSavedPositionNavigation`
       inbound response validation in `c_symbol_query/cursor.rs`).
-  - Tested helpers for `api-0.2-java-context-authority-schema.json` (legacy
+  - Tested helpers covering **all remaining 8 pinned schemas**:
+    `api-0.2-java-context-authority-schema.json` (legacy
     `java-project-context-v1` serde default remains accepted by
     `java_navigation::java_context_authority_value`, so runtime enforcement
-    waits until `v1` is retired) and `api-0.2-project-context-v7-schema.json`
-    (existing unit test fixtures in `java_project_context_tests.rs` construct
-    abbreviated `v7` payloads omitting `buildEvidence` and several required
-    fields; live enforcement waits until those fixtures and live daemon
-    responses are aligned).
+    waits until `v1` is retired) and `api-0.2-project-context-schema.json`
+    through `api-0.2-project-context-v7-schema.json` via
+    `validate_project_context_response_for_version` (existing unit test
+    fixtures in `java_project_context_tests.rs` construct abbreviated payloads
+    omitting `buildEvidence` and several required fields; live enforcement
+    waits until those fixtures and live daemon responses are aligned).
+  - Total pinned schema coverage: **7/15 enforced live at runtime**, **8/15
+    covered by tested validator helpers**.
 * **Upstream drift resolved:**
   - Updated RefactorKit's `api-0.2-java-gradle-sync-schema.json` so the
     `refused` branch declares the optional `error.cause` object
