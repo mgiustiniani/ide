@@ -566,6 +566,101 @@ pub async fn apply_ide_update(request: UpdateCheckRequest) -> Result<UpdateApply
     })
 }
 
+#[cfg(target_os = "linux")]
+fn default_installed_appimage_path() -> Option<PathBuf> {
+    std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute())
+                .map(|home| home.join(".local/share"))
+        })
+        .map(|base| base.join("paranoid-ide-appimage/Paranoid IDE.AppImage"))
+}
+
+#[cfg(target_os = "linux")]
+fn resolve_restart_executable(
+    requested_path: Option<&str>,
+    expected_appimage: Option<&Path>,
+) -> Result<PathBuf, String> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let Some(expected) = expected_appimage else {
+        return Err("Cannot determine the installed AppImage location.".into());
+    };
+    let candidate = match requested_path {
+        Some(raw) => {
+            let path = Path::new(raw);
+            if !path.is_absolute() || path != expected {
+                return Err(
+                    "Refusing to restart an executable outside the registered AppImage path."
+                        .into(),
+                );
+            }
+            path.to_path_buf()
+        }
+        None => expected.to_path_buf(),
+    };
+    let meta = fs::symlink_metadata(&candidate)
+        .map_err(|_| "The installed AppImage could not be found for restart.".to_owned())?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err("The installed AppImage path must be a regular file.".into());
+    }
+    if meta.permissions().mode() & 0o111 == 0 {
+        return Err("The installed AppImage is not executable.".into());
+    }
+    Ok(candidate)
+}
+
+#[cfg(target_os = "linux")]
+#[tauri::command]
+pub async fn restart_ide_app(
+    app: tauri::AppHandle,
+    installed_path: Option<String>,
+) -> Result<(), String> {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+
+    let expected = default_installed_appimage_path();
+    let executable = resolve_restart_executable(installed_path.as_deref(), expected.as_deref())?;
+
+    let mut command = Command::new(&executable);
+    // Strip mount-specific AppImage environment variables so the newly launched
+    // binary mounts its own SquashFS and loads its own bundled libraries.
+    for key in ["APPDIR", "APPIMAGE", "ARGV0", "OWD", "LD_LIBRARY_PATH"] {
+        command.env_remove(key);
+    }
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    command
+        .spawn()
+        .map_err(|err| format!("Could not launch the updated AppImage: {err}"))?;
+
+    app.exit(0);
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+#[tauri::command]
+pub async fn restart_ide_app(
+    _app: tauri::AppHandle,
+    _installed_path: Option<String>,
+) -> Result<(), String> {
+    Err("Automatic in-app restart is currently supported only for Linux AppImage builds.".into())
+}
+
 #[cfg(not(target_os = "linux"))]
 #[tauri::command]
 pub async fn apply_ide_update(_request: UpdateCheckRequest) -> Result<UpdateApplyResult, String> {
@@ -724,5 +819,44 @@ mod tests {
         )
         .is_err());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn resolve_restart_executable_accepts_registered_appimage_and_rejects_arbitrary_or_symlink_paths()
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!(
+            "ide-self-upgrade-restart-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let appimage = dir.join("Paranoid IDE.AppImage");
+        let other = dir.join("other.bin");
+        let link = dir.join("link.AppImage");
+        fs::write(&appimage, b"#!/bin/sh\n").unwrap();
+        fs::set_permissions(&appimage, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::write(&other, b"#!/bin/sh\n").unwrap();
+        fs::set_permissions(&other, fs::Permissions::from_mode(0o700)).unwrap();
+        std::os::unix::fs::symlink(&appimage, &link).unwrap();
+
+        assert_eq!(
+            resolve_restart_executable(Some(appimage.to_str().unwrap()), Some(&appimage)).unwrap(),
+            appimage
+        );
+        assert_eq!(
+            resolve_restart_executable(None, Some(&appimage)).unwrap(),
+            appimage
+        );
+        assert!(resolve_restart_executable(Some(other.to_str().unwrap()), Some(&appimage)).is_err());
+        assert!(resolve_restart_executable(Some("relative.AppImage"), Some(&appimage)).is_err());
+        assert!(resolve_restart_executable(Some(link.to_str().unwrap()), Some(&link)).is_err());
+
+        fs::set_permissions(&appimage, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(resolve_restart_executable(None, Some(&appimage)).is_err());
+
+        let _ = fs::remove_dir_all(dir);
     }
 }

@@ -64,11 +64,12 @@ export function UpdatesSettings({ port }: { port: SelfUpgradePort }) {
   const [allowInsecureLanHttp, setAllowInsecureLanHttp] = useState(initial.allowInsecureLanHttp);
   const [checking, setChecking] = useState(false);
   const [installing, setInstalling] = useState(false);
+  const [restarting, setRestarting] = useState(false);
   const [result, setResult] = useState<UpdateCheckResult | null>(null);
   const [installed, setInstalled] = useState<UpdateApplyResult | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const busy = checking || installing;
+  const busy = checking || installing || restarting;
 
   const handleCheck = async () => {
     const trimmed = manifestSource.trim();
@@ -111,6 +112,18 @@ export function UpdatesSettings({ port }: { port: SelfUpgradePort }) {
       setError(errorText(reason, "Could not install the update."));
     } finally {
       setInstalling(false);
+    }
+  };
+
+  const handleRestart = async () => {
+    if (!installed || !port.restartApp || restarting) return;
+    setRestarting(true);
+    setError(null);
+    try {
+      await port.restartApp(installed.installedPath);
+    } catch (reason) {
+      setError(errorText(reason, "Could not restart Paranoid IDE."));
+      setRestarting(false);
     }
   };
 
@@ -199,15 +212,29 @@ export function UpdatesSettings({ port }: { port: SelfUpgradePort }) {
       {installed && (
         <div
           role="status"
-          className="space-y-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-4 text-xs"
+          className="space-y-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-4 text-xs"
         >
           <p className="text-sm font-semibold text-emerald-300">
-            Update {installed.installedVersion} installed. Close and reopen Paranoid IDE to run the
-            new version.
+            Update {installed.installedVersion} installed.{" "}
+            {port.restartApp
+              ? "Restart Paranoid IDE to run the new version (open workspace and saved tabs will be restored)."
+              : "Close and reopen Paranoid IDE to run the new version."}
           </p>
           <p className="break-all text-[var(--text-secondary)]">
             Installed path: {installed.installedPath}
           </p>
+          {port.restartApp && (
+            <div className="pt-1">
+              <Button
+                disabled={restarting}
+                onClick={() => {
+                  void handleRestart();
+                }}
+              >
+                {restarting ? "Restarting…" : "Restart now"}
+              </Button>
+            </div>
+          )}
         </div>
       )}
 
