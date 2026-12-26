@@ -115,7 +115,7 @@ NOTE: TODO (Screenshot): capture `images/11-xcom2-editor.png` showing an UnrealS
 
 == Updates and Troubleshooting
 
-* **Check for updates:** open **Settings → Updates**, pick a channel (`preview` or `stable`), enter a local manifest path or HTTPS URL produced by `scripts/self-upgrade/publish-release.mjs`, and click **Check for updates**. Applying a verified Linux AppImage update remains an explicit step using `scripts/self-upgrade/apply-update.mjs --apply` after closing the IDE (see link:../runbooks/self-upgrade.md[Self-Upgrade Runbook]).
+* **Check & install updates:** open **Settings → Updates**, pick a channel (`preview` or `stable`), click **Check for updates**, and—on Linux AppImage builds—click **Download & install update** to download, verify exact byte size and SHA-256, and atomically replace the installed AppImage (`--replace-appimage`). Close and reopen the IDE to launch the new version. The manual CLI flow via `scripts/self-upgrade/apply-update.mjs --apply` remains available (see link:../runbooks/self-upgrade.md[Self-Upgrade Runbook]).
 * **External tool unavailable:** check `Settings → Languages` or verify that JDK, Maven/Gradle, JDT LS, RefactorKit, Git, Pi, or Codex is installed and discoverable on `PATH`.
 * **Stale refactoring plan:** refresh or reopen the review after editing a file, switching branches, or running external tools.
 * **Linux startup or package issues:** consult the link:../runbooks/packaging-and-verification.md[Packaging, Build & Verification Runbook].

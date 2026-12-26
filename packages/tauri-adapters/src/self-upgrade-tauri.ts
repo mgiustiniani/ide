@@ -1,4 +1,9 @@
-import type { ReleaseChannel, UpdateCheckRequest, UpdateCheckResult } from "@ide/contracts";
+import type {
+  ReleaseChannel,
+  UpdateApplyResult,
+  UpdateCheckRequest,
+  UpdateCheckResult,
+} from "@ide/contracts";
 import type { SelfUpgradePort } from "@ide/web-core/ports";
 import { invokeTauri } from "./errors";
 
@@ -57,5 +62,24 @@ export class TauriSelfUpgradeAdapter implements SelfUpgradePort {
   async checkForUpdate(request: UpdateCheckRequest): Promise<UpdateCheckResult> {
     const raw = await invokeTauri<unknown>("check_for_ide_update", { request });
     return validateUpdateCheckResult(raw, request.channel);
+  }
+
+  async applyUpdate(request: UpdateCheckRequest): Promise<UpdateApplyResult> {
+    const raw = await invokeTauri<unknown>("apply_ide_update", { request });
+    if (
+      !isRecord(raw) ||
+      typeof raw.installedVersion !== "string" ||
+      !raw.installedVersion.trim() ||
+      typeof raw.installedPath !== "string" ||
+      !raw.installedPath.trim() ||
+      typeof raw.sha256 !== "string" ||
+      !SHA256_HEX.test(raw.sha256) ||
+      !Number.isSafeInteger(raw.sizeBytes) ||
+      Number(raw.sizeBytes) <= 0 ||
+      raw.restartRequired !== true
+    ) {
+      throw new Error("Update installation returned an invalid response payload.");
+    }
+    return raw as unknown as UpdateApplyResult;
   }
 }
