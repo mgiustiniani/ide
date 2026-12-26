@@ -46,8 +46,7 @@ export type SettingsPanelSection =
   | "appearance"
   | "keymap"
   | "updates"
-  | "discovery"
-  | "connections";
+  | "discovery";
 export type SettingsPanelAction =
   "close" | "refresh" | "refresh-workspace" | "switch-workspace" | "save" | "install";
 
@@ -55,7 +54,6 @@ export interface SettingsPanelProps {
   keymapSettings?: ReactNode;
   updatesSettings?: ReactNode;
   localDiscoverySettings?: ReactNode;
-  connectionProfilesSettings?: ReactNode;
   /** Additional desktop language-tooling preferences. */
   languageSettingsExtension?: ReactNode;
   requestedSection?: SettingsPanelSection;
@@ -215,12 +213,6 @@ const TAB_ITEMS: Array<{
     group: "IDE",
     label: "Local Discovery",
     description: "LAN peers via synapse-mdns",
-  },
-  {
-    id: "connections",
-    group: "IDE",
-    label: "Connections",
-    description: "Per-window VPN, Thunderbolt & Tor",
   },
   {
     id: "workspace",
@@ -399,7 +391,6 @@ export function SettingsPanel({
   keymapSettings,
   updatesSettings,
   localDiscoverySettings,
-  connectionProfilesSettings,
   aiAgentSettings,
   aiAgentStatus,
   workspaceInfo,
@@ -558,9 +549,7 @@ export function SettingsPanel({
                   ? "Check a schema v1 release manifest on demand without background downloads."
                   : activeSection === "discovery"
                     ? "Discover local LAN Synapse-LIE and IDE peers via libsynapse-mdns API/ABI 1."
-                    : activeSection === "connections"
-                      ? "Configure dedicated per-window VPN, Thunderbolt, and Tor profiles (fail-closed)."
-                      : "View current workspace metadata and the user workspace registry.";
+                    : "View current workspace metadata and the user workspace registry.";
 
   if (!isOpen) return null;
 
@@ -703,8 +692,7 @@ export function SettingsPanel({
                     tab.group === group &&
                     (tab.id !== "keymap" || keymapSettings) &&
                     (tab.id !== "updates" || updatesSettings) &&
-                    (tab.id !== "discovery" || localDiscoverySettings) &&
-                    (tab.id !== "connections" || connectionProfilesSettings),
+                    (tab.id !== "discovery" || localDiscoverySettings),
                 );
                 if (items.length === 0) return null;
                 return (
@@ -776,7 +764,7 @@ export function SettingsPanel({
                 : "overflow-y-auto",
             ].join(" ")}
           >
-            {activeSection === "connections" ? connectionProfilesSettings : activeSection === "discovery" ? localDiscoverySettings : activeSection === "updates" ? updatesSettings : activeSection === "keymap" ? keymapSettings : activeSection === "appearance" ? (
+            {activeSection === "discovery" ? localDiscoverySettings : activeSection === "updates" ? updatesSettings : activeSection === "keymap" ? keymapSettings : activeSection === "appearance" ? (
               <AppearanceSettings />
             ) : activeSection === "ai-agents" ? (
               <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">

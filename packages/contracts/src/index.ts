@@ -58,7 +58,6 @@ export * from "./http-client";
 export * from "./java-database";
 export * from "./git-workspace";
 export * from "./local-discovery";
-export * from "./connection-profile";
 export * from "./peer-ide";
 export * from "./self-upgrade";
 

@@ -170,5 +170,4 @@ export { applyKotlinEdit, readKotlinChangeSignatureParameters, previewKotlinAddP
 export { readKotlinStyleRevisions } from "./kotlin-structure-tauri";
 export { TauriLocalModelPresetPersistence } from "./local-model-presets-tauri";
 export { TauriLocalDiscoveryAdapter } from "./local-discovery-tauri";
-export { TauriConnectionProfileAdapter } from "./connection-profile-tauri";
 export { TauriSelfUpgradeAdapter } from "./self-upgrade-tauri";

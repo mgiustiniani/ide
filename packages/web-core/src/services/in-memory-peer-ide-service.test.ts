@@ -25,13 +25,11 @@ describe("InMemoryPeerIdeService", () => {
     const challenge = await service.createPairingChallenge();
     const { peer, verifiedFingerprintSha256 } = await service.requestPairing({
       endpoint: "https://win-rig.local:8443",
-      transport: "thunderbolt",
       code: challenge.code,
       authMode: "paired-token",
       requestedCapabilities: ["view:read", "deploy:plan", "deploy:apply"],
     });
     expect(verifiedFingerprintSha256).toBe(FINGERPRINT);
-    expect(peer.transport).toBe("thunderbolt");
 
     // One-time code cannot be reused.
     await expect(

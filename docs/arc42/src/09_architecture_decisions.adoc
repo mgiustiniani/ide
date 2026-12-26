@@ -202,8 +202,4 @@ its context, decision, and consequences. This chapter is the authoritative index
 |Schema-driven RefactorKit contract validation
 |Accepted
 
-|link:../../adr/0049-per-window-connection-profiles-vpn-thunderbolt-tor.adoc[0049]
-|Per-window dedicated connection profiles (VPN, Thunderbolt, and Tor)
-|Proposed
-
 |===
