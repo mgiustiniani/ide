@@ -6,6 +6,7 @@ export type { FileTreePort } from "./file-tree-port";
 export type { WorkspaceFileSearchPort } from "./workspace-file-search-port";
 export type { EditorPort } from "./editor-port";
 export type { EditorRecoveryPort } from "./editor-recovery-port";
+export type { EditorSessionPort, EditorSessionSnapshot } from "./editor-session-port";
 export type { TerminalPort } from "./terminal-port";
 export type { ClonedWorkspace, WorkspaceCloneParent, WorkspaceClonePort, WorkspaceFolderPort, WorkspacePort } from "./workspace-port";
 export type { AiAgentPort, PiRpcAgentPort } from "./ai-agent-port";

@@ -156,7 +156,12 @@ import {
 import { KeymapSettings } from "./features/keymap/KeymapSettings";
 import { UpdatesSettings } from "./features/self-upgrade/UpdatesSettings";
 import { LocalDiscoverySettings } from "./features/local-discovery/LocalDiscoverySettings";
-import { TauriLocalDiscoveryAdapter, TauriSelfUpgradeAdapter } from "@ide/tauri-adapters";
+import { useWorkspaceEditorSession } from "./features/editor/useWorkspaceEditorSession";
+import {
+  TauriEditorSessionAdapter,
+  TauriLocalDiscoveryAdapter,
+  TauriSelfUpgradeAdapter,
+} from "@ide/tauri-adapters";
 import { useKeymapPreference } from "./features/keymap/useKeymapPreference";
 import { useWorkbenchShortcuts } from "./features/keymap/useWorkbenchShortcuts";
 import { shortcutLabel } from "./features/keymap/workbenchKeymap";
@@ -481,6 +486,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
   const [databaseTransitionGuard] = useState(createDatabaseTransitionGuard);
   const selfUpgradeAdapter = useMemo(() => new TauriSelfUpgradeAdapter(), []);
   const localDiscoveryAdapter = useMemo(() => new TauriLocalDiscoveryAdapter(), []);
+  const editorSessionAdapter = useMemo(() => new TauriEditorSessionAdapter(), []);
   const gitTransitionBlockReasonRef = useRef<string | null>(null);
   const onGitTransitionBlockReason = useCallback((reason: string | null) => { gitTransitionBlockReasonRef.current = reason; }, []);
   const workspaceCollaboratorsRef = useRef<WorkspaceControllerCollaborators | null>(null);
@@ -4683,6 +4689,34 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
         <button type="button" className="underline" onClick={openJavaProject}>Open Java Project</button>}
     </>
   );
+
+  const getPersistedOpenFilePaths = useCallback(
+    () => editorStore.getState().openFiles.map((file) => file.filePath),
+    [],
+  );
+  const openPersistedFile = useCallback(
+    (path: string, canOpen: () => boolean) =>
+      desktopEditorController.openFileProgrammatically(
+        { id: path, name: path.split("/").at(-1) ?? path, path, type: "file" },
+        false,
+        undefined,
+        undefined,
+        canOpen,
+      ),
+    [desktopEditorController.openFileProgrammatically],
+  );
+  useWorkspaceEditorSession({
+    port: editorSessionAdapter,
+    workspaceId: workspaceInfo?.id ?? null,
+    workspaceGeneration: workspace.generation,
+    ready: workbenchReady,
+    isSwitching: workspaceSwitching,
+    openFiles: editorState.openFiles,
+    activeFilePath: editorState.activeFilePath,
+    getOpenFilePaths: getPersistedOpenFilePaths,
+    openFile: openPersistedFile,
+    activateTab: desktopEditorController.activateTab,
+  });
 
   useLayoutEffect(() => {
     document.documentElement.dataset.ideBootstrap = "react-committed";
