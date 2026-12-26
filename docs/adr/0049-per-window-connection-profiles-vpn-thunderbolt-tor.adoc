@@ -1,0 +1,97 @@
+= ADR 0049 — Per-Window Dedicated Connection Profiles (VPN, Thunderbolt, and Tor)
+
+**Status:** Proposed.
+
+== Context
+
+link:0046-unified-agents-and-multi-ide-linux-windows-modding.adoc[ADR 0046]
+and link:0047-multi-ide-peer-pairing-and-deploy-protocol.adoc[ADR 0047]
+define LAN discovery (`libsynapse-mdns`) and authenticated Multi-IDE peer
+communication (`PeerPairingPort`, `PeerRemoteViewPort`, `PeerDeployPort`).
+
+When a user opens **multiple IDE windows** targeting different environments,
+sharing one global OS network configuration is insufficient. A single window
+must be able to select a **dedicated connection profile** isolated from other
+windows, covering three additional transport options alongside direct and
+mDNS-discovered LAN connections:
+
+1. **VPN (macOS-style per-session/per-service selection):** bind a window's
+   peer and remote traffic to an explicit system VPN service or interface
+   (for example WireGuard, OpenVPN, Tailscale, macOS Network Extension, or
+   Linux NetworkManager profiles).
+2. **Thunderbolt networking (direct peer-to-peer link):** bind high-bandwidth,
+   low-latency peer sync and artifact deployment to a Thunderbolt Bridge or
+   Thunderbolt IP interface (`thunderbolt0`, `bridge0`, IPv4 link-local
+   `169.254.x.x`, or IPv6 link-local `fe80::` with an explicit zone/interface
+   identifier).
+3. **Tor networks (`.onion` and isolated SOCKS5):** route a window through an
+   explicitly configured local Tor SOCKS5 proxy with per-window stream
+   isolation, remote DNS resolution (`socks5h` semantics), and no LAN/mDNS
+   broadcast leakage.
+
+== Decision
+
+Introduce a **window-scoped connection profile** contract behind a
+provider-neutral port (`ConnectionProfilePort`) in `@ide/web-core`:
+
+1. **Explicit per-window ownership:**
+   * Each IDE window may bind at most one `WindowConnectionProfile`
+     (`direct`, `lan-mdns`, `vpn`, `thunderbolt`, or `tor`).
+   * Assigning a profile to one window does not mutate the global host route
+     table or affect other windows.
+   * Profiles fail closed by default when `failClosed` is enabled: if the
+     selected VPN tunnel is disconnected, the Thunderbolt interface is absent,
+     or the Tor SOCKS5 proxy is unreachable, traffic is refused rather than
+     falling back silently to a direct clearnet route.
+
+2. **VPN transport policy:**
+   * Stores an explicit `profileName` and/or `interfaceName`, a `backendHint`
+     (`wireguard`, `openvpn`, `tailscale`, `macos-ne`, `system-nm`, or
+     `unspecified`), and `requireConnected`.
+   * Platform adapters probe OS VPN status read-only and report explicit
+     unavailability when the host OS does not expose the requested backend;
+     the IDE never modifies system VPN credentials silently.
+
+3. **Thunderbolt transport policy:**
+   * Stores an explicit `interfaceName` and optional link-local `peerAddress`
+     (plus `ipv6ZoneId` for `fe80::` addresses) and `mtuHint`.
+   * Physical Thunderbolt proximity **never** substitutes for authenticated
+     pairing: Multi-IDE sessions over Thunderbolt still enforce ADR 0047
+     certificate pinning / `mtls-pki` or one-time pairing codes.
+
+4. **Tor transport policy:**
+   * Requires a loopback or explicitly configured `socksHost` and valid
+     `socksPort`, supports `isolateStream` (dedicated per-window SOCKS5
+     credentials), and supports `.onion` peer endpoints.
+   * Strict invariants enforced by contract validation:
+     - `remoteDnsOnly` must be `true` under Tor (prevents local DNS leaks).
+     - `allowMdnsDiscovery` must be `false` under Tor (prevents LAN broadcast
+       leaks).
+     - `.onion` hostnames are rejected on non-Tor transports.
+     - `allowLanDestinations` defaults to `false` under Tor.
+
+== Consequences
+
+* **Implemented in this slice:**
+  - TypeScript contracts and strict validators in
+    `packages/contracts/src/connection-profile.ts`.
+  - Optional `transport?: ConnectionTransportKind` metadata on
+    `PeerIdentity` and `PeerPairingRequest` in
+    `packages/contracts/src/peer-ide.ts`.
+  - Provider-neutral `ConnectionProfilePort` interface in
+    `packages/web-core/src/ports/connection-profile-port.ts`.
+  - Unit tests verifying fail-closed defaults, Tor DNS/mDNS leak refusal,
+    `.onion` host validation, VPN field validation, and Thunderbolt zone ID
+    rules.
+* **Not yet implemented (planned / unavailable):**
+  - Persistent profile storage and per-window assignment state in the desktop
+    backend.
+  - Platform adapters for macOS Network Extension / `scutil --nc`, Linux
+    NetworkManager / WireGuard / `ip link`, Thunderbolt interface discovery,
+    and Windows equivalents.
+  - Tor SOCKS5 (`socks5h`) HTTP/WebSocket/peer transport dialing with stream
+    isolation and live proxy reachability checks.
+  - Settings UI and per-window connection status badge.
+* No OS routing table, VPN credential, or Tor daemon configuration is mutated
+  automatically, and no fallback route is substituted for an unavailable
+  dedicated transport.
