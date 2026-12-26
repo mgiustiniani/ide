@@ -212,7 +212,6 @@ pub(super) fn validate_project_context_v7_response(instance: &Value) -> Result<(
     validate_embedded(PROJECT_CONTEXT_V7_SCHEMA_JSON, None, instance)
 }
 
-#[cfg(test)]
 pub(super) fn validate_java_context_authority(instance: &Value) -> Result<(), SchemaError> {
     validate_embedded(JAVA_CONTEXT_AUTHORITY_SCHEMA_JSON, None, instance)
 }
