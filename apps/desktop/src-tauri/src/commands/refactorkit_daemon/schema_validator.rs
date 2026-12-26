@@ -527,5 +527,24 @@ mod tests {
         let mut bad_result = ok_result.clone();
         bad_result["extra"] = json!(true);
         assert!(validate_java_gradle_sync_result(&bad_result).is_err());
+
+        let refused_with_cause = json!({
+            "schemaVersion": "java-gradle-sync-v1",
+            "status": "refused",
+            "error": {
+                "code": "gradle.sync.exportFailed",
+                "message": "Export failed",
+                "cause": {
+                    "code": "gradle.sync.cause.cacheReadOnly",
+                    "message": "Read-only cache",
+                    "evidence": "process-output"
+                }
+            }
+        });
+        assert!(validate_java_gradle_sync_result(&refused_with_cause).is_ok());
+
+        let mut bad_cause = refused_with_cause.clone();
+        bad_cause["error"]["cause"]["code"] = json!("gradle.sync.cause.invented");
+        assert!(validate_java_gradle_sync_result(&bad_cause).is_err());
     }
 }
