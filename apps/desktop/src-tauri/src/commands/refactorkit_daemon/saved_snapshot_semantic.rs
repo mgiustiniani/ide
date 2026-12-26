@@ -4765,5 +4765,21 @@ for line in sys.stdin:
             normalize_typescript_preview_plan(&bad_status, "organizeImports", &snapshot, lease)
                 .is_err()
         );
+
+        let mut reloc_req = valid_req;
+        reloc_req.operation = "sourceFileRelocation".into();
+        reloc_req.arguments = [
+            ("file".into(), "src/index.ts".into()),
+            ("targetFile".into(), "src/core/index.ts".into()),
+        ]
+        .into_iter()
+        .collect();
+        assert!(validate_typescript_preview_request(&reloc_req).is_ok());
+
+        let mut bad_reloc = reloc_req;
+        bad_reloc
+            .arguments
+            .insert("targetFile".into(), "../escape.ts".into());
+        assert!(validate_typescript_preview_request(&bad_reloc).is_err());
     }
 }

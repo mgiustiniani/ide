@@ -245,4 +245,51 @@ describe("RefactorHubDialog", () => {
     await screen.findByText(/organizeImports — REFUSED \(typescript\.organizeImportsNoChange\)/);
     expect(screen.getByText("No compiler import changes")).toBeDefined();
   });
+
+  it("validates target path and previews sourceFileRelocation read-only", async () => {
+    const onPreviewSourceFileRelocation = vi.fn().mockResolvedValue({
+      planId: "plan-reloc-1",
+      operation: "sourceFileRelocation",
+      status: "PREVIEW",
+      summary: "Relocate source file src/app.ts to src/core/app.ts",
+      riskLevel: "LOW",
+      evidence: "COMPILER_PROVEN",
+      affectedFiles: ["src/app.ts", "src/index.ts"],
+      renderedDiff: "rename from src/app.ts\nrename to src/core/app.ts\n",
+      diffTruncated: false,
+      snapshotHash: "a".repeat(64),
+      semanticLease: "semantic-00000000-0000-4000-8000-000000000001",
+      applySupported: false,
+    });
+    render(
+      <RefactorHubDialog
+        {...makeProps({
+          activeFilePath: "src/app.ts",
+          activeLanguage: "typescript",
+          typescript: {
+            onOpenSymbolSearch: vi.fn(),
+            canCheckDiagnostics: true,
+            onCheckDiagnostics: vi.fn(),
+            onPreviewSourceFileRelocation,
+          },
+        })}
+      />,
+    );
+
+    const input = screen.getByLabelText("Target path:") as HTMLInputElement;
+    const row = screen.getByText("Preview Source File Relocation (Read-Only)").closest("li");
+    const run = row!.querySelector("button")!;
+
+    fireEvent.change(input, { target: { value: "../escape.ts" } });
+    fireEvent.click(run);
+    await screen.findByText(/safe workspace-relative target file path/);
+    expect(onPreviewSourceFileRelocation).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: "src/core/app.ts" } });
+    fireEvent.click(run);
+    await screen.findByText(/sourceFileRelocation — PREVIEW/);
+    expect(onPreviewSourceFileRelocation).toHaveBeenCalledWith("src/core/app.ts");
+    expect(screen.getByText(/Affected files: src\/app\.ts, src\/index\.ts/)).toBeDefined();
+    expect((screen.getByRole("button", { name: "Apply (unavailable)" }) as HTMLButtonElement).disabled).toBe(true);
+  });
 });
