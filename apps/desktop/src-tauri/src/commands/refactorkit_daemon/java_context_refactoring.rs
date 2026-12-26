@@ -3349,6 +3349,8 @@ pub(super) fn rollback_in_gradle_session_at(
                 );
             }
             let refreshed = rpc(&mut project_active.session, "workspace.refresh", json!({}))?;
+            super::schema_validator::validate_workspace_refresh_response(&refreshed)
+                .map_err(|_| PROTOCOL_FAILED.to_string())?;
             if !matches!(refreshed["status"].as_str(), Some("ready" | "unchanged")) {
                 return Err("Current saved Gradle project inputs are unavailable; rollback was not started.".into());
             }
