@@ -1173,6 +1173,14 @@ vi.mock("@ide/tauri-adapters", () => {
       checkForUpdate: vi.fn().mockRejectedValue(new Error("Self-upgrade unavailable in test")),
       applyUpdate: vi.fn().mockRejectedValue(new Error("Self-upgrade unavailable in test")),
     })),
+    TauriEditorSessionAdapter: vi.fn().mockImplementation(() => ({
+      readSession: vi.fn().mockResolvedValue({
+        version: 1,
+        openFiles: [],
+        activeFilePath: null,
+      }),
+      saveSession: vi.fn(async (snapshot: unknown) => snapshot),
+    })),
     TauriLocalDiscoveryAdapter: vi.fn().mockImplementation(() => ({
       browseLocalServices: vi.fn().mockResolvedValue({
         provider: "synapse-mdns",

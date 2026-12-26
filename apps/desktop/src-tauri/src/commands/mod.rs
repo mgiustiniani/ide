@@ -4,6 +4,7 @@ pub mod clipboard;
 pub mod editor;
 pub mod editor_disk;
 pub mod editor_recovery;
+pub mod editor_session;
 pub mod file_tree;
 pub mod git_diff_review;
 pub mod git_workspace;
