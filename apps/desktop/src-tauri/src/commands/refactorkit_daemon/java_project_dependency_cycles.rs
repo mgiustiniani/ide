@@ -216,10 +216,9 @@ fn verify_snapshot(active: &mut Active, expected: &str) -> Result<bool, String> 
         REQUEST_TIMEOUT,
     )
     .map_err(|_| "RefactorKit could not verify the saved project snapshot.")?;
-    let snapshot = refreshed["snapshotHash"]
-        .as_str()
-        .filter(|value| snapshot_hash(value))
-        .ok_or(INVALID)?;
+    super::schema_validator::validate_workspace_refresh_response(&refreshed)
+        .map_err(|_| INVALID.to_string())?;
+    let snapshot = refreshed["snapshotHash"].as_str().ok_or(INVALID)?;
     let generation = refreshed["generation"].as_u64().ok_or(INVALID)?;
     if !matches!(refreshed["status"].as_str(), Some("ready" | "unchanged")) {
         return Err(INVALID.into());

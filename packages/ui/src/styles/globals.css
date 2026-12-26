@@ -379,6 +379,7 @@
     flex-direction: column;
     gap: 2px;
     padding: 4px;
+    scroll-padding-block: 6px;
     min-height: 0;
     overflow-y: auto;
     scrollbar-width: thin;
@@ -396,12 +397,12 @@
 
   .activity-rail-tab {
     position: relative;
-    min-height: 36px;
+    min-height: 38px;
     flex-shrink: 0;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    padding: 4px 4px;
+    padding: 4px;
     color: var(--text-secondary);
     background: transparent;
     border-radius: 6px;
@@ -444,7 +445,7 @@
 
   .activity-rail-label {
     font-size: 11px;
-    line-height: 1.2;
+    line-height: 12px;
     overflow-wrap: anywhere;
     text-align: center;
   }

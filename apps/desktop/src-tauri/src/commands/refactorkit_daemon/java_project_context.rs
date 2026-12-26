@@ -2491,12 +2491,13 @@ fn query_owned(
                 REQUEST_TIMEOUT,
             )
             .map_err(|_| "RefactorKit could not refresh saved Java project inputs.")?;
+            super::schema_validator::validate_workspace_refresh_response(&refreshed)
+                .map_err(|_| "Invalid refreshed Java project snapshot.".to_string())?;
             if !matches!(refreshed["status"].as_str(), Some("ready" | "unchanged")) {
                 return Err("Current saved Java project evidence is unavailable.".into());
             }
             let snapshot = refreshed["snapshotHash"]
                 .as_str()
-                .filter(|value| hash(value))
                 .ok_or("Invalid refreshed Java project snapshot.")?;
             let generation = refreshed["generation"]
                 .as_u64()

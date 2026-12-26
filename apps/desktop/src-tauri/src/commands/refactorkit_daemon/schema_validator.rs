@@ -36,11 +36,6 @@ impl std::fmt::Display for SchemaError {
     }
 }
 
-#[cfg(test)]
-pub(super) fn validate_against_schema(root_schema: &Value, instance: &Value) -> Result<(), SchemaError> {
-    validate_node(root_schema, root_schema, instance, "$")
-}
-
 pub(super) fn validate_kotlin_symbols_response(instance: &Value) -> Result<(), SchemaError> {
     validate_embedded(KOTLIN_SYMBOLS_SCHEMA_JSON, None, instance)
 }

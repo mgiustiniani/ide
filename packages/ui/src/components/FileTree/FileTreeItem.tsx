@@ -23,31 +23,58 @@ export interface FileTreeItemProps {
  * Falls back to a generic "file" icon.
  */
 export function iconForFile(name: string): { type: IconType; colorClass: string } {
-  if (name.toLowerCase() === "pom.xml") {
-    return { type: "maven", colorClass: "text-[#f97316]" };
+  const lower = name.toLowerCase();
+  if (lower === "pom.xml") {
+    return { type: "maven", colorClass: "text-[#e08855]" };
+  }
+  if (lower === "build.gradle" || lower === "build.gradle.kts" || lower === "settings.gradle" || lower === "settings.gradle.kts") {
+    return { type: "gradle", colorClass: "text-[#57965c]" };
   }
 
-  const ext = (name.split(".").pop() ?? "").toLowerCase();
+  const ext = (lower.split(".").pop() ?? "");
   switch (ext) {
+    case "java":
+      return { type: "java", colorClass: "text-[#e08855]" };
+    case "kt":
+    case "kts":
+      return { type: "kotlin", colorClass: "text-[#a571e6]" };
+    case "rs":
+      return { type: "rust", colorClass: "text-[#cf8e6d]" };
     case "tsx":
-      return { type: "react", colorClass: "text-[#149eca]" };
+      return { type: "react", colorClass: "text-[#56a8f5]" };
     case "ts":
-      return { type: "typescript", colorClass: "text-[#3178c6]" };
+      return { type: "typescript", colorClass: "text-[#3574f0]" };
     case "js":
     case "jsx":
-      return { type: "javascript", colorClass: "text-[#f7df1e]" };
+    case "mjs":
+    case "cjs":
+      return { type: "javascript", colorClass: "text-[#f2c55c]" };
     case "json":
-      return { type: "json", colorClass: "text-[#8bc34a]" };
+      return { type: "json", colorClass: "text-[#57965c]" };
     case "css":
     case "scss":
     case "less":
-      return { type: "css", colorClass: "text-[#2965f1]" };
+      return { type: "css", colorClass: "text-[#56a8f5]" };
     case "html":
     case "htm":
-      return { type: "html", colorClass: "text-[#e44d26]" };
+      return { type: "html", colorClass: "text-[#e08855]" };
+    case "xml":
+      return { type: "xml", colorClass: "text-[#e08855]" };
+    case "yml":
+    case "yaml":
+      return { type: "yaml", colorClass: "text-[#db5c5c]" };
+    case "toml":
+      return { type: "toml", colorClass: "text-[#a5aab5]" };
+    case "sh":
+    case "bash":
+    case "zsh":
+      return { type: "shell", colorClass: "text-[#57965c]" };
+    case "adoc":
+    case "asciidoc":
+      return { type: "adoc", colorClass: "text-[#56a8f5]" };
     case "md":
     case "mdx":
-      return { type: "markdown", colorClass: "text-[#6a6a6a]" };
+      return { type: "markdown", colorClass: "text-[var(--text-secondary)]" };
     case "png":
     case "jpg":
     case "jpeg":
@@ -55,7 +82,7 @@ export function iconForFile(name: string): { type: IconType; colorClass: string 
     case "svg":
     case "webp":
     case "ico":
-      return { type: "image", colorClass: "text-[#9b59b6]" };
+      return { type: "image", colorClass: "text-[#a571e6]" };
     default:
       return { type: "file", colorClass: "text-[var(--text-muted)]" };
   }
@@ -67,7 +94,7 @@ export function FileTreeItem({ node, depth, isActive, onSelect }: FileTreeItemPr
 
   return (
     <div
-      className={`file-tree-row ${isActive ? "file-tree-row--active" : ""} glass-hover slide-up`}
+      className={`file-tree-row ${isActive ? "file-tree-row--active" : ""}`}
       style={{ paddingLeft: `${8 + indentPadding}px` }}
       onClick={() => onSelect(node)}
       onKeyDown={(event) => {
@@ -96,9 +123,9 @@ export function FileTreeItem({ node, depth, isActive, onSelect }: FileTreeItemPr
         </span>
       )}
 
-      <span className="w-3.5 shrink-0" aria-hidden="true" />
-      <Icon type={iconType} size={20} className={`shrink-0 gradient-icon ${colorClass}`} />
-      <span className="truncate ml-1.5">{node.name}</span>
+      <span className="w-3 shrink-0" aria-hidden="true" />
+      <Icon type={iconType} size={15} className={`shrink-0 ${colorClass}`} />
+      <span className="truncate ml-1">{node.name}</span>
     </div>
   );
 }

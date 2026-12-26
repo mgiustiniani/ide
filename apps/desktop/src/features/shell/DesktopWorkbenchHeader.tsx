@@ -1,4 +1,4 @@
-import { Button } from "@ide/ui";
+import { Button, Icon } from "@ide/ui";
 import type { WorkspaceInfo } from "@ide/contracts";
 import { ariaShortcut, shortcutTitle, type KeymapPreference } from "../keymap/workbenchKeymap";
 
@@ -60,18 +60,20 @@ export function DesktopWorkbenchHeader(props: Props) {
         <div className="flex items-center gap-0.5" role="group" aria-label="Navigation">
           <Button type="button" variant="ghost" size="sm" aria-label="Navigate Back"
             {...shortcut("workbench.navigate-back", "Navigate Back")} disabled={!history.canGoBack}
-            onClick={history.goBack}>←</Button>
+            onClick={history.goBack}><Icon type="arrow-left" size={14} /></Button>
           <Button type="button" variant="ghost" size="sm" aria-label="Navigate Forward"
             {...shortcut("workbench.navigate-forward", "Navigate Forward")} disabled={!history.canGoForward}
-            onClick={history.goForward}>→</Button>
+            onClick={history.goForward}><Icon type="arrow-right" size={14} /></Button>
         </div>
         <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-[var(--border-default)]" />
         <div className="flex items-center gap-1" role="group" aria-label="Project actions">
           {props.folderSupported && <Button type="button" variant="ghost" size="sm"
-            onClick={props.openFolder} disabled={!props.openFolder}>Open Folder…</Button>}
+            onClick={props.openFolder} disabled={!props.openFolder}>
+            <span className="inline-flex items-center gap-1.5"><Icon type="folder-open" size={13} />Open Folder…</span>
+          </Button>}
           {props.openJavaRefactoring && (
             <Button type="button" variant="ghost" size="sm" onClick={props.openJavaRefactoring}>
-              Java Refactor
+              <span className="inline-flex items-center gap-1.5"><Icon type="wrench" size={13} />Java Refactor</span>
             </Button>
           )}
           {props.xcomAvailable && (
@@ -87,13 +89,17 @@ export function DesktopWorkbenchHeader(props: Props) {
       <div className="flex items-center gap-1" role="group" aria-label="Quick actions">
         <Button type="button" variant="ghost" size="sm" disabled={!props.ready} onClick={props.openSearch}
           {...shortcut("workbench.search-everywhere", "Search commands, files, Java symbols, and project text")}>
-          Search
+          <span className="inline-flex items-center gap-1.5"><Icon type="search" size={13} />Search</span>
         </Button>
         <Button type="button" variant="ghost" size="sm" onClick={props.openCommands}
-          {...shortcut("workbench.commands", "Search commands")}>Commands</Button>
+          {...shortcut("workbench.commands", "Search commands")}>
+          <span className="inline-flex items-center gap-1.5"><Icon type="command" size={13} />Commands</span>
+        </Button>
         <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-[var(--border-default)]" />
         <Button type="button" variant="ghost" size="sm" onClick={props.openSettings}
-          {...shortcut("workbench.settings", "Settings")}>Settings</Button>
+          {...shortcut("workbench.settings", "Settings")}>
+          <span className="inline-flex items-center gap-1.5"><Icon type="settings" size={13} />Settings</span>
+        </Button>
       </div>
     </header>
   );

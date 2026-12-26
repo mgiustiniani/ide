@@ -362,12 +362,13 @@ impl JavaExecutionProjectContext {
                 REQUEST_TIMEOUT,
             )
             .map_err(|_| "The Java execution project could not be refreshed.")?;
+            super::schema_validator::validate_workspace_refresh_response(&refreshed)
+                .map_err(|_| "Current saved Java project evidence is unavailable.".to_string())?;
             if !matches!(refreshed["status"].as_str(), Some("ready" | "unchanged")) {
                 return Err("Current saved Java project evidence is unavailable.".into());
             }
             let snapshot = refreshed["snapshotHash"]
                 .as_str()
-                .filter(|v| hash(v))
                 .ok_or("Missing Java execution saved-source evidence.")?;
             let index_generation = refreshed["generation"]
                 .as_u64()

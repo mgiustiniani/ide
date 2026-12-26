@@ -116,8 +116,12 @@ describe("FileTree", () => {
   it("should render extension-specific file icons with the expected colour", () => {
     const nodes = [
       makeNode("App.tsx", "file"),
+      makeNode("Main.java", "file"),
+      makeNode("Service.kt", "file"),
+      makeNode("lib.rs", "file"),
       makeNode("config.json", "file"),
       makeNode("README.md", "file"),
+      makeNode("guide.adoc", "file"),
       makeNode("archive.bin", "file"),
     ];
 
@@ -132,9 +136,13 @@ describe("FileTree", () => {
     );
 
     const expectedIconClasses = [
-      ["App.tsx", "text-[#149eca]"],
-      ["config.json", "text-[#8bc34a]"],
-      ["README.md", "text-[#6a6a6a]"],
+      ["App.tsx", "text-[#56a8f5]"],
+      ["Main.java", "text-[#e08855]"],
+      ["Service.kt", "text-[#a571e6]"],
+      ["lib.rs", "text-[#cf8e6d]"],
+      ["config.json", "text-[#57965c]"],
+      ["README.md", "text-[var(--text-secondary)]"],
+      ["guide.adoc", "text-[#56a8f5]"],
       ["archive.bin", "text-[var(--text-muted)]"],
     ] as const;
 

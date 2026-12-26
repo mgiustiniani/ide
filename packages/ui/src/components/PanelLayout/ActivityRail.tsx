@@ -1,6 +1,21 @@
 import { type KeyboardEvent, type Ref, useRef } from "react";
+import { Icon, type IconType } from "../ui/Icon";
 import type { PanelLayoutActivityGroup } from "./activityContributions";
 import { useVisibleToolTab } from "./useVisibleToolTab";
+
+function railIconForId(id: string): IconType {
+  const key = id.toLowerCase();
+  if (key.includes("file") || key.includes("explorer") || key.includes("workspace")) return "folder";
+  if (key.includes("git") || key.includes("source") || key.includes("scm")) return "git-branch";
+  if (key.includes("search") || key.includes("symbol")) return "search";
+  if (key.includes("db") || key.includes("data")) return "database";
+  if (key.includes("http") || key.includes("api") || key.includes("net")) return "globe";
+  if (key.includes("term")) return "terminal";
+  if (key.includes("agent") || key.includes("ai")) return "sparkle";
+  if (key.includes("lang") || key.includes("refactor") || key.includes("java") || key.includes("tool")) return "wrench";
+  if (key.includes("sidebar")) return "sidebar";
+  return "ellipsis";
+}
 
 interface RailAction {
   label: string;
@@ -30,11 +45,11 @@ function tabAfterKey(tabs: readonly PanelLayoutActivityGroup[], index: number, k
   if (key === "ArrowDown" || key === "ArrowRight") return tabs[(index + 1) % tabs.length];
 }
 
-function RailButton({ label, caption = label, title, controls, expanded, disabled, onToggle }: RailAction) {
+function RailButton({ label, caption = label, title, controls, expanded, disabled, onToggle, icon }: RailAction & { icon?: IconType }) {
   return (
     <button
       type="button"
-      className={`activity-rail-tab ${expanded ? "activity-rail-tab--active" : ""}`}
+      className={`activity-rail-tab flex-col gap-0.5 ${expanded ? "activity-rail-tab--active" : ""}`}
       aria-label={label}
       aria-expanded={expanded}
       aria-controls={controls}
@@ -42,6 +57,7 @@ function RailButton({ label, caption = label, title, controls, expanded, disable
       title={title ?? label}
       onClick={onToggle}
     >
+      <Icon type={icon ?? railIconForId(label)} size={15} />
       <span className="activity-rail-label" aria-hidden="true">{caption}</span>
     </button>
   );
@@ -73,7 +89,7 @@ export function ActivityRail({ elementRef, tabs, selectedId, idPrefix, panelId, 
                 else tabRefs.current.delete(tab.id);
               }}
               type="button"
-              className={`activity-rail-tab ${selected ? "activity-rail-tab--active" : ""}`}
+              className={`activity-rail-tab flex-col gap-0.5 ${selected ? "activity-rail-tab--active" : ""}`}
               role="tab"
               tabIndex={selected ? 0 : -1}
               aria-selected={selected}
@@ -83,6 +99,7 @@ export function ActivityRail({ elementRef, tabs, selectedId, idPrefix, panelId, 
               onClick={() => onSelect(tab.id)}
               onKeyDown={event => navigate(event, index)}
             >
+              <Icon type={railIconForId(tab.id)} size={15} />
               <span className="activity-rail-label" aria-hidden="true">{tab.label}</span>
             </button>
           );
@@ -90,11 +107,12 @@ export function ActivityRail({ elementRef, tabs, selectedId, idPrefix, panelId, 
       </div>
       {(agent || sidebar) && (
         <div className="activity-rail-actions">
-          {agent && <RailButton {...agent} />}
+          {agent && <RailButton {...agent} icon="sparkle" />}
           {sidebar && (
             <RailButton
               label={sidebar.expanded ? "Collapse sidebar" : "Expand sidebar"}
               caption="Sidebar"
+              icon="sidebar"
               expanded={sidebar.expanded}
               controls={panelId}
               onToggle={() => {

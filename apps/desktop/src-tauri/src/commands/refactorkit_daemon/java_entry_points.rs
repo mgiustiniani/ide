@@ -206,6 +206,8 @@ pub(super) fn prepare_bound(
                 .map_err(|_| {
                     "The Java project session could not be refreshed; synchronize again."
                 })?;
+                super::schema_validator::validate_workspace_refresh_response(&refresh)
+                    .map_err(|_| "The Java project session could not be refreshed; synchronize again.".to_string())?;
                 if refresh["snapshotHash"] != context.snapshot_hash
                     || !matches!(refresh["status"].as_str(), Some("ready" | "unchanged"))
                 {
@@ -375,6 +377,8 @@ pub(super) fn prepare_bound(
                     REQUEST_TIMEOUT,
                 )
                 .map_err(|_| "The Java project changed during discovery.")?;
+                super::schema_validator::validate_workspace_refresh_response(&after)
+                    .map_err(|_| "The Java project changed during discovery.".to_string())?;
                 if after["snapshotHash"] != context.snapshot_hash
                     || after["generation"] != refresh["generation"]
                 {
