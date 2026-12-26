@@ -1749,6 +1749,19 @@ fn context_params(request: &Request, snapshot: &str, sdk: &Path, method: &str, c
     params
 }
 
+fn validated_context_params(
+    request: &Request,
+    snapshot: &str,
+    sdk: &Path,
+    method: &str,
+    capabilities: &Value,
+) -> Result<Value, String> {
+    let params = context_params(request, snapshot, sdk, method, capabilities);
+    super::schema_validator::validate_project_context_request(&params)
+        .map_err(|_| "Java project context parameters do not satisfy the pinned contract schema.")?;
+    Ok(params)
+}
+
 fn select_v6_context_scope(
     session: &mut Session,
     request: &Request,
@@ -2687,7 +2700,7 @@ fn query_owned(
         );
         let mut context_request = request.clone();
         let mut method = context_method(&request, &owned.capabilities);
-        let params = context_params(&context_request, &snapshot, &sdk, method, &owned.capabilities);
+        let params = validated_context_params(&context_request, &snapshot, &sdk, method, &owned.capabilities)?;
         let mut raw = session_call_detailed(&mut owned.session, method, params, REQUEST_TIMEOUT)
             .map_err(|_| "RefactorKit could not acquire Java project context.")?;
         trace_snapshot(
@@ -2740,7 +2753,7 @@ fn query_owned(
                 raw = session_call_detailed(
                     &mut owned.session,
                     method,
-                    context_params(&context_request, &snapshot, &sdk, method, &owned.capabilities),
+                    validated_context_params(&context_request, &snapshot, &sdk, method, &owned.capabilities)?,
                     REQUEST_TIMEOUT,
                 )
                 .map_err(|_| "RefactorKit could not acquire Java project context.")?;
@@ -2782,7 +2795,7 @@ fn query_owned(
             raw = session_call_detailed(
                 &mut owned.session,
                 method,
-                context_params(&context_request, &snapshot, &sdk, method, &owned.capabilities),
+                validated_context_params(&context_request, &snapshot, &sdk, method, &owned.capabilities)?,
                 REQUEST_TIMEOUT,
             )
             .map_err(|_| "RefactorKit could not acquire Java metadata context.")?;
