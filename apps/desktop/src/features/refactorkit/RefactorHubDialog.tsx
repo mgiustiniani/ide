@@ -49,6 +49,11 @@ export interface RefactorHubProps {
     canConfigureToolchain: boolean;
     onConfigureToolchain(): void;
   };
+  typescript: {
+    onOpenSymbolSearch(): void;
+    canCheckDiagnostics: boolean;
+    onCheckDiagnostics(): void;
+  };
   onOpenSettings(): void;
   onOpenCommandPalette(): void;
   onClose(): void;
@@ -121,7 +126,7 @@ function ActionRow({
 export function RefactorHubDialog(props: RefactorHubProps) {
   const titleId = useId();
   const descriptionId = useId();
-  const { activeFilePath, activeLanguage, engine, java, kotlin, c } = props;
+  const { activeFilePath, activeLanguage, engine, java, kotlin, c, typescript } = props;
 
   const cRenameDetail = !c.previewAdvertised
     ? "The active RefactorKit runtime does not advertise c.preview. Update RefactorKit or check runtime settings."
@@ -276,12 +281,37 @@ export function RefactorHubDialog(props: RefactorHubProps) {
     {
       id: "typescript",
       title: "TypeScript / JavaScript",
-      badge: "Preview UI pending",
+      badge: "Search & diagnostics",
       render: () => (
-        <p className="rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-secondary)]">
-          Dedicated guided TypeScript/JavaScript refactoring review is not wired into this desktop workbench yet.
-          Use the Command Palette for currently available editor actions.
-        </p>
+        <ul className="space-y-2">
+          <ActionRow
+            id="hub-ts-symbols"
+            label="Open TypeScript / JS Symbol Search"
+            detail="Browse workspace symbols, definitions, and references in the Search activity."
+            available
+            onRun={() => {
+              props.onClose();
+              typescript.onOpenSymbolSearch();
+            }}
+          />
+          <ActionRow
+            id="hub-ts-diagnostics"
+            label="Check TypeScript / JS Diagnostics"
+            detail={
+              typescript.canCheckDiagnostics
+                ? "Run RefactorKit diagnostics on the active TypeScript or JavaScript file."
+                : "Open a TypeScript or JavaScript file when diagnostics are enabled."
+            }
+            available={typescript.canCheckDiagnostics}
+            onRun={() => {
+              props.onClose();
+              typescript.onCheckDiagnostics();
+            }}
+          />
+          <li className="rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+            Guided TypeScript/JavaScript refactoring review (rename / extract) is not wired into this desktop workbench yet.
+          </li>
+        </ul>
       ),
     },
   ];

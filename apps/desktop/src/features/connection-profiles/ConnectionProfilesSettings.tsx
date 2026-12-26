@@ -28,7 +28,13 @@ function errorText(reason: unknown): string {
     : "Connection profile operation failed.";
 }
 
-export function ConnectionProfilesSettings({ port }: { port: ConnectionProfilePort }) {
+export function ConnectionProfilesSettings({
+  port,
+  onAssignmentChange,
+}: {
+  port: ConnectionProfilePort;
+  onAssignmentChange?: (assignment: WindowConnectionAssignment | null) => void;
+}) {
   const [profiles, setProfiles] = useState<readonly WindowConnectionProfile[]>([]);
   const [assignment, setAssignment] = useState<WindowConnectionAssignment | null>(null);
   const [reports, setReports] = useState<Partial<Record<ConnectionTransportKind, TransportAvailabilityReport>>>({});
@@ -62,6 +68,7 @@ export function ConnectionProfilesSettings({ port }: { port: ConnectionProfilePo
       ]);
       setProfiles(nextProfiles);
       setAssignment(nextAssignment);
+      onAssignmentChange?.(nextAssignment);
     } catch (reason) {
       setError(errorText(reason));
     } finally {
@@ -147,6 +154,7 @@ export function ConnectionProfilesSettings({ port }: { port: ConnectionProfilePo
     try {
       const next = await port.assignWindowProfile(CURRENT_WINDOW_ID, profileId);
       setAssignment(next);
+      onAssignmentChange?.(next);
       setStatus(`Assigned "${profileId}" to window "${CURRENT_WINDOW_ID}" (${next.availability}).`);
     } catch (reason) {
       setError(errorText(reason));

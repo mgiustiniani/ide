@@ -44,6 +44,11 @@ function makeProps(overrides: Partial<RefactorHubProps> = {}): RefactorHubProps 
       canConfigureToolchain: false,
       onConfigureToolchain: vi.fn(),
     },
+    typescript: {
+      onOpenSymbolSearch: vi.fn(),
+      canCheckDiagnostics: false,
+      onCheckDiagnostics: vi.fn(),
+    },
     onOpenSettings: vi.fn(),
     onOpenCommandPalette: vi.fn(),
     onClose: vi.fn(),
