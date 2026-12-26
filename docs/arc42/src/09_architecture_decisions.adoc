@@ -194,4 +194,8 @@ its context, decision, and consequences. This chapter is the authoritative index
 |Unified agent catalog and multi-IDE Linux–Windows modding workflow
 |Proposed
 
+|link:../../adr/0047-multi-ide-peer-pairing-and-deploy-protocol.adoc[0047]
+|Multi-IDE peer pairing, remote view sharing, and verified deploy protocol
+|Proposed
+
 |===

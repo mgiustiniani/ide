@@ -1,0 +1,81 @@
+= ADR 0047 — Multi-IDE Peer Pairing, Remote View Sharing, and Verified Deploy Protocol
+
+**Status:** Proposed.
+
+== Context
+
+link:0046-unified-agents-and-multi-ide-linux-windows-modding.adoc[ADR 0046]
+establishes a Linux–Windows Multi-IDE direction for game modding (starting with
+`XCOM 2`, extensible to additional game profiles) and integrates
+`libsynapse-mdns` API/ABI 1 as the initial Linux local LAN discovery layer.
+
+Because `packages/ui` and `packages/web-core` are already transport-agnostic
+(see link:0001-web-first-reusable-frontend-architecture.md[ADR 0001] and
+link:0002-ports-adapters-pattern-hexagonal-architecture.md[ADR 0002]), sharing
+IDE views across hosts does not require duplicating UI components or streaming
+raw desktop video. However, discovery via mDNS provides **no identity, trust,
+authorization, or readiness**. Before implementing network listeners or
+cross-host deployment, the protocol boundaries for pairing, view sharing, and
+deploy transactions must be explicit.
+
+== Decision
+
+Define **Peer IDE Protocol v1** (`_paranoid-ide._tcp`, TXT `api=1`,
+`role=linux-dev|windows-deploy|hybrid`, `platform=linux|windows`,
+`protocol=https`) behind three ports in `@ide/web-core`:
+
+1. **Pairing and mutual authentication (`PeerPairingPort`):**
+   * mDNS observations are treated strictly as untrusted candidate addresses.
+   * No remote view subscription, command, or deploy operation is permitted for
+     an unpaired peer.
+   * Two pairing modes are defined:
+     - **`mtls-pki` (preferred):** mutual TLS backed by certificates issued by
+       `magrathea/pki` (or a user-trusted CA), pinning the peer certificate
+       SHA-256 fingerprint.
+     - **`paired-token` (LAN bootstrap):** a short-lived one-time pairing code
+       shown on the receiving IDE, exchanged once over TLS to establish a
+       pinned peer fingerprint and scoped capability set.
+   * Peers can be revoked at any time; revocation invalidates active views and
+     pending deploy plans.
+
+2. **Host authority and remote view sharing (`PeerRemoteViewPort`):**
+   * The **Linux peer** remains authoritative for active editor buffers, unsaved
+     drafts, `RefactorKit` analysis/refactoring, headless builds, and agent
+     sessions.
+   * The **Windows peer** remains authoritative for Windows-only game SDKs,
+     target runtime launchers, and deploy destinations.
+   * Shared screens reuse existing web-core view contracts over the
+     authenticated peer channel (`logs`, `deploy-status`, `agent-status`,
+     `file-diff`, `terminal-mirror`) with explicit capabilities (`view:read`,
+     `terminal:observe`, `deploy:plan`, `deploy:apply`).
+   * Every remote snapshot carries explicit `connectionState`
+     (`connected`, `stale`, or `disconnected`) and peer authority metadata so
+     disconnects never masquerade as idle success.
+
+3. **Digest-verified deploy transactions (`PeerDeployPort`):**
+   * Deployment is a two-phase transaction modeled on
+     link:0009-durable-digest-approved-xcom-setup-transactions.md[ADR 0009]:
+     1. **`planDeploy(peerId, manifest)`:** Linux submits a bundle manifest with
+        normalized relative POSIX paths only (no absolute paths, drive prefixes,
+        `..` traversal, or duplicates), exact `sizeBytes`, and SHA-256 digests
+        for the bundle archive and every file. Windows returns a dry-run
+        `PeerDeployPlan` detailing add/replace/skip actions and conflicts.
+     2. **`applyDeploy(peerId, approval)`:** Windows executes only when given
+        explicit user approval matching the exact `planId` and
+        `approvedBundleSha256`, verifies digests before touching target files,
+        and streams bounded logs back to Linux.
+   * Unsaved editor buffers are never overwritten on sync or deploy.
+
+== Consequences
+
+* **Implemented in this slice:** TypeScript contracts and strict path/digest
+  validators (`packages/contracts/src/peer-ide.ts`), port interfaces
+  (`packages/web-core/src/ports/peer-ide-port.ts`), and unit tests verifying
+  path normalization, traversal refusal, digest validation, and pairing-code
+  checks.
+* **Not yet implemented (planned):** `_paranoid-ide._tcp` opt-in mDNS
+  publication, Windows DNS-SD backend, TLS/mTLS peer server and client
+  adapters, `magrathea/pki` integration, remote view UI bindings, and the
+  Windows game-mod deploy executor.
+* No network port is opened and no cross-host execution is enabled until an
+  authenticated adapter qualifies against both Linux and Windows hosts.
