@@ -42,69 +42,69 @@
    --------------------------------------------------------------------------- */
 
 @layer base {
-  /* Light theme (default) */
+  /* Light theme (default — IntelliJ New UI Light inspired) */
   :root {
     color-scheme: light;
-    --surface-background: #f8fafc;
-    --surface-activity: #eef2f6;
-    --surface-sidebar: #f1f5f9;
+    --surface-background: #f5f6f8;
+    --surface-activity: #ebedf0;
+    --surface-sidebar: #f7f8fa;
     --surface-editor: #ffffff;
-    --surface-panel: #ffffff;
-    --surface-header: #f1f5f9;
+    --surface-panel: #f7f8fa;
+    --surface-header: #f2f3f5;
     --surface-overlay: #ffffff;
 
-    --text-primary: #0f172a;
-    --text-secondary: #475569;
-    --text-muted: #5b6778;
-    --text-accent: #1d4ed8;
+    --text-primary: #1a1d21;
+    --text-secondary: #4e5663;
+    --text-muted: #5e6673;
+    --text-accent: #245ec9;
 
-    --syntax-keyword: #872779;
-    --syntax-string: #a31515;
-    --syntax-comment: #386329;
-    --syntax-number: #17684d;
-    --syntax-type: #006878;
-    --syntax-function: #795e26;
+    --syntax-keyword: #0033b3;
+    --syntax-string: #067d17;
+    --syntax-comment: #6c737d;
+    --syntax-number: #1750eb;
+    --syntax-type: #00627a;
+    --syntax-function: #00627a;
 
-    --border-default: #cbd5e1;
-    --border-active: #2563eb;
-    --border-focus: #2563eb;
+    --border-default: #d8dce3;
+    --border-active: #3574f0;
+    --border-focus: #3574f0;
 
     --accent-green: #16a34a;
     --accent-yellow: #ca8a04;
     --accent-red: #dc2626;
-    --accent-blue: #2563eb;
+    --accent-blue: #3574f0;
     --accent-purple: #7c3aed;
     --accent-orange: #ea580c;
 
-    --selection-bg: #dbeafe;
-    --selection-text: #0f172a;
+    --selection-bg: #d4e2ff;
+    --selection-text: #1a1d21;
 
-    --highlight-bg: #e8f0fe;
-    --highlight-border: #2563eb;
+    --highlight-bg: #e7ebf2;
+    --highlight-border: #3574f0;
 
     --scrollbar-bg: transparent;
-    --scrollbar-thumb: #cbd5e1;
-    --scrollbar-thumb-hover: #94a3b8;
+    --scrollbar-thumb: #c4c9d4;
+    --scrollbar-thumb-hover: #9aa3b2;
 
     --tab-active-bg: #ffffff;
-    --tab-active-border: #2563eb;
-    --tab-inactive-bg: #f1f5f9;
-    --tab-hover-bg: #e2e8f0;
+    --tab-active-border: #3574f0;
+    --tab-inactive-bg: #f2f3f5;
+    --tab-hover-bg: #e7ebf2;
 
-    --statusbar-bg: #e2e8f0;
-    --statusbar-text: #1e293b;
-    --statusbar-hover-bg: #cbd5e1;
+    --statusbar-bg: #f2f3f5;
+    --statusbar-text: #38404d;
+    --statusbar-hover-bg: #e2e5ec;
 
-    --badge-bg: #2563eb;
+    --badge-bg: #2b65d9;
     --badge-text: #ffffff;
 
     --input-bg: #ffffff;
-    --input-border: #94a3b8;
-    --input-focus-border: #2563eb;
-    --input-placeholder: #64748b;
+    --input-border: #adb5c2;
+    --input-focus-border: #3574f0;
+    --input-placeholder: #6b7380;
 
-    --button-bg: #2563eb;
-    --button-hover-bg: #1d4ed8;
+    --button-bg: #2b65d9;
+    --button-hover-bg: #2455ba;
     --button-text: #ffffff;
 
     --danger-bg: #fee2e2;
@@ -117,100 +117,100 @@
     --diff-hunk-bg: #e8effb;
     --diff-hunk-text: #244675;
 
-    --indent-guide: #e2e8f0;
-    --indent-guide-active: #cbd5e1;
+    --indent-guide: #e2e6ed;
+    --indent-guide-active: #c4cbd6;
   }
 
   :root[data-color-scheme="dark"] {
     color-scheme: dark;
-    /* Modern slate-graphite surface hierarchy */
-    --surface-background: #14171c;
-    --surface-activity: #111318;
-    --surface-sidebar: #181b21;
-    --surface-editor: #14171c;
-    --surface-panel: #1d2128;
-    --surface-header: #1a1e25;
-    --surface-overlay: #20252e;
+    /* IntelliJ New UI Dark inspired surface hierarchy */
+    --surface-background: #1e1f22;
+    --surface-activity: #1a1b1e;
+    --surface-sidebar: #222428;
+    --surface-editor: #191a1c;
+    --surface-panel: #222428;
+    --surface-header: #26282e;
+    --surface-overlay: #2b2d30;
 
-    /* Text colours (WCAG AA compliant contrast on #14171c–#1d2128) */
-    --text-primary: #e6ebf2;
-    --text-secondary: #a8b2c1;
-    --text-muted: #8f9bad;
-    --text-accent: #7ab3ff;
+    /* High-contrast crisp text colours (WCAG AA compliant) */
+    --text-primary: #dfe1e5;
+    --text-secondary: #a5aab5;
+    --text-muted: #9096a3;
+    --text-accent: #7aa8ff;
 
-    --syntax-keyword: #c586c0;
-    --syntax-string: #ce9178;
-    --syntax-comment: #85ac73;
-    --syntax-number: #b5cea8;
-    --syntax-type: #4ec9b0;
-    --syntax-function: #dcdcaa;
+    --syntax-keyword: #cf8e6d;
+    --syntax-string: #6aab73;
+    --syntax-comment: #7a7e85;
+    --syntax-number: #2aacb8;
+    --syntax-type: #bcbec4;
+    --syntax-function: #56a8f5;
 
-    /* Border colours */
-    --border-default: #2d333d;
-    --border-active: #3b82f6;
-    --border-focus: #60a5fa;
+    /* Hairline borders */
+    --border-default: #363940;
+    --border-active: #3574f0;
+    --border-focus: #548af7;
 
     /* Accent colours */
-    --accent-green: #22c55e;
-    --accent-yellow: #eab308;
-    --accent-red: #ef4444;
-    --accent-blue: #3b82f6;
-    --accent-purple: #a855f7;
-    --accent-orange: #f97316;
+    --accent-green: #57965c;
+    --accent-yellow: #f2c55c;
+    --accent-red: #db5c5c;
+    --accent-blue: #3574f0;
+    --accent-purple: #a571e6;
+    --accent-orange: #e08855;
 
     /* Selection */
-    --selection-bg: #1e3a5f;
-    --selection-text: #f1f5f9;
+    --selection-bg: #2e436e;
+    --selection-text: #eef0f4;
 
     /* Highlight */
-    --highlight-bg: #242a35;
-    --highlight-border: #3b82f6;
+    --highlight-bg: #2e3136;
+    --highlight-border: #3574f0;
 
     /* Scrollbar */
     --scrollbar-bg: transparent;
-    --scrollbar-thumb: #3a4250;
-    --scrollbar-thumb-hover: #525d70;
+    --scrollbar-thumb: #40444d;
+    --scrollbar-thumb-hover: #565b66;
 
     /* Tab bar */
-    --tab-active-bg: #14171c;
-    --tab-active-border: #60a5fa;
-    --tab-inactive-bg: #1a1e25;
-    --tab-hover-bg: #242933;
+    --tab-active-bg: #191a1c;
+    --tab-active-border: #548af7;
+    --tab-inactive-bg: #26282e;
+    --tab-hover-bg: #2f3239;
 
     /* Status bar */
-    --statusbar-bg: #1a1e25;
-    --statusbar-text: #d0d7e2;
-    --statusbar-hover-bg: #262c36;
+    --statusbar-bg: #26282e;
+    --statusbar-text: #c9cdd4;
+    --statusbar-hover-bg: #32353d;
 
     /* Badge / indicator */
-    --badge-bg: #2563eb;
+    --badge-bg: #2b65d9;
     --badge-text: #ffffff;
 
     /* Input / form */
-    --input-bg: #111318;
-    --input-border: #3a4250;
-    --input-focus-border: #60a5fa;
-    --input-placeholder: #8592a6;
+    --input-bg: #191a1c;
+    --input-border: #434750;
+    --input-focus-border: #548af7;
+    --input-placeholder: #858b96;
 
     /* Button */
-    --button-bg: #2563eb;
-    --button-hover-bg: #1d4ed8;
+    --button-bg: #2b65d9;
+    --button-hover-bg: #2455ba;
     --button-text: #ffffff;
 
     /* Danger */
-    --danger-bg: #4c1d1d;
-    --danger-hover-bg: #5c2323;
+    --danger-bg: #472427;
+    --danger-hover-bg: #5a2d31;
     --danger-text: #ffb4ad;
-    --success-bg: #163024;
+    --success-bg: #1f3326;
     --success-text: #a6e3b2;
-    --warning-bg: #3b2f17;
+    --warning-bg: #3d3119;
     --warning-text: #ffda84;
-    --diff-hunk-bg: #1f2f46;
+    --diff-hunk-bg: #21324d;
     --diff-hunk-text: #bfd7ff;
 
     /* Indent guide */
-    --indent-guide: #242933;
-    --indent-guide-active: #3a4250;
+    --indent-guide: #2c2f36;
+    --indent-guide-active: #464a54;
   }
 }
 
@@ -271,9 +271,10 @@
   body {
     @apply h-full overflow-hidden;
     font-family:
-      -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-    font-size: 14px;
-    line-height: 1.5;
+      "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-size: 13px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
     color: var(--text-primary);
     background: var(--surface-background);
   }
@@ -357,9 +358,9 @@
     contain: layout;
   }
 
-  /* ─── Workbench activity rail ─── */
+  /* ─── Workbench activity rail (IntelliJ New UI compact rail) ─── */
   .activity-rail {
-    width: min(6rem, 18vw);
+    width: min(4.6rem, 16vw);
     height: 100%;
     display: flex;
     flex-direction: column;
@@ -395,12 +396,12 @@
 
   .activity-rail-tab {
     position: relative;
-    min-height: 42px;
+    min-height: 36px;
     flex-shrink: 0;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    padding: 4px 3px;
+    padding: 4px 4px;
     color: var(--text-secondary);
     background: transparent;
     border-radius: 6px;
@@ -417,18 +418,18 @@
 
   .activity-rail-tab--active {
     color: var(--text-primary);
-    background: var(--highlight-bg);
+    background: var(--selection-bg);
     font-weight: 600;
   }
 
   .activity-rail-tab--active::before {
     content: "";
     position: absolute;
-    left: 0;
-    top: 6px;
-    bottom: 6px;
+    left: -1px;
+    top: 8px;
+    bottom: 8px;
     width: 3px;
-    border-radius: 2px;
+    border-radius: 9999px;
     background: var(--tab-active-border);
   }
 
@@ -442,8 +443,8 @@
   }
 
   .activity-rail-label {
-    font-size: 12px;
-    line-height: 1.25;
+    font-size: 11px;
+    line-height: 1.2;
     overflow-wrap: anywhere;
     text-align: center;
   }
@@ -648,39 +649,57 @@
     border-bottom: 1px solid var(--border-default);
   }
 
-  /* ─── Resize handles ─── */
+  /* ─── Resize handles (hairline visual with generous drag area) ─── */
   .resize-handle {
     @apply relative;
+    background: transparent;
+    transition: background 150ms ease;
+  }
+
+  .resize-handle::after {
+    content: "";
+    position: absolute;
     background: var(--border-default);
     transition: background 150ms ease;
   }
 
-  .resize-handle:hover,
-  .resize-handle--active {
+  .resize-handle:hover::after,
+  .resize-handle--active::after {
     background: var(--border-focus);
   }
 
   .resize-handle--horizontal {
-    @apply h-1 cursor-row-resize;
+    height: 5px;
+    cursor: row-resize;
+  }
+
+  .resize-handle--horizontal::after {
+    left: 0;
+    right: 0;
+    top: 2px;
+    height: 1px;
   }
 
   .resize-handle--vertical {
-    @apply w-1 cursor-col-resize;
+    width: 5px;
+    cursor: col-resize;
   }
 
-  /* Compact resize handles: no overflowing dot decorations. */
-  .resize-handle--horizontal {
-    height: 4px;
-  }
-
-  .resize-handle--vertical {
-    width: 4px;
+  .resize-handle--vertical::after {
+    top: 0;
+    bottom: 0;
+    left: 2px;
+    width: 1px;
   }
 
   /* ─── File tree row ─── */
   .file-tree-row {
-    @apply flex items-center gap-1 px-2 py-0.5 cursor-pointer;
-    font-size: 14px;
+    @apply flex items-center gap-1.5 cursor-pointer;
+    min-height: 24px;
+    margin: 0 4px;
+    padding: 2px 8px;
+    border-radius: 6px;
+    font-size: 13px;
     color: var(--text-primary);
     white-space: nowrap;
     position: relative;
@@ -758,9 +777,13 @@
     overflow: hidden;
   }
 
-  /* ─── Editor tab bar ─── */
+  /* ─── Editor tab bar (clean IntelliJ New UI strip) ─── */
   .editor-tab-bar {
     display: flex;
+    align-items: stretch;
+    gap: 2px;
+    min-height: 36px;
+    padding: 0 6px;
     overflow-x: auto;
     background: var(--tab-inactive-bg);
     border-bottom: 1px solid var(--border-default);
@@ -768,21 +791,23 @@
   }
 
   .editor-tab-bar::-webkit-scrollbar {
-    height: 4px;
+    height: 3px;
   }
 
   /* ─── Editor tab ─── */
   .editor-tab {
-    @apply flex items-center gap-1 px-3 py-1 cursor-pointer select-none;
-    font-size: 13px;
-    background: var(--tab-inactive-bg);
+    @apply flex items-center gap-1.5 px-3 py-1.5 cursor-pointer select-none;
+    font-size: 12.5px;
+    background: transparent;
     color: var(--text-secondary);
-    border-right: 1px solid var(--border-default);
+    border-right: 0;
     border-bottom: 2px solid transparent;
+    border-radius: 6px 6px 0 0;
     white-space: nowrap;
     transition:
-      background 100ms ease,
-      color 100ms ease;
+      background 120ms ease,
+      color 120ms ease,
+      border-color 120ms ease;
     position: relative;
   }
 
@@ -794,6 +819,7 @@
   .editor-tab--active {
     background: var(--tab-active-bg);
     color: var(--text-primary);
+    font-weight: 500;
     border-bottom: 2px solid var(--tab-active-border);
   }
 
@@ -1223,12 +1249,13 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    height: 22px;
-    padding: 0 8px;
+    height: 24px;
+    padding: 0 10px;
     background: var(--statusbar-bg);
     color: var(--statusbar-text);
-    font-size: 12px;
-    line-height: 22px;
+    border-top: 1px solid var(--border-default);
+    font-size: 11.5px;
+    line-height: 24px;
     user-select: none;
     flex-shrink: 0;
   }
