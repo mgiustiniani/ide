@@ -541,7 +541,7 @@ describe("SettingsPanel", () => {
 
     const xcomTab = screen.getByRole("tab", { name: /XCOM 2/i }) as HTMLButtonElement;
     expect(xcomTab.disabled).toBe(false);
-    expect(xcomTab.textContent).toContain("Global machine setup");
+    expect(xcomTab.textContent).toContain("Game modding machine setup");
     fireEvent.click(xcomTab);
 
     expect(xcomTab.getAttribute("aria-selected")).toBe("true");
