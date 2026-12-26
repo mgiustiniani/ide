@@ -62,6 +62,7 @@ function fixture(count = 1) {
 async function inspect() {
   fireEvent.click(screen.getByRole("checkbox"));
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Refresh Git" })));
+  fireEvent.click(screen.getByRole("tab", { name: "Branches" }));
   fireEvent.click(screen.getByText("Delete a local branch", { selector: "summary" }));
   fireEvent.change(screen.getByLabelText("Git branch to delete"), {
     target: { value: "feature/topic" },

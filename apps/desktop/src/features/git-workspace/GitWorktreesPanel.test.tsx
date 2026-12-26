@@ -110,6 +110,7 @@ async function openAndList(Component: () => JSX.Element) {
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "Refresh Git" }));
   });
+  fireEvent.click(screen.getByRole("tab", { name: "Worktrees" }));
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "List worktrees" }));
   });

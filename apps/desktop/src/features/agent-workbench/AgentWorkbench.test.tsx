@@ -87,6 +87,7 @@ describe("AI Workbench terminal contributions", () => {
     });
     await screen.findByRole("button", { name: "Open terminal to trust Fixture agent" });
     act(() => item.controller.trust(true));
+    fireEvent.click(screen.getByRole("tab", { name: "Conversations" }));
     fireEvent.click(screen.getByRole("button", { name: "Show Fixture agent conversations" }));
     fireEvent.click(await screen.findByRole("button", { name: conversation.title }));
     const message = await screen.findByLabelText<HTMLTextAreaElement>("Follow-up message");
@@ -175,6 +176,7 @@ describe("AI Workbench terminal contributions", () => {
     await screen.findByRole("button", { name: "Open terminal to trust Fixture agent" });
     expect(screen.queryByRole("button", { name: "New read-only Fixture agent conversation" })).toBeNull();
     act(() => item.controller.trust(true));
+    fireEvent.click(screen.getByRole("tab", { name: "Conversations" }));
     fireEvent.click(screen.getByRole("button", { name: "New read-only Fixture agent conversation" }));
     expect(item.port.sendConversationTurn).not.toHaveBeenCalled();
     expect(item.port.conversationHistory).not.toHaveBeenCalled();
@@ -206,6 +208,7 @@ describe("AI Workbench terminal contributions", () => {
     const newConversation = "New read-only Fixture agent conversation";
     expect(screen.queryByRole("button", { name: newConversation })).toBeNull();
     act(() => item.controller.trust(true));
+    fireEvent.click(screen.getByRole("tab", { name: "Conversations" }));
     expect(screen.queryByRole("button", { name: "Show Fixture agent conversations" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: newConversation }));
     fireEvent.change(screen.getByLabelText("First message"), { target: { value: "First request" } });
@@ -238,6 +241,7 @@ describe("AI Workbench terminal contributions", () => {
     });
     await screen.findByRole("button", { name: "Open terminal to trust Fixture agent" });
     act(() => item.controller.trust(true));
+    fireEvent.click(screen.getByRole("tab", { name: "Conversations" }));
     const newConversation = "New read-only Fixture agent conversation";
     fireEvent.click(screen.getByRole("button", { name: newConversation }));
     fireEvent.change(screen.getByLabelText("First message"), { target: { value: "Message before capability withdrawal" } });
@@ -287,6 +291,7 @@ describe("AI Workbench terminal contributions", () => {
 
     await screen.findByRole("button", { name: "Open terminal to trust Codex" });
     act(() => item.controller.trust(true));
+    fireEvent.click(screen.getByRole("tab", { name: "Conversations" }));
     fireEvent.click(screen.getByRole("button", { name: "Show Codex conversations" }));
     await refresh([codex]);
     await act(async () => finishRead({ kind: "list", conversations: [conversation], hasMore: false }));
@@ -324,6 +329,7 @@ describe("AI Workbench terminal contributions", () => {
     await screen.findByRole("button", { name: "Open terminal to trust Codex" });
     expect(screen.queryByRole("button", { name: "Show Codex conversations" })).toBeNull();
     act(() => item.controller.trust(true));
+    fireEvent.click(screen.getByRole("tab", { name: "Conversations" }));
     expect(item.port.conversationHistory).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Show Codex conversations" }));
     let expectedDiscovery = "1";
@@ -362,6 +368,7 @@ describe("AI Workbench terminal contributions", () => {
       generation={1} workspaceAuthorityRevision={1} enabled isWorkspaceCurrent={() => true}
       openTerminal={() => undefined}>Agent</AgentWorkbench>;
     const view = render(workbench(provider("Earlier provider text")));
+    fireEvent.click(screen.getByRole("tab", { name: "Conversations" }));
     fireEvent.click(screen.getByRole("button", { name: "Show Local agent conversations" }));
     fireEvent.click(await screen.findByRole("button", { name: conversation.title }));
     expect(await screen.findByText("Earlier provider text")).toBeTruthy();
@@ -656,6 +663,7 @@ describe("AI Workbench terminal contributions", () => {
     await screen.findByRole("button", { name: "Open terminal to trust Codex" });
     act(() => item.controller.trust(true));
     fireEvent.click(screen.getByRole("button", { name: "Start Codex" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Sessions" }));
     const reopen = await screen.findByRole("button", { name: "Open Codex terminal" });
     item.openTerminal.mockClear();
     item.isWorkspaceCurrent.mockReturnValue(false);
@@ -673,6 +681,7 @@ describe("AI Workbench terminal contributions", () => {
     await screen.findByRole("button", { name: "Open terminal to trust Local agent" });
     act(() => item.controller.trust(true));
     fireEvent.click(screen.getByRole("button", { name: "Start Local agent" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Sessions" }));
     const stop = await screen.findByRole("button", { name: "Stop Local agent terminal" });
     expect(screen.queryByRole("button", { name: "Close Local agent terminal" })).toBeNull();
     item.openTerminal.mockClear();
