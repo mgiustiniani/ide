@@ -618,6 +618,7 @@ fn definition_raw(request: &JavaNavigationRequest) -> Value {
     json!({"schemaVersion": 1, "requestId": request.request_id, "kind": request.kind, "status": "ready",
         "snapshotHash": "a".repeat(64), "indexGeneration": 2, "providerId": "java-jdt-bindings-v1", "backend": BACKEND,
         "evidence": "compiler", "completeness": "semantic", "provenanceHash": "b".repeat(64),
+        "cache": nav_cache(),
         "sourceAuthority": {"kind": "saved-snapshot", "path": MAIN_PATH, "contentSha256": digest(MAIN.as_bytes())},
         "locations": [{"path": HELPER_PATH, "range": {"start": {"line": 1, "character": 33}, "end": {"line": 1, "character": 36}}}]})
 }
@@ -2461,7 +2462,8 @@ fn reference_limits_preserve_semantic_completeness_separately_from_truncation() 
     let fixture = Fixture::new();
     let request = fixture.request("references");
     let mut raw = definition_raw(&request);
-    raw["references"] = raw["locations"].take();
+    let locs = raw.as_object_mut().unwrap().remove("locations").unwrap();
+    raw["references"] = locs;
     raw["total"] = json!(2);
     raw["returned"] = json!(1);
     raw["truncated"] = json!(true);

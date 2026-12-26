@@ -126,12 +126,10 @@ pub(super) fn validate_completion_response(instance: &Value) -> Result<(), Schem
     validate_embedded(INTELLIGENCE_QUERY_SCHEMA_JSON, Some("completion"), instance)
 }
 
-#[cfg(test)]
 pub(super) fn validate_definition_response(instance: &Value) -> Result<(), SchemaError> {
     validate_embedded(INTELLIGENCE_QUERY_SCHEMA_JSON, Some("definition"), instance)
 }
 
-#[cfg(test)]
 pub(super) fn validate_references_response(instance: &Value) -> Result<(), SchemaError> {
     validate_embedded(INTELLIGENCE_QUERY_SCHEMA_JSON, Some("references"), instance)
 }
