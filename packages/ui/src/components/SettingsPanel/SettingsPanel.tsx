@@ -172,51 +172,69 @@ interface FeedbackMessage {
 
 const DETECTION_INTEGRATIONS: PiAgentIntegration[] = ["rpc", "cli", "sdk"];
 
+type SettingsGroup = "IDE" | "Workspace" | "Agents & Toolchains" | "Game Modding";
+
+const GROUP_ORDER: readonly SettingsGroup[] = [
+  "IDE",
+  "Workspace",
+  "Agents & Toolchains",
+  "Game Modding",
+];
+
 const TAB_ITEMS: Array<{
   id: SettingsPanelSection;
+  group: SettingsGroup;
   label: string;
   description: string;
   disabled?: boolean;
 }> = [
   {
-    id: "ai-agents",
-    label: "AI Agents",
-    description: "Pi Agent provider and status",
-  },
-  {
-    id: "java",
-    label: "Languages",
-    description: "Language tooling",
-  },
-  {
-    id: "xcom2",
-    label: "XCOM 2",
-    description: "Global machine setup",
-  },
-  {
-    id: "workspace",
-    label: "Workspace",
-    description: "Workspace metadata",
-  },
-  {
-    id: "editor",
-    label: "Editor",
-    description: "Workspace editing defaults",
-  },
-  {
     id: "appearance",
+    group: "IDE",
     label: "Appearance",
     description: "Color theme",
   },
   {
     id: "keymap",
+    group: "IDE",
     label: "Keymap",
     description: "Keyboard shortcuts",
   },
   {
     id: "updates",
+    group: "IDE",
     label: "Updates",
-    description: "Release channel check",
+    description: "Release channel & self-upgrade",
+  },
+  {
+    id: "workspace",
+    group: "Workspace",
+    label: "Workspace",
+    description: "Workspace metadata",
+  },
+  {
+    id: "editor",
+    group: "Workspace",
+    label: "Editor",
+    description: "Workspace editing defaults",
+  },
+  {
+    id: "java",
+    group: "Agents & Toolchains",
+    label: "Languages",
+    description: "Language tooling",
+  },
+  {
+    id: "ai-agents",
+    group: "Agents & Toolchains",
+    label: "AI Agents",
+    description: "Pi, Synapse-LIE, Codex, Antigravity",
+  },
+  {
+    id: "xcom2",
+    group: "Game Modding",
+    label: "XCOM 2",
+    description: "Game modding machine setup",
   },
 ];
 
@@ -656,39 +674,51 @@ export function SettingsPanel({
           </div>
 
           <nav aria-label="Settings sections" className="flex-1 overflow-y-auto p-3">
-            <div className="space-y-1" role="tablist" aria-orientation="vertical">
-              {TAB_ITEMS.filter(
-                (tab) =>
-                  (tab.id !== "keymap" || keymapSettings) &&
-                  (tab.id !== "updates" || updatesSettings),
-              ).map((tab) => {
-                const isActive = tab.id === activeSection;
+            <div className="space-y-4" role="tablist" aria-orientation="vertical">
+              {GROUP_ORDER.map((group) => {
+                const items = TAB_ITEMS.filter(
+                  (tab) =>
+                    tab.group === group &&
+                    (tab.id !== "keymap" || keymapSettings) &&
+                    (tab.id !== "updates" || updatesSettings),
+                );
+                if (items.length === 0) return null;
                 return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    aria-disabled={tab.disabled ? "true" : undefined}
-                    aria-selected={isActive}
-                    className={[
-                      "w-full rounded-lg border px-3 py-3 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--border-focus)]",
-                      isActive
-                        ? "border-[var(--border-active)] bg-[var(--highlight-bg)] text-[var(--text-primary)]"
-                        : "border-transparent text-[var(--text-secondary)] hover:bg-[var(--highlight-bg)] hover:text-[var(--text-primary)]",
-                      tab.disabled
-                        ? "cursor-not-allowed opacity-45 hover:bg-transparent hover:text-[var(--text-secondary)]"
-                        : "",
-                    ]
-                      .filter(Boolean)
-                      .join(" ")}
-                    disabled={tab.disabled}
-                    role="tab"
-                    onClick={() => setActiveSection(tab.id)}
-                  >
-                    <span className="block text-sm font-medium">{tab.label}</span>
-                    <span className="mt-0.5 block text-xs text-[var(--text-muted)]">
-                      {tab.description}
-                    </span>
-                  </button>
+                  <div key={group} className="space-y-1">
+                    <p className="px-3 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                      {group}
+                    </p>
+                    {items.map((tab) => {
+                      const isActive = tab.id === activeSection;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          aria-disabled={tab.disabled ? "true" : undefined}
+                          aria-selected={isActive}
+                          className={[
+                            "w-full rounded-lg border px-3 py-2.5 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--border-focus)]",
+                            isActive
+                              ? "border-[var(--border-active)] bg-[var(--highlight-bg)] text-[var(--text-primary)]"
+                              : "border-transparent text-[var(--text-secondary)] hover:bg-[var(--highlight-bg)] hover:text-[var(--text-primary)]",
+                            tab.disabled
+                              ? "cursor-not-allowed opacity-45 hover:bg-transparent hover:text-[var(--text-secondary)]"
+                              : "",
+                          ]
+                            .filter(Boolean)
+                            .join(" ")}
+                          disabled={tab.disabled}
+                          role="tab"
+                          onClick={() => setActiveSection(tab.id)}
+                        >
+                          <span className="block text-sm font-medium">{tab.label}</span>
+                          <span className="mt-0.5 block text-xs text-[var(--text-muted)]">
+                            {tab.description}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 );
               })}
             </div>

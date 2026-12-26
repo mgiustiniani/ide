@@ -1,0 +1,53 @@
+= ADR 0046 — Unified Agent Catalog and Multi-IDE Linux–Windows Modding Workflow
+
+**Status:** Proposed.
+
+== Context
+
+Two product directions extend existing single-host features:
+
+1. **Agent runtimes:** today the desktop integrates `Pi` (workspace PTY and
+   legacy RPC settings), `Codex` (terminal session plus saved App Server
+   read-only turns), and loopback `Synapse-LIE` model discovery/health checks.
+   **Antigravity** is also required as a first-class managed agent entry under
+   the same workspace authority and activity-status boundaries.
+2. **Game modding across Linux and Windows:** today `XCOM 2` ships as a
+   first-party machine-setup and Project Foundry vertical slice. Game modding
+   typically requires Windows-only SDKs and game runtimes for deployment and
+   play-testing, while development and agent-driven workflows run best on Linux.
+
+== Decision
+
+1. Treat **Agents** as a unified, provider-neutral harness catalog covering:
+   * **Pi** (implemented: workspace PTY + dedicated activity; legacy RPC settings),
+   * **Synapse-LIE** (implemented: loopback model discovery, launch profile, and
+     on-demand health check; planned: direct Responses integration),
+   * **Codex** (implemented: terminal launch + saved read-only conversation turns),
+   * **Antigravity** (planned: workspace-scoped adapter with the same trust,
+     activity, and session-reattachment contracts).
+2. Generalize **XCOM 2** tooling under a **Game Modding** domain rather than
+   hard-coding single-game concepts into global IDE chrome, keeping XCOM 2 as
+   the first qualified profile.
+3. Introduce a **Multi-IDE peer architecture (Linux ↔ Windows)** as a planned
+   M7 capability:
+   * **Linux IDE peer (development & agents):** owns editing, RefactorKit
+     analysis/refactoring, headless builds, and agent sessions.
+   * **Windows IDE peer (deploy & target runtime):** receives explicitly
+     approved, digest-verified build artifacts or workspace bundles over an
+     authenticated transport, runs Windows-only SDK/mod deployment steps and
+     launch/test flows, and streams bounded logs/results back to the Linux peer.
+   * Unsaved editor buffers are never overwritten on sync, and cross-host
+     deployments require explicit approval and exact digest verification (no
+     implicit background pushes).
+
+== Consequences
+
+* Settings and workbench navigation should group preferences by scope (**IDE**,
+  **Current Workspace**, **Agents & Toolchains**, **Game Modding**) so new
+  agents and game profiles fit without crowding global chrome.
+* Transport protocol, peer pairing/authentication (candidate: `magrathea/pki`
+  mutual TLS or signed bundles), conflict handling, and Windows target
+  qualification remain design and implementation work before multi-IDE deploy
+  can be enabled.
+* None of the planned items (**Antigravity** adapter, additional game profiles,
+  or Linux ↔ Windows peer transfer) are claimed as implemented by this record.

@@ -190,4 +190,8 @@ its context, decision, and consequences. This chapter is the authoritative index
 |Self-upgrade release manifest and AppImage channel
 |Accepted
 
+|link:../../adr/0046-unified-agents-and-multi-ide-linux-windows-modding.adoc[0046]
+|Unified agent catalog and multi-IDE Linux–Windows modding workflow
+|Proposed
+
 |===
