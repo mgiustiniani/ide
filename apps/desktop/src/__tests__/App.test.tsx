@@ -1169,6 +1169,23 @@ vi.mock("@ide/tauri-adapters", () => {
     TauriTerminalAdapter: vi.fn().mockImplementation(() => terminalAdapter),
     TauriAiAgentAdapter: vi.fn().mockImplementation(() => aiAgentAdapter),
     TauriPiWorkspaceAgentAdapter: vi.fn().mockImplementation(() => piWorkspaceAgentAdapter),
+    TauriSelfUpgradeAdapter: vi.fn().mockImplementation(() => ({
+      checkForUpdate: vi.fn().mockRejectedValue(new Error("Self-upgrade unavailable in test")),
+      applyUpdate: vi.fn().mockRejectedValue(new Error("Self-upgrade unavailable in test")),
+    })),
+    TauriLocalDiscoveryAdapter: vi.fn().mockImplementation(() => ({
+      browseLocalServices: vi.fn().mockResolvedValue({
+        provider: "synapse-mdns",
+        platform: "linux",
+        apiMajor: null,
+        available: false,
+        limited: false,
+        observations: 0,
+        resolverFailures: 0,
+        reason: "unavailable-in-test",
+        records: [],
+      }),
+    })),
     TauriLocalModelPresetPersistence: vi.fn().mockImplementation(() => ({
       read: vi.fn().mockResolvedValue(null),
       write: vi.fn().mockResolvedValue(undefined),
@@ -3787,6 +3804,7 @@ describe("App", () => {
       fireEvent.click(screen.getByRole("tab", { name: "Git" }));
       fireEvent.click(screen.getByRole("checkbox", { name: /I trust this repository/ }));
       fireEvent.click(screen.getByRole("button", { name: "Refresh Git" }));
+      fireEvent.click(await screen.findByRole("tab", { name: "Branches" }));
       fireEvent.change(await screen.findByRole("combobox", { name: "Target Git branch" }), { target: { value: branch.name } });
       fireEvent.click(screen.getByRole("button", { name: "Switch local branch" }));
       await waitFor(() => expect(git.mutate).toHaveBeenCalledOnce());
@@ -6281,6 +6299,7 @@ describe("App", () => {
         fireEvent.click(screen.getByRole("tab", { name: "Git" }));
         fireEvent.click(screen.getByRole("checkbox", { name: /I trust this repository/ }));
         fireEvent.click(screen.getByRole("button", { name: "Refresh Git" }));
+        fireEvent.click(await screen.findByRole("tab", { name: "Branches" }));
         fireEvent.change(await screen.findByRole("combobox", { name: "Target Git branch" }), {
           target: { value: targetBranch.name },
         });
