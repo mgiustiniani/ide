@@ -109,7 +109,9 @@ fn rpc(active: &mut Active, method: &str, params: Value) -> Result<Value, String
 }
 fn snapshot(active: &mut Active) -> Result<String, String> {
     let r = rpc(active, "workspace.refresh", json!({}))?;
-    if !matches!(r["status"].as_str(), Some("ready" | "unchanged")) || !hash(&r["snapshotHash"]) {
+    super::schema_validator::validate_workspace_refresh_response(&r)
+        .map_err(|_| "Current saved Java source evidence is unavailable.".to_string())?;
+    if !matches!(r["status"].as_str(), Some("ready" | "unchanged")) {
         return Err("Current saved Java source evidence is unavailable.".into());
     }
     let snapshot = r["snapshotHash"].as_str().unwrap();

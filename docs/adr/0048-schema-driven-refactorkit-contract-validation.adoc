@@ -53,10 +53,15 @@ approve its own invalid payloads.
   - IDE `scripts/sync-refactorkit-schemas.mjs` and pinned schema bundle under
     `apps/desktop/src-tauri/src/commands/refactorkit_daemon/schemas/`.
   - `schema_validator.rs` with unit tests covering valid payloads, extra
-    properties, conditional `status`/`failure` mismatches, path traversal, and
-    the `maxItems: 200` bound.
-* **Incremental migration:** existing hand-written checks across the other 14
+    properties, conditional `status`/`failure` mismatches, path traversal,
+    `maxItems: 200`, `uniqueItems`, `minimum`, and `$defs` sub-schemas.
+  - Live runtime wiring for 4 schemas: `api-0.2-kotlin-symbols-schema.json`
+    (`validate_legacy_symbols`), `api-0.2-workspace-refresh-schema.json`
+    (`java_editor_transaction::snapshot`, `java_saved_symbols::refresh`), plus
+    tested helpers for `api-0.2-java-context-authority-schema.json` and
+    `api-0.2-diagnostics-v2-schema.json`.
+* **Incremental migration:** existing hand-written checks across the other 11
   pinned schemas migrate onto `schema_validator.rs` incrementally per feature
-  touch, starting from `api-0.2-kotlin-symbols-schema.json`.
+  touch.
 * No runtime safety invariant (`semanticLease`, unsaved-buffer protection,
   path confinement, or explicit `Apply` consent) is removed.

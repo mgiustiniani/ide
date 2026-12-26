@@ -353,6 +353,7 @@ mod linux_ffi {
         })
     }
 
+    #[cfg(test)]
     pub fn probe_api_major(candidate: &str) -> Result<u32, (String, Option<u32>)> {
         load_library(candidate).map(|lib| lib.api_major)
     }
