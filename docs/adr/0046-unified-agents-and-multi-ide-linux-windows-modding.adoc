@@ -23,8 +23,10 @@ Two product directions extend existing single-host features:
    * **Synapse-LIE** (implemented: loopback model discovery, launch profile, and
      on-demand health check; planned: direct Responses integration),
    * **Codex** (implemented: terminal launch + saved read-only conversation turns),
-   * **Antigravity** (planned: workspace-scoped adapter with the same trust,
-     activity, and session-reattachment contracts).
+   * **Antigravity** (implemented: workspace PTY launch & discovery via
+     `agy --no-server` under the same trust, executable-identity, and session
+     reattachment contracts; planned: structured conversation history / ACP
+     integration).
 2. Generalize **XCOM 2** tooling under a **Game Modding** domain rather than
    hard-coding single-game concepts into global IDE chrome, keeping XCOM 2 as
    the first qualified profile.
@@ -64,8 +66,10 @@ Two product directions extend existing single-host features:
   qualification remain design and implementation work before multi-IDE deploy
   can be enabled.
 * **Implemented:** initial Linux `libsynapse-mdns` API/ABI 1 bounded browse
-  command, `LocalDiscoveryPort`, `TauriLocalDiscoveryAdapter`, and the
-  **Settings → IDE → Local Discovery** panel.
+  command, `LocalDiscoveryPort`, `TauriLocalDiscoveryAdapter`, the
+  **Settings → IDE → Local Discovery** panel, and the **Antigravity**
+  workspace PTY harness (`agy --no-server`) in the unified agent catalog.
 * **Unavailable / not yet implemented:** Windows mDNS discovery, peer
   publication, authenticated pairing, shared remote views, Linux ↔ Windows
-  bundle deploy, additional game profiles, and the **Antigravity** adapter.
+  bundle deploy, additional game profiles, and structured **Antigravity**
+  conversation history / ACP integration.

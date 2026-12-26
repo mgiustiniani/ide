@@ -81,6 +81,7 @@ pub struct ResizeRequest {
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 enum TerminalHarness {
+    Antigravity,
     Codex,
     Pi,
     PiLocalModel,

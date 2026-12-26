@@ -4,9 +4,10 @@ use std::path::Path;
 
 use super::{HarnessCapability, TerminalHarness};
 
-const HARNESSES: [TerminalHarness; 3] = [
+const HARNESSES: [TerminalHarness; 4] = [
     TerminalHarness::Pi,
     TerminalHarness::Codex,
+    TerminalHarness::Antigravity,
     TerminalHarness::PiLocalModel,
 ];
 const STALE_DISCOVERY: &str =

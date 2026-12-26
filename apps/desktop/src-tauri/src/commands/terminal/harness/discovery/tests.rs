@@ -68,7 +68,7 @@ fn excludes_workspace_executables_and_aliases_to_them() {
 #[test]
 fn advertises_the_registered_conversation_operations_only() {
     let fixture = Scratch::new();
-    for binary in ["pi", "codex"] {
+    for binary in ["pi", "codex", "agy"] {
         executable(&fixture.installed.join(binary));
     }
     let entries = HarnessCatalog::default()
@@ -81,7 +81,8 @@ fn advertises_the_registered_conversation_operations_only() {
             {"id":"pi", "label":"Pi", "discoveryId":"1"},
             {"id":"codex", "label":"Codex", "discoveryId":"2",
              "conversationHistory":true, "conversationFollowUp":true, "conversationStart":true},
-            {"id":"pi-local-model", "label":"Pi with a local model", "discoveryId":"3",
+            {"id":"antigravity", "label":"Antigravity", "discoveryId":"3"},
+            {"id":"pi-local-model", "label":"Pi with a local model", "discoveryId":"4",
              "configuration":"local-model"}
         ])
     );
