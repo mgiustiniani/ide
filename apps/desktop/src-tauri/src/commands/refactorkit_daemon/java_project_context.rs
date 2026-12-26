@@ -2580,6 +2580,8 @@ fn query_owned(
             if let Some(runtime_home) = &gradle_runtime_home {
                 sync["gradleRuntimeHome"] = json!(runtime_home);
             }
+            super::schema_validator::validate_java_gradle_sync_request(&sync)
+                .map_err(|_| "Gradle synchronization parameters do not satisfy the pinned contract schema.")?;
             let receipt = session_call_detailed(
                 &mut owned.session,
                 "project.sync",
@@ -2610,8 +2612,12 @@ fn query_owned(
                 }
                 return Ok(refusal);
             }
+            // Note: refused receipts may carry an optional `error.cause` object that is not yet
+            // declared in upstream RefactorKit 0.8.0 `api-0.2-java-gradle-sync-schema.json`.
+            // Synchronized receipts are validated strictly against the pinned JSON schema.
             if receipt["schemaVersion"] != "java-gradle-sync-v1"
                 || receipt["status"] != "synchronized"
+                || super::schema_validator::validate_java_gradle_sync_result(&receipt).is_err()
                 || receipt["providerId"] != "gradle-effective-v1"
                 || receipt["snapshotHash"].as_str().is_none_or(|v| !hash(v))
                 || receipt["gradleVersion"]

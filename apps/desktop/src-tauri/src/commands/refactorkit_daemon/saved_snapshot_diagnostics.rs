@@ -378,6 +378,9 @@ pub fn run_saved_snapshot_diagnostics(
             })).collect::<Vec<_>>()
         }
     });
+    if super::schema_validator::validate_diagnostics_v2_request(&params).is_err() {
+        return Err(TypeScriptDiagnosticsError::request("diagnostics-extract"));
+    }
     let raw = match diagnostics_call_active(
         &mut manager,
         OPERATION,
@@ -495,6 +498,11 @@ fn normalize_response(
     request: &TypeScriptDiagnosticsRequest,
     toolchain: &AuthorizedToolchain,
 ) -> DiagnosticsResult<TypeScriptDiagnosticsResponse> {
+    if super::schema_validator::validate_diagnostics_v2_response(&raw).is_err() {
+        return Err(TypeScriptDiagnosticsError::response(
+            "diagnostics-response-schema",
+        ));
+    }
     let provider: ProviderDiagnosticsResponse = serde_json::from_value(raw)
         .map_err(|_| TypeScriptDiagnosticsError::response("diagnostics-response-schema"))?;
     validate_provider_byte_count(&provider)?;

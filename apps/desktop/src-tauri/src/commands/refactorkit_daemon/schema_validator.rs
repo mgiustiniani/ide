@@ -17,12 +17,13 @@ pub(super) const KOTLIN_SYMBOLS_SCHEMA_JSON: &str =
     include_str!("schemas/api-0.2-kotlin-symbols-schema.json");
 pub(super) const WORKSPACE_REFRESH_SCHEMA_JSON: &str =
     include_str!("schemas/api-0.2-workspace-refresh-schema.json");
+pub(super) const DIAGNOSTICS_V2_SCHEMA_JSON: &str =
+    include_str!("schemas/api-0.2-diagnostics-v2-schema.json");
+pub(super) const JAVA_GRADLE_SYNC_SCHEMA_JSON: &str =
+    include_str!("schemas/api-0.2-java-gradle-sync-schema.json");
 #[cfg(test)]
 pub(super) const JAVA_CONTEXT_AUTHORITY_SCHEMA_JSON: &str =
     include_str!("schemas/api-0.2-java-context-authority-schema.json");
-#[cfg(test)]
-pub(super) const DIAGNOSTICS_V2_SCHEMA_JSON: &str =
-    include_str!("schemas/api-0.2-diagnostics-v2-schema.json");
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct SchemaError {
@@ -44,19 +45,25 @@ pub(super) fn validate_workspace_refresh_response(instance: &Value) -> Result<()
     validate_embedded(WORKSPACE_REFRESH_SCHEMA_JSON, None, instance)
 }
 
-#[cfg(test)]
-pub(super) fn validate_java_context_authority(instance: &Value) -> Result<(), SchemaError> {
-    validate_embedded(JAVA_CONTEXT_AUTHORITY_SCHEMA_JSON, None, instance)
-}
-
-#[cfg(test)]
 pub(super) fn validate_diagnostics_v2_request(instance: &Value) -> Result<(), SchemaError> {
     validate_embedded(DIAGNOSTICS_V2_SCHEMA_JSON, Some("request"), instance)
 }
 
-#[cfg(test)]
 pub(super) fn validate_diagnostics_v2_response(instance: &Value) -> Result<(), SchemaError> {
     validate_embedded(DIAGNOSTICS_V2_SCHEMA_JSON, Some("response"), instance)
+}
+
+pub(super) fn validate_java_gradle_sync_request(instance: &Value) -> Result<(), SchemaError> {
+    validate_embedded(JAVA_GRADLE_SYNC_SCHEMA_JSON, Some("request"), instance)
+}
+
+pub(super) fn validate_java_gradle_sync_result(instance: &Value) -> Result<(), SchemaError> {
+    validate_embedded(JAVA_GRADLE_SYNC_SCHEMA_JSON, Some("result"), instance)
+}
+
+#[cfg(test)]
+pub(super) fn validate_java_context_authority(instance: &Value) -> Result<(), SchemaError> {
+    validate_embedded(JAVA_CONTEXT_AUTHORITY_SCHEMA_JSON, None, instance)
 }
 
 fn validate_embedded(
@@ -272,9 +279,13 @@ fn validate_node(
             }
         }
         let props = obj.get("properties").and_then(Value::as_object);
+        let property_names_schema = obj.get("propertyNames");
         let additional = obj.get("additionalProperties");
         for (key, value) in map {
             let child_path = format!("{path}.{key}");
+            if let Some(name_schema) = property_names_schema {
+                validate_node(root, name_schema, &Value::String(key.clone()), &child_path)?;
+            }
             if let Some(prop_schema) = props.and_then(|p| p.get(key)) {
                 validate_node(root, prop_schema, value, &child_path)?;
             } else if let Some(add_schema) = additional {
@@ -479,5 +490,42 @@ mod tests {
         let mut bad_resp = resp.clone();
         bad_resp["responseBytes"] = json!(0);
         assert!(validate_diagnostics_v2_response(&bad_resp).is_err());
+    }
+
+    #[test]
+    fn validates_java_gradle_sync_request_and_result_including_property_names() {
+        let req = json!({
+            "buildSystem": "gradle",
+            "expectedSnapshotHash": "a".repeat(64),
+            "sdkHome": "/usr/lib/jvm/java-21",
+            "gradleExecutable": "/opt/gradle/bin/gradle",
+            "allowBuildExecution": true,
+            "projectProperties": {
+                "org.example.flag": "true"
+            }
+        });
+        assert!(validate_java_gradle_sync_request(&req).is_ok());
+
+        let mut bad_prop_name = req.clone();
+        bad_prop_name["projectProperties"] = json!({"-invalid": "true"});
+        assert!(validate_java_gradle_sync_request(&bad_prop_name).is_err());
+
+        let mut rel_sdk = req.clone();
+        rel_sdk["sdkHome"] = json!("jdk-21");
+        assert!(validate_java_gradle_sync_request(&rel_sdk).is_err());
+
+        let ok_result = json!({
+            "schemaVersion": "java-gradle-sync-v1",
+            "status": "synchronized",
+            "snapshotHash": "b".repeat(64),
+            "providerId": "gradle-effective-v1",
+            "gradleVersion": "9.8.1",
+            "sdkHome": "/usr/lib/jvm/java-21"
+        });
+        assert!(validate_java_gradle_sync_result(&ok_result).is_ok());
+
+        let mut bad_result = ok_result.clone();
+        bad_result["extra"] = json!(true);
+        assert!(validate_java_gradle_sync_result(&bad_result).is_err());
     }
 }

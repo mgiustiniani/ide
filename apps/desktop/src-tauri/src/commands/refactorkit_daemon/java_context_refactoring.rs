@@ -712,8 +712,11 @@ fn validate_formatter_profile_approval(
     }
 }
 fn java_context_authority(context: &ProjectContext, sdk: &Path) -> Value {
-    json!({"sdkHome": sdk, "expectedContextHash": context.context_hash,
-        "contextSchemaVersion": context.context_schema_version})
+    super::java_navigation::java_context_authority_value(
+        sdk,
+        &context.context_hash,
+        &context.context_schema_version,
+    )
 }
 
 fn selection_query_offered(capabilities: &Value) -> bool {
