@@ -21,12 +21,14 @@ pub(super) const DIAGNOSTICS_V2_SCHEMA_JSON: &str =
     include_str!("schemas/api-0.2-diagnostics-v2-schema.json");
 pub(super) const JAVA_GRADLE_SYNC_SCHEMA_JSON: &str =
     include_str!("schemas/api-0.2-java-gradle-sync-schema.json");
+pub(super) const JAVA_DECLARED_PROJECT_SCHEMA_JSON: &str =
+    include_str!("schemas/java-declared-project-v1-schema.json");
 #[cfg(test)]
 pub(super) const JAVA_CONTEXT_AUTHORITY_SCHEMA_JSON: &str =
     include_str!("schemas/api-0.2-java-context-authority-schema.json");
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct SchemaError {
+pub(crate) struct SchemaError {
     pub path: String,
     pub message: String,
 }
@@ -59,6 +61,10 @@ pub(super) fn validate_java_gradle_sync_request(instance: &Value) -> Result<(), 
 
 pub(super) fn validate_java_gradle_sync_result(instance: &Value) -> Result<(), SchemaError> {
     validate_embedded(JAVA_GRADLE_SYNC_SCHEMA_JSON, Some("result"), instance)
+}
+
+pub(crate) fn validate_java_declared_project(instance: &Value) -> Result<(), SchemaError> {
+    validate_embedded(JAVA_DECLARED_PROJECT_SCHEMA_JSON, None, instance)
 }
 
 #[cfg(test)]
@@ -546,5 +552,38 @@ mod tests {
         let mut bad_cause = refused_with_cause.clone();
         bad_cause["error"]["cause"]["code"] = json!("gradle.sync.cause.invented");
         assert!(validate_java_gradle_sync_result(&bad_cause).is_err());
+    }
+
+    #[test]
+    fn validates_java_declared_project_v1_schema() {
+        let valid = json!({
+            "schemaVersion": "java-declared-project-v1",
+            "sdkHome": "/usr/lib/jvm/java-21",
+            "modules": [{
+                "id": "app",
+                "root": ".",
+                "sourceSets": [{
+                    "id": "main",
+                    "kind": "main",
+                    "sourceRoots": ["src/main/java"],
+                    "generatedSourceRoots": [],
+                    "outputDirectories": ["target/classes"],
+                    "compileClasspath": [],
+                    "runtimeClasspath": [],
+                    "release": 21,
+                    "proc": "none"
+                }]
+            }]
+        });
+        assert!(validate_java_declared_project(&valid).is_ok());
+
+        let mut bad_release = valid.clone();
+        bad_release["modules"][0]["sourceSets"][0]["release"] = json!(7);
+        assert!(validate_java_declared_project(&bad_release).is_err());
+
+        let mut dup_roots = valid.clone();
+        dup_roots["modules"][0]["sourceSets"][0]["sourceRoots"] =
+            json!(["src/main/java", "src/main/java"]);
+        assert!(validate_java_declared_project(&dup_roots).is_err());
     }
 }

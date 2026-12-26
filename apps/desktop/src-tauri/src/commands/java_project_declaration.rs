@@ -294,6 +294,8 @@ fn create_at(root: &Path, request: &Request) -> Result<String, String> {
         }).collect();
         let value =
             json!({"schemaVersion":"java-declared-project-v1","sdkHome":sdk,"modules":modules});
+        super::refactorkit_daemon::schema_validator::validate_java_declared_project(&value)
+            .map_err(|err| format!("Generated Java project declaration violates the pinned schema: {err}"))?;
         let mut bytes = serde_json::to_vec_pretty(&value).map_err(|error| error.to_string())?;
         bytes.push(b'\n');
         let mut nonce = [0u8; 16];

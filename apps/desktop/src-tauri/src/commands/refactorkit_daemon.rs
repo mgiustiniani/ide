@@ -33,7 +33,7 @@ mod path_policy;
 mod real_engine;
 mod saved_snapshot_diagnostics;
 mod saved_snapshot_semantic;
-mod schema_validator;
+pub(super) mod schema_validator;
 pub use java_context_commands::{
     apply_refactorkit_java_project_language_settings, cancel_refactorkit_java_navigation_query,
     clear_refactorkit_java_project_language_settings, query_refactorkit_java_navigation,
