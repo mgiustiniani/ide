@@ -1,0 +1,62 @@
+= ADR 0048 — Schema-Driven RefactorKit Contract Validation
+
+**Status:** Accepted.
+
+== Context
+
+RefactorKit publishes official JSON Schema Draft 2020-12 contract files
+(`docs/*-schema.json`) specifying closed object shapes, bounds, regex patterns,
+and conditional invariants (for example `api-0.2-kotlin-symbols-schema.json`
+with `maxItems: 200`, `additionalProperties: false`, and `if`/`then` rules on
+`status` vs `failure`).
+
+Previously, Paranoid IDE hand-wrote thousands of lines of field-by-field JSON
+validation inside `apps/desktop/src-tauri/src/commands/refactorkit_daemon/`.
+Manual re-implementation caused real drift (for example accepting up to 2,000
+symbols where the official Kotlin symbols schema specifies 200) and made every
+RefactorKit schema update expensive to adopt.
+
+At the same time, validating a daemon's output against a schema supplied **by
+that same daemon at runtime** would let a defective or mismatched daemon
+approve its own invalid payloads.
+
+== Decision
+
+1. **Build/CI-time schema pinning from RefactorKit:**
+   * RefactorKit exports its official contract bundle via
+     `scripts/export-api-schemas.py` (producing `manifest.json` + all
+     `*-schema.json` files).
+   * Paranoid IDE syncs and drift-checks that exact bundle into
+     `apps/desktop/src-tauri/src/commands/refactorkit_daemon/schemas/` via
+     `scripts/sync-refactorkit-schemas.mjs --from <refactorkit-root> [--check]`.
+   * Runtime code **never** trusts a schema supplied dynamically by the daemon.
+2. **One zero-dependency schema validator (`schema_validator.rs`):**
+   * Uses only `serde_json` and `regex` (keeping offline AppImage builds free
+     of extra crates).
+   * Validates the Draft 2020-12 subset used by RefactorKit's schemas
+     (`type`, `const`, `enum`, `properties`, `required`, `additionalProperties`,
+     `items`, `minItems`, `maxItems`, `uniqueItems`, `minLength`, `maxLength`,
+     `minimum`, `maximum`, `maxProperties`, `dependentRequired`, `pattern`,
+     `$ref` inside `#/$defs`, `oneOf`, `anyOf`, `allOf`, `not`, `if`/`then`/`else`).
+   * Handles RefactorKit's single lookahead relative-path pattern explicitly
+     and fails closed on any unsupported regex construct.
+3. **Keep dynamic authority checks separate and thin:**
+   * Schema validation replaces **structural** hand-written checks only.
+   * Rust keeps explicit guards for session correlation (`requestId`,
+     `semanticLease`, `snapshotHash`), workspace authority/unsaved buffers,
+     filesystem path safety, explicit user approval, and cancellation.
+
+== Consequences
+
+* **Implemented in this slice:**
+  - RefactorKit `scripts/export-api-schemas.py`.
+  - IDE `scripts/sync-refactorkit-schemas.mjs` and pinned schema bundle under
+    `apps/desktop/src-tauri/src/commands/refactorkit_daemon/schemas/`.
+  - `schema_validator.rs` with unit tests covering valid payloads, extra
+    properties, conditional `status`/`failure` mismatches, path traversal, and
+    the `maxItems: 200` bound.
+* **Incremental migration:** existing hand-written checks across the other 14
+  pinned schemas migrate onto `schema_validator.rs` incrementally per feature
+  touch, starting from `api-0.2-kotlin-symbols-schema.json`.
+* No runtime safety invariant (`semanticLease`, unsaved-buffer protection,
+  path confinement, or explicit `Apply` consent) is removed.
