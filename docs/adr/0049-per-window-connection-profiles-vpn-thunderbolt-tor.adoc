@@ -91,14 +91,20 @@ provider-neutral port (`ConnectionProfilePort`) in `@ide/web-core`:
     for probing transports, creating/removing profiles, and assigning a profile
     to the current window, plus a clickable per-window connection status badge
     in the status bar.
+  - Fail-closed RFC 1928 / RFC 1929 SOCKS5h dialer for Tor with mandatory
+    remote DNS (`ATYP = 0x03`), deterministic per-window stream isolation
+    credentials, and private/loopback destination refusal in
+    `apps/desktop/src-tauri/src/commands/tor_socks5.rs` (tested against an
+    in-process loopback SOCKS5 server), plus cross-platform `scutil --nc list`
+    VPN service parsing in `connection_profiles.rs`.
   - Unit tests verifying fail-closed defaults, Tor DNS/mDNS leak refusal,
     `.onion` host validation, VPN/Thunderbolt validation, atomic persistence,
     and Settings UI interactions.
 * **Not yet implemented (planned / unavailable):**
-  - OS-specific VPN/Thunderbolt probing on macOS (`scutil --nc` / Network
-    Extension) and Windows.
-  - Actual OS route binding, Tor SOCKS5 (`socks5h`) HTTP/WebSocket/peer dialing
-    with circuit isolation, and mTLS peer transport over Thunderbolt/VPN/Tor.
+  - End-to-end integration of `tor_socks5::dial_socks5h` with HTTP/peer TLS
+    sessions, OS-level VPN route binding, and mTLS peer transport over
+    Thunderbolt/VPN/Tor.
+  - Native macOS (`scutil --nc` runtime verification) and Windows probing.
   - Multi-window profile launch selector.
 * No OS routing table, VPN credential, or Tor daemon configuration is mutated
   automatically, and no fallback route is substituted for an unavailable

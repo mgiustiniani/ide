@@ -32,6 +32,7 @@ pub mod refactorkit_lsp;
 mod rooted_file;
 pub mod self_upgrade;
 pub mod terminal;
+pub mod tor_socks5;
 pub mod workspace_registry;
 pub mod xcom2_module_configuration;
 pub mod xcom2_module_evidence;
