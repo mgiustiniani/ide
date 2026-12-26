@@ -57,6 +57,7 @@ export * from "./java-coverage";
 export * from "./http-client";
 export * from "./java-database";
 export * from "./git-workspace";
+export * from "./local-discovery";
 export * from "./self-upgrade";
 
 export * from "./java-names";

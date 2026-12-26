@@ -155,7 +155,8 @@ import {
 } from "./features/shell/DesktopWorkbenchLayout";
 import { KeymapSettings } from "./features/keymap/KeymapSettings";
 import { UpdatesSettings } from "./features/self-upgrade/UpdatesSettings";
-import { TauriSelfUpgradeAdapter } from "@ide/tauri-adapters";
+import { LocalDiscoverySettings } from "./features/local-discovery/LocalDiscoverySettings";
+import { TauriLocalDiscoveryAdapter, TauriSelfUpgradeAdapter } from "@ide/tauri-adapters";
 import { useKeymapPreference } from "./features/keymap/useKeymapPreference";
 import { useWorkbenchShortcuts } from "./features/keymap/useWorkbenchShortcuts";
 import { shortcutLabel } from "./features/keymap/workbenchKeymap";
@@ -479,6 +480,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
   const { onFilesExpandedChange: setFilesExpanded, onWorkspacesExpandedChange: setWorkspacesExpanded } = explorerSections;
   const [databaseTransitionGuard] = useState(createDatabaseTransitionGuard);
   const selfUpgradeAdapter = useMemo(() => new TauriSelfUpgradeAdapter(), []);
+  const localDiscoveryAdapter = useMemo(() => new TauriLocalDiscoveryAdapter(), []);
   const gitTransitionBlockReasonRef = useRef<string | null>(null);
   const onGitTransitionBlockReason = useCallback((reason: string | null) => { gitTransitionBlockReasonRef.current = reason; }, []);
   const workspaceCollaboratorsRef = useRef<WorkspaceControllerCollaborators | null>(null);
@@ -6796,6 +6798,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
         aiAgentSettings={aiAgentSettings}
         keymapSettings={<KeymapSettings {...keymap} />}
         updatesSettings={<UpdatesSettings port={selfUpgradeAdapter} />}
+        localDiscoverySettings={<LocalDiscoverySettings port={localDiscoveryAdapter} />}
         aiAgentStatus={aiAgentStatus}
         workspaceInfo={workspaceInfo}
         workspaceEditorPreferences={workspaceEditorPreferences.preferences}

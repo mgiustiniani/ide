@@ -67,6 +67,7 @@ export type { JavaDatabasePort } from "./java-database-port";
 export type { KeyValueDatabasePort } from "./key-value-database-port";
 export type { MongoMetadataPort } from "./mongodb-metadata-port";
 export type { GitWorkspacePort } from "./git-workspace-port";
+export type { LocalDiscoveryPort } from "./local-discovery-port";
 export type { SelfUpgradePort } from "./self-upgrade-port";
 
 export { JavaProjectContextRetiredError } from "./java-project-context-port";

@@ -30,6 +30,19 @@ Two product directions extend existing single-host features:
    the first qualified profile.
 3. Introduce a **Multi-IDE peer architecture (Linux ↔ Windows)** as a planned
    M7 capability:
+   * **Initial local discovery layer (`libsynapse-mdns` API/ABI 1):** on Linux,
+     use `libsynapse-mdns.so.1` (Avahi-backed, dynamically loaded at runtime via
+     `LocalDiscoveryPort` / `browse_local_services`) for bounded, on-demand
+     DNS-SD browsing of `_synapse-lie._tcp`, `_paranoid-ide._tcp`, and other
+     validated service types. Observations are untrusted metadata—never
+     identity, trust, or application readiness—and no silent fallback provider
+     or copied library source is allowed. Non-Linux hosts (including Windows),
+     missing SDKs, or incompatible API majors report explicit unavailability
+     (`platform-unsupported`, `library-unavailable`, `wrong-api-major`).
+   * **Shared web-core views:** because `packages/ui` and `packages/web-core`
+     are transport-agnostic, cross-IDE view sharing can reuse existing ports via
+     authenticated remote peer adapters once pairing and authority contracts
+     are defined.
    * **Linux IDE peer (development & agents):** owns editing, RefactorKit
      analysis/refactoring, headless builds, and agent sessions.
    * **Windows IDE peer (deploy & target runtime):** receives explicitly
@@ -46,8 +59,13 @@ Two product directions extend existing single-host features:
   **Current Workspace**, **Agents & Toolchains**, **Game Modding**) so new
   agents and game profiles fit without crowding global chrome.
 * Transport protocol, peer pairing/authentication (candidate: `magrathea/pki`
-  mutual TLS or signed bundles), conflict handling, and Windows target
+  mutual TLS or signed bundles), `_paranoid-ide._tcp` publication, a Windows
+  DNS-SD backend, conflict handling, remote peer adapters, and Windows target
   qualification remain design and implementation work before multi-IDE deploy
   can be enabled.
-* None of the planned items (**Antigravity** adapter, additional game profiles,
-  or Linux ↔ Windows peer transfer) are claimed as implemented by this record.
+* **Implemented:** initial Linux `libsynapse-mdns` API/ABI 1 bounded browse
+  command, `LocalDiscoveryPort`, `TauriLocalDiscoveryAdapter`, and the
+  **Settings → IDE → Local Discovery** panel.
+* **Unavailable / not yet implemented:** Windows mDNS discovery, peer
+  publication, authenticated pairing, shared remote views, Linux ↔ Windows
+  bundle deploy, additional game profiles, and the **Antigravity** adapter.

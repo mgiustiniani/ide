@@ -18,6 +18,7 @@ pub mod java_project_scaffold;
 pub mod java_project_text_search;
 mod jdk;
 pub mod key_value_database;
+pub mod local_discovery;
 #[cfg(all(feature = "mongodb-metadata", target_os = "linux"))]
 pub mod mongodb_metadata_supervisor;
 pub mod pi_workspace_agent;
