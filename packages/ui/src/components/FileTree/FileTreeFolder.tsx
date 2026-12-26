@@ -95,7 +95,7 @@ export function FileTreeFolder({
   return (
     <>
       <div
-        className={`file-tree-row glass-hover slide-up ${isSelectedDirectory ? "file-tree-row--active" : ""} ${isFocusedDirectory ? "ring-1 ring-inset ring-[var(--border-focus)]" : ""}`}
+        className={`file-tree-row ${isSelectedDirectory ? "file-tree-row--active" : ""} ${isFocusedDirectory ? "ring-1 ring-inset ring-[var(--border-focus)]" : ""}`}
         style={{ paddingLeft: `${8 + indentPadding}px` }}
         onClick={() => {
           onSelectDirectory?.(realNode);
@@ -140,7 +140,7 @@ export function FileTreeFolder({
             {Array.from({ length: depth }).map((_, i) => (
               <span
                 key={i}
-                className="indent-guide gradient-indent-guide"
+                className="indent-guide"
                 style={{ left: `${i * 16 + 8}px` }}
               />
             ))}
@@ -150,24 +150,24 @@ export function FileTreeFolder({
         <Icon
           type={rowIsOpen ? "chevron-down" : "chevron-right"}
           size={14}
-          className="text-[var(--text-muted)] shrink-0 chevron-rotating"
+          className="text-[var(--text-muted)] shrink-0"
         />
         <Icon
           type={rowIsOpen ? "folder-open" : "folder"}
-          size={20}
-          className={`${styles.icon} shrink-0 gradient-icon`}
+          size={16}
+          className={`${styles.icon} shrink-0`}
         />
         <span className={`truncate ml-1.5 ${styles.label}`}>{presentation.label}</span>
 
-        {hasChildren && <span className="folder-count-badge ml-1 spring-pop">{childCount}</span>}
+        {hasChildren && <span className="folder-count-badge ml-1">{childCount}</span>}
       </div>
 
-      <div
-        className={`file-tree-children ${rowIsOpen && hasChildren ? "file-tree-children--open" : ""}`}
-        data-folder-children={realNode.path}
-        role="group"
-      >
-        {hasChildren && (
+      {rowIsOpen && hasChildren && (
+        <div
+          className="file-tree-children file-tree-children--open"
+          data-folder-children={realNode.path}
+          role="group"
+        >
           <div className="file-tree-children-inner">
             {realNode.children!.map((child) =>
               child.type === "folder" ? (
@@ -199,8 +199,8 @@ export function FileTreeFolder({
               ),
             )}
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </>
   );
 }

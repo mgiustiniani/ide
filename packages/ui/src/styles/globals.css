@@ -709,7 +709,6 @@
     color: var(--text-primary);
     white-space: nowrap;
     position: relative;
-    transition: background 100ms ease;
   }
 
   .file-tree-row:hover {
@@ -758,29 +757,18 @@
     font-weight: 500;
   }
 
-  /* ─── File tree children (expand/collapse animation) ─── */
+  /* ─── File tree children (instant layout — avoids WebKitGTK grid animation jank) ─── */
   .file-tree-children {
-    display: grid;
-    grid-template-rows: 0fr;
-    transition:
-      grid-template-rows 200ms ease,
-      opacity 150ms ease;
-    opacity: 0;
+    display: none;
   }
 
   .file-tree-children--open {
-    grid-template-rows: 1fr;
-    opacity: 1;
-  }
-
-  .file-tree-children:not(.file-tree-children--open) {
-    visibility: hidden;
+    display: block;
   }
 
   .file-tree-children-inner {
     min-height: 0;
     min-width: 0;
-    overflow: hidden;
   }
 
   /* ─── Editor tab bar (clean IntelliJ New UI strip) ─── */
@@ -1419,66 +1407,19 @@
       0 0 8px rgba(0, 0, 0, 0.2);
   }
 
-  /* ─── Glass hover effect for file tree rows ─── */
+  /* ─── Flat hover utility (no software filters/transforms on WebKitGTK) ─── */
   .glass-hover {
     position: relative;
-    transition:
-      background 150ms ease,
-      transform 150ms ease;
   }
 
-  .glass-hover::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    border-radius: 4px;
-    opacity: 0;
-    transition: opacity 150ms ease;
-    background: linear-gradient(135deg, rgba(86, 156, 214, 0.05), rgba(78, 201, 255, 0.03));
-    pointer-events: none;
-  }
-
-  .glass-hover:hover::before {
-    opacity: 1;
-  }
-
-  .glass-hover:hover {
-    transform: translateX(2px);
-  }
-
-  /* ─── Gradient icon styling ─── */
   .gradient-icon {
-    filter: drop-shadow(0 1px 2px rgba(86, 156, 214, 0.2));
-    transition:
-      filter 150ms ease,
-      transform 150ms ease;
   }
 
-  .glass-hover:hover .gradient-icon {
-    filter: drop-shadow(0 1px 4px rgba(86, 156, 214, 0.4));
-    transform: scale(1.05);
-  }
-
-  /* ─── Gradient indent guide ─── */
   .gradient-indent-guide {
-    background: linear-gradient(180deg, rgba(86, 156, 214, 0.3), rgba(78, 201, 255, 0.1));
+    background: var(--indent-guide);
   }
 
-  .glass-hover:hover .gradient-indent-guide {
-    background: linear-gradient(180deg, rgba(86, 156, 214, 0.5), rgba(78, 201, 255, 0.2));
-  }
-
-  /* ─── Chevron rotating animation ─── */
   .chevron-rotating {
-    transition: transform 200ms ease;
-  }
-
-  [aria-expanded="true"] .chevron-rotating {
-    transform: rotate(0deg);
-  }
-
-  [aria-expanded="false"] .chevron-rotating {
-    transform: rotate(-90deg);
   }
 
   /* ─── Panel transition utilities ─── */

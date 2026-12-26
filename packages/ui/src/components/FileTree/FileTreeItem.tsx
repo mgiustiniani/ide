@@ -116,7 +116,7 @@ export function FileTreeItem({ node, depth, isActive, onSelect }: FileTreeItemPr
           {Array.from({ length: depth }).map((_, i) => (
             <span
               key={i}
-              className="indent-guide gradient-indent-guide"
+              className="indent-guide"
               style={{ left: `${i * 16 + 8}px` }}
             />
           ))}

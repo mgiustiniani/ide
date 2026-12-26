@@ -9,7 +9,7 @@ use crate::workspace::{
     validate_child_name, workspace_root,
 };
 
-const MAX_DIRECTORY_DEPTH: usize = 4;
+const MAX_DIRECTORY_DEPTH: usize = 2;
 const MAX_FILE_SEARCH_DEPTH: usize = 64;
 const MAX_FILE_SEARCH_ENTRIES: usize = 50_000;
 const MAX_FILE_SEARCH_RESULTS: usize = 200;
@@ -40,17 +40,26 @@ pub struct FileEntry {
     pub workspace_generation: Option<u64>,
 }
 
-fn read_directory_recursive(root: &Path, path: &Path, depth: usize) -> Result<FileEntry, String> {
+fn read_directory_recursive(
+    root: &Path,
+    path: &Path,
+    depth: usize,
+    known_is_dir: Option<bool>,
+) -> Result<FileEntry, String> {
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| path.to_string_lossy().to_string());
     let path_str = path.to_string_lossy().to_string();
 
-    let metadata =
-        fs::metadata(path).map_err(|e| format!("Cannot inspect '{}': {e}", path.display()))?;
+    let is_dir = match known_is_dir {
+        Some(flag) => flag,
+        None => fs::metadata(path)
+            .map_err(|e| format!("Cannot inspect '{}': {e}", path.display()))?
+            .is_dir(),
+    };
 
-    if metadata.is_dir() {
+    if is_dir {
         // Conventional output/dependency names can also be legitimate source folders.
         // Show them, but enumerate their contents only when the person opens them.
         let children = if depth >= MAX_DIRECTORY_DEPTH || (depth > 0 && is_ignored_directory(&name))
@@ -130,11 +139,11 @@ fn read_directory_children(
             continue;
         }
 
-        let canonical = child_path
-            .canonicalize()
-            .map_err(|e| format!("Cannot resolve '{}': {e}", child_path.display()))?;
-        ensure_within_root(root, &canonical)?;
-        let child = read_directory_recursive(root, &canonical, depth + 1)?;
+        // `path` is already canonical and confined within `root`, and `child_path`
+        // is not a symlink, so avoid redundant per-entry `canonicalize()` syscalls.
+        ensure_within_root(root, &child_path)?;
+        let is_dir = file_type.is_dir();
+        let child = read_directory_recursive(root, &child_path, depth + 1, Some(is_dir))?;
         children.push(child);
     }
 
@@ -157,8 +166,7 @@ fn is_ignored_directory(name: &str) -> bool {
     HEAVY_DIRECTORIES.iter().any(|ignored| ignored == &name)
 }
 
-#[tauri::command]
-pub fn list_directory(path: String) -> Result<Value, String> {
+fn list_directory_sync(path: String) -> Result<Value, String> {
     let (root, workspace_generation) = super::workspace_registry::with_root_activation(|| {
         Ok((
             workspace_root()?,
@@ -171,12 +179,17 @@ pub fn list_directory(path: String) -> Result<Value, String> {
         return Err(format!("Path is not a directory: {path}"));
     }
 
-    let mut entry = read_directory_recursive(&root, &path_buf, 0)?;
+    let mut entry = read_directory_recursive(&root, &path_buf, 0, Some(true))?;
     if path_buf == root {
         entry.workspace_generation = Some(workspace_generation);
     }
 
     serde_json::to_value(entry).map_err(|e| format!("Serialization error: {e}"))
+}
+
+#[tauri::command]
+pub async fn list_directory(path: String) -> Result<Value, String> {
+    super::blocking::run(move || list_directory_sync(path)).await
 }
 
 #[derive(Debug, Serialize)]
@@ -894,7 +907,7 @@ mod tests {
             fs::create_dir_all(&current).unwrap();
         }
 
-        let value = list_directory(".".to_string()).unwrap();
+        let value = list_directory_sync(".".to_string()).unwrap();
         let mut entry: FileEntry = serde_json::from_value(value).unwrap();
         assert!(entry.workspace_generation.is_some());
 
@@ -945,7 +958,7 @@ mod tests {
             "package build; class Main {}\n",
         )
         .unwrap();
-        let entry = read_directory_recursive(&root, &root, 0).unwrap();
+        let entry = read_directory_recursive(&root, &root, 0, None).unwrap();
         let children = entry.children.unwrap();
         assert!(!children.iter().any(|entry| entry.name == ".git"));
         assert!(children
@@ -968,7 +981,7 @@ mod tests {
             .find(|entry| entry.name == "build")
             .unwrap();
         assert!(package.children.as_ref().unwrap().is_empty());
-        let opened = read_directory_recursive(&root, &root.join("source code/build"), 0).unwrap();
+        let opened = read_directory_recursive(&root, &root.join("source code/build"), 0, None).unwrap();
         assert_eq!(opened.children.unwrap()[0].name, "Main.java");
         fs::remove_dir_all(root).unwrap();
     }
