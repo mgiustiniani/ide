@@ -136,6 +136,37 @@ describe("DocumentPreviewPanel", () => {
     expect(screen.getByText("02_constraints.adoc")).toBeDefined();
   });
 
+  it("expands safe relative AsciiDoc includes while refusing escapes and cycles", async () => {
+    const files: Record<string, string> = {
+      "docs/arc42/config.adoc": ":toc: left",
+      "docs/arc42/src/01_intro.adoc": "== Introduction\n\nLoaded from include.\n\ninclude::01_intro.adoc[]",
+    };
+    const resolveInclude = vi.fn(async (path: string) => files[path] ?? null);
+
+    render(
+      React.createElement(DocumentPreviewPanel, {
+        filePath: "docs/arc42/arc42-template.adoc",
+        kind: "asciidoc",
+        resolveInclude,
+        content: [
+          "include::config.adoc[]",
+          "= Main Title",
+          "***",
+          "<<<<",
+          "include::src/01_intro.adoc[]",
+          "include::../../../outside.adoc[]",
+        ].join("\n"),
+      }),
+    );
+
+    expect(await screen.findByRole("heading", { level: 2, name: "Introduction" })).toBeDefined();
+    expect(screen.getByText("Loaded from include.")).toBeDefined();
+    expect(resolveInclude).toHaveBeenCalledWith("docs/arc42/config.adoc");
+    expect(resolveInclude).toHaveBeenCalledWith("docs/arc42/src/01_intro.adoc");
+    expect(resolveInclude).not.toHaveBeenCalledWith("outside.adoc");
+    expect(screen.getByText("../../../outside.adoc")).toBeDefined();
+  });
+
   it("renders reStructuredText headings and emphasis from underline syntax", () => {
     render(
       React.createElement(DocumentPreviewPanel, {
