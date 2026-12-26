@@ -45,13 +45,15 @@ export type SettingsPanelSection =
   | "editor"
   | "appearance"
   | "keymap"
-  | "updates";
+  | "updates"
+  | "discovery";
 export type SettingsPanelAction =
   "close" | "refresh" | "refresh-workspace" | "switch-workspace" | "save" | "install";
 
 export interface SettingsPanelProps {
   keymapSettings?: ReactNode;
   updatesSettings?: ReactNode;
+  localDiscoverySettings?: ReactNode;
   /** Additional desktop language-tooling preferences. */
   languageSettingsExtension?: ReactNode;
   requestedSection?: SettingsPanelSection;
@@ -205,6 +207,12 @@ const TAB_ITEMS: Array<{
     group: "IDE",
     label: "Updates",
     description: "Release channel & self-upgrade",
+  },
+  {
+    id: "discovery",
+    group: "IDE",
+    label: "Local Discovery",
+    description: "LAN peers via synapse-mdns",
   },
   {
     id: "workspace",
@@ -382,6 +390,7 @@ export function SettingsPanel({
   isOpen = true,
   keymapSettings,
   updatesSettings,
+  localDiscoverySettings,
   aiAgentSettings,
   aiAgentStatus,
   workspaceInfo,
@@ -538,7 +547,9 @@ export function SettingsPanel({
                 ? "Choose a preset and customize workbench shortcuts."
                 : activeSection === "updates"
                   ? "Check a schema v1 release manifest on demand without background downloads."
-                  : "View current workspace metadata and the user workspace registry.";
+                  : activeSection === "discovery"
+                    ? "Discover local LAN Synapse-LIE and IDE peers via libsynapse-mdns API/ABI 1."
+                    : "View current workspace metadata and the user workspace registry.";
 
   if (!isOpen) return null;
 
@@ -680,7 +691,8 @@ export function SettingsPanel({
                   (tab) =>
                     tab.group === group &&
                     (tab.id !== "keymap" || keymapSettings) &&
-                    (tab.id !== "updates" || updatesSettings),
+                    (tab.id !== "updates" || updatesSettings) &&
+                    (tab.id !== "discovery" || localDiscoverySettings),
                 );
                 if (items.length === 0) return null;
                 return (
@@ -752,7 +764,7 @@ export function SettingsPanel({
                 : "overflow-y-auto",
             ].join(" ")}
           >
-            {activeSection === "updates" ? updatesSettings : activeSection === "keymap" ? keymapSettings : activeSection === "appearance" ? (
+            {activeSection === "discovery" ? localDiscoverySettings : activeSection === "updates" ? updatesSettings : activeSection === "keymap" ? keymapSettings : activeSection === "appearance" ? (
               <AppearanceSettings />
             ) : activeSection === "ai-agents" ? (
               <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">

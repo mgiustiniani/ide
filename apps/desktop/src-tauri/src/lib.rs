@@ -160,6 +160,7 @@ pub fn run() {
             commands::git_workspace::worktrees::git_workspace_remove_worktree,
             commands::self_upgrade::check_for_ide_update,
             commands::self_upgrade::apply_ide_update,
+            commands::local_discovery::browse_local_services,
             commands::git_workspace::git_workspace_mutate,
             commands::git_diff_review::git_diff_hunks,
             commands::git_diff_review::editor_open_range,
