@@ -3192,9 +3192,14 @@ fn installed_refactorkit_java_navigation_uses_utf16_and_exact_bindings() {
     .unwrap();
     assert_eq!(calls["status"], "ready", "{calls}");
     assert_eq!(calls["direction"], "incoming");
-    assert!(calls["items"].as_array().unwrap().iter().any(|item| {
-        item["label"] == "run" && !item["callSites"].as_array().unwrap().is_empty()
-    }));
+    assert!(
+        calls["items"].as_array().unwrap().iter().any(|item| {
+            (item["label"] == "example.Main#run(example.Helper)"
+                || item["methodIdentity"]["name"] == "run")
+                && !item["callSites"].as_array().unwrap().is_empty()
+        }),
+        "{calls}"
+    );
     let mut request = fixture.request("references");
     request.include_declaration = false;
     let references = query_owned(
