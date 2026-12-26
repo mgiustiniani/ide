@@ -87,6 +87,12 @@ approve its own invalid payloads.
     fixtures in `java_project_context_tests.rs` construct abbreviated payloads
     omitting `buildEvidence` and several required fields; live enforcement
     waits until those fixtures and live daemon responses are aligned).
+  - Tested helper `validate_java_navigation_response` for additional
+    `api-0.2-intelligence-query-schema.json` sub-schemas (`typeDefinition`,
+    `typeHierarchy`, `callHierarchy`, `implementations`, `javaHover`); live
+    enforcement in `java_navigation.rs` waits until abbreviated test fixtures
+    in `java_navigation_tests.rs` (missing `cache`, full `#/$defs/symbol`, and
+    `callHierarchy.targetScope`) are aligned with real daemon responses.
   - Total pinned schema coverage: **7/15 enforced live at runtime**, **8/15
     covered by tested validator helpers**.
 * **Upstream drift resolved:**
