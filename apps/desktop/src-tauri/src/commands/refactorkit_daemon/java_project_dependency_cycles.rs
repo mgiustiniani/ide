@@ -393,3 +393,170 @@ fn prepare_bound(
         Ok(response(&request, outcome))
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_request() -> Request {
+        let context: ProjectContext = serde_json::from_value(json!({
+            "projectPath": "app",
+            "sdkHome": "/jdk",
+            "mavenRepository": "",
+            "activeMavenProfiles": [],
+            "inactiveMavenProfiles": [],
+            "snapshotHash": "a".repeat(64),
+            "contextHash": "b".repeat(64),
+            "contextSchemaVersion": "java-project-context-v5",
+            "platformIdentities": ["c".repeat(64)]
+        }))
+        .unwrap();
+        Request {
+            workspace_id: "ws-1".into(),
+            generation: 1,
+            request_id: "req-cycles".into(),
+            provider_id: "maven-effective-v1".into(),
+            project_context: context,
+        }
+    }
+
+    fn sample_context() -> Value {
+        json!({
+            "modules": [
+                { "providerId": "maven-effective-v1", "id": "mod-a" },
+                { "providerId": "maven-effective-v1", "id": "mod-b" },
+                { "providerId": "gradle-effective-v1", "id": "other" }
+            ]
+        })
+    }
+
+    fn sample_summary(snapshot: &str, truncated: bool) -> Value {
+        json!({
+            "snapshotHash": snapshot,
+            "buildModelsTruncated": truncated,
+            "buildModels": [{
+                "providerId": "maven-effective-v1",
+                "status": "available",
+                "truncated": false,
+                "modules": [
+                    { "id": "mod-a" },
+                    { "id": "mod-b" }
+                ]
+            }]
+        })
+    }
+
+    #[test]
+    fn capability_discovery_requires_unique_read_only_dependency_cycle_features() {
+        let valid = json!({
+            "methods": [
+                {
+                    "name": "project.dependencyCycles",
+                    "requiresProject": true,
+                    "writesWorkspace": false,
+                    "features": {
+                        "typedSchemaV1": true,
+                        "readOnly": true,
+                        "snapshotBound": true,
+                        "mainCompileDependencies": true,
+                        "cooperativeCancellation": true
+                    }
+                },
+                {
+                    "name": "intelligence.cancel",
+                    "requiresProject": false,
+                    "writesWorkspace": false,
+                    "features": {
+                        "requestIdCancellation": true,
+                        "jsonRpcCancellationError": true
+                    }
+                }
+            ]
+        });
+        let method = advertised(&valid).expect("expected advertised method");
+        assert!(cancellation_advertised(&valid, method));
+
+        let mut writes = valid.clone();
+        writes["methods"][0]["writesWorkspace"] = json!(true);
+        assert!(advertised(&writes).is_none());
+
+        let mut duplicate = valid.clone();
+        let copy = duplicate["methods"][0].clone();
+        duplicate["methods"].as_array_mut().unwrap().push(copy);
+        assert!(advertised(&duplicate).is_none());
+
+        let mut no_cancel = valid;
+        no_cancel["methods"][1]["features"]["requestIdCancellation"] = json!(false);
+        let method = advertised(&no_cancel).unwrap();
+        assert!(!cancellation_advertised(&no_cancel, method));
+    }
+
+    #[test]
+    fn validate_evidence_accepts_ready_cycles_and_refuses_mismatches_or_corrupt_groups() {
+        let req = sample_request();
+        let snapshot = req.project_context.snapshot_hash.as_str();
+        let ctx = sample_context();
+        let summary = sample_summary(snapshot, false);
+
+        let ready = json!({
+            "schemaVersion": 1,
+            "providerId": "maven-effective-v1",
+            "dependencyScope": "main-compile",
+            "snapshotHash": snapshot,
+            "status": "ready",
+            "buildModelStatus": "available",
+            "cyclicModuleGroups": [["mod-a", "mod-b"]]
+        });
+        match validate_evidence(&req, &ctx, &summary, ready.clone()).unwrap() {
+            Outcome::Ready(groups) => assert_eq!(groups, json!([["mod-a", "mod-b"]])),
+            _ => panic!("expected Ready outcome"),
+        }
+        let encoded = response(&req, Outcome::Ready(json!([["mod-a", "mod-b"]])));
+        assert_eq!(encoded["status"], "ready");
+        assert_eq!(encoded["dependencyScope"], "main-compile");
+
+        let truncated_summary = sample_summary(snapshot, true);
+        match validate_evidence(&req, &ctx, &truncated_summary, ready.clone()).unwrap() {
+            Outcome::Refused(reason) => assert_eq!(reason, "architecture.moduleIdentityMismatch"),
+            _ => panic!("expected mismatch refusal"),
+        }
+
+        let mut unknown_mod = ready.clone();
+        unknown_mod["cyclicModuleGroups"] = json!([["mod-a", "ghost"]]);
+        assert!(validate_evidence(&req, &ctx, &summary, unknown_mod).is_err());
+
+        let mut duplicate_mod = ready.clone();
+        duplicate_mod["cyclicModuleGroups"] = json!([["mod-a"], ["mod-a"]]);
+        assert!(validate_evidence(&req, &ctx, &summary, duplicate_mod).is_err());
+
+        let mut empty_group = ready;
+        empty_group["cyclicModuleGroups"] = json!([[]]);
+        assert!(validate_evidence(&req, &ctx, &summary, empty_group).is_err());
+
+        let stale = json!({
+            "schemaVersion": 1,
+            "providerId": "maven-effective-v1",
+            "dependencyScope": "main-compile",
+            "snapshotHash": "d".repeat(64),
+            "status": "refused",
+            "reason": "architecture.snapshotStale"
+        });
+        match validate_evidence(&req, &ctx, &summary, stale).unwrap() {
+            Outcome::Refused(reason) => assert_eq!(reason, "architecture.snapshotStale"),
+            _ => panic!("expected snapshotStale refusal"),
+        }
+
+        let mut bad_refusal = json!({
+            "schemaVersion": 1,
+            "providerId": "maven-effective-v1",
+            "dependencyScope": "main-compile",
+            "snapshotHash": snapshot,
+            "status": "refused",
+            "reason": "architecture.unknown"
+        });
+        assert!(validate_evidence(&req, &ctx, &summary, bad_refusal.clone()).is_err());
+        bad_refusal["reason"] = json!("architecture.buildModelPartial");
+        bad_refusal["cyclicModuleGroups"] = json!([]);
+        assert!(validate_evidence(&req, &ctx, &summary, bad_refusal).is_err());
+    }
+}
