@@ -106,6 +106,14 @@ pub(super) fn validate_c_saved_position_navigation_response(
     )
 }
 
+pub(super) fn validate_entry_points_response(
+    modern: bool,
+    instance: &Value,
+) -> Result<(), SchemaError> {
+    let def_name = if modern { "entryPointsV2" } else { "entryPoints" };
+    validate_embedded(INTELLIGENCE_QUERY_SCHEMA_JSON, Some(def_name), instance)
+}
+
 #[cfg(test)]
 pub(super) fn validate_project_context_response_for_version(
     schema_version: &str,
@@ -784,5 +792,88 @@ mod tests {
                 "{version} should reject unexpected property"
             );
         }
+    }
+
+    #[test]
+    fn validates_entry_points_v1_and_v2_defs() {
+        let base = json!({
+            "schemaVersion": "java-entry-points-v1",
+            "requestId": "req-ep-1",
+            "kind": "entryPoints",
+            "status": "ready",
+            "snapshotHash": "a".repeat(64),
+            "indexGeneration": 1,
+            "contextHash": "b".repeat(64),
+            "contextSchemaVersion": "java-project-context-v5",
+            "providerId": "java-jdt-bindings-v1",
+            "backend": "eclipse-jdt",
+            "evidence": "compiler",
+            "provenanceHash": "c".repeat(64),
+            "scope": {
+                "providerId": "maven-effective-v1",
+                "moduleId": "app",
+                "sourceSetId": "main"
+            },
+            "platformIdentities": ["d".repeat(64)],
+            "launcherRelease": 21,
+            "launchProfile": "classic-declared-v1",
+            "scopeAnalysisComplete": true,
+            "complete": false,
+            "coverage": {
+                "qualifiedProfiles": ["classic-declared-v1"],
+                "unqualifiedProfiles": ["inherited-v1", "java25-v1", "compact-preview-v1"]
+            },
+            "returnedCount": 0,
+            "totalEligibleCount": 0,
+            "observedEligibleLowerBound": 0,
+            "truncated": false,
+            "candidates": []
+        });
+        assert!(validate_entry_points_response(false, &base).is_ok());
+
+        let mut bad = base.clone();
+        bad["unexpected"] = json!(true);
+        assert!(validate_entry_points_response(false, &bad).is_err());
+
+        let mut v2 = base.clone();
+        v2["schemaVersion"] = json!("java-entry-points-v2");
+        v2["providerId"] = json!("java-sdk-launcher-v2");
+        v2["backend"] = json!("jdk25-javac");
+        v2["launcherRelease"] = json!(25);
+        v2["launchProfile"] = json!("java25-v1");
+        v2["coverage"] = json!({
+            "qualifiedProfiles": ["java25-v1"],
+            "unqualifiedProfiles": ["compact-preview-v1"],
+            "qualifiedCell": {
+                "sourceLevel": 25,
+                "targetLevel": 25,
+                "platformRelease": 25,
+                "launcherRelease": 25,
+                "preview": false
+            }
+        });
+        v2["launcher"] = json!({
+            "sdkHome": "/usr/lib/jvm/java-25",
+            "executable": "/usr/lib/jvm/java-25/bin/java",
+            "executableSha256": "e".repeat(64),
+            "compilerSha256": "f".repeat(64),
+            "platformIdentity": "d".repeat(64)
+        });
+        v2["analysis"] = json!({
+            "snapshotHash": "a".repeat(64),
+            "workerSha256": "1".repeat(64),
+            "sourceLevel": 25,
+            "targetLevel": 25,
+            "analyzedSourceCount": 1,
+            "classpathInputs": []
+        });
+        v2["ineligibleCount"] = json!(0);
+        v2["ineligibleTypesTruncated"] = json!(false);
+        v2["ineligibleTypes"] = json!([]);
+        assert!(validate_entry_points_response(true, &v2).is_ok());
+
+        let mut bad_v2 = v2.clone();
+        bad_v2["launcherRelease"] = json!(21);
+        assert!(validate_entry_points_response(true, &bad_v2).is_err());
     }
 }
