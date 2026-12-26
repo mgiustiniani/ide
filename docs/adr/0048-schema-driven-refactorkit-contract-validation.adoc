@@ -76,8 +76,9 @@ approve its own invalid payloads.
     * `api-0.2-intelligence-query-schema.json` (`#/$defs/cSavedPositionNavigation`
       inbound response validation in `c_symbol_query/cursor.rs`,
       `#/$defs/entryPoints` / `#/$defs/entryPointsV2` inbound response
-      validation in `java_entry_points.rs`, and `#/$defs/signatureHelp` inbound
-      response validation in `java_signature_help.rs`).
+      validation in `java_entry_points.rs`, `#/$defs/signatureHelp` inbound
+      response validation in `java_signature_help.rs`, and `#/$defs/completion`
+      inbound response validation in `java_static_completion.rs`).
   - Tested helpers covering **all remaining 8 pinned schemas**:
     `api-0.2-java-context-authority-schema.json` (legacy
     `java-project-context-v1` serde default remains accepted by
@@ -106,6 +107,14 @@ approve its own invalid payloads.
     `java-project-context-v1` test fixture in
     `java_context_refactoring_tests.rs` and the `"constructor"` `symbolKind`
     extension are reconciled with `#/$defs/javaMutationSelection`.
+  - Tested helpers `validate_definition_response`,
+    `validate_references_response`, `validate_hover_response`, and
+    `validate_kotlin_quick_fix_response` for the remaining
+    `api-0.2-intelligence-query-schema.json` sub-schemas; live enforcement on
+    Kotlin draft-assist responses waits until optional `DaemonSession.kt`
+    envelope fields (`sourceSetKind`, `javaEvidence`,
+    `draftMainDependencyScope`, `draftMainDependencyScopes`) are declared in
+    the upstream schema.
   - Total pinned schema coverage: **7/15 enforced live at runtime**, **8/15
     covered by tested validator helpers**.
 * **Upstream drift resolved:**

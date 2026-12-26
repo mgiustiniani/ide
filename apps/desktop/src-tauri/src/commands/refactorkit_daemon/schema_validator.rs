@@ -122,6 +122,34 @@ pub(super) fn validate_signature_help_response(instance: &Value) -> Result<(), S
     )
 }
 
+pub(super) fn validate_completion_response(instance: &Value) -> Result<(), SchemaError> {
+    validate_embedded(INTELLIGENCE_QUERY_SCHEMA_JSON, Some("completion"), instance)
+}
+
+#[cfg(test)]
+pub(super) fn validate_definition_response(instance: &Value) -> Result<(), SchemaError> {
+    validate_embedded(INTELLIGENCE_QUERY_SCHEMA_JSON, Some("definition"), instance)
+}
+
+#[cfg(test)]
+pub(super) fn validate_references_response(instance: &Value) -> Result<(), SchemaError> {
+    validate_embedded(INTELLIGENCE_QUERY_SCHEMA_JSON, Some("references"), instance)
+}
+
+#[cfg(test)]
+pub(super) fn validate_hover_response(instance: &Value) -> Result<(), SchemaError> {
+    validate_embedded(INTELLIGENCE_QUERY_SCHEMA_JSON, Some("hover"), instance)
+}
+
+#[cfg(test)]
+pub(super) fn validate_kotlin_quick_fix_response(instance: &Value) -> Result<(), SchemaError> {
+    validate_embedded(
+        INTELLIGENCE_QUERY_SCHEMA_JSON,
+        Some("kotlinQuickFix"),
+        instance,
+    )
+}
+
 #[cfg(test)]
 pub(super) fn validate_mutation_selection_response(instance: &Value) -> Result<(), SchemaError> {
     validate_embedded(
@@ -1280,5 +1308,165 @@ mod tests {
         let mut bad_editor = editor.clone();
         bad_editor.as_object_mut().unwrap().remove("providerSnapshotHash");
         assert!(validate_editor_mutation_selection_response(&bad_editor).is_err());
+    }
+
+    #[test]
+    fn validates_remaining_intelligence_query_defs() {
+        let range = json!({
+            "start": { "line": 1, "character": 0 },
+            "end": { "line": 1, "character": 4 }
+        });
+        let location = json!({
+            "path": "src/main/java/example/Main.java",
+            "range": range
+        });
+        let overlay = json!({
+            "kind": "immutable-editor-overlay",
+            "baseSnapshotHash": "a".repeat(64),
+            "overlayHash": "f".repeat(64),
+            "documents": [{
+                "path": "src/main/java/example/Main.java",
+                "version": 1,
+                "contentSha256": "e".repeat(64)
+            }]
+        });
+        let cache = json!({ "entries": 1, "hits": 0, "misses": 1 });
+
+        let completion = json!({
+            "schemaVersion": 1,
+            "requestId": "req-comp",
+            "status": "ready",
+            "kind": "completion",
+            "snapshotHash": "a".repeat(64),
+            "providerSnapshotHash": "b".repeat(64),
+            "indexGeneration": 1,
+            "providerId": "java-jdt-bindings-v1",
+            "backend": "eclipse-jdt-3.44-bindings-v1",
+            "evidence": "compiler",
+            "provenanceHash": "c".repeat(64),
+            "contextHash": "d".repeat(64),
+            "incomplete": true,
+            "items": [{
+                "label": "compute",
+                "symbolKind": "method",
+                "detail": "int compute()",
+                "insertText": "compute",
+                "insertTextFormat": "plain-text",
+                "commitCharacters": [],
+                "replacementRange": range,
+                "additionalTextEdits": []
+            }],
+            "sourceAuthority": overlay
+        });
+        assert!(validate_completion_response(&completion).is_ok());
+        let mut bad_completion = completion.clone();
+        bad_completion["contextSchemaVersion"] = json!("java-project-context-v5");
+        assert!(validate_completion_response(&bad_completion).is_err());
+
+        let definition = json!({
+            "schemaVersion": 1,
+            "requestId": "req-def",
+            "status": "ready",
+            "kind": "definition",
+            "snapshotHash": "a".repeat(64),
+            "indexGeneration": 1,
+            "providerId": "java-jdt-bindings-v1",
+            "backend": "eclipse-jdt-3.44-bindings-v1",
+            "evidence": "compiler",
+            "completeness": "semantic",
+            "provenanceHash": "c".repeat(64),
+            "contextHash": "d".repeat(64),
+            "contextSchemaVersion": "java-project-context-v7",
+            "platformIdentities": ["1".repeat(64)],
+            "locations": [location],
+            "sourceAuthority": overlay,
+            "cache": cache
+        });
+        assert!(validate_definition_response(&definition).is_ok());
+        let mut bad_def = definition.clone();
+        bad_def["locations"] = json!([location, location]);
+        assert!(validate_definition_response(&bad_def).is_err());
+
+        let references = json!({
+            "schemaVersion": 1,
+            "requestId": "req-refs",
+            "status": "ready",
+            "kind": "references",
+            "snapshotHash": "a".repeat(64),
+            "indexGeneration": 1,
+            "providerId": "java-jdt-bindings-v1",
+            "backend": "eclipse-jdt-3.44-bindings-v1",
+            "evidence": "compiler",
+            "completeness": "semantic",
+            "provenanceHash": "c".repeat(64),
+            "contextHash": "d".repeat(64),
+            "contextSchemaVersion": "java-project-context-v7",
+            "platformIdentities": ["1".repeat(64)],
+            "total": 0,
+            "returned": 0,
+            "truncated": false,
+            "complete": true,
+            "warningCount": 0,
+            "references": [],
+            "sourceAuthority": overlay,
+            "cache": cache
+        });
+        assert!(validate_references_response(&references).is_ok());
+        let mut bad_refs = references.clone();
+        bad_refs.as_object_mut().unwrap().remove("platformIdentities");
+        assert!(validate_references_response(&bad_refs).is_err());
+
+        let hover = json!({
+            "schemaVersion": 1,
+            "requestId": "req-hov",
+            "status": "ready",
+            "kind": "hover",
+            "snapshotHash": "a".repeat(64),
+            "providerSnapshotHash": "b".repeat(64),
+            "indexGeneration": 1,
+            "providerId": "kotlin-k2-draft-assist-v1",
+            "backend": "kotlin-compiler-jvm-declarations-k2-v1",
+            "evidence": "compiler",
+            "provenanceHash": "c".repeat(64),
+            "contextHash": "d".repeat(64),
+            "range": range,
+            "contents": [{ "format": "plain-text", "value": "val x: Int" }],
+            "sourceAuthority": overlay
+        });
+        assert!(validate_hover_response(&hover).is_ok());
+        let mut bad_hover = hover.clone();
+        bad_hover["contents"] = json!([{ "format": "html", "value": "x" }]);
+        assert!(validate_hover_response(&bad_hover).is_err());
+
+        let quick_fix = json!({
+            "schemaVersion": 1,
+            "requestId": "req-qf",
+            "status": "ready",
+            "kind": "quickFix",
+            "snapshotHash": "a".repeat(64),
+            "providerSnapshotHash": "b".repeat(64),
+            "indexGeneration": 1,
+            "providerId": "kotlin-k2-draft-assist-v1",
+            "backend": "kotlin-compiler-jvm-declarations-k2-v1",
+            "evidence": "compiler",
+            "provenanceHash": "c".repeat(64),
+            "contextHash": "d".repeat(64),
+            "sourceAuthority": overlay,
+            "actions": [{
+                "id": "kotlin.addMissingImport",
+                "title": "Import example.Helper",
+                "qualifiedName": "example.Helper",
+                "writeAuthority": "editor-buffer",
+                "path": "src/main/kotlin/example/Main.kt",
+                "edit": {
+                    "range": range,
+                    "newText": "import example.Helper\n"
+                }
+            }]
+        });
+        assert!(validate_kotlin_quick_fix_response(&quick_fix).is_ok());
+        let mut empty_qf = quick_fix.clone();
+        empty_qf["actions"] = json!([]);
+        assert!(validate_kotlin_quick_fix_response(&empty_qf).is_err());
     }
 }
