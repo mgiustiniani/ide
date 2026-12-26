@@ -418,6 +418,37 @@ fn list_nmcli_vpn_profiles() -> Vec<String> {
     profiles
 }
 
+fn parse_scutil_nc_list(output: &str) -> Vec<String> {
+    let mut profiles = Vec::new();
+    for line in output.lines() {
+        let Some(first_quote) = line.find('"') else {
+            continue;
+        };
+        let rest = &line[first_quote + 1..];
+        let Some(end_quote) = rest.find('"') else {
+            continue;
+        };
+        let name = rest[..end_quote].trim();
+        if !name.is_empty() {
+            profiles.push(name.to_owned());
+        }
+    }
+    profiles.sort();
+    profiles.dedup();
+    profiles
+}
+
+#[cfg(target_os = "macos")]
+fn list_macos_vpn_profiles() -> Vec<String> {
+    let Ok(output) = Command::new("scutil").args(["--nc", "list"]).output() else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    parse_scutil_nc_list(&String::from_utf8_lossy(&output.stdout))
+}
+
 fn current_platform() -> &'static str {
     if cfg!(target_os = "linux") {
         "linux"
@@ -494,6 +525,31 @@ pub fn probe_transport(transport: ConnectionTransportKind) -> TransportAvailabil
                     detected_interfaces: interfaces,
                     detected_profiles: profiles,
                     reason,
+                }
+            } else if cfg!(target_os = "macos") {
+                #[cfg(target_os = "macos")]
+                let profiles = list_macos_vpn_profiles();
+                #[cfg(not(target_os = "macos"))]
+                let profiles: Vec<String> = Vec::new();
+                let availability = if profiles.is_empty() {
+                    ConnectionTransportAvailability::Unavailable
+                } else {
+                    ConnectionTransportAvailability::Available
+                };
+                TransportAvailabilityReport {
+                    transport,
+                    availability,
+                    platform,
+                    detected_interfaces: Vec::new(),
+                    detected_profiles: profiles.clone(),
+                    reason: Some(if profiles.is_empty() {
+                        "No macOS VPN services were returned by `scutil --nc list`.".into()
+                    } else {
+                        format!(
+                            "Detected {} macOS VPN service(s). Per-window OS route binding is not yet active.",
+                            profiles.len()
+                        )
+                    }),
                 }
             } else {
                 TransportAvailabilityReport {
@@ -823,5 +879,17 @@ mod tests {
         assert!(is_thunderbolt_interface_name("thunderbolt0"));
         assert!(is_thunderbolt_interface_name("bridge0"));
         assert!(!is_thunderbolt_interface_name("wlan0"));
+    }
+
+    #[test]
+    fn parses_macos_scutil_vpn_service_names() {
+        let sample = "\
+Available network connection services in the current set (*=enabled):\n\
+* (Connected)      1234-ABCD IPSec \"Corporate VPN\"                   [IPSec]\n\
+* (Disconnected)   5678-EF01 VPN (com.wireguard) \"Home WireGuard\"    [VPN:com.wireguard]\n";
+        assert_eq!(
+            parse_scutil_nc_list(sample),
+            vec!["Corporate VPN".to_owned(), "Home WireGuard".to_owned()]
+        );
     }
 }
