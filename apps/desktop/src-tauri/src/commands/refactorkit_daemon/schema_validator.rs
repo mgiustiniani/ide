@@ -179,7 +179,6 @@ pub(super) fn validate_java_editor_compiler_diagnostics_response(
     )
 }
 
-#[cfg(test)]
 pub(super) fn validate_java_navigation_response(
     kind: &str,
     instance: &Value,
