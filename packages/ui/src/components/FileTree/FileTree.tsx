@@ -17,6 +17,8 @@ export interface FileTreeProps {
   nodes: FileNode[];
   /** Currently expanded folder paths. */
   expandedPaths: Set<string>;
+  /** Folder paths currently loading children asynchronously. */
+  loadingPaths?: ReadonlySet<string>;
   /** Currently selected file path. */
   selectedFilePath: string | null;
   /** Called when the user selects a file node. */
@@ -98,6 +100,7 @@ function isEditablePasteTarget(target: EventTarget | null): boolean {
 export function FileTree({
   nodes,
   expandedPaths,
+  loadingPaths,
   selectedFilePath,
   onSelect,
   onToggle,
@@ -299,6 +302,7 @@ export function FileTree({
             depth={0}
             isOpen={expandedPaths.has(node.path)}
             expandedPaths={expandedPaths}
+            loadingPaths={loadingPaths}
             selectedFilePath={selectedFilePath}
             onToggle={onToggle}
             onSelect={onSelect}

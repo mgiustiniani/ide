@@ -21,6 +21,8 @@ export interface FileTreeFolderProps {
   isOpen: boolean;
   /** Paths controlled as expanded by the tree owner. */
   expandedPaths?: Set<string>;
+  /** Folder paths currently loading children asynchronously. */
+  loadingPaths?: ReadonlySet<string>;
   /** Path of the currently selected file. */
   selectedFilePath: string | null;
   /** Called to toggle expand/collapse. */
@@ -65,6 +67,7 @@ export function FileTreeFolder({
   depth,
   isOpen,
   expandedPaths,
+  loadingPaths,
   selectedFilePath,
   onToggle,
   onSelect,
@@ -85,6 +88,7 @@ export function FileTreeFolder({
   const hasChildren = Boolean(realNode.children?.length);
   const childCount = realNode.children?.length ?? 0;
   const rowIsOpen = expandedPaths ? expandedPaths.has(realNode.path) : (realNode.isOpen ?? isOpen);
+  const isFolderLoading = Boolean(loadingPaths?.has(realNode.path));
   const isJavaRoot = javaSourceRootKind(realSegments) !== null;
   const childrenAreJavaPackages =
     isJavaRoot || (isJavaPackageContext && presentation.segmentNames.every(isJavaPackageSegment));
@@ -128,6 +132,7 @@ export function FileTreeFolder({
         tabIndex={0}
         aria-level={depth + 1}
         aria-expanded={rowIsOpen}
+        aria-busy={isFolderLoading || undefined}
         aria-selected={isSelectedDirectory}
         aria-label={`${presentation.label}, ${accessibleKind}`}
         data-path={realNode.path}
@@ -159,7 +164,13 @@ export function FileTreeFolder({
         />
         <span className={`truncate ml-1.5 ${styles.label}`}>{presentation.label}</span>
 
-        {hasChildren && <span className="folder-count-badge ml-1">{childCount}</span>}
+        {isFolderLoading ? (
+          <span className="ml-1.5 shrink-0 text-[11px] text-[var(--text-muted)]" role="status">
+            Loading…
+          </span>
+        ) : (
+          hasChildren && <span className="folder-count-badge ml-1">{childCount}</span>
+        )}
       </div>
 
       {rowIsOpen && hasChildren && (
@@ -177,6 +188,7 @@ export function FileTreeFolder({
                   depth={depth + 1}
                   isOpen={expandedPaths?.has(child.path) ?? child.isOpen ?? false}
                   expandedPaths={expandedPaths}
+                  loadingPaths={loadingPaths}
                   selectedFilePath={selectedFilePath}
                   onToggle={onToggle}
                   onSelect={onSelect}
