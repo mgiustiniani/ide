@@ -166,7 +166,6 @@ pub(super) fn validate_editor_mutation_selection_response(
     )
 }
 
-#[cfg(test)]
 pub(super) fn validate_java_editor_compiler_diagnostics_response(
     instance: &Value,
 ) -> Result<(), SchemaError> {

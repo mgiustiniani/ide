@@ -137,6 +137,16 @@ pub(super) fn normalize(
     {
         return Err("RefactorKit did not attest complete compiler errors for the captured Java buffers and SDK.".into());
     }
+    if raw["contextSchemaVersion"].as_str() != Some("java-project-context-v1") {
+        super::schema_validator::validate_java_editor_compiler_diagnostics_response(&raw).map_err(
+            |error| {
+                format!(
+                    "RefactorKit returned Java compiler diagnostics that failed contract validation at {}: {}.",
+                    error.path, error.message
+                )
+            },
+        )?;
+    }
     let authority =
         normalize_editor_overlay_authority(&raw, &overlay.documents, snapshot_hash, None)?;
     let mut contents = HashMap::new();
@@ -152,7 +162,7 @@ pub(super) fn normalize(
             .ok_or("Invalid Java compiler diagnostic code.")?;
         let message = diagnostic["message"]
             .as_str()
-            .filter(|message| !message.is_empty() && message.len() <= 16_384)
+            .filter(|message| !message.is_empty() && message.chars().count() <= 4096)
             .ok_or("Invalid Java compiler diagnostic message.")?;
         if diagnostic["severity"] != "error"
             || !diagnostic["location"]["path"]
