@@ -73,10 +73,14 @@ approve its own invalid payloads.
     * `api-0.2-project-context-request-schema.json` (outbound
       `project.context*` params via `validated_context_params` in
       `java_project_context.rs`).
-  - Tested helper for `api-0.2-java-context-authority-schema.json` (legacy
+  - Tested helpers for `api-0.2-java-context-authority-schema.json` (legacy
     `java-project-context-v1` serde default remains accepted by
     `java_navigation::java_context_authority_value`, so runtime enforcement
-    waits until `v1` is retired).
+    waits until `v1` is retired) and `api-0.2-project-context-v7-schema.json`
+    (existing unit test fixtures in `java_project_context_tests.rs` construct
+    abbreviated `v7` payloads omitting `buildEvidence` and several required
+    fields; live enforcement waits until those fixtures and live daemon
+    responses are aligned).
 * **Upstream drift resolved:**
   - Updated RefactorKit's `api-0.2-java-gradle-sync-schema.json` so the
     `refused` branch declares the optional `error.cause` object
