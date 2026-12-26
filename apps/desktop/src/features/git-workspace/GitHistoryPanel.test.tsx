@@ -58,6 +58,7 @@ function fixture() {
 async function inspect() {
   fireEvent.click(screen.getByRole("checkbox"));
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Refresh Git" })));
+  fireEvent.click(screen.getByRole("tab", { name: "History" }));
 }
 it("pages beyond recent history and reviews only the selected committed source while preserving dirty editors", async () => {
   const f = fixture();

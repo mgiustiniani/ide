@@ -9,6 +9,8 @@ import { LocalModelHealthIndicator } from "./LocalModelHealthIndicator";
 import { LocalModelLaunchForm } from "./LocalModelLaunchForm";
 import type { LocalModelPresetStore } from "./localModelPresets";
 
+type WorkbenchTab = "launch" | "sessions" | "history";
+
 interface AgentWorkbenchProps {
   launcher: AgentHarnessLaunchPort;
   sessions?: AgentHarnessSessionsPort;
@@ -59,6 +61,7 @@ function sameAuthority(expected: AgentHarnessLaunchSnapshot, current: AgentHarne
 
 /** Presents discovered terminal harnesses alongside the existing workspace agent. */
 export function AgentWorkbench({ launcher, sessions, localModelProfiles, workspaceAuthorityRevision, workspaceId, generation, enabled, isWorkspaceCurrent, openTerminal, children }: AgentWorkbenchProps) {
+  const [activeTab, setActiveTab] = useState<WorkbenchTab>("launch");
   const [failedLaunch, setFailedLaunch] = useState<FailedLaunch | null>(null);
   const [configuration, setConfiguration] = useState<ConfigurationAuthority | null>(null);
   const configurationAuthority = useRef<ConfigurationAuthority | null>(null);
@@ -113,6 +116,7 @@ export function AgentWorkbench({ launcher, sessions, localModelProfiles, workspa
     };
     configurationAuthority.current = authority;
     setConfiguration(authority);
+    setActiveTab("launch");
   }
 
   function configurationIsCurrent(authority: ConfigurationAuthority, snapshot = launcher.getSnapshot()): boolean {
@@ -161,11 +165,70 @@ export function AgentWorkbench({ launcher, sessions, localModelProfiles, workspa
 
   const showConfiguration = ready && configuration && configurationIsCurrent(configuration, state);
   const localModelHarness = harnesses.find((item) => item.configuration === "local-model");
+  const hasSessions = Boolean(enabled && workspaceId && sessions);
+  const hasHistory = Boolean(
+    ready && workspaceId && workspaceAuthorityRevision &&
+    (launcher.readConversationHistory || launcher.sendConversationTurn),
+  );
+  const effectiveTab: WorkbenchTab =
+    activeTab === "sessions" && !hasSessions
+      ? "launch"
+      : activeTab === "history" && !hasHistory
+        ? "launch"
+        : activeTab;
+
   return (
     <section aria-label="AI Workbench" className="flex h-full min-h-0 flex-col">
-      <div aria-label="Terminal agents" className="border-b border-[var(--border-default)] bg-[var(--surface-header)] p-2 text-xs">
-        <div className="flex items-center justify-between gap-2">
-          <div className="font-semibold">Terminal agents</div>
+      <div aria-label="Terminal agents" className="border-b border-[var(--border-default)] bg-[var(--surface-header)] px-2.5 py-2 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div role="tablist" aria-label="Agent workbench sections" className="flex flex-wrap items-center gap-1">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={effectiveTab === "launch"}
+              onClick={() => setActiveTab("launch")}
+              className={[
+                "rounded-md border px-2.5 py-1 font-medium transition-colors",
+                effectiveTab === "launch"
+                  ? "border-[var(--border-active)] bg-[var(--highlight-bg)] text-[var(--text-primary)]"
+                  : "border-transparent text-[var(--text-secondary)] hover:bg-[var(--highlight-bg)] hover:text-[var(--text-primary)]",
+              ].join(" ")}
+            >
+              Launch
+            </button>
+            {hasSessions && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveTab === "sessions"}
+                onClick={() => setActiveTab("sessions")}
+                className={[
+                  "rounded-md border px-2.5 py-1 font-medium transition-colors",
+                  effectiveTab === "sessions"
+                    ? "border-[var(--border-active)] bg-[var(--highlight-bg)] text-[var(--text-primary)]"
+                    : "border-transparent text-[var(--text-secondary)] hover:bg-[var(--highlight-bg)] hover:text-[var(--text-primary)]",
+                ].join(" ")}
+              >
+                Sessions
+              </button>
+            )}
+            {hasHistory && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveTab === "history"}
+                onClick={() => setActiveTab("history")}
+                className={[
+                  "rounded-md border px-2.5 py-1 font-medium transition-colors",
+                  effectiveTab === "history"
+                    ? "border-[var(--border-active)] bg-[var(--highlight-bg)] text-[var(--text-primary)]"
+                    : "border-transparent text-[var(--text-secondary)] hover:bg-[var(--highlight-bg)] hover:text-[var(--text-primary)]",
+                ].join(" ")}
+              >
+                Conversations
+              </button>
+            )}
+          </div>
           {ready && state.availability === "available" && launcher.refresh ? (
             <Button type="button" variant="secondary" size="sm" disabled={state.busy || state.refreshing}
               onClick={() => {
@@ -178,69 +241,81 @@ export function AgentWorkbench({ launcher, sessions, localModelProfiles, workspa
             </Button>
           ) : null}
         </div>
-        {!ready ? <p className="mt-1 text-[var(--text-secondary)]">Terminal agent availability is not ready for this workspace.</p> :
-          state.availability !== "available" ? <p className="mt-1 text-[var(--text-secondary)]">{state.unavailableReason || "Workspace terminals are unavailable."}</p> :
-          harnesses.length === 0 ? <p className="mt-1 text-[var(--text-secondary)]">No additional terminal agents were found.</p> : (
-            <div className="mt-1 flex flex-wrap gap-2">
-              {harnesses.map((harness) => (
-                <Button type="button" variant="secondary" size="sm" key={harness.id}
-                  disabled={state.refreshing || (state.authorized &&
-                    (state.busy || state.atCapacity || Boolean(harness.configuration && !launcher.discoverModels)))}
-                  onClick={() => {
-                    if (state.authorized && harness.configuration === "local-model") {
-                      showModelConfiguration(harness.id);
-                    } else {
-                      start(harness.id);
-                    }
-                  }}>
-                  {state.authorized
-                    ? `${harness.configuration ? "Configure" : "Start"} ${harness.label}`
-                    : `Open terminal to trust ${harness.label}`}
-                </Button>
-              ))}
-            </div>
-          )}
-        {ready && state.availability === "available" && state.authorized && localModelHarness && launcher.discoverModels ? (
-          <LocalModelHealthIndicator
-            disabled={Boolean(state.refreshing)}
-            inspect={async (port) => {
-              const snapshot = launcher.getSnapshot();
-              if (!launcher.discoverModels || !current() || !sameAuthority(state, snapshot)) {
-                throw new Error("The workspace state changed. Retry the endpoint check.");
-              }
-              const models = await launcher.discoverModels(localModelHarness.id, port, snapshot);
-              if (!current() || !sameAuthority(state, launcher.getSnapshot())) {
-                throw new Error("The workspace state changed. Retry the endpoint check.");
-              }
-              return models;
-            }}
-          />
+
+        <div role="tabpanel" hidden={effectiveTab !== "launch"} className="mt-2">
+          {!ready ? <p className="text-[var(--text-secondary)]">Terminal agent availability is not ready for this workspace.</p> :
+            state.availability !== "available" ? <p className="text-[var(--text-secondary)]">{state.unavailableReason || "Workspace terminals are unavailable."}</p> :
+            harnesses.length === 0 ? <p className="text-[var(--text-secondary)]">No additional terminal agents were found.</p> : (
+              <div className="flex flex-wrap gap-2">
+                {harnesses.map((harness) => (
+                  <Button type="button" variant="secondary" size="sm" key={harness.id}
+                    disabled={state.refreshing || (state.authorized &&
+                      (state.busy || state.atCapacity || Boolean(harness.configuration && !launcher.discoverModels)))}
+                    onClick={() => {
+                      if (state.authorized && harness.configuration === "local-model") {
+                        showModelConfiguration(harness.id);
+                      } else {
+                        start(harness.id);
+                      }
+                    }}>
+                    {state.authorized
+                      ? `${harness.configuration ? "Configure" : "Start"} ${harness.label}`
+                      : `Open terminal to trust ${harness.label}`}
+                  </Button>
+                ))}
+              </div>
+            )}
+          {ready && state.availability === "available" && state.authorized && localModelHarness && launcher.discoverModels ? (
+            <LocalModelHealthIndicator
+              disabled={Boolean(state.refreshing)}
+              inspect={async (port) => {
+                const snapshot = launcher.getSnapshot();
+                if (!launcher.discoverModels || !current() || !sameAuthority(state, snapshot)) {
+                  throw new Error("The workspace state changed. Retry the endpoint check.");
+                }
+                const models = await launcher.discoverModels(localModelHarness.id, port, snapshot);
+                if (!current() || !sameAuthority(state, launcher.getSnapshot())) {
+                  throw new Error("The workspace state changed. Retry the endpoint check.");
+                }
+                return models;
+              }}
+            />
+          ) : null}
+          {showConfiguration && configuration && launcher.discoverModels && <LocalModelLaunchForm
+            key={configuration.id}
+            canDiscover={!state.refreshing}
+            canStart={!state.busy && !state.refreshing && !state.atCapacity}
+            savedProfiles={localModelProfiles && workspaceAuthorityRevision ? {
+              store: localModelProfiles,
+              scope: { workspaceId: configuration.workspaceId, authorityRevision: workspaceAuthorityRevision, harnessId: configuration.id },
+              isCurrent: () => configurationIsCurrent(configuration),
+            } : undefined}
+            inspect={(port) => inspectModels(configuration, port)}
+            start={(profile) => start(configuration.id, profile)}
+            close={closeConfiguration} />}
+          {harnesses.length > 0 && !state.authorized ? <p className="mt-1 text-[var(--text-secondary)]">Trust workspace terminal execution before starting an agent.</p> : null}
+          {harnesses.length > 0 && state.authorized && state.busy ? <p className="mt-1 text-[var(--text-secondary)]">Starting a terminal…</p> : null}
+          {harnesses.length > 0 && state.authorized && !state.busy && state.atCapacity ? <p className="mt-1 text-[var(--text-secondary)]">Close a terminal before starting another agent.</p> : null}
+          {ready && (state.error || failedHere) ? <p role="alert" className="mt-1 text-[var(--text-secondary)]">{state.error ?? "Could not start this agent. Check the terminal and try again."}</p> : null}
+        </div>
+
+        {hasSessions && sessions ? (
+          <div role="tabpanel" hidden={effectiveTab !== "sessions"} className="mt-2">
+            <AgentHarnessSessionList provider={sessions}
+              workspaceId={workspaceId!} generation={generation} isWorkspaceCurrent={isWorkspaceCurrent}
+              openTerminal={openTerminal} />
+          </div>
         ) : null}
-        {showConfiguration && configuration && launcher.discoverModels && <LocalModelLaunchForm
-          key={configuration.id}
-          canDiscover={!state.refreshing}
-          canStart={!state.busy && !state.refreshing && !state.atCapacity}
-          savedProfiles={localModelProfiles && workspaceAuthorityRevision ? {
-            store: localModelProfiles,
-            scope: { workspaceId: configuration.workspaceId, authorityRevision: workspaceAuthorityRevision, harnessId: configuration.id },
-            isCurrent: () => configurationIsCurrent(configuration),
-          } : undefined}
-          inspect={(port) => inspectModels(configuration, port)}
-          start={(profile) => start(configuration.id, profile)}
-          close={closeConfiguration} />}
-        {harnesses.length > 0 && !state.authorized ? <p className="mt-1 text-[var(--text-secondary)]">Trust workspace terminal execution before starting an agent.</p> : null}
-        {harnesses.length > 0 && state.authorized && state.busy ? <p className="mt-1 text-[var(--text-secondary)]">Starting a terminal…</p> : null}
-        {harnesses.length > 0 && state.authorized && !state.busy && state.atCapacity ? <p className="mt-1 text-[var(--text-secondary)]">Close a terminal before starting another agent.</p> : null}
-        {enabled && workspaceId && sessions ? <AgentHarnessSessionList provider={sessions}
-          workspaceId={workspaceId} generation={generation} isWorkspaceCurrent={isWorkspaceCurrent}
-          openTerminal={openTerminal} /> : null}
-        {ready && (state.error || failedHere) ? <p role="alert" className="mt-1 text-[var(--text-secondary)]">{state.error ?? "Could not start this agent. Check the terminal and try again."}</p> : null}
       </div>
-      {ready && workspaceId && workspaceAuthorityRevision &&
-        (launcher.readConversationHistory || launcher.sendConversationTurn) ?
-        <AgentHarnessConversations key={JSON.stringify([workspaceId, generation, workspaceAuthorityRevision])}
-          launcher={launcher} workspaceId={workspaceId} generation={generation} authorityRevision={workspaceAuthorityRevision}
-          isWorkspaceCurrent={isWorkspaceCurrent} /> : null}
+
+      {hasHistory && workspaceId && workspaceAuthorityRevision ? (
+        <div role="tabpanel" hidden={effectiveTab !== "history"} className="border-b border-[var(--border-default)]">
+          <AgentHarnessConversations key={JSON.stringify([workspaceId, generation, workspaceAuthorityRevision])}
+            launcher={launcher} workspaceId={workspaceId} generation={generation} authorityRevision={workspaceAuthorityRevision}
+            isWorkspaceCurrent={isWorkspaceCurrent} />
+        </div>
+      ) : null}
+
       <div className="min-h-0 flex-1">{children}</div>
     </section>
   );

@@ -123,12 +123,14 @@ it("requires all-staged review before an explicit authored commit and displays r
     kind: "commit",
     message: "Reviewed commit",
   });
+  fireEvent.click(screen.getByRole("tab", { name: "History" }));
   expect(screen.getByRole("list", { name: "Recent Git commits" }).textContent).toContain("Initial");
 });
 it("offers explicit local creation and a separately selected branch switch", async () => {
   const f = fixture();
   render(<f.Harness />);
   await inspect();
+  fireEvent.click(screen.getByRole("tab", { name: "Branches" }));
   fireEvent.change(screen.getByRole("textbox", { name: "New Git branch name" }), {
     target: { value: "feature/new" },
   });
@@ -159,6 +161,7 @@ it("requires an explicit rename source and an unused destination before renaming
   f.setDirty(true);
   render(<f.Harness />);
   await inspect();
+  fireEvent.click(screen.getByRole("tab", { name: "Branches" }));
   const button = screen.getByRole("button", { name: "Rename local branch" }) as HTMLButtonElement;
   expect(button.disabled).toBe(true);
   fireEvent.change(screen.getByRole("combobox", { name: "Git branch to rename" }), {
@@ -182,6 +185,7 @@ it("shows saved attribution, pages the captured version and retains inputs on a 
   const f = fixture();
   f.setDirty(true);
   render(<f.Harness />);
+  fireEvent.click(screen.getByRole("tab", { name: "History" }));
   fireEvent.click(screen.getByText("Saved-source blame"));
   await inspect();
   await act(async () =>
@@ -218,6 +222,7 @@ it("shows saved attribution, pages the captured version and retains inputs on a 
 it("opens a selected clean saved blame line through fresh provider validation", async () => {
   const f = fixture();
   render(<f.Harness />);
+  fireEvent.click(screen.getByRole("tab", { name: "History" }));
   fireEvent.click(screen.getByText("Saved-source blame"));
   await inspect();
   await act(async () =>
@@ -241,12 +246,14 @@ it("requires explicit abort acknowledgment and supports all-index review of a me
   render(<f.Harness />);
   // Trust is the first checkbox; abort confirmation does not exist before Refresh.
   await inspect();
+  fireEvent.click(screen.getByRole("tab", { name: "Branches" }));
   fireEvent.change(screen.getByRole("combobox", { name: "Target Git branch" }), {
     target: { value: "feature/topic" },
   });
   expect(
     (screen.getByRole("button", { name: "Switch local branch" }) as HTMLButtonElement).disabled,
   ).toBe(true);
+  fireEvent.click(screen.getByRole("tab", { name: /Changes/ }));
   const reviewAll = screen.getByRole("button", {
     name: "Review all staged changes",
   }) as HTMLButtonElement;
@@ -273,6 +280,7 @@ it("shows a concrete rebase history review and requires explicit rewrite acknowl
   f.snapshot.files = [];
   render(<f.Harness />);
   await inspect();
+  fireEvent.click(screen.getByRole("tab", { name: "Branches" }));
   fireEvent.change(screen.getByRole("combobox", { name: "Git rebase upstream" }), {
     target: { value: "feature/topic" },
   });
