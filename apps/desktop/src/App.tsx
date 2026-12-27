@@ -5846,9 +5846,11 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
         loading={isWorkspaceLoading}
         ready={workbenchReady}
         keymap={keymap.preference}
+        gitBranch={gitWorkspace.snapshot?.branch ?? null}
         folderSupported={Boolean(workspace.openFolder)}
         openWorkspaces={workspaceEntry.openWorkspaces}
         openFolder={workspaceEntry.actions.openFolder}
+        onSaveAll={() => { void editorCommands.saveAll(); }}
         xcomAvailable={Boolean(projectFoundry)}
         openXcom={projectFoundryController.open}
         openSettings={handleOpenSettings}
