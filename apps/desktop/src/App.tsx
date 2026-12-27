@@ -260,7 +260,7 @@ import {
 } from "./features/xcom2-project-foundry/useXcom2ProjectFoundryController";
 
 // ── UI Components ────────────────────────────────────────────────────────
-import { CommandPalette, Icon, javaReviewPaletteCommands, type CommandPaletteCommand } from "@ide/ui";
+import { CommandPalette, Icon, InlineBanner, javaReviewPaletteCommands, type CommandPaletteCommand } from "@ide/ui";
 import { LeftSidebar } from "@ide/ui";
 import { FileTree } from "@ide/ui";
 import { WorkspaceExplorer } from "@ide/ui";
@@ -4891,6 +4891,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
         id: "git-source-control",
         label: "Git",
         title: "Local Git changes, staging, commits and history",
+        badge: gitWorkspace.snapshot?.files.length || undefined,
         content: <GitWorkspacePanel controller={gitWorkspace} />,
       } satisfies PanelLayoutActivityContribution),
       Object.freeze(structureActivity({
@@ -6174,13 +6175,10 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                 </div>
               ) : null}
               {editorDiagnostic ? (
-                <div
-                  role="alert"
-                  className="border-b border-red-500/40 bg-red-950/40 px-3 py-2 text-sm text-red-100"
-                >
+                <InlineBanner tone="error">
                   <strong>Problema apertura file:</strong> {editorDiagnostic.filePath} —{" "}
                   {editorDiagnostic.message}
-                </div>
+                </InlineBanner>
               ) : null}
               <section className={`document-split-pane document-split-pane--${documentViewMode}`}>
                 <header className="document-split-pane__toolbar">
@@ -6318,9 +6316,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                   />
                 )}
                 {editorCommands.error && !diskComparison.comparison && !(showRecovery && editorRecovery.review) && (
-                  <p role="alert" className="px-2 text-sm text-red-500">
-                    {editorCommands.error}
-                  </p>
+                  <InlineBanner tone="error">{editorCommands.error}</InlineBanner>
                 )}
                 {kotlinDefinitionNotice && kotlinDocument?.path === kotlinDefinitionNotice.path &&
                   kotlinDocument.lifetime === kotlinDefinitionNotice.lifetime &&

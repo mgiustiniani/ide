@@ -4,6 +4,7 @@ export interface PanelLayoutActivityGroup {
   readonly id: string;
   readonly label: string;
   readonly title?: string;
+  readonly badge?: number;
 }
 
 export interface PanelLayoutActivityContribution extends PanelLayoutActivityGroup {
@@ -38,7 +39,7 @@ export function organiseActivities(contributions: readonly PanelLayoutActivityCo
     const placement = hasActivityLabel(group) && !ids.has(group.id) ? group : view;
     let entry = entries.get(placement.id);
     if (!entry) {
-      entry = { id: placement.id, label: placement.label, title: placement.title, views: [] };
+      entry = { id: placement.id, label: placement.label, title: placement.title, badge: placement.badge, views: [] };
       entries.set(entry.id, entry);
     }
     entry.views.push(view);

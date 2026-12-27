@@ -91,6 +91,11 @@ function findDirectory(nodes: FileNode[], path: string): FileNode | null {
   return null;
 }
 
+function parentFolderPathOf(filePath: string): string | null {
+  const slash = filePath.lastIndexOf("/");
+  return slash > 0 ? filePath.slice(0, slash) : null;
+}
+
 function isEditablePasteTarget(target: EventTarget | null): boolean {
   return (
     target instanceof HTMLInputElement ||
@@ -392,6 +397,53 @@ export function FileTree({
             >
               Open
             </button>
+            {(() => {
+              const parentPath = parentFolderPathOf(fileMenu.node.path);
+              const parentDir = parentPath ? findDirectory(nodes, parentPath) : null;
+              if (!parentDir) return null;
+              return (
+                <>
+                  {onCreateFile && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="w-full rounded px-2 py-1.5 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--highlight-bg)] focus:bg-[var(--highlight-bg)]"
+                      onClick={() => {
+                        setCreateEntryName("");
+                        setCreateEntryError(null);
+                        setCreateEntryDialog({
+                          kind: "file",
+                          node: parentDir,
+                          returnFocus: fileMenu.returnFocus,
+                        });
+                        setFileMenu(null);
+                      }}
+                    >
+                      New File in Same Folder…
+                    </button>
+                  )}
+                  {onCreateFolder && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="w-full rounded px-2 py-1.5 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--highlight-bg)] focus:bg-[var(--highlight-bg)]"
+                      onClick={() => {
+                        setCreateEntryName("");
+                        setCreateEntryError(null);
+                        setCreateEntryDialog({
+                          kind: "folder",
+                          node: parentDir,
+                          returnFocus: fileMenu.returnFocus,
+                        });
+                        setFileMenu(null);
+                      }}
+                    >
+                      New Folder in Same Folder…
+                    </button>
+                  )}
+                </>
+              );
+            })()}
             {onRefactorFile && (
               <button
                 type="button"

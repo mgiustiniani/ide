@@ -92,17 +92,25 @@ export function ActivityRail({ elementRef, tabs, selectedId, idPrefix, panelId, 
                 else tabRefs.current.delete(tab.id);
               }}
               type="button"
-              className={`activity-rail-tab ${selected ? "activity-rail-tab--active" : ""}`}
+              className={`activity-rail-tab relative ${selected ? "activity-rail-tab--active" : ""}`}
               role="tab"
               tabIndex={selected ? 0 : -1}
               aria-selected={selected}
               aria-controls={panelId}
-              aria-label={tab.label}
+              aria-label={tab.badge && tab.badge > 0 ? `${tab.label} (${tab.badge})` : tab.label}
               title={tab.title ?? tab.label}
               onClick={() => onSelect(tab.id)}
               onKeyDown={event => navigate(event, index)}
             >
               <Icon type={railIconForId(tab.id)} size={19} />
+              {tab.badge && tab.badge > 0 ? (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute right-1 top-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[var(--badge-bg)] px-1 text-[9px] font-semibold leading-none text-[var(--badge-text)]"
+                >
+                  {tab.badge > 99 ? "99+" : tab.badge}
+                </span>
+              ) : null}
               <span className="sr-only">{tab.label}</span>
             </button>
           );
