@@ -55,7 +55,17 @@ export function iconForFile(name: string): { type: IconType; colorClass: string 
     case "cc":
     case "cpp":
     case "cxx":
+    case "c++":
+    case "hh":
     case "hpp":
+    case "hxx":
+    case "h++":
+    case "ipp":
+    case "tpp":
+    case "ixx":
+    case "cppm":
+    case "ccm":
+    case "cxxm":
       return { type: "cpp", colorClass: "text-[#a571e6]" };
     case "go":
       return { type: "go", colorClass: "text-[#56a8f5]" };
