@@ -64,6 +64,9 @@ describe("detectRefactorHubLanguage", () => {
     expect(detectRefactorHubLanguage("src/affine4_tiled.c")).toBe("c");
     expect(detectRefactorHubLanguage("src/artifact_sha256.h")).toBe("c");
     expect(detectRefactorHubLanguage("src/index.tsx")).toBe("typescript");
+    expect(detectRefactorHubLanguage("src/app.py")).toBe("python");
+    expect(detectRefactorHubLanguage("stubs/api.pyi")).toBe("python");
+    expect(detectRefactorHubLanguage("src/lib.rs")).toBe("rust");
     expect(detectRefactorHubLanguage("docs/arc42/arc42-template.adoc")).toBe("other");
     expect(detectRefactorHubLanguage(null)).toBe("other");
   });
@@ -291,5 +294,35 @@ describe("RefactorHubDialog", () => {
     expect(onPreviewSourceFileRelocation).toHaveBeenCalledWith("src/core/app.ts");
     expect(screen.getByText(/Affected files: src\/app\.ts, src\/index\.ts/)).toBeDefined();
     expect((screen.getByRole("button", { name: "Apply (unavailable)" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("orders Rust and Python sections first for matching active files and keeps unbridged actions honestly disabled", () => {
+    const { rerender } = render(
+      <RefactorHubDialog
+        {...makeProps({
+          activeFilePath: "src/lib.rs",
+          activeLanguage: "rust",
+        })}
+      />,
+    );
+    let headings = screen.getAllByRole("heading", { level: 3 });
+    expect(headings[0]?.textContent).toContain("Rust");
+    expect(headings[0]?.textContent).toContain("Active file");
+    const rustRenameBtn = screen.getByText("Rename Rust Symbol (rust-analyzer)").closest("li")?.querySelector("button");
+    expect(rustRenameBtn?.disabled).toBe(true);
+
+    rerender(
+      <RefactorHubDialog
+        {...makeProps({
+          activeFilePath: "app.py",
+          activeLanguage: "python",
+        })}
+      />,
+    );
+    headings = screen.getAllByRole("heading", { level: 3 });
+    expect(headings[0]?.textContent).toContain("Python");
+    expect(headings[0]?.textContent).toContain("Active file");
+    const pythonRenameBtn = screen.getByText("Rename Python Symbol (pyright)").closest("li")?.querySelector("button");
+    expect(pythonRenameBtn?.disabled).toBe(true);
   });
 });
