@@ -127,7 +127,8 @@ import {
 import { javaCoverageSourcePaths } from "./features/java-execution/javaCoverageSourcePaths";
 import { useDesktopEditorController } from "./features/editor/useDesktopEditorController";
 import { useEditorCommandController } from "./features/editor/useEditorCommandController";
-import { useEditorCloseGuard } from "./features/editor/useEditorCloseGuard";
+import { useEditorCloseGuard, destroyCurrentDesktopWindow } from "./features/editor/useEditorCloseGuard";
+import { WindowCloseConfirmDialog } from "./features/editor/WindowCloseConfirmDialog";
 import { useEditorDiskComparisonController } from "./features/editor/useEditorDiskComparisonController";
 import { EditorDiskComparisonDialog } from "./features/editor/EditorDiskComparisonDialog";
 import { KotlinEditDialog } from "./features/kotlin/KotlinEditDialog";
@@ -259,7 +260,7 @@ import {
 } from "./features/xcom2-project-foundry/useXcom2ProjectFoundryController";
 
 // ── UI Components ────────────────────────────────────────────────────────
-import { CommandPalette, javaReviewPaletteCommands, type CommandPaletteCommand } from "@ide/ui";
+import { CommandPalette, Icon, javaReviewPaletteCommands, type CommandPaletteCommand } from "@ide/ui";
 import { LeftSidebar } from "@ide/ui";
 import { FileTree } from "@ide/ui";
 import { WorkspaceExplorer } from "@ide/ui";
@@ -4104,10 +4105,11 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     checkpointBeforeSave: editorRecovery.flush,
     afterNewFileSaved: refreshTreeAfterNewFileSave,
   });
+  const [pendingCloseBlockReason, setPendingCloseBlockReason] = useState<string | null>(null);
   const getCloseGuardState = useCallback(() => ({
     ...editorStore.getState(), blockReason: gitTransitionBlockReasonRef.current ?? databaseTransitionGuard.reason(),
   }), [databaseTransitionGuard]);
-  useEditorCloseGuard(getCloseGuardState, editorCommands.reportError);
+  useEditorCloseGuard(getCloseGuardState, editorCommands.reportError, setPendingCloseBlockReason);
   const diskComparisonTrigger = useRef<HTMLButtonElement>(null);
   const diskComparison = useEditorDiskComparisonController({
     editor: editorViewModel,
@@ -5862,6 +5864,57 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
       />
       <div className="min-h-0 flex-1">
         <DesktopWorkbenchLayout
+          statusBarLeft={
+            <>
+              {gitWorkspace.snapshot?.branch ? (
+                <button
+                  type="button"
+                  className="statusbar-item"
+                  title="Open Git Source Control"
+                  onClick={() => {
+                    revealWorkbenchPanel("leftSidebar");
+                    setActiveActivity("git-source-control");
+                  }}
+                >
+                  <Icon type="git-branch" size={12} className="mr-1" />
+                  <span>{gitWorkspace.snapshot.branch}</span>
+                  {gitWorkspace.snapshot.files.length > 0 ? (
+                    <span className="ml-1 opacity-75">({gitWorkspace.snapshot.files.length})</span>
+                  ) : null}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="statusbar-item"
+                title="Open Problems"
+                onClick={() => {
+                  revealWorkbenchPanel("bottomPanel");
+                  activateBottomTab("problems");
+                }}
+              >
+                {(() => {
+                  const errors = problemItems.filter((item) => item.severity === "error").length;
+                  const warnings = problemItems.filter((item) => item.severity === "warning").length;
+                  return `${errors} E · ${warnings} W`;
+                })()}
+              </button>
+              {!libraryDocument ? (
+                <button
+                  type="button"
+                  className="statusbar-item"
+                  title="Open Refactor Hub and RefactorKit status"
+                  onClick={() => setRefactorHubOpen(true)}
+                >
+                  <Icon type="wrench" size={11} className="mr-1" />
+                  {refactorKitStatus.isChecking
+                    ? "RefactorKit: checking…"
+                    : refactorKitStatus.status?.available
+                      ? `RefactorKit ${refactorKitStatus.status.version ?? refactorKitStatus.capabilities?.providerVersion ?? "ready"}`
+                      : "RefactorKit: unavailable"}
+                </button>
+              ) : null}
+            </>
+          }
           statusBarRight={
             <>
               {layoutSaveFailed && (
@@ -5877,6 +5930,19 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                 >
                   {javaProjectNavigationStatus}
                 </span>
+              ) : null}
+              <button
+                type="button"
+                className="statusbar-item"
+                role="status"
+                aria-label="Recovery checkpoint status"
+                title={editorRecovery.error ?? "Toggle recovery and local history"}
+                onClick={() => setShowRecovery((shown) => !shown)}
+              >
+                Recovery: {editorRecovery.status}
+              </button>
+              {activeFilePath && activeLanguage ? (
+                <span className="statusbar-item uppercase">{activeLanguage}</span>
               ) : null}
               {activeCursorPosition ? (
                 <span
@@ -6116,72 +6182,80 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
               ) : null}
               <section className={`document-split-pane document-split-pane--${documentViewMode}`}>
                 <header className="document-split-pane__toolbar">
-                  <button
-                    type="button"
-                    className="document-split-pane__toggle"
-                    disabled={!!libraryDocument}
-                    aria-label="Toggle document view mode"
-                    onClick={() => setDocumentViewMode(nextDocumentViewMode(documentViewMode))}
-                  >
-                    {documentViewMode === "split"
-                      ? "Editor + Preview"
-                      : documentViewMode === "preview-only"
-                        ? "Preview"
-                        : "Editor"}
-                  </button>
-                  <button
-                    type="button"
-                    ref={diskComparisonTrigger}
-                    className="document-split-pane__toggle"
-                    disabled={
-                      !!libraryDocument || !editorState.activeFilePath || diskComparison.busy
-                    }
-                    onClick={() => {
-                      void diskComparison.compare();
-                    }}
-                  >
-                    Compare with disk
-                  </button>
-                  {activeLanguage === "java" && !libraryDocument && (
+                  <nav className="document-split-pane__breadcrumbs" aria-label="Active file path">
+                    {activeFilePath ? (
+                      activeFilePath.split("/").map((segment, index, parts) => (
+                        <span key={`${index}-${segment}`} className="inline-flex items-center gap-1 min-w-0">
+                          {index > 0 ? <span className="document-split-pane__crumb-sep" aria-hidden="true">›</span> : null}
+                          <span className={index === parts.length - 1 ? "document-split-pane__crumb-current truncate" : "truncate"}>
+                            {segment}
+                          </span>
+                        </span>
+                      ))
+                    ) : (
+                      <span className="opacity-60">No file open</span>
+                    )}
+                  </nav>
+                  <div className="document-split-pane__actions">
                     <button
                       type="button"
                       className="document-split-pane__toggle"
-                      disabled={javaLibrary.busy || !activeFilePath}
+                      disabled={!!libraryDocument}
+                      aria-label="Toggle document view mode"
+                      onClick={() => setDocumentViewMode(nextDocumentViewMode(documentViewMode))}
+                    >
+                      {documentViewMode === "split"
+                        ? "Editor + Preview"
+                        : documentViewMode === "preview-only"
+                          ? "Preview"
+                          : "Editor"}
+                    </button>
+                    <button
+                      type="button"
+                      ref={diskComparisonTrigger}
+                      className="document-split-pane__toggle"
+                      disabled={
+                        !!libraryDocument || !editorState.activeFilePath || diskComparison.busy
+                      }
                       onClick={() => {
-                        const point = activeFilePath
-                          ? editorViewModel.cursorPosition(activeFilePath)
-                          : null;
-                        if (!activeFilePath || !workspace.currentWorkspaceId || !point) return;
-                        void openDependencySource({
-                          workspaceId: workspace.currentWorkspaceId,
-                          generation: workspace.generation,
-                          requestId: `library-toolbar-${Date.now()}`,
-                          kind: "definition",
-                          document: { path: activeFilePath, text: activeContent, version: 1 },
-                          position: { line: point.line - 1, character: point.column - 1 },
-                          includeDeclaration: true,
-                          limit: 1,
-                        });
+                        void diskComparison.compare();
                       }}
                     >
-                      {javaLibrary.busy ? "Opening source…" : "Open source"}
+                      Compare with disk
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    className="document-split-pane__toggle"
-                    onClick={() => setShowRecovery((shown) => !shown)}
-                  >
-                    Recovery and history
-                  </button>
-                  <span
-                    role="status"
-                    aria-label="Recovery checkpoint status"
-                    title={editorRecovery.error ?? undefined}
-                    className="text-xs"
-                  >
-                    Recovery: {editorRecovery.status}
-                  </span>
+                    {activeLanguage === "java" && !libraryDocument && (
+                      <button
+                        type="button"
+                        className="document-split-pane__toggle"
+                        disabled={javaLibrary.busy || !activeFilePath}
+                        onClick={() => {
+                          const point = activeFilePath
+                            ? editorViewModel.cursorPosition(activeFilePath)
+                            : null;
+                          if (!activeFilePath || !workspace.currentWorkspaceId || !point) return;
+                          void openDependencySource({
+                            workspaceId: workspace.currentWorkspaceId,
+                            generation: workspace.generation,
+                            requestId: `library-toolbar-${Date.now()}`,
+                            kind: "definition",
+                            document: { path: activeFilePath, text: activeContent, version: 1 },
+                            position: { line: point.line - 1, character: point.column - 1 },
+                            includeDeclaration: true,
+                            limit: 1,
+                          });
+                        }}
+                      >
+                        {javaLibrary.busy ? "Opening source…" : "Open source"}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="document-split-pane__toggle"
+                      onClick={() => setShowRecovery((shown) => !shown)}
+                    >
+                      Recovery and history
+                    </button>
+                  </div>
                 </header>
                 {activeGeneratedJavaSource && (
                   <div className="border-b border-[var(--border-default)] px-3 py-2 text-xs">
@@ -7007,6 +7081,25 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
           onClose={() => setRefactorHubOpen(false)}
         />
       )}
+      {pendingCloseBlockReason ? (
+        <WindowCloseConfirmDialog
+          reason={pendingCloseBlockReason}
+          dirtyFiles={editorState.tabs.filter((tab) => tab.isDirty).map((tab) => tab.filePath)}
+          hasNonEditorBlock={Boolean(
+            gitTransitionBlockReasonRef.current ?? databaseTransitionGuard.reason(),
+          )}
+          onSaveAllAndClose={async () => {
+            await editorCommands.saveAll();
+            setPendingCloseBlockReason(null);
+            await destroyCurrentDesktopWindow();
+          }}
+          onDiscardAndClose={async () => {
+            setPendingCloseBlockReason(null);
+            await destroyCurrentDesktopWindow();
+          }}
+          onCancel={() => setPendingCloseBlockReason(null)}
+        />
+      ) : null}
       {javaLspIntent ? (
         <JavaLspRefactoringDialog
           key={javaLspIntent.id}
