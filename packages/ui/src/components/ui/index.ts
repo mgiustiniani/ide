@@ -7,6 +7,9 @@ export type { IconProps, IconType } from "./Icon";
 export { Input } from "./Input";
 export type { InputProps, InputVariant } from "./Input";
 
+export { InlineBanner } from "./InlineBanner";
+export type { InlineBannerProps, InlineBannerTone } from "./InlineBanner";
+
 export { ModalDialog } from "./ModalDialog";
 
 export { ModalLayer } from "./ModalLayer";

@@ -188,61 +188,71 @@ const TAB_ITEMS: Array<{
   group: SettingsGroup;
   label: string;
   description: string;
+  keywords: string;
   disabled?: boolean;
 }> = [
   {
     id: "appearance",
     group: "IDE",
     label: "Appearance",
-    description: "Color theme",
+    description: "Color theme & menu bar",
+    keywords: "theme light dark system color menu bar compact classic new ui",
   },
   {
     id: "keymap",
     group: "IDE",
     label: "Keymap",
     description: "Keyboard shortcuts",
+    keywords: "shortcuts keys bindings intellij idea default",
   },
   {
     id: "updates",
     group: "IDE",
     label: "Updates",
     description: "Release channel & self-upgrade",
+    keywords: "upgrade appimage release channel preview stable lan",
   },
   {
     id: "discovery",
     group: "IDE",
     label: "Local Discovery",
     description: "LAN peers via synapse-mdns",
+    keywords: "mdns lan peer multi-ide synapse windows linux",
   },
   {
     id: "workspace",
     group: "Workspace",
     label: "Workspace",
     description: "Workspace metadata",
+    keywords: "folder project registry switch path",
   },
   {
     id: "editor",
     group: "Workspace",
     label: "Editor",
     description: "Workspace editing defaults",
+    keywords: "indent tab spaces formatter xml profile",
   },
   {
     id: "java",
     group: "Agents & Toolchains",
     label: "Languages",
     description: "Language tooling",
+    keywords: "java kotlin rust python c typescript refactorkit jdtls jdk compiler",
   },
   {
     id: "ai-agents",
     group: "Agents & Toolchains",
     label: "AI Agents",
     description: "Pi, Synapse-LIE, Codex, Antigravity",
+    keywords: "pi codex antigravity synapse-lie model agent rpc cli sdk",
   },
   {
     id: "xcom2",
     group: "Game Modding",
     label: "XCOM 2",
     description: "Game modding machine setup",
+    keywords: "xcom2 steam sdk foundry modding",
   },
 ];
 
@@ -450,6 +460,7 @@ export function SettingsPanel({
   onRefreshXcom2SetupHistory,
 }: SettingsPanelProps): JSX.Element | null {
   const [activeSection, setActiveSection] = useState<SettingsPanelSection>("ai-agents");
+  const [sectionQuery, setSectionQuery] = useState("");
   useEffect(() => {
     if (isOpen && requestedSection) setActiveSection(requestedSection);
   }, [isOpen, requestedSection]);
@@ -684,16 +695,42 @@ export function SettingsPanel({
             </div>
           </div>
 
+          <div className="border-b border-[var(--border-default)] px-3 py-2.5">
+            <input
+              type="search"
+              aria-label="Search settings"
+              placeholder="Search settings…"
+              value={sectionQuery}
+              onChange={(event) => setSectionQuery(event.currentTarget.value)}
+              className="ide-field w-full px-2.5 py-1.5 text-xs"
+            />
+          </div>
+
           <nav aria-label="Settings sections" className="flex-1 overflow-y-auto p-3">
+            {(() => {
+              const q = sectionQuery.trim().toLowerCase();
+              const visibleTabs = TAB_ITEMS.filter(
+                (tab) =>
+                  (tab.id !== "keymap" || keymapSettings) &&
+                  (tab.id !== "updates" || updatesSettings) &&
+                  (tab.id !== "discovery" || localDiscoverySettings) &&
+                  (!q ||
+                    tab.label.toLowerCase().includes(q) ||
+                    tab.description.toLowerCase().includes(q) ||
+                    tab.group.toLowerCase().includes(q) ||
+                    tab.keywords.toLowerCase().includes(q)),
+              );
+              if (visibleTabs.length === 0) {
+                return (
+                  <p role="status" className="px-3 py-2 text-xs text-[var(--text-muted)]">
+                    No matching settings for “{sectionQuery.trim()}”.
+                  </p>
+                );
+              }
+              return (
             <div className="space-y-4" role="tablist" aria-orientation="vertical">
               {GROUP_ORDER.map((group) => {
-                const items = TAB_ITEMS.filter(
-                  (tab) =>
-                    tab.group === group &&
-                    (tab.id !== "keymap" || keymapSettings) &&
-                    (tab.id !== "updates" || updatesSettings) &&
-                    (tab.id !== "discovery" || localDiscoverySettings),
-                );
+                const items = visibleTabs.filter((tab) => tab.group === group);
                 if (items.length === 0) return null;
                 return (
                   <div key={group} className="space-y-1">
@@ -734,6 +771,8 @@ export function SettingsPanel({
                 );
               })}
             </div>
+              );
+            })()}
           </nav>
         </aside>
 
