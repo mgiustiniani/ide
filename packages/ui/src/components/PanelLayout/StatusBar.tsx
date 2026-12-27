@@ -24,7 +24,7 @@ export interface StatusBarProps {
 export function StatusBar({
   line = 1,
   column = 1,
-  language = "TypeScript",
+  language = "Plain Text",
   encoding = "UTF-8",
   lineEndings = "LF",
   branch = "main",
@@ -33,35 +33,17 @@ export function StatusBar({
     <div className="statusbar">
       <div className="statusbar-left">
         <span className="statusbar-item">
-          <Icon type="git-branch" size={12} className="mr-0.5" />
+          <Icon type="git-branch" size={12} className="mr-1" />
           {branch}
         </span>
       </div>
       <div className="statusbar-right">
         <span className="statusbar-item">
-          <Icon type="circle-filled" size={10} className="mr-1 opacity-70" />
-          <span className="opacity-60 mr-0.5">Ln</span>
-          {line}
-          <span className="opacity-60 mx-0.5">, Col</span>
-          {column}
+          Ln {line}, Col {column}
         </span>
-        <span className="statusbar-item">
-          <Icon type="circle-filled" size={10} className="mr-1 opacity-70" />
-          {language}
-        </span>
-        <span className="statusbar-item">
-          <Icon type="circle-filled" size={10} className="mr-1 opacity-70" />
-          <span className="opacity-60 mr-0.5">{encoding}</span>
-        </span>
-        <span className="statusbar-item">
-          <Icon type="circle-filled" size={10} className="mr-1 opacity-70" />
-          {lineEndings}
-        </span>
-        <span className="statusbar-item">
-          <Icon type="circle-filled" size={10} className="mr-1 opacity-70" />
-          <span className="opacity-60 mr-0.5">Editor</span>
-          <span>VS Code</span>
-        </span>
+        <span className="statusbar-item">{encoding}</span>
+        <span className="statusbar-item">{lineEndings}</span>
+        <span className="statusbar-item">{language}</span>
       </div>
     </div>
   );

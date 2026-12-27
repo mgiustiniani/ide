@@ -1,10 +1,22 @@
 import { useEffect } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
+/** Explicitly destroys the native Tauri window after user confirmation. */
+export async function destroyCurrentDesktopWindow(): Promise<void> {
+  const native = (window as unknown as { __TAURI_INTERNALS__?: { metadata?: unknown } })
+    .__TAURI_INTERNALS__;
+  if (native?.metadata) {
+    await getCurrentWindow().destroy();
+  } else {
+    window.close();
+  }
+}
+
 /** Refuse close while source buffers or database work need the user's decision. */
 export function useEditorCloseGuard(
   getState: () => { tabs: Array<{ isDirty: boolean }>; blockReason?: string | null },
   reportError: (message: string) => void,
+  onCloseBlocked?: (reason: string) => void,
 ) {
   useEffect(() => {
     const reason = () => {
@@ -38,6 +50,7 @@ export function useEditorCloseGuard(
             if (blocked) {
               event.preventDefault();
               reportError(blocked);
+              onCloseBlocked?.(blocked);
             }
           })
           .then((cleanup) => {
@@ -61,5 +74,5 @@ export function useEditorCloseGuard(
       unlisten?.();
       window.removeEventListener("beforeunload", unload);
     };
-  }, [getState, reportError]);
+  }, [getState, reportError, onCloseBlocked]);
 }
