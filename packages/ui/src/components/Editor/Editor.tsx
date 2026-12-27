@@ -302,6 +302,8 @@ export interface EditorProps {
   javaCoverage?: JavaEditorCoverage;
   javaFileActions?: JavaEditorFileActions;
   javaKotlinRenameActions?: JavaEditorKotlinRenameActions;
+  /** Opens the workbench Refactor Hub from the editor context menu for any editable file. */
+  onOpenRefactorHub?: () => void;
   /** Workspace indentation supplied to Monaco and Java formatter requests. */
   workspaceEditorPreferences?: WorkspaceEditorPreferences;
 }
@@ -617,6 +619,7 @@ export function Editor(props: EditorProps): JSX.Element {
                       javaCoverage={props.javaCoverage}
                       javaFileActions={props.javaFileActions}
                       javaKotlinRenameActions={props.javaKotlinRenameActions}
+                      onOpenRefactorHub={props.onOpenRefactorHub}
                       workspaceEditorPreferences={props.workspaceEditorPreferences}
                       onFailure={handleMonacoFailure}
                       onReadyChange={handleMonacoReady}

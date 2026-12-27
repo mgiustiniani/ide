@@ -70,6 +70,7 @@ type MonacoCodeEditorProps = Pick<
   | "kotlinUsageHighlights"
   | "javaFileActions"
   | "javaKotlinRenameActions"
+  | "onOpenRefactorHub"
   | "language"
   | "onChange"
   | "onWorkspaceDocumentChanges"
@@ -386,6 +387,7 @@ export function MonacoCodeEditor({
   kotlinUsageHighlights,
   javaFileActions,
   javaKotlinRenameActions,
+  onOpenRefactorHub,
   onChange,
   onWorkspaceDocumentChanges,
   onCursorPositionChange,
@@ -474,6 +476,8 @@ export function MonacoCodeEditor({
   debuggerRef.current = javaDebugger;
   const fileActionsRef = useRef(javaFileActions);
   fileActionsRef.current = javaFileActions;
+  const openRefactorHubRef = useRef(onOpenRefactorHub);
+  openRefactorHubRef.current = onOpenRefactorHub;
   const javaKotlinRenameActionsRef = useRef(javaKotlinRenameActions);
   javaKotlinRenameActionsRef.current = javaKotlinRenameActions;
   const [fileActionStatus, setFileActionStatus] = useState<string | null>(null);
@@ -1344,6 +1348,25 @@ export function MonacoCodeEditor({
       decorations.clear();
     };
   }, [mounted, modelPath, kotlinUsageHighlights]);
+
+  const hasRefactorHub = Boolean(onOpenRefactorHub);
+  useEffect(() => {
+    const api = monacoRef.current,
+      editor = editorRef.current;
+    if (!mounted || !api || !editor || !hasRefactorHub) return;
+    const registration = editor.addAction({
+      id: "ide.workbench.openRefactorHub",
+      label: "Refactor…",
+      keybindings: [api.KeyMod.CtrlCmd | api.KeyMod.Alt | api.KeyMod.Shift | api.KeyCode.KeyT],
+      keybindingContext: "editorTextFocus",
+      contextMenuGroupId: "1_modification",
+      contextMenuOrder: 1,
+      run() {
+        openRefactorHubRef.current?.();
+      },
+    });
+    return () => registration.dispose();
+  }, [mounted, hasRefactorHub]);
 
   useEffect(() => {
     setFileActionStatus(null);

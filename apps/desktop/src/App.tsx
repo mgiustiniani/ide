@@ -6446,6 +6446,9 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                             : undefined
                         }
                         javaKotlinRenameActions={javaKotlinRenameActions}
+                        onOpenRefactorHub={
+                          libraryDocument ? undefined : () => setRefactorHubOpen(true)
+                        }
                         onFindJavaReferences={
                           !libraryDocument && activeLanguage === "java"
                             ? openJavaReferencesFromEditor
