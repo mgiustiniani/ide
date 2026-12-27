@@ -5,7 +5,7 @@ import type {
 } from "@ide/contracts";
 import { Button, Icon, ModalDialog } from "@ide/ui";
 
-export type RefactorHubLanguage = "java" | "kotlin" | "c" | "typescript" | "other";
+export type RefactorHubLanguage = "java" | "kotlin" | "c" | "typescript" | "python" | "rust" | "other";
 
 export interface RefactorHubActionItem {
   id: string;
@@ -103,6 +103,8 @@ export function detectRefactorHubLanguage(filePath: string | null | undefined): 
   ) {
     return "typescript";
   }
+  if (lower.endsWith(".py") || lower.endsWith(".pyi")) return "python";
+  if (lower.endsWith(".rs")) return "rust";
   return "other";
 }
 
@@ -544,6 +546,58 @@ export function RefactorHubDialog(props: RefactorHubProps) {
           <li className="rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-secondary)]">
             Guided Apply/Undo review for TypeScript/JavaScript refactorings is not wired into this desktop workbench yet.
           </li>
+        </ul>
+      ),
+    },
+    {
+      id: "rust",
+      title: "Rust",
+      badge: "Provider ready · UI pending",
+      render: () => (
+        <ul className="space-y-2">
+          <li className="rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+            RefactorKit <code>develop</code> implements <code>rustc</code> diagnostics, <code>cargo metadata/check --offline</code>, <code>rustfmt</code> preview, <code>rust-analyzer</code> cross-file definition/references/rename, and managed WAL apply/rollback via <code>rust.capabilities</code>.
+          </li>
+          <ActionRow
+            id="hub-rust-rename"
+            label="Rename Rust Symbol (rust-analyzer)"
+            detail="Not yet wired to the desktop IPC bridge. Requires an updated refactorkit-daemon build exposing rust.capabilities and managed preview/apply routes."
+            available={false}
+            onRun={() => undefined}
+          />
+          <ActionRow
+            id="hub-rust-format"
+            label="Format Rust File (rustfmt preview)"
+            detail="Not yet wired to the desktop IPC bridge."
+            available={false}
+            onRun={() => undefined}
+          />
+        </ul>
+      ),
+    },
+    {
+      id: "python",
+      title: "Python",
+      badge: "Provider ready · UI pending",
+      render: () => (
+        <ul className="space-y-2">
+          <li className="rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+            RefactorKit <code>develop</code> implements isolated stdlib AST indexing, cross-file <code>pyright</code> diagnostics, <code>pyright-langserver</code> definition/references/rename, and managed WAL apply/rollback via <code>python.capabilities</code>.
+          </li>
+          <ActionRow
+            id="hub-python-rename"
+            label="Rename Python Symbol (pyright)"
+            detail="Not yet wired to the desktop IPC bridge. Requires an updated refactorkit-daemon build exposing python.capabilities and managed preview/apply routes."
+            available={false}
+            onRun={() => undefined}
+          />
+          <ActionRow
+            id="hub-python-diagnostics"
+            label="Check Python Type Diagnostics (pyright)"
+            detail="Not yet wired to the desktop IPC bridge."
+            available={false}
+            onRun={() => undefined}
+          />
         </ul>
       ),
     },
