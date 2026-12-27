@@ -51,6 +51,8 @@ export interface FileTreeProps {
   /** Creates a Kotlin file in the selected directory and opens its draft. */
   onCreateKotlinFile?: (directoryNode: FileNode, draft: ReturnType<typeof createKotlinFileDraft>) => void | Promise<void>;
   kotlinSourceRootForDirectory?: (directoryPath: string) => string | null;
+  /** Opens the Refactor Hub for the selected file node. */
+  onRefactorFile?: (fileNode: FileNode) => void;
   /** Provider-backed source context for the selected directory, or null when ambiguous. */
   javaTypeProjectContextForDirectory?: (directoryPath: string) => JavaTypeProjectContext | null;
 }
@@ -116,9 +118,11 @@ export function FileTree({
   onCreateJavaType,
   onCreateKotlinFile,
   kotlinSourceRootForDirectory,
+  onRefactorFile,
   javaTypeProjectContextForDirectory,
 }: FileTreeProps): JSX.Element {
   const [menu, setMenu] = useState<DirectoryMenuState | null>(null);
+  const [fileMenu, setFileMenu] = useState<DirectoryMenuState | null>(null);
   const [createEntryDialog, setCreateEntryDialog] = useState<CreateEntryDialogState | null>(null);
   const [createEntryName, setCreateEntryName] = useState("");
   const [createJavaPackage, setCreateJavaPackage] = useState("");
@@ -313,6 +317,7 @@ export function FileTree({
             onOpenDirectoryMenu={
               hasDirectoryActions
                 ? (directoryNode, row, point) => {
+                    setFileMenu(null);
                     setMenu({
                       node: directoryNode,
                       x: point?.x ?? row.getBoundingClientRect().left + 20,
@@ -322,6 +327,15 @@ export function FileTree({
                   }
                 : undefined
             }
+            onOpenFileMenu={(fileNode, row, point) => {
+              setMenu(null);
+              setFileMenu({
+                node: fileNode,
+                x: point?.x ?? row.getBoundingClientRect().left + 20,
+                y: point?.y ?? row.getBoundingClientRect().bottom,
+                returnFocus: row,
+              });
+            }}
           />
         ) : (
           <FileTreeItem
@@ -330,8 +344,82 @@ export function FileTree({
             depth={0}
             isActive={selectedFilePath === node.path}
             onSelect={onSelect}
+            onOpenFileMenu={(fileNode, row, point) => {
+              setMenu(null);
+              setFileMenu({
+                node: fileNode,
+                x: point?.x ?? row.getBoundingClientRect().left + 20,
+                y: point?.y ?? row.getBoundingClientRect().bottom,
+                returnFocus: row,
+              });
+            }}
           />
         ),
+      )}
+      {fileMenu && (
+        <>
+          <div
+            className="fixed inset-0 z-40"
+            aria-hidden="true"
+            onPointerDown={() => setFileMenu(null)}
+          />
+          <div
+            role="menu"
+            aria-label={`Actions for ${fileMenu.node.name}`}
+            className="fixed z-50 min-w-52 rounded border border-[var(--border-default)] bg-[var(--surface-overlay)] p-1 shadow-xl"
+            style={{ left: fileMenu.x, top: fileMenu.y }}
+            onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget)) setFileMenu(null);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.preventDefault();
+                const returnFocus = fileMenu.returnFocus;
+                setFileMenu(null);
+                returnFocus.focus();
+              }
+            }}
+          >
+            <button
+              type="button"
+              role="menuitem"
+              className="w-full rounded px-2 py-1.5 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--highlight-bg)] focus:bg-[var(--highlight-bg)]"
+              onClick={() => {
+                const target = fileMenu.node;
+                setFileMenu(null);
+                onSelect(target);
+              }}
+            >
+              Open
+            </button>
+            {onRefactorFile && (
+              <button
+                type="button"
+                role="menuitem"
+                className="w-full rounded px-2 py-1.5 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--highlight-bg)] focus:bg-[var(--highlight-bg)]"
+                onClick={() => {
+                  const target = fileMenu.node;
+                  setFileMenu(null);
+                  onRefactorFile(target);
+                }}
+              >
+                Refactor…
+              </button>
+            )}
+            <button
+              type="button"
+              role="menuitem"
+              className="w-full rounded px-2 py-1.5 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--highlight-bg)] focus:bg-[var(--highlight-bg)]"
+              onClick={() => {
+                const path = fileMenu.node.path;
+                setFileMenu(null);
+                void navigator.clipboard?.writeText(path);
+              }}
+            >
+              Copy Relative Path
+            </button>
+          </div>
+        </>
       )}
       {menu && hasDirectoryActions && (
         <>
