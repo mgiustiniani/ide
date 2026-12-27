@@ -36,6 +36,14 @@ import type {
   TypeScriptRefactoringDescriptor,
   TypeScriptRefactoringPreviewRequest,
   TypeScriptRefactoringPreviewResult,
+  RustLanguageCapabilities,
+  PythonLanguageCapabilities,
+  LanguageDiagnosticsResult,
+  LanguageRefactoringPreviewResult,
+  LanguageRenamePreviewRequest,
+  RustFormatPreviewRequest,
+  LanguageRefactoringApplyResult,
+  LanguageRefactoringRollbackResult,
   JavaEditorTransactionRequest,
   JavaEditorTransactionResult,
   JavaEditorRenameSelection,
@@ -65,6 +73,25 @@ export interface RefactorKitPort {
   previewTypeScriptRefactoring?(
     request: TypeScriptRefactoringPreviewRequest,
   ): Promise<TypeScriptRefactoringPreviewResult>;
+  getRustLanguageCapabilities?(): Promise<RustLanguageCapabilities>;
+  getPythonLanguageCapabilities?(): Promise<PythonLanguageCapabilities>;
+  checkLanguageDiagnostics?(
+    languageId: "rust" | "python",
+    file?: string,
+  ): Promise<LanguageDiagnosticsResult>;
+  previewRustFormat?(
+    request: RustFormatPreviewRequest,
+  ): Promise<LanguageRefactoringPreviewResult>;
+  previewLanguageRename?(
+    request: LanguageRenamePreviewRequest,
+  ): Promise<LanguageRefactoringPreviewResult>;
+  applyLanguageRefactoringPlan?(
+    planId: string,
+  ): Promise<LanguageRefactoringApplyResult>;
+  discardLanguageRefactoringPlan?(planId: string): Promise<void>;
+  rollbackLanguageRefactoringTransaction?(
+    transactionId: string,
+  ): Promise<LanguageRefactoringRollbackResult>;
   detectSavedCToolchain?(): Promise<Partial<CSavedToolchain>>;
   approveSavedCSymbolSession?(approval: SavedCSymbolApproval): Promise<void>;
   withdrawSavedCSymbolSession?(approvalId: string): Promise<void>;

@@ -448,6 +448,85 @@ export interface TypeScriptRefactoringPreviewResult {
   readonly refusalCode?: string;
 }
 
+export interface RustLanguageCapabilities {
+  readonly available: boolean;
+  readonly operations: readonly string[];
+  readonly toolchains: {
+    readonly rustc: string | null;
+    readonly cargo: string | null;
+    readonly rustfmt: string | null;
+    readonly rustAnalyzer: string | null;
+  };
+}
+
+export interface PythonLanguageCapabilities {
+  readonly available: boolean;
+  readonly operations: readonly string[];
+  readonly toolchains: {
+    readonly python: string | null;
+    readonly pyright: string | null;
+    readonly pyrightLangServer: boolean;
+  };
+}
+
+export interface LanguageDiagnosticItem {
+  readonly message: string;
+  readonly severity: string;
+  readonly code: string | null;
+  readonly file: string | null;
+  readonly line: number | null;
+  readonly character: number | null;
+  readonly endLine: number | null;
+  readonly endCharacter: number | null;
+}
+
+export interface LanguageDiagnosticsResult {
+  readonly available: boolean;
+  readonly languageId: "rust" | "python";
+  readonly provider: string;
+  readonly pyrightVersion?: string | null;
+  readonly diagnostics: readonly LanguageDiagnosticItem[];
+}
+
+export interface LanguageRefactoringPreviewResult {
+  readonly planId: string;
+  readonly operation: string;
+  readonly status: "PREVIEW" | "REFUSED";
+  readonly summary: string;
+  readonly riskLevel: string;
+  readonly evidence: string;
+  readonly affectedFiles: readonly string[];
+  readonly renderedDiff: string;
+  readonly diffTruncated: boolean;
+  readonly warnings: readonly string[];
+}
+
+export interface LanguageRenamePreviewRequest {
+  readonly languageId: "rust" | "python";
+  readonly file: string;
+  readonly line: number;
+  readonly character: number;
+  readonly newName: string;
+}
+
+export interface RustFormatPreviewRequest {
+  readonly file: string;
+  readonly edition?: string;
+}
+
+export interface LanguageRefactoringApplyResult {
+  readonly status: string;
+  readonly transactionId?: string;
+  readonly summary?: string;
+  readonly affectedFiles?: readonly string[];
+}
+
+export interface LanguageRefactoringRollbackResult {
+  readonly status: string;
+  readonly transactionId: string;
+  readonly summary?: string;
+}
+
 export interface RefactorKitCapabilities {
   api: string;
   apiVersion: string;

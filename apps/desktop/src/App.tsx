@@ -7074,6 +7074,166 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
               organizeImportsDisabledReason,
             };
           })()}
+          rust={(() => {
+            const isRust = Boolean(activeFilePath && /\.rs$/i.test(activeFilePath));
+            const activeTabDirty = Boolean(
+              activeFilePath &&
+                editorState.tabs.some((tab) => tab.filePath === activeFilePath && tab.isDirty),
+            );
+            const cursorLine = activeCursorPosition ? Math.max(0, activeCursorPosition.line - 1) : null;
+            const cursorColumn = activeCursorPosition ? Math.max(0, activeCursorPosition.column - 1) : null;
+            const captureCurrent = () => {
+              const snap = getWorkspaceContext();
+              return () => {
+                const now = getWorkspaceContext();
+                return now.workspaceId === snap.workspaceId && now.generation === snap.generation;
+              };
+            };
+            return {
+              fileIsRustSource: isRust,
+              fileDirty: activeTabDirty,
+              cursorLine,
+              cursorColumn,
+              onInspectCapabilities: refactorKitAdapter.getRustLanguageCapabilities
+                ? () => refactorKitAdapter.getRustLanguageCapabilities!()
+                : undefined,
+              onCheckDiagnostics: refactorKitAdapter.checkLanguageDiagnostics
+                ? () => refactorKitAdapter.checkLanguageDiagnostics!("rust", isRust ? activeFilePath ?? undefined : undefined)
+                : undefined,
+              onPreviewFormat:
+                isRust && activeFilePath && !libraryDocument && !activeTabDirty && refactorKitAdapter.previewRustFormat
+                  ? () => refactorKitAdapter.previewRustFormat!({ file: activeFilePath })
+                  : undefined,
+              onPreviewRename:
+                isRust &&
+                activeFilePath &&
+                !libraryDocument &&
+                !activeTabDirty &&
+                cursorLine !== null &&
+                cursorColumn !== null &&
+                refactorKitAdapter.previewLanguageRename
+                  ? (newName) =>
+                      refactorKitAdapter.previewLanguageRename!({
+                        languageId: "rust",
+                        file: activeFilePath,
+                        line: cursorLine,
+                        character: cursorColumn,
+                        newName,
+                      })
+                  : undefined,
+              onApplyPlan: refactorKitAdapter.applyLanguageRefactoringPlan
+                ? async (planId) => {
+                    const isCurrent = captureCurrent();
+                    const res = await refactorKitAdapter.applyLanguageRefactoringPlan!(planId);
+                    if (res.affectedFiles?.length) {
+                      await reconcileSavedRefactoring(
+                        res.affectedFiles.map((path) => ({
+                          path,
+                          change: "edit" as const,
+                          primary: path === activeFilePath,
+                        })),
+                        isCurrent,
+                      );
+                    }
+                    return res;
+                  }
+                : undefined,
+              onDiscardPlan: refactorKitAdapter.discardLanguageRefactoringPlan
+                ? (planId) => refactorKitAdapter.discardLanguageRefactoringPlan!(planId)
+                : undefined,
+              onRollbackTransaction: refactorKitAdapter.rollbackLanguageRefactoringTransaction
+                ? async (transactionId) => {
+                    const isCurrent = captureCurrent();
+                    const res = await refactorKitAdapter.rollbackLanguageRefactoringTransaction!(transactionId);
+                    if (activeFilePath) {
+                      await reconcileSavedRefactoring(
+                        [{ path: activeFilePath, change: "edit" as const, primary: true }],
+                        isCurrent,
+                      );
+                    }
+                    return res;
+                  }
+                : undefined,
+            };
+          })()}
+          python={(() => {
+            const isPython = Boolean(activeFilePath && /\.(?:py|pyi)$/i.test(activeFilePath));
+            const activeTabDirty = Boolean(
+              activeFilePath &&
+                editorState.tabs.some((tab) => tab.filePath === activeFilePath && tab.isDirty),
+            );
+            const cursorLine = activeCursorPosition ? Math.max(0, activeCursorPosition.line - 1) : null;
+            const cursorColumn = activeCursorPosition ? Math.max(0, activeCursorPosition.column - 1) : null;
+            const captureCurrent = () => {
+              const snap = getWorkspaceContext();
+              return () => {
+                const now = getWorkspaceContext();
+                return now.workspaceId === snap.workspaceId && now.generation === snap.generation;
+              };
+            };
+            return {
+              fileIsPythonSource: isPython,
+              fileDirty: activeTabDirty,
+              cursorLine,
+              cursorColumn,
+              onInspectCapabilities: refactorKitAdapter.getPythonLanguageCapabilities
+                ? () => refactorKitAdapter.getPythonLanguageCapabilities!()
+                : undefined,
+              onCheckDiagnostics: refactorKitAdapter.checkLanguageDiagnostics
+                ? () => refactorKitAdapter.checkLanguageDiagnostics!("python", isPython ? activeFilePath ?? undefined : undefined)
+                : undefined,
+              onPreviewRename:
+                isPython &&
+                activeFilePath &&
+                !libraryDocument &&
+                !activeTabDirty &&
+                cursorLine !== null &&
+                cursorColumn !== null &&
+                refactorKitAdapter.previewLanguageRename
+                  ? (newName) =>
+                      refactorKitAdapter.previewLanguageRename!({
+                        languageId: "python",
+                        file: activeFilePath,
+                        line: cursorLine,
+                        character: cursorColumn,
+                        newName,
+                      })
+                  : undefined,
+              onApplyPlan: refactorKitAdapter.applyLanguageRefactoringPlan
+                ? async (planId) => {
+                    const isCurrent = captureCurrent();
+                    const res = await refactorKitAdapter.applyLanguageRefactoringPlan!(planId);
+                    if (res.affectedFiles?.length) {
+                      await reconcileSavedRefactoring(
+                        res.affectedFiles.map((path) => ({
+                          path,
+                          change: "edit" as const,
+                          primary: path === activeFilePath,
+                        })),
+                        isCurrent,
+                      );
+                    }
+                    return res;
+                  }
+                : undefined,
+              onDiscardPlan: refactorKitAdapter.discardLanguageRefactoringPlan
+                ? (planId) => refactorKitAdapter.discardLanguageRefactoringPlan!(planId)
+                : undefined,
+              onRollbackTransaction: refactorKitAdapter.rollbackLanguageRefactoringTransaction
+                ? async (transactionId) => {
+                    const isCurrent = captureCurrent();
+                    const res = await refactorKitAdapter.rollbackLanguageRefactoringTransaction!(transactionId);
+                    if (activeFilePath) {
+                      await reconcileSavedRefactoring(
+                        [{ path: activeFilePath, change: "edit" as const, primary: true }],
+                        isCurrent,
+                      );
+                    }
+                    return res;
+                  }
+                : undefined,
+            };
+          })()}
           onOpenSettings={handleOpenSettings}
           onOpenCommandPalette={() => setCommandPaletteOpen(true)}
           onClose={() => setRefactorHubOpen(false)}

@@ -325,4 +325,127 @@ describe("RefactorHubDialog", () => {
     const pythonRenameBtn = screen.getByText("Rename Python Symbol (pyright)").closest("li")?.querySelector("button");
     expect(pythonRenameBtn?.disabled).toBe(true);
   });
+
+  it("previews, applies, and rolls back a live Rust rename while blocking invalid identifiers", async () => {
+    const onInspectCapabilities = vi.fn().mockResolvedValue({
+      available: true,
+      operations: ["rust.diagnostics", "rust.format.preview", "rust.rename.preview"],
+      toolchains: {
+        rustc: "rustc 1.96.1",
+        cargo: "cargo 1.96.1",
+        rustfmt: "rustfmt 1.9.0",
+        rustAnalyzer: "rust-analyzer 1.96.1",
+      },
+    });
+    const onPreviewRename = vi.fn().mockResolvedValue({
+      planId: "rust-plan-1",
+      operation: "renameSymbol",
+      status: "PREVIEW",
+      summary: "Preview rust-analyzer rename to 'calculate' across 2 file(s)",
+      riskLevel: "MEDIUM",
+      evidence: "LANGUAGE_SERVER",
+      affectedFiles: ["src/helper.rs", "src/lib.rs"],
+      renderedDiff: "-pub fn compute\n+pub fn calculate\n",
+      diffTruncated: false,
+      warnings: [],
+    });
+    const onApplyPlan = vi.fn().mockResolvedValue({
+      status: "applied",
+      transactionId: "tx-rust-1",
+      affectedFiles: ["src/helper.rs", "src/lib.rs"],
+    });
+    const onRollbackTransaction = vi.fn().mockResolvedValue({
+      status: "rolledBack",
+      transactionId: "tx-rust-1",
+    });
+
+    render(
+      <RefactorHubDialog
+        {...makeProps({
+          activeFilePath: "src/helper.rs",
+          activeLanguage: "rust",
+          rust: {
+            fileIsRustSource: true,
+            fileDirty: false,
+            cursorLine: 0,
+            cursorColumn: 7,
+            onInspectCapabilities,
+            onPreviewRename,
+            onApplyPlan,
+            onRollbackTransaction,
+          },
+        })}
+      />,
+    );
+
+    await screen.findByText(/rustc 1\.96\.1/);
+    const input = screen.getByLabelText("New Rust symbol name:") as HTMLInputElement;
+    const renameRow = screen.getByText("Rename Rust Symbol (rust-analyzer)").closest("li");
+    const runBtn = renameRow!.querySelector("button")!;
+
+    fireEvent.change(input, { target: { value: "123bad" } });
+    fireEvent.click(runBtn);
+    await screen.findByText(/valid Rust identifier/);
+    expect(onPreviewRename).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: "calculate" } });
+    fireEvent.click(runBtn);
+    await screen.findByText(/renameSymbol — PREVIEW/);
+    expect(onPreviewRename).toHaveBeenCalledWith("calculate");
+
+    fireEvent.click(screen.getByRole("button", { name: "Apply Rust Plan" }));
+    await screen.findByText(/Applied \(applied\)/);
+    expect(onApplyPlan).toHaveBeenCalledWith("rust-plan-1");
+
+    fireEvent.click(screen.getByRole("button", { name: "Undo / Rollback" }));
+    await screen.findByText(/Rolled back transaction tx-rust-1/);
+    expect(onRollbackTransaction).toHaveBeenCalledWith("tx-rust-1");
+  });
+
+  it("blocks Python rename on dirty files and runs Python pyright diagnostics live", async () => {
+    const onCheckDiagnostics = vi.fn().mockResolvedValue({
+      available: true,
+      languageId: "python",
+      provider: "pyright",
+      pyrightVersion: "1.1.414",
+      diagnostics: [
+        {
+          message: "Argument of type 'str' cannot be assigned to parameter of type 'int'",
+          severity: "ERROR",
+          code: "reportArgumentType",
+          file: "app.py",
+          line: 2,
+          character: 14,
+          endLine: 2,
+          endCharacter: 20,
+        },
+      ],
+    });
+
+    render(
+      <RefactorHubDialog
+        {...makeProps({
+          activeFilePath: "app.py",
+          activeLanguage: "python",
+          python: {
+            fileIsPythonSource: true,
+            fileDirty: true,
+            cursorLine: 0,
+            cursorColumn: 4,
+            onPreviewRename: vi.fn(),
+            onCheckDiagnostics,
+          },
+        })}
+      />,
+    );
+
+    const renameRow = screen.getByText("Rename Python Symbol (pyright)").closest("li");
+    expect(renameRow!.querySelector("button")!.disabled).toBe(true);
+    expect(screen.getByText(/Save the active Python file before previewing/)).toBeDefined();
+
+    const diagRow = screen.getByText("Check Python Type Diagnostics (pyright)").closest("li");
+    fireEvent.click(diagRow!.querySelector("button")!);
+    await screen.findByText(/Python diagnostics \(pyright 1\.1\.414\): 1 item\(s\)/);
+    expect(screen.getByText(/Argument of type 'str'/)).toBeDefined();
+  });
 });
