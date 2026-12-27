@@ -48,6 +48,7 @@ pub fn run() {
         .manage(commands::pi_workspace_agent::PiWorkspaceAgentState::default())
         .manage(commands::pi_workspace_agent::DetachedPiNavigationState::default())
         .manage(commands::refactorkit_daemon::RefactorKitDaemonState::default())
+        .manage(commands::refactorkit_daemon::RustPythonRefactoringState::default())
         .manage(commands::refactorkit_lsp::RefactorKitLspState::default())
         .manage(commands::refactorkit_daemon::SavedSnapshotSemanticState::default())
         .manage(commands::refactorkit_daemon::c_symbol_query::SavedCSymbolState::default())
@@ -72,6 +73,7 @@ pub fn run() {
                 }
                 webview.state::<commands::refactorkit_daemon::c_symbol_query::SavedCSymbolState>().retire_document();
                 webview.state::<commands::refactorkit_daemon::c_symbol_query::rename::SavedCRenameState>().retire();
+                webview.state::<commands::refactorkit_daemon::RustPythonRefactoringState>().clear();
                 #[cfg(all(feature = "mongodb-metadata", target_os = "linux"))]
                 {
                     let mongo = webview.state::<
@@ -258,6 +260,14 @@ pub fn run() {
             commands::refactorkit_daemon::start_refactorkit_saved_snapshot_semantic_session,
             commands::refactorkit_daemon::list_refactorkit_typescript_refactorings,
             commands::refactorkit_daemon::preview_refactorkit_typescript_refactoring,
+            commands::refactorkit_daemon::get_refactorkit_rust_capabilities,
+            commands::refactorkit_daemon::get_refactorkit_python_capabilities,
+            commands::refactorkit_daemon::check_refactorkit_language_diagnostics,
+            commands::refactorkit_daemon::preview_refactorkit_rust_format,
+            commands::refactorkit_daemon::preview_refactorkit_language_rename,
+            commands::refactorkit_daemon::apply_refactorkit_language_plan,
+            commands::refactorkit_daemon::discard_refactorkit_language_plan,
+            commands::refactorkit_daemon::rollback_refactorkit_language_transaction,
             commands::refactorkit_daemon::java_context_commands::query_refactorkit_java_navigation,
             commands::refactorkit_daemon::c_symbol_query::approve_saved_c_symbol_session,
             commands::refactorkit_daemon::c_symbol_query::detect_saved_c_toolchain,

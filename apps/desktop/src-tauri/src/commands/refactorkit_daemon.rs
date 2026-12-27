@@ -31,6 +31,7 @@ pub mod java_source_commands;
 mod method_catalog;
 mod path_policy;
 mod real_engine;
+pub mod rust_python;
 mod saved_snapshot_diagnostics;
 mod saved_snapshot_semantic;
 pub(super) mod schema_validator;
@@ -79,6 +80,7 @@ pub use contract::{
     RefactoringOperation, RefactoringTarget, RollbackRefactoringRequest, RollbackRequest,
 };
 pub use real_engine::{RealEngineCapabilities, RealEngineCommandResult, RealEngineLocation};
+pub use rust_python::RustPythonRefactoringState;
 pub use saved_snapshot_diagnostics::{
     run_saved_snapshot_diagnostics, TypeScriptDiagnosticsError, TypeScriptDiagnosticsRequest,
     TypeScriptDiagnosticsResponse,
@@ -310,6 +312,125 @@ pub fn preview_refactorkit_typescript_refactoring(
     state: State<'_, SavedSnapshotSemanticState>,
 ) -> Result<Value, SavedSnapshotSemanticError> {
     saved_snapshot_semantic::preview_typescript_refactoring(request, &state)
+}
+
+#[tauri::command]
+pub async fn get_refactorkit_rust_capabilities<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+) -> Result<Value, String> {
+    use tauri::Manager;
+    super::blocking::run(move || {
+        rust_python::get_rust_capabilities(&app.state::<RefactorKitDaemonState>())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn get_refactorkit_python_capabilities<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+) -> Result<Value, String> {
+    use tauri::Manager;
+    super::blocking::run(move || {
+        rust_python::get_python_capabilities(&app.state::<RefactorKitDaemonState>())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn check_refactorkit_language_diagnostics<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    language_id: String,
+    file: Option<String>,
+) -> Result<Value, String> {
+    use tauri::Manager;
+    super::blocking::run(move || {
+        rust_python::check_language_diagnostics(
+            &language_id,
+            file,
+            &app.state::<RefactorKitDaemonState>(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn preview_refactorkit_rust_format<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    request: rust_python::RustFormatPreviewRequest,
+) -> Result<Value, String> {
+    use tauri::Manager;
+    super::blocking::run(move || {
+        rust_python::preview_rust_format(
+            request,
+            &app.state::<RefactorKitDaemonState>(),
+            &app.state::<RustPythonRefactoringState>(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn preview_refactorkit_language_rename<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    request: rust_python::LanguageRenamePreviewRequest,
+) -> Result<Value, String> {
+    use tauri::Manager;
+    super::blocking::run(move || {
+        rust_python::preview_language_rename(
+            request,
+            &app.state::<RefactorKitDaemonState>(),
+            &app.state::<RustPythonRefactoringState>(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn apply_refactorkit_language_plan<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    plan_id: String,
+) -> Result<Value, String> {
+    use tauri::Manager;
+    super::blocking::run(move || {
+        rust_python::apply_language_plan(
+            plan_id,
+            &app.state::<RefactorKitDaemonState>(),
+            &app.state::<RustPythonRefactoringState>(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn discard_refactorkit_language_plan<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    plan_id: String,
+) -> Result<(), String> {
+    use tauri::Manager;
+    super::blocking::run(move || {
+        rust_python::discard_language_plan(
+            plan_id,
+            &app.state::<RefactorKitDaemonState>(),
+            &app.state::<RustPythonRefactoringState>(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn rollback_refactorkit_language_transaction<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    transaction_id: String,
+) -> Result<Value, String> {
+    use tauri::Manager;
+    super::blocking::run(move || {
+        rust_python::rollback_language_transaction(
+            transaction_id,
+            &app.state::<RefactorKitDaemonState>(),
+            &app.state::<RustPythonRefactoringState>(),
+        )
+    })
+    .await
 }
 
 #[tauri::command]

@@ -83,6 +83,14 @@ import type {
   TypeScriptRefactoringDescriptor,
   TypeScriptRefactoringPreviewRequest,
   TypeScriptRefactoringPreviewResult,
+  RustLanguageCapabilities,
+  PythonLanguageCapabilities,
+  LanguageDiagnosticsResult,
+  LanguageRefactoringPreviewResult,
+  LanguageRenamePreviewRequest,
+  RustFormatPreviewRequest,
+  LanguageRefactoringApplyResult,
+  LanguageRefactoringRollbackResult,
   SavedCSymbolApproval,
   SavedCSymbolRequest,
   SavedCSymbolResult,
@@ -3973,6 +3981,54 @@ export class TauriRefactorKitAdapter implements RefactorKitPort {
     request: TypeScriptRefactoringPreviewRequest,
   ): Promise<TypeScriptRefactoringPreviewResult> {
     return invokeTauri("preview_refactorkit_typescript_refactoring", { request });
+  }
+
+  getRustLanguageCapabilities(): Promise<RustLanguageCapabilities> {
+    return invokeTauri("get_refactorkit_rust_capabilities");
+  }
+
+  getPythonLanguageCapabilities(): Promise<PythonLanguageCapabilities> {
+    return invokeTauri("get_refactorkit_python_capabilities");
+  }
+
+  checkLanguageDiagnostics(
+    languageId: "rust" | "python",
+    file?: string,
+  ): Promise<LanguageDiagnosticsResult> {
+    return invokeTauri("check_refactorkit_language_diagnostics", {
+      languageId,
+      file: file ?? null,
+    });
+  }
+
+  previewRustFormat(
+    request: RustFormatPreviewRequest,
+  ): Promise<LanguageRefactoringPreviewResult> {
+    return invokeTauri("preview_refactorkit_rust_format", { request });
+  }
+
+  previewLanguageRename(
+    request: LanguageRenamePreviewRequest,
+  ): Promise<LanguageRefactoringPreviewResult> {
+    return invokeTauri("preview_refactorkit_language_rename", { request });
+  }
+
+  applyLanguageRefactoringPlan(
+    planId: string,
+  ): Promise<LanguageRefactoringApplyResult> {
+    return invokeTauri("apply_refactorkit_language_plan", { planId });
+  }
+
+  discardLanguageRefactoringPlan(planId: string): Promise<void> {
+    return invokeTauri("discard_refactorkit_language_plan", { planId });
+  }
+
+  rollbackLanguageRefactoringTransaction(
+    transactionId: string,
+  ): Promise<LanguageRefactoringRollbackResult> {
+    return invokeTauri("rollback_refactorkit_language_transaction", {
+      transactionId,
+    });
   }
 
   detectSavedCToolchain(): Promise<Partial<CSavedToolchain>> {

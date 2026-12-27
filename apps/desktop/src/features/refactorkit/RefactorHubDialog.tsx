@@ -1,5 +1,11 @@
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import type {
+  LanguageDiagnosticsResult,
+  LanguageRefactoringApplyResult,
+  LanguageRefactoringPreviewResult,
+  LanguageRefactoringRollbackResult,
+  PythonLanguageCapabilities,
+  RustLanguageCapabilities,
   TypeScriptRefactoringDescriptor,
   TypeScriptRefactoringPreviewResult,
 } from "@ide/contracts";
@@ -65,6 +71,31 @@ export interface RefactorHubProps {
       targetFile: string,
     ) => Promise<TypeScriptRefactoringPreviewResult>;
     organizeImportsDisabledReason?: string;
+  };
+  rust?: {
+    fileIsRustSource: boolean;
+    fileDirty: boolean;
+    cursorLine: number | null;
+    cursorColumn: number | null;
+    onInspectCapabilities?: () => Promise<RustLanguageCapabilities>;
+    onCheckDiagnostics?: () => Promise<LanguageDiagnosticsResult>;
+    onPreviewFormat?: () => Promise<LanguageRefactoringPreviewResult>;
+    onPreviewRename?: (newName: string) => Promise<LanguageRefactoringPreviewResult>;
+    onApplyPlan?: (planId: string) => Promise<LanguageRefactoringApplyResult>;
+    onDiscardPlan?: (planId: string) => Promise<void>;
+    onRollbackTransaction?: (transactionId: string) => Promise<LanguageRefactoringRollbackResult>;
+  };
+  python?: {
+    fileIsPythonSource: boolean;
+    fileDirty: boolean;
+    cursorLine: number | null;
+    cursorColumn: number | null;
+    onInspectCapabilities?: () => Promise<PythonLanguageCapabilities>;
+    onCheckDiagnostics?: () => Promise<LanguageDiagnosticsResult>;
+    onPreviewRename?: (newName: string) => Promise<LanguageRefactoringPreviewResult>;
+    onApplyPlan?: (planId: string) => Promise<LanguageRefactoringApplyResult>;
+    onDiscardPlan?: (planId: string) => Promise<void>;
+    onRollbackTransaction?: (transactionId: string) => Promise<LanguageRefactoringRollbackResult>;
   };
   onOpenSettings(): void;
   onOpenCommandPalette(): void;
@@ -140,7 +171,7 @@ function ActionRow({
 export function RefactorHubDialog(props: RefactorHubProps) {
   const titleId = useId();
   const descriptionId = useId();
-  const { activeFilePath, activeLanguage, engine, java, kotlin, c, typescript } = props;
+  const { activeFilePath, activeLanguage, engine, java, kotlin, c, typescript, rust, python } = props;
   const [tsCatalogue, setTsCatalogue] = useState<readonly TypeScriptRefactoringDescriptor[] | null>(null);
   const [tsCatalogueError, setTsCatalogueError] = useState<string | null>(null);
   const [loadingTsCatalogue, setLoadingTsCatalogue] = useState(false);
@@ -149,6 +180,251 @@ export function RefactorHubDialog(props: RefactorHubProps) {
   const [tsPreview, setTsPreview] = useState<TypeScriptRefactoringPreviewResult | null>(null);
   const [tsPreviewError, setTsPreviewError] = useState<string | null>(null);
   const [loadingTsPreview, setLoadingTsPreview] = useState(false);
+
+  const [rustCaps, setRustCaps] = useState<RustLanguageCapabilities | null>(null);
+  const [rustCapsError, setRustCapsError] = useState<string | null>(null);
+  const [rustNewName, setRustNewName] = useState("");
+  const [rustBusy, setRustBusy] = useState(false);
+  const [rustPreview, setRustPreview] = useState<LanguageRefactoringPreviewResult | null>(null);
+  const [rustApplied, setRustApplied] = useState<LanguageRefactoringApplyResult | null>(null);
+  const [rustDiagnostics, setRustDiagnostics] = useState<LanguageDiagnosticsResult | null>(null);
+  const [rustError, setRustError] = useState<string | null>(null);
+  const [rustNotice, setRustNotice] = useState<string | null>(null);
+
+  const [pythonCaps, setPythonCaps] = useState<PythonLanguageCapabilities | null>(null);
+  const [pythonCapsError, setPythonCapsError] = useState<string | null>(null);
+  const [pythonNewName, setPythonNewName] = useState("");
+  const [pythonBusy, setPythonBusy] = useState(false);
+  const [pythonPreview, setPythonPreview] = useState<LanguageRefactoringPreviewResult | null>(null);
+  const [pythonApplied, setPythonApplied] = useState<LanguageRefactoringApplyResult | null>(null);
+  const [pythonDiagnostics, setPythonDiagnostics] = useState<LanguageDiagnosticsResult | null>(null);
+  const [pythonError, setPythonError] = useState<string | null>(null);
+  const [pythonNotice, setPythonNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (activeLanguage === "rust" && rust?.onInspectCapabilities) {
+      rust
+        .onInspectCapabilities()
+        .then((caps) => {
+          if (!cancelled) {
+            setRustCaps(caps);
+            setRustCapsError(null);
+          }
+        })
+        .catch((reason) => {
+          if (!cancelled) {
+            setRustCapsError(
+              reason instanceof Error ? reason.message.replace(/^\[tauri:[^\]]+\]\s*/, "") : "Could not inspect Rust capabilities.",
+            );
+          }
+        });
+    }
+    if (activeLanguage === "python" && python?.onInspectCapabilities) {
+      python
+        .onInspectCapabilities()
+        .then((caps) => {
+          if (!cancelled) {
+            setPythonCaps(caps);
+            setPythonCapsError(null);
+          }
+        })
+        .catch((reason) => {
+          if (!cancelled) {
+            setPythonCapsError(
+              reason instanceof Error ? reason.message.replace(/^\[tauri:[^\]]+\]\s*/, "") : "Could not inspect Python capabilities.",
+            );
+          }
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [activeLanguage, rust?.onInspectCapabilities, python?.onInspectCapabilities]);
+
+  const formatBridgeError = (reason: unknown, fallback: string) =>
+    reason instanceof Error ? reason.message.replace(/^\[tauri:[^\]]+\]\s*/, "") : fallback;
+
+  const isValidIdentifier = (value: string) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(value.trim());
+
+  const handleRustDiagnostics = async () => {
+    if (!rust?.onCheckDiagnostics) return;
+    setRustBusy(true);
+    setRustError(null);
+    setRustNotice(null);
+    try {
+      const result = await rust.onCheckDiagnostics();
+      setRustDiagnostics(result);
+    } catch (reason) {
+      setRustError(formatBridgeError(reason, "Could not run Rust diagnostics."));
+    } finally {
+      setRustBusy(false);
+    }
+  };
+
+  const handleRustFormatPreview = async () => {
+    if (!rust?.onPreviewFormat) return;
+    setRustBusy(true);
+    setRustError(null);
+    setRustNotice(null);
+    setRustPreview(null);
+    setRustApplied(null);
+    try {
+      const plan = await rust.onPreviewFormat();
+      setRustPreview(plan);
+    } catch (reason) {
+      setRustError(formatBridgeError(reason, "Could not preview rustfmt formatting."));
+    } finally {
+      setRustBusy(false);
+    }
+  };
+
+  const handleRustRenamePreview = async () => {
+    if (!rust?.onPreviewRename) return;
+    const trimmed = rustNewName.trim();
+    if (!isValidIdentifier(trimmed)) {
+      setRustError("Enter a valid Rust identifier (letters, digits, '_', not starting with a digit).");
+      return;
+    }
+    setRustBusy(true);
+    setRustError(null);
+    setRustNotice(null);
+    setRustPreview(null);
+    setRustApplied(null);
+    try {
+      const plan = await rust.onPreviewRename(trimmed);
+      setRustPreview(plan);
+    } catch (reason) {
+      setRustError(formatBridgeError(reason, "Could not preview Rust rename."));
+    } finally {
+      setRustBusy(false);
+    }
+  };
+
+  const handleRustApply = async () => {
+    if (!rust?.onApplyPlan || !rustPreview) return;
+    setRustBusy(true);
+    setRustError(null);
+    setRustNotice(null);
+    try {
+      const result = await rust.onApplyPlan(rustPreview.planId);
+      setRustApplied(result);
+      setRustPreview(null);
+      setRustNotice(
+        `Applied (${result.status})${result.affectedFiles?.length ? `: ${result.affectedFiles.join(", ")}` : "."}`,
+      );
+    } catch (reason) {
+      setRustError(formatBridgeError(reason, "Could not apply Rust refactoring plan."));
+    } finally {
+      setRustBusy(false);
+    }
+  };
+
+  const handleRustDiscard = async () => {
+    if (!rustPreview) return;
+    const planId = rustPreview.planId;
+    setRustPreview(null);
+    setRustNotice("Preview discarded.");
+    if (rust?.onDiscardPlan) {
+      await rust.onDiscardPlan(planId).catch(() => undefined);
+    }
+  };
+
+  const handleRustRollback = async () => {
+    if (!rust?.onRollbackTransaction || !rustApplied?.transactionId) return;
+    setRustBusy(true);
+    setRustError(null);
+    try {
+      const res = await rust.onRollbackTransaction(rustApplied.transactionId);
+      setRustApplied(null);
+      setRustNotice(`Rolled back transaction ${res.transactionId} (${res.status}).`);
+    } catch (reason) {
+      setRustError(formatBridgeError(reason, "Could not roll back Rust transaction."));
+    } finally {
+      setRustBusy(false);
+    }
+  };
+
+  const handlePythonDiagnostics = async () => {
+    if (!python?.onCheckDiagnostics) return;
+    setPythonBusy(true);
+    setPythonError(null);
+    setPythonNotice(null);
+    try {
+      const result = await python.onCheckDiagnostics();
+      setPythonDiagnostics(result);
+    } catch (reason) {
+      setPythonError(formatBridgeError(reason, "Could not run Python diagnostics."));
+    } finally {
+      setPythonBusy(false);
+    }
+  };
+
+  const handlePythonRenamePreview = async () => {
+    if (!python?.onPreviewRename) return;
+    const trimmed = pythonNewName.trim();
+    if (!isValidIdentifier(trimmed)) {
+      setPythonError("Enter a valid Python identifier (letters, digits, '_', not starting with a digit).");
+      return;
+    }
+    setPythonBusy(true);
+    setPythonError(null);
+    setPythonNotice(null);
+    setPythonPreview(null);
+    setPythonApplied(null);
+    try {
+      const plan = await python.onPreviewRename(trimmed);
+      setPythonPreview(plan);
+    } catch (reason) {
+      setPythonError(formatBridgeError(reason, "Could not preview Python rename."));
+    } finally {
+      setPythonBusy(false);
+    }
+  };
+
+  const handlePythonApply = async () => {
+    if (!python?.onApplyPlan || !pythonPreview) return;
+    setPythonBusy(true);
+    setPythonError(null);
+    setPythonNotice(null);
+    try {
+      const result = await python.onApplyPlan(pythonPreview.planId);
+      setPythonApplied(result);
+      setPythonPreview(null);
+      setPythonNotice(
+        `Applied (${result.status})${result.affectedFiles?.length ? `: ${result.affectedFiles.join(", ")}` : "."}`,
+      );
+    } catch (reason) {
+      setPythonError(formatBridgeError(reason, "Could not apply Python refactoring plan."));
+    } finally {
+      setPythonBusy(false);
+    }
+  };
+
+  const handlePythonDiscard = async () => {
+    if (!pythonPreview) return;
+    const planId = pythonPreview.planId;
+    setPythonPreview(null);
+    setPythonNotice("Preview discarded.");
+    if (python?.onDiscardPlan) {
+      await python.onDiscardPlan(planId).catch(() => undefined);
+    }
+  };
+
+  const handlePythonRollback = async () => {
+    if (!python?.onRollbackTransaction || !pythonApplied?.transactionId) return;
+    setPythonBusy(true);
+    setPythonError(null);
+    try {
+      const res = await python.onRollbackTransaction(pythonApplied.transactionId);
+      setPythonApplied(null);
+      setPythonNotice(`Rolled back transaction ${res.transactionId} (${res.status}).`);
+    } catch (reason) {
+      setPythonError(formatBridgeError(reason, "Could not roll back Python transaction."));
+    } finally {
+      setPythonBusy(false);
+    }
+  };
 
   const handlePreviewTsRelocation = async () => {
     if (!typescript.onPreviewSourceFileRelocation) return;
@@ -552,54 +828,328 @@ export function RefactorHubDialog(props: RefactorHubProps) {
     {
       id: "rust",
       title: "Rust",
-      badge: "Provider ready · UI pending",
-      render: () => (
-        <ul className="space-y-2">
-          <li className="rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-secondary)]">
-            RefactorKit <code>develop</code> implements <code>rustc</code> diagnostics, <code>cargo metadata/check --offline</code>, <code>rustfmt</code> preview, <code>rust-analyzer</code> cross-file definition/references/rename, and managed WAL apply/rollback via <code>rust.capabilities</code>.
-          </li>
-          <ActionRow
-            id="hub-rust-rename"
-            label="Rename Rust Symbol (rust-analyzer)"
-            detail="Not yet wired to the desktop IPC bridge. Requires an updated refactorkit-daemon build exposing rust.capabilities and managed preview/apply routes."
-            available={false}
-            onRun={() => undefined}
-          />
-          <ActionRow
-            id="hub-rust-format"
-            label="Format Rust File (rustfmt preview)"
-            detail="Not yet wired to the desktop IPC bridge."
-            available={false}
-            onRun={() => undefined}
-          />
-        </ul>
-      ),
+      badge: rustCaps
+        ? rustCaps.available
+          ? rustCaps.toolchains.rustAnalyzer
+            ? "rustc + rust-analyzer ready"
+            : "rustc ready"
+          : "Toolchain unavailable"
+        : rust?.onPreviewRename
+          ? "Daemon bridge ready"
+          : "Not bridged",
+      render: () => {
+        const canRunRustRename = Boolean(
+          rust?.onPreviewRename &&
+            rust.fileIsRustSource &&
+            !rust.fileDirty &&
+            rust.cursorLine !== null &&
+            rust.cursorColumn !== null &&
+            !rustBusy,
+        );
+        const canRunRustFormat = Boolean(
+          rust?.onPreviewFormat && rust.fileIsRustSource && !rust.fileDirty && !rustBusy,
+        );
+        const canRunRustDiagnostics = Boolean(rust?.onCheckDiagnostics && !rustBusy);
+        const rustRenameDetail = !rust?.onPreviewRename
+          ? "Rust refactoring bridge is not wired in this session."
+          : !rust.fileIsRustSource
+            ? "Open a saved .rs file and place the cursor on a symbol."
+            : rust.fileDirty
+              ? "Save the active Rust file before previewing a rename."
+              : rust.cursorLine === null || rust.cursorColumn === null
+                ? "Place the cursor on a Rust symbol in the editor."
+                : `Preview rust-analyzer rename at Ln ${rust.cursorLine + 1}, Col ${rust.cursorColumn + 1} (WAL + staged cargo check on Apply).`;
+        return (
+          <ul className="space-y-2">
+            {rustCaps ? (
+              <li className="rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+                {rustCaps.available ? (
+                  <span>
+                    Detected: <code>{rustCaps.toolchains.rustc ?? "rustc?"}</code>
+                    {rustCaps.toolchains.rustfmt ? <> · <code>rustfmt</code></> : null}
+                    {rustCaps.toolchains.rustAnalyzer ? <> · <code>rust-analyzer</code></> : null}
+                  </span>
+                ) : (
+                  <span>No Rust toolchain was detected by refactorkit-daemon.</span>
+                )}
+              </li>
+            ) : rustCapsError ? (
+              <li role="alert" className="rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-red-400">
+                {rustCapsError}
+              </li>
+            ) : null}
+            <ActionRow
+              id="hub-rust-rename"
+              label={rustBusy ? "Running Rust Refactoring…" : "Rename Rust Symbol (rust-analyzer)"}
+              detail={rustRenameDetail}
+              available={canRunRustRename}
+              onRun={() => {
+                void handleRustRenamePreview();
+              }}
+            />
+            {rust?.onPreviewRename && rust.fileIsRustSource ? (
+              <li className="flex flex-wrap items-center gap-2 rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+                <label htmlFor={`${titleId}-rust-new-name`}>New Rust symbol name:</label>
+                <input
+                  id={`${titleId}-rust-new-name`}
+                  type="text"
+                  value={rustNewName}
+                  onChange={(event) => setRustNewName(event.target.value)}
+                  placeholder="new_identifier"
+                  className="min-w-0 flex-1 rounded border border-[var(--border-default)] bg-[var(--surface-header)] px-2 py-1 font-mono text-xs text-[var(--text-primary)]"
+                />
+              </li>
+            ) : null}
+            <ActionRow
+              id="hub-rust-format"
+              label="Format Rust File (rustfmt preview)"
+              detail={
+                !rust?.onPreviewFormat
+                  ? "Rust formatting bridge is not wired in this session."
+                  : !rust.fileIsRustSource
+                    ? "Open a saved .rs file to preview rustfmt changes."
+                    : rust.fileDirty
+                      ? "Save the active Rust file before formatting."
+                      : "Preview rustfmt changes without modifying workspace files until you confirm Apply."
+              }
+              available={canRunRustFormat}
+              onRun={() => {
+                void handleRustFormatPreview();
+              }}
+            />
+            <ActionRow
+              id="hub-rust-diagnostics"
+              label="Check Rust Diagnostics (cargo / rustc)"
+              detail={
+                rust?.onCheckDiagnostics
+                  ? "Run offline cargo check or rustc diagnostics via RefactorKit."
+                  : "Rust diagnostics bridge is not wired in this session."
+              }
+              available={canRunRustDiagnostics}
+              onRun={() => {
+                void handleRustDiagnostics();
+              }}
+            />
+            {rustError ? (
+              <li role="alert" className="rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-red-400">
+                {rustError}
+              </li>
+            ) : null}
+            {rustNotice ? (
+              <li className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-primary)]">
+                <span>{rustNotice}</span>
+                {rustApplied?.transactionId && rust?.onRollbackTransaction ? (
+                  <Button type="button" size="sm" variant="secondary" disabled={rustBusy} onClick={() => { void handleRustRollback(); }}>
+                    Undo / Rollback
+                  </Button>
+                ) : null}
+              </li>
+            ) : null}
+            {rustPreview ? (
+              <li className="space-y-2 rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-primary)]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-medium">{rustPreview.operation} — {rustPreview.status}</span>
+                  <span className="rounded border border-[var(--border-default)] px-1.5 py-0.5 text-[10px] uppercase text-[var(--text-secondary)]">
+                    {rustPreview.riskLevel} · {rustPreview.evidence}
+                  </span>
+                </div>
+                <p className="text-[var(--text-secondary)]">{rustPreview.summary}</p>
+                {rustPreview.affectedFiles.length > 0 ? (
+                  <p className="text-[var(--text-secondary)]">
+                    Affected files: {rustPreview.affectedFiles.join(", ")}
+                  </p>
+                ) : null}
+                {rustPreview.renderedDiff ? (
+                  <pre className="max-h-48 overflow-auto rounded border border-[var(--border-default)] bg-[var(--surface-header)] p-2 font-mono text-[11px] leading-snug text-[var(--text-primary)]">
+                    {rustPreview.renderedDiff}
+                  </pre>
+                ) : null}
+                <div className="flex items-center justify-end gap-2 border-t border-[var(--border-default)] pt-2">
+                  <Button type="button" size="sm" variant="secondary" disabled={rustBusy} onClick={() => { void handleRustDiscard(); }}>
+                    Discard
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="primary"
+                    disabled={rustBusy || rustPreview.affectedFiles.length === 0 || !rust?.onApplyPlan}
+                    onClick={() => {
+                      void handleRustApply();
+                    }}
+                  >
+                    Apply Rust Plan
+                  </Button>
+                </div>
+              </li>
+            ) : null}
+            {rustDiagnostics ? (
+              <li className="space-y-1 rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-primary)]">
+                <p className="font-medium">
+                  Rust diagnostics ({rustDiagnostics.provider}): {rustDiagnostics.diagnostics.length} item(s)
+                </p>
+                {rustDiagnostics.diagnostics.slice(0, 20).map((d, idx) => (
+                  <p key={idx} className="font-mono text-[11px] text-[var(--text-secondary)]">
+                    [{d.severity}] {d.file ? `${d.file}:${(d.line ?? 0) + 1}:${(d.character ?? 0) + 1} ` : ""}{d.message}
+                  </p>
+                ))}
+              </li>
+            ) : null}
+          </ul>
+        );
+      },
     },
     {
       id: "python",
       title: "Python",
-      badge: "Provider ready · UI pending",
-      render: () => (
-        <ul className="space-y-2">
-          <li className="rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-secondary)]">
-            RefactorKit <code>develop</code> implements isolated stdlib AST indexing, cross-file <code>pyright</code> diagnostics, <code>pyright-langserver</code> definition/references/rename, and managed WAL apply/rollback via <code>python.capabilities</code>.
-          </li>
-          <ActionRow
-            id="hub-python-rename"
-            label="Rename Python Symbol (pyright)"
-            detail="Not yet wired to the desktop IPC bridge. Requires an updated refactorkit-daemon build exposing python.capabilities and managed preview/apply routes."
-            available={false}
-            onRun={() => undefined}
-          />
-          <ActionRow
-            id="hub-python-diagnostics"
-            label="Check Python Type Diagnostics (pyright)"
-            detail="Not yet wired to the desktop IPC bridge."
-            available={false}
-            onRun={() => undefined}
-          />
-        </ul>
-      ),
+      badge: pythonCaps
+        ? pythonCaps.available
+          ? pythonCaps.toolchains.pyrightLangServer
+            ? "Python + pyright ready"
+            : "Python AST ready"
+          : "Toolchain unavailable"
+        : python?.onPreviewRename
+          ? "Daemon bridge ready"
+          : "Not bridged",
+      render: () => {
+        const canRunPythonRename = Boolean(
+          python?.onPreviewRename &&
+            python.fileIsPythonSource &&
+            !python.fileDirty &&
+            python.cursorLine !== null &&
+            python.cursorColumn !== null &&
+            !pythonBusy,
+        );
+        const canRunPythonDiagnostics = Boolean(python?.onCheckDiagnostics && !pythonBusy);
+        const pythonRenameDetail = !python?.onPreviewRename
+          ? "Python refactoring bridge is not wired in this session."
+          : !python.fileIsPythonSource
+            ? "Open a saved .py or .pyi file and place the cursor on a symbol."
+            : python.fileDirty
+              ? "Save the active Python file before previewing a rename."
+              : python.cursorLine === null || python.cursorColumn === null
+                ? "Place the cursor on a Python symbol in the editor."
+                : `Preview pyright rename at Ln ${python.cursorLine + 1}, Col ${python.cursorColumn + 1} (WAL + staged pyright gate on Apply).`;
+        return (
+          <ul className="space-y-2">
+            {pythonCaps ? (
+              <li className="rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+                {pythonCaps.available ? (
+                  <span>
+                    Detected: <code>Python {pythonCaps.toolchains.python ?? "?"}</code>
+                    {pythonCaps.toolchains.pyright ? <> · <code>{pythonCaps.toolchains.pyright}</code></> : null}
+                    {pythonCaps.toolchains.pyrightLangServer ? <> · <code>pyright-langserver</code></> : null}
+                  </span>
+                ) : (
+                  <span>No Python interpreter was detected by refactorkit-daemon.</span>
+                )}
+              </li>
+            ) : pythonCapsError ? (
+              <li role="alert" className="rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-red-400">
+                {pythonCapsError}
+              </li>
+            ) : null}
+            <ActionRow
+              id="hub-python-rename"
+              label={pythonBusy ? "Running Python Refactoring…" : "Rename Python Symbol (pyright)"}
+              detail={pythonRenameDetail}
+              available={canRunPythonRename}
+              onRun={() => {
+                void handlePythonRenamePreview();
+              }}
+            />
+            {python?.onPreviewRename && python.fileIsPythonSource ? (
+              <li className="flex flex-wrap items-center gap-2 rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+                <label htmlFor={`${titleId}-python-new-name`}>New Python symbol name:</label>
+                <input
+                  id={`${titleId}-python-new-name`}
+                  type="text"
+                  value={pythonNewName}
+                  onChange={(event) => setPythonNewName(event.target.value)}
+                  placeholder="new_identifier"
+                  className="min-w-0 flex-1 rounded border border-[var(--border-default)] bg-[var(--surface-header)] px-2 py-1 font-mono text-xs text-[var(--text-primary)]"
+                />
+              </li>
+            ) : null}
+            <ActionRow
+              id="hub-python-diagnostics"
+              label="Check Python Type Diagnostics (pyright)"
+              detail={
+                python?.onCheckDiagnostics
+                  ? "Run pyright type diagnostics (or isolated stdlib AST syntax fallback) via RefactorKit."
+                  : "Python diagnostics bridge is not wired in this session."
+              }
+              available={canRunPythonDiagnostics}
+              onRun={() => {
+                void handlePythonDiagnostics();
+              }}
+            />
+            {pythonError ? (
+              <li role="alert" className="rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-red-400">
+                {pythonError}
+              </li>
+            ) : null}
+            {pythonNotice ? (
+              <li className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-primary)]">
+                <span>{pythonNotice}</span>
+                {pythonApplied?.transactionId && python?.onRollbackTransaction ? (
+                  <Button type="button" size="sm" variant="secondary" disabled={pythonBusy} onClick={() => { void handlePythonRollback(); }}>
+                    Undo / Rollback
+                  </Button>
+                ) : null}
+              </li>
+            ) : null}
+            {pythonPreview ? (
+              <li className="space-y-2 rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-primary)]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-medium">{pythonPreview.operation} — {pythonPreview.status}</span>
+                  <span className="rounded border border-[var(--border-default)] px-1.5 py-0.5 text-[10px] uppercase text-[var(--text-secondary)]">
+                    {pythonPreview.riskLevel} · {pythonPreview.evidence}
+                  </span>
+                </div>
+                <p className="text-[var(--text-secondary)]">{pythonPreview.summary}</p>
+                {pythonPreview.affectedFiles.length > 0 ? (
+                  <p className="text-[var(--text-secondary)]">
+                    Affected files: {pythonPreview.affectedFiles.join(", ")}
+                  </p>
+                ) : null}
+                {pythonPreview.renderedDiff ? (
+                  <pre className="max-h-48 overflow-auto rounded border border-[var(--border-default)] bg-[var(--surface-header)] p-2 font-mono text-[11px] leading-snug text-[var(--text-primary)]">
+                    {pythonPreview.renderedDiff}
+                  </pre>
+                ) : null}
+                <div className="flex items-center justify-end gap-2 border-t border-[var(--border-default)] pt-2">
+                  <Button type="button" size="sm" variant="secondary" disabled={pythonBusy} onClick={() => { void handlePythonDiscard(); }}>
+                    Discard
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="primary"
+                    disabled={pythonBusy || pythonPreview.affectedFiles.length === 0 || !python?.onApplyPlan}
+                    onClick={() => {
+                      void handlePythonApply();
+                    }}
+                  >
+                    Apply Python Plan
+                  </Button>
+                </div>
+              </li>
+            ) : null}
+            {pythonDiagnostics ? (
+              <li className="space-y-1 rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-primary)]">
+                <p className="font-medium">
+                  Python diagnostics ({pythonDiagnostics.provider}{pythonDiagnostics.pyrightVersion ? ` ${pythonDiagnostics.pyrightVersion}` : ""}): {pythonDiagnostics.diagnostics.length} item(s)
+                </p>
+                {pythonDiagnostics.diagnostics.slice(0, 20).map((d, idx) => (
+                  <p key={idx} className="font-mono text-[11px] text-[var(--text-secondary)]">
+                    [{d.severity}] {d.file ? `${d.file}:${(d.line ?? 0) + 1}:${(d.character ?? 0) + 1} ` : ""}{d.message}
+                  </p>
+                ))}
+              </li>
+            ) : null}
+          </ul>
+        );
+      },
     },
   ];
 
