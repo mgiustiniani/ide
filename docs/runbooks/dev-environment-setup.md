@@ -103,18 +103,23 @@ against live compilers and language servers:
 | Order | Language | Required Binaries | Arch / CachyOS Installation |
 |---:|---|---|---|
 | 1 | **Go** *(module implemented; live qualification pending toolchain)* | `go`, `gofmt`, `gopls` | `sudo pacman -S go gopls` |
-| 2 | **Scala** *(planned)* | `scala`, `scalac`, `sbt`, `metals` | `sudo pacman -S scala sbt` + `cs install metals` (Coursier) |
+| 2 | **Scala** *(planned)* | `scala`, `scalac`, `sbt`, `metals` | `sudo pacman -S sbt` + Coursier (`cs install scala3-compiler scalac scala metals`, since `scala` is not in official Arch repos; or AUR `coursier`) |
 | 3 | **Objective-C / Objective-C++** *(planned)* | `clang`, `clangd`, `clang-format` (+ GNUstep headers on Linux if full runtime tests are needed) | `clang` already installed; optional `gnustep-base` / `libobjc2` |
 | 4 | **Swift** *(planned)* | `swift`, `swiftc`, `sourcekit-lsp` | Official Linux tarball from `swift.org` or AUR `swift-bin` |
 | 5 | **Groovy** *(planned)* | `groovy`, `groovyc` (uses JDK 21) | `sudo pacman -S groovy` |
 | 6 | **C# (.NET)** *(planned)* | `dotnet` SDK, `csharp-ls` (Roslyn LSP) | `sudo pacman -S dotnet-sdk` + `dotnet tool install -g csharp-ls` |
 | 7 | **Clojure** *(final pre-1.0 integration)* | `clojure`, `clj-kondo`, `clojure-lsp` | `sudo pacman -S clojure` + `clj-kondo` & `clojure-lsp` (AUR or GitHub releases) |
 
-One-shot Arch / CachyOS install for all pacman-packaged ADR 0009 toolchains:
+One-shot Arch / CachyOS install for all official-repo ADR 0009 toolchains (verified with `pacman -Si`):
 
 ```bash
-sudo pacman -S --needed go gopls ruff scala sbt groovy dotnet-sdk clojure
+sudo pacman -S --needed go gopls ruff sbt groovy dotnet-sdk clojure
 dotnet tool install --global csharp-ls
+
+# Scala 3 + scalac + Metals LSP via official Coursier launcher (not in official Arch repos)
+curl -fL "https://github.com/coursier/launchers/raw/master/cs-x86_64-pc-linux.gz" | gzip -d > "$HOME/.local/bin/cs"
+chmod +x "$HOME/.local/bin/cs"
+"$HOME/.local/bin/cs" install scala3-compiler scalac scala metals
 ```
 
 ---
