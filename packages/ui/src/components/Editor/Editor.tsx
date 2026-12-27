@@ -398,6 +398,7 @@ export function Editor(props: EditorProps): JSX.Element {
   const [readyFilePath, setReadyFilePath] = useState<string | null>(null);
   const [monacoFailure, setMonacoFailure] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [tabMenu, setTabMenu] = useState<{ filePath: string; x: number; y: number } | null>(null);
   const [monacoHost, setMonacoHost] = useState({ width: 0, height: 0, renderable: false });
   const [monacoActivated, setMonacoActivated] = useState(false);
   const [monacoLayerElement, setMonacoLayerElement] = useState<HTMLDivElement | null>(null);
@@ -526,9 +527,78 @@ export function Editor(props: EditorProps): JSX.Element {
               label={props.tabLabels?.[tab.filePath]}
               onActivate={(path) => props.onTabActivate?.(path)}
               onClose={(path) => props.onTabClose?.(path)}
+              onContextMenu={(path, point) => setTabMenu({ filePath: path, x: point.x, y: point.y })}
             />
           ))}
         </div>
+      )}
+      {tabMenu && tabs && (
+        <>
+          <div className="fixed inset-0 z-40" aria-hidden="true" onPointerDown={() => setTabMenu(null)} />
+          <div
+            role="menu"
+            aria-label={`Tab actions for ${tabMenu.filePath}`}
+            className="fixed z-50 min-w-44 rounded border border-[var(--border-default)] bg-[var(--surface-overlay)] p-1 shadow-xl"
+            style={{ left: tabMenu.x, top: tabMenu.y }}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.preventDefault();
+                setTabMenu(null);
+              }
+            }}
+          >
+            <button
+              type="button"
+              role="menuitem"
+              className="w-full rounded px-2 py-1.5 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--highlight-bg)]"
+              onClick={() => {
+                const target = tabMenu.filePath;
+                setTabMenu(null);
+                props.onTabClose?.(target);
+              }}
+            >
+              Close
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="w-full rounded px-2 py-1.5 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--highlight-bg)] disabled:opacity-45"
+              disabled={tabs.length <= 1}
+              onClick={() => {
+                const keep = tabMenu.filePath;
+                setTabMenu(null);
+                for (const t of tabs) {
+                  if (t.filePath !== keep) props.onTabClose?.(t.filePath);
+                }
+              }}
+            >
+              Close Others
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="w-full rounded px-2 py-1.5 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--highlight-bg)]"
+              onClick={() => {
+                setTabMenu(null);
+                for (const t of tabs) props.onTabClose?.(t.filePath);
+              }}
+            >
+              Close All
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="w-full rounded px-2 py-1.5 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--highlight-bg)]"
+              onClick={() => {
+                const target = tabMenu.filePath;
+                setTabMenu(null);
+                void navigator.clipboard?.writeText(target);
+              }}
+            >
+              Copy Relative Path
+            </button>
+          </div>
+        </>
       )}
 
       <div className="editor-content flex-1 min-h-0 min-w-0 overflow-hidden relative">
