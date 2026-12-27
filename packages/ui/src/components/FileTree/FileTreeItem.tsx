@@ -69,6 +69,26 @@ export function iconForFile(name: string): { type: IconType; colorClass: string 
       return { type: "cpp", colorClass: "text-[#a571e6]" };
     case "go":
       return { type: "go", colorClass: "text-[#56a8f5]" };
+    case "scala":
+    case "sc":
+      return { type: "scala", colorClass: "text-[#db5c5c]" };
+    case "m":
+    case "mm":
+      return { type: "objc", colorClass: "text-[#56a8f5]" };
+    case "swift":
+      return { type: "swift", colorClass: "text-[#e08855]" };
+    case "groovy":
+      return { type: "groovy", colorClass: "text-[#56a8f5]" };
+    case "gradle":
+      return { type: "gradle", colorClass: "text-[#57965c]" };
+    case "cs":
+    case "csx":
+      return { type: "csharp", colorClass: "text-[#57965c]" };
+    case "clj":
+    case "cljs":
+    case "cljc":
+    case "edn":
+      return { type: "clojure", colorClass: "text-[#57965c]" };
     case "tsx":
       return { type: "react", colorClass: "text-[#56a8f5]" };
     case "ts":

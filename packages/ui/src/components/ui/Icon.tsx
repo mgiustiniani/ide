@@ -55,7 +55,13 @@ export type IconType =
   | "python"
   | "c"
   | "cpp"
-  | "go";
+  | "go"
+  | "scala"
+  | "objc"
+  | "swift"
+  | "groovy"
+  | "csharp"
+  | "clojure";
 
 export interface IconProps {
   /** Which icon to render. */
@@ -645,6 +651,54 @@ export function Icon({ type, className, style, size = 16 }: IconProps): JSX.Elem
         <svg {...svgProps}>
           <rect x="1.5" y="1.5" width="13" height="13" rx="3" opacity="0.18" />
           <text x="8" y="10.7" textAnchor="middle" fontSize="6.8" fontWeight="700" fontFamily="ui-monospace, monospace">GO</text>
+        </svg>
+      );
+
+    case "scala":
+      return (
+        <svg {...svgProps}>
+          <rect x="1.5" y="1.5" width="13" height="13" rx="3" opacity="0.18" />
+          <text x="8" y="10.7" textAnchor="middle" fontSize="6.8" fontWeight="700" fontFamily="ui-monospace, monospace">SC</text>
+        </svg>
+      );
+
+    case "objc":
+      return (
+        <svg {...svgProps}>
+          <rect x="1.5" y="1.5" width="13" height="13" rx="3" opacity="0.18" />
+          <text x="8" y="10.7" textAnchor="middle" fontSize="6.8" fontWeight="700" fontFamily="ui-monospace, monospace">OC</text>
+        </svg>
+      );
+
+    case "swift":
+      return (
+        <svg {...svgProps}>
+          <rect x="1.5" y="1.5" width="13" height="13" rx="3" opacity="0.18" />
+          <text x="8" y="10.7" textAnchor="middle" fontSize="6.5" fontWeight="700" fontFamily="ui-monospace, monospace">SW</text>
+        </svg>
+      );
+
+    case "groovy":
+      return (
+        <svg {...svgProps}>
+          <rect x="1.5" y="1.5" width="13" height="13" rx="3" opacity="0.18" />
+          <text x="8" y="10.7" textAnchor="middle" fontSize="6.5" fontWeight="700" fontFamily="ui-monospace, monospace">GR</text>
+        </svg>
+      );
+
+    case "csharp":
+      return (
+        <svg {...svgProps}>
+          <rect x="1.5" y="1.5" width="13" height="13" rx="3" opacity="0.18" />
+          <text x="8" y="10.7" textAnchor="middle" fontSize="6.8" fontWeight="700" fontFamily="ui-monospace, monospace">C#</text>
+        </svg>
+      );
+
+    case "clojure":
+      return (
+        <svg {...svgProps}>
+          <rect x="1.5" y="1.5" width="13" height="13" rx="3" opacity="0.18" />
+          <text x="8" y="10.5" textAnchor="middle" fontSize="5.5" fontWeight="700" fontFamily="ui-monospace, monospace">CLJ</text>
         </svg>
       );
 

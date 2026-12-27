@@ -469,6 +469,24 @@ export interface PythonLanguageCapabilities {
   };
 }
 
+export type ManagedRefactorLanguageId =
+  | "rust"
+  | "python"
+  | "cpp"
+  | "go"
+  | "scala"
+  | "objc"
+  | "swift"
+  | "groovy"
+  | "csharp"
+  | "clojure";
+
+export interface GenericLanguageCapabilities {
+  readonly available: boolean;
+  readonly operations: readonly string[];
+  readonly toolchains: Readonly<Record<string, string | boolean | null>>;
+}
+
 export interface CppLanguageCapabilities {
   readonly available: boolean;
   readonly operations: readonly string[];
@@ -501,7 +519,7 @@ export interface LanguageDiagnosticItem {
 
 export interface LanguageDiagnosticsResult {
   readonly available: boolean;
-  readonly languageId: "rust" | "python" | "cpp" | "c";
+  readonly languageId: ManagedRefactorLanguageId | "c" | "objective-c" | "objective-c++";
   readonly provider: string;
   readonly standard?: string | null;
   readonly pyrightVersion?: string | null;
@@ -522,12 +540,19 @@ export interface LanguageRefactoringPreviewResult {
 }
 
 export interface LanguageRenamePreviewRequest {
-  readonly languageId: "rust" | "python" | "cpp";
+  readonly languageId: ManagedRefactorLanguageId;
   readonly file: string;
   readonly line: number;
   readonly character: number;
   readonly newName: string;
   readonly standard?: string;
+}
+
+export interface LanguageFormatPreviewRequest {
+  readonly languageId: ManagedRefactorLanguageId;
+  readonly file: string;
+  readonly standard?: string;
+  readonly edition?: string;
 }
 
 export interface RustFormatPreviewRequest {

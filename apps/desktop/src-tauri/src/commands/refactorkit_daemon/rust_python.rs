@@ -61,6 +61,17 @@ pub struct CppFormatPreviewRequest {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct LanguageFormatPreviewRequest {
+    pub language_id: String,
+    pub file: String,
+    #[serde(default)]
+    pub standard: Option<String>,
+    #[serde(default)]
+    pub edition: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LanguageRenamePreviewRequest {
     pub language_id: String,
     pub file: String,
@@ -93,6 +104,32 @@ fn validate_c_cpp_standard(standard: &str) -> Result<String, String> {
     } else {
         Err(format!("Unsupported C/C++ standard: {standard}"))
     }
+}
+
+fn validate_identifier_for_language(language_id: &str, name: &str) -> Result<String, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() || trimmed.len() > MAX_IDENTIFIER_LEN {
+        return Err("Enter a valid symbol identifier.".to_string());
+    }
+    if language_id == "clojure" {
+        let mut chars = trimmed.chars();
+        let first_ok = chars
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || matches!(c, '_' | '*' | '+' | '!' | '-' | '?' | '<' | '>' | '='));
+        let rest_ok = chars
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '*' | '+' | '!' | '-' | '?' | '<' | '>' | '=' | '.'));
+        if !first_ok || !rest_ok {
+            return Err("Enter a valid Clojure symbol identifier (no whitespace, quotes, or delimiters).".to_string());
+        }
+        return Ok(trimmed.to_string());
+    }
+    let body = if language_id == "csharp" {
+        trimmed.strip_prefix('@').unwrap_or(trimmed)
+    } else {
+        trimmed
+    };
+    validate_identifier(body)?;
+    Ok(trimmed.to_string())
 }
 
 fn validate_identifier(name: &str) -> Result<String, String> {
@@ -204,6 +241,31 @@ pub fn get_cpp_capabilities(state: &RefactorKitDaemonState) -> Result<Value, Str
     }))
 }
 
+pub fn get_language_capabilities(
+    language_id: &str,
+    state: &RefactorKitDaemonState,
+) -> Result<Value, String> {
+    let method = match language_id {
+        "rust" => "rust.capabilities",
+        "python" => "python.capabilities",
+        "cpp" => "cpp.capabilities",
+        "go" => "go.capabilities",
+        "scala" => "scala.capabilities",
+        "objc" => "objc.capabilities",
+        "swift" => "swift.capabilities",
+        "groovy" => "groovy.capabilities",
+        "csharp" => "csharp.capabilities",
+        "clojure" => "clojure.capabilities",
+        other => return Err(format!("Unsupported language for capabilities: {other}")),
+    };
+    let (_, _, raw) = call_daemon_json(state, method, json!({}), REQUEST_TIMEOUT)?;
+    Ok(json!({
+        "available": raw.get("available").and_then(Value::as_bool).unwrap_or(false),
+        "operations": raw.get("operations").cloned().unwrap_or_else(|| json!([])),
+        "toolchains": raw.get("toolchains").cloned().unwrap_or_else(|| json!({})),
+    }))
+}
+
 pub fn check_language_diagnostics(
     language_id: &str,
     file: Option<String>,
@@ -214,6 +276,13 @@ pub fn check_language_diagnostics(
         "rust" => "rust.diagnostics",
         "python" => "python.diagnostics",
         "cpp" => "cpp.diagnostics",
+        "go" => "go.diagnostics",
+        "scala" => "scala.diagnostics",
+        "objc" => "objc.diagnostics",
+        "swift" => "swift.diagnostics",
+        "groovy" => "groovy.diagnostics",
+        "csharp" => "csharp.diagnostics",
+        "clojure" => "clojure.diagnostics",
         _ => return Err(format!("Unsupported language for diagnostics: {language_id}")),
     };
     let root = canonical_workspace()?;
@@ -222,12 +291,43 @@ pub fn check_language_diagnostics(
         let safe = safe_path(&raw_file, &root)?;
         params.insert("file".to_string(), Value::String(safe));
     }
-    if language_id == "cpp" {
+    if matches!(language_id, "cpp" | "objc") {
         if let Some(raw_std) = standard.filter(|s| !s.trim().is_empty()) {
             params.insert("standard".to_string(), Value::String(validate_c_cpp_standard(&raw_std)?));
         }
     }
     let (_, _, raw) = call_daemon_json(state, method, Value::Object(params), LANGUAGE_OP_TIMEOUT)?;
+    Ok(raw)
+}
+
+pub fn preview_language_format(
+    request: LanguageFormatPreviewRequest,
+    state: &RefactorKitDaemonState,
+    lang_state: &RustPythonRefactoringState,
+) -> Result<Value, String> {
+    let method = match request.language_id.as_str() {
+        "rust" => "rust.format.preview",
+        "cpp" => "cpp.format.preview",
+        "objc" => "objc.format.preview",
+        "go" => "go.format.preview",
+        other => return Err(format!("Formatting preview is not supported for language: {other}")),
+    };
+    let root = canonical_workspace()?;
+    let safe = safe_path(&request.file, &root)?;
+    let mut params = json!({ "file": safe });
+    if matches!(request.language_id.as_str(), "cpp" | "objc") {
+        if let Some(raw_std) = request.standard.filter(|s| !s.trim().is_empty()) {
+            params["standard"] = Value::String(validate_c_cpp_standard(&raw_std)?);
+        }
+    }
+    if request.language_id == "rust" {
+        if let Some(edition) = request.edition.filter(|e| !e.trim().is_empty()) {
+            params["edition"] = Value::String(edition);
+        }
+    }
+    let (workspace_id, canonical_root, raw) =
+        call_daemon_json(state, method, params, REQUEST_TIMEOUT)?;
+    retain_plan_if_present(lang_state, &raw, workspace_id, canonical_root)?;
     Ok(raw)
 }
 
@@ -274,18 +374,24 @@ pub fn preview_language_rename(
         "rust" => "rust.rename.preview",
         "python" => "python.rename.preview",
         "cpp" => "cpp.rename.preview",
+        "go" => "go.rename.preview",
+        "scala" => "scala.rename.preview",
+        "objc" => "objc.rename.preview",
+        "swift" => "swift.rename.preview",
+        "csharp" => "csharp.rename.preview",
+        "clojure" => "clojure.rename.preview",
         other => return Err(format!("Unsupported language for rename: {other}")),
     };
     let root = canonical_workspace()?;
     let safe = safe_path(&request.file, &root)?;
-    let new_name = validate_identifier(&request.new_name)?;
+    let new_name = validate_identifier_for_language(&request.language_id, &request.new_name)?;
     let mut params = json!({
         "file": safe,
         "line": request.line,
         "character": request.character,
         "newName": new_name,
     });
-    if request.language_id == "cpp" {
+    if matches!(request.language_id.as_str(), "cpp" | "objc") {
         if let Some(raw_std) = request.standard.filter(|s| !s.trim().is_empty()) {
             params["standard"] = Value::String(validate_c_cpp_standard(&raw_std)?);
         }
@@ -413,7 +519,7 @@ fn retain_plan_if_present(
 
 #[cfg(test)]
 mod tests {
-    use super::{validate_c_cpp_standard, validate_identifier};
+    use super::{validate_c_cpp_standard, validate_identifier, validate_identifier_for_language};
 
     #[test]
     fn validates_rust_and_python_identifiers() {
@@ -423,6 +529,15 @@ mod tests {
         assert!(validate_identifier("2invalid").is_err());
         assert!(validate_identifier("bad-name").is_err());
         assert!(validate_identifier("a b").is_err());
+    }
+
+    #[test]
+    fn validates_clojure_and_csharp_identifiers() {
+        assert_eq!(validate_identifier_for_language("clojure", "compute-total!").unwrap(), "compute-total!");
+        assert_eq!(validate_identifier_for_language("clojure", "valid?").unwrap(), "valid?");
+        assert!(validate_identifier_for_language("clojure", "(bad)").is_err());
+        assert_eq!(validate_identifier_for_language("csharp", "@class").unwrap(), "@class");
+        assert!(validate_identifier_for_language("csharp", "@").is_err());
     }
 
     #[test]
