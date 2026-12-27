@@ -48,7 +48,6 @@ pub(super) const PROJECT_CONTEXT_V6_SCHEMA_JSON: &str =
 #[cfg(test)]
 pub(super) const PROJECT_CONTEXT_V7_SCHEMA_JSON: &str =
     include_str!("schemas/api-0.2-project-context-v7-schema.json");
-#[cfg(test)]
 pub(super) const JAVA_CONTEXT_AUTHORITY_SCHEMA_JSON: &str =
     include_str!("schemas/api-0.2-java-context-authority-schema.json");
 
