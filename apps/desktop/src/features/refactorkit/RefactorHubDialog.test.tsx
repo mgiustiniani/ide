@@ -63,6 +63,10 @@ describe("detectRefactorHubLanguage", () => {
     expect(detectRefactorHubLanguage("build.gradle.kts")).toBe("kotlin");
     expect(detectRefactorHubLanguage("src/affine4_tiled.c")).toBe("c");
     expect(detectRefactorHubLanguage("src/artifact_sha256.h")).toBe("c");
+    expect(detectRefactorHubLanguage("src/math.cppm")).toBe("c");
+    expect(detectRefactorHubLanguage("src/iface.ixx")).toBe("c");
+    expect(detectRefactorHubLanguage("include/impl.ipp")).toBe("c");
+    expect(detectRefactorHubLanguage("legacy/main.C")).toBe("c");
     expect(detectRefactorHubLanguage("src/index.tsx")).toBe("typescript");
     expect(detectRefactorHubLanguage("src/app.py")).toBe("python");
     expect(detectRefactorHubLanguage("stubs/api.pyi")).toBe("python");
@@ -447,5 +451,87 @@ describe("RefactorHubDialog", () => {
     fireEvent.click(diagRow!.querySelector("button")!);
     await screen.findByText(/Python diagnostics \(pyright 1\.1\.414\): 1 item\(s\)/);
     expect(screen.getByText(/Argument of type 'str'/)).toBeDefined();
+  });
+
+  it("supports legacy C89 and modern C++26 standard selection plus live C++ rename preview/apply/rollback", async () => {
+    const onCheckCppDiagnostics = vi.fn().mockResolvedValue({
+      available: true,
+      languageId: "c",
+      provider: "clang",
+      standard: "c89",
+      diagnostics: [],
+    });
+    const onPreviewCppRename = vi.fn().mockResolvedValue({
+      planId: "cpp-plan-1",
+      operation: "renameSymbol",
+      status: "PREVIEW",
+      summary: "Preview clangd rename to 'calculate' across 2 file(s)",
+      riskLevel: "MEDIUM",
+      evidence: "LANGUAGE_SERVER",
+      affectedFiles: ["include/math.hpp", "src/main.cpp"],
+      renderedDiff: "-int compute(int x);\n+int calculate(int x);\n",
+      diffTruncated: false,
+      warnings: [],
+    });
+    const onApplyCppPlan = vi.fn().mockResolvedValue({
+      status: "applied",
+      transactionId: "tx-cpp-1",
+      affectedFiles: ["include/math.hpp", "src/main.cpp"],
+    });
+    const onRollbackCppTransaction = vi.fn().mockResolvedValue({
+      status: "rolledBack",
+      transactionId: "tx-cpp-1",
+    });
+
+    render(
+      <RefactorHubDialog
+        {...makeProps({
+          activeFilePath: "include/math.hpp",
+          activeLanguage: "c",
+          c: {
+            previewAdvertised: false,
+            toolchainApproved: false,
+            fileIsCSource: false,
+            fileDirty: false,
+            canRenameAtCursor: false,
+            onRenameAtCursor: vi.fn(),
+            canUndoLastRename: false,
+            onUndoLastRename: vi.fn(),
+            canConfigureToolchain: false,
+            onConfigureToolchain: vi.fn(),
+            fileIsCOrCpp: true,
+            cursorLine: 2,
+            cursorColumn: 4,
+            onCheckCppDiagnostics,
+            onPreviewCppRename,
+            onApplyCppPlan,
+            onRollbackCppTransaction,
+          },
+        })}
+      />,
+    );
+
+    const stdSelect = screen.getByLabelText("C / C++ standard:") as HTMLSelectElement;
+    fireEvent.change(stdSelect, { target: { value: "c89" } });
+    const diagRow = screen.getByText("Check C / C++ Diagnostics (clang / clang++)").closest("li");
+    fireEvent.click(diagRow!.querySelector("button")!);
+    await screen.findByText(/C\/C\+\+ diagnostics \(clang -std=c89\): 0 item\(s\)/);
+    expect(onCheckCppDiagnostics).toHaveBeenCalledWith("c89");
+
+    fireEvent.change(stdSelect, { target: { value: "c++26" } });
+    const nameInput = screen.getByLabelText("New C/C++ symbol name:") as HTMLInputElement;
+    fireEvent.change(nameInput, { target: { value: "calculate" } });
+    const renameRow = screen.getByText("Rename C++ / Multi-Standard C Symbol (clangd)").closest("li");
+    fireEvent.click(renameRow!.querySelector("button")!);
+    await screen.findByText(/renameSymbol — PREVIEW/);
+    expect(onPreviewCppRename).toHaveBeenCalledWith("calculate", "c++26");
+
+    fireEvent.click(screen.getByRole("button", { name: "Apply C/C++ Plan" }));
+    await screen.findByText(/Applied \(applied\)/);
+    expect(onApplyCppPlan).toHaveBeenCalledWith("cpp-plan-1");
+
+    fireEvent.click(screen.getByRole("button", { name: "Undo / Rollback" }));
+    await screen.findByText(/Rolled back transaction tx-cpp-1/);
+    expect(onRollbackCppTransaction).toHaveBeenCalledWith("tx-cpp-1");
   });
 });

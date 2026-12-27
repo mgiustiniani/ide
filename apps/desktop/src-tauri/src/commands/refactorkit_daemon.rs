@@ -337,17 +337,46 @@ pub async fn get_refactorkit_python_capabilities<R: tauri::Runtime>(
 }
 
 #[tauri::command]
+pub async fn get_refactorkit_cpp_capabilities<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+) -> Result<Value, String> {
+    use tauri::Manager;
+    super::blocking::run(move || {
+        rust_python::get_cpp_capabilities(&app.state::<RefactorKitDaemonState>())
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn check_refactorkit_language_diagnostics<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     language_id: String,
     file: Option<String>,
+    standard: Option<String>,
 ) -> Result<Value, String> {
     use tauri::Manager;
     super::blocking::run(move || {
         rust_python::check_language_diagnostics(
             &language_id,
             file,
+            standard,
             &app.state::<RefactorKitDaemonState>(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn preview_refactorkit_cpp_format<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    request: rust_python::CppFormatPreviewRequest,
+) -> Result<Value, String> {
+    use tauri::Manager;
+    super::blocking::run(move || {
+        rust_python::preview_cpp_format(
+            request,
+            &app.state::<RefactorKitDaemonState>(),
+            &app.state::<RustPythonRefactoringState>(),
         )
     })
     .await

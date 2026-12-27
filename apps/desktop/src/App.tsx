@@ -6973,30 +6973,121 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
               ? kotlinDiagnosticStatus ?? "Actions below reflect current RefactorKit capabilities for this Kotlin file."
               : "Open a saved .kt file to review Kotlin refactoring actions.",
           }}
-          c={{
-            previewAdvertised: supportsSavedCRenamePreview(refactorKitStatus.capabilities),
-            toolchainApproved: savedC.approved,
-            fileIsCSource: Boolean(activeFilePath?.endsWith(".c")),
-            fileDirty: Boolean(activeFilePath && editorState.tabs.some((tab) => tab.filePath === activeFilePath && tab.isDirty)),
-            canRenameAtCursor: Boolean(
-              cRenameAvailable &&
-              activeFilePath?.endsWith(".c") &&
-              !libraryDocument &&
-              !javaWritesInProgress &&
-              activeCursorPosition,
-            ),
-            onRenameAtCursor: () => {
-              if (!activeFilePath) return;
-              const point = editorViewModel.cursorPosition(activeFilePath);
-              if (!point) return;
-              const source = captureSavedCCursor(editorStore, activeFilePath, point);
-              if (source) cRename.open(source);
-            },
-            canUndoLastRename: Boolean(cRename.canOpenUndo && !javaWritesInProgress),
-            onUndoLastRename: () => cRename.openUndo(),
-            canConfigureToolchain: supportsSavedCSymbolOperation(refactorKitStatus.capabilities, "search"),
-            onConfigureToolchain: showSavedCSearch,
-          }}
+          c={(() => {
+            const isCOrCpp = Boolean(
+              activeFilePath &&
+                (activeFilePath.endsWith(".C") ||
+                  /\.(?:c|h|cc|cpp|cxx|c\+\+|hh|hpp|hxx|h\+\+|ipp|tpp|ixx|cppm|ccm|cxxm)$/i.test(
+                    activeFilePath,
+                  )),
+            );
+            const activeTabDirty = Boolean(
+              activeFilePath &&
+                editorState.tabs.some((tab) => tab.filePath === activeFilePath && tab.isDirty),
+            );
+            const cursorLine = activeCursorPosition ? Math.max(0, activeCursorPosition.line - 1) : null;
+            const cursorColumn = activeCursorPosition ? Math.max(0, activeCursorPosition.column - 1) : null;
+            const captureCurrent = () => {
+              const snap = getWorkspaceContext();
+              return () => {
+                const now = getWorkspaceContext();
+                return now.workspaceId === snap.workspaceId && now.generation === snap.generation;
+              };
+            };
+            return {
+              previewAdvertised: supportsSavedCRenamePreview(refactorKitStatus.capabilities),
+              toolchainApproved: savedC.approved,
+              fileIsCSource: Boolean(activeFilePath?.endsWith(".c")),
+              fileDirty: activeTabDirty,
+              canRenameAtCursor: Boolean(
+                cRenameAvailable &&
+                  activeFilePath?.endsWith(".c") &&
+                  !libraryDocument &&
+                  !javaWritesInProgress &&
+                  activeCursorPosition,
+              ),
+              onRenameAtCursor: () => {
+                if (!activeFilePath) return;
+                const point = editorViewModel.cursorPosition(activeFilePath);
+                if (!point) return;
+                const source = captureSavedCCursor(editorStore, activeFilePath, point);
+                if (source) cRename.open(source);
+              },
+              canUndoLastRename: Boolean(cRename.canOpenUndo && !javaWritesInProgress),
+              onUndoLastRename: () => cRename.openUndo(),
+              canConfigureToolchain: supportsSavedCSymbolOperation(refactorKitStatus.capabilities, "search"),
+              onConfigureToolchain: showSavedCSearch,
+              fileIsCOrCpp: isCOrCpp,
+              cursorLine,
+              cursorColumn,
+              onInspectCppCapabilities: refactorKitAdapter.getCppLanguageCapabilities
+                ? () => refactorKitAdapter.getCppLanguageCapabilities!()
+                : undefined,
+              onCheckCppDiagnostics: refactorKitAdapter.checkLanguageDiagnostics
+                ? (standard) =>
+                    refactorKitAdapter.checkLanguageDiagnostics!(
+                      "cpp",
+                      isCOrCpp ? activeFilePath ?? undefined : undefined,
+                      standard,
+                    )
+                : undefined,
+              onPreviewCppFormat:
+                isCOrCpp && activeFilePath && !libraryDocument && !activeTabDirty && refactorKitAdapter.previewCppFormat
+                  ? (standard) => refactorKitAdapter.previewCppFormat!({ file: activeFilePath, standard })
+                  : undefined,
+              onPreviewCppRename:
+                isCOrCpp &&
+                activeFilePath &&
+                !libraryDocument &&
+                !activeTabDirty &&
+                cursorLine !== null &&
+                cursorColumn !== null &&
+                refactorKitAdapter.previewLanguageRename
+                  ? (newName, standard) =>
+                      refactorKitAdapter.previewLanguageRename!({
+                        languageId: "cpp",
+                        file: activeFilePath,
+                        line: cursorLine,
+                        character: cursorColumn,
+                        newName,
+                        standard,
+                      })
+                  : undefined,
+              onApplyCppPlan: refactorKitAdapter.applyLanguageRefactoringPlan
+                ? async (planId) => {
+                    const isCurrent = captureCurrent();
+                    const res = await refactorKitAdapter.applyLanguageRefactoringPlan!(planId);
+                    if (res.affectedFiles?.length) {
+                      await reconcileSavedRefactoring(
+                        res.affectedFiles.map((path) => ({
+                          path,
+                          change: "edit" as const,
+                          primary: path === activeFilePath,
+                        })),
+                        isCurrent,
+                      );
+                    }
+                    return res;
+                  }
+                : undefined,
+              onDiscardCppPlan: refactorKitAdapter.discardLanguageRefactoringPlan
+                ? (planId) => refactorKitAdapter.discardLanguageRefactoringPlan!(planId)
+                : undefined,
+              onRollbackCppTransaction: refactorKitAdapter.rollbackLanguageRefactoringTransaction
+                ? async (transactionId) => {
+                    const isCurrent = captureCurrent();
+                    const res = await refactorKitAdapter.rollbackLanguageRefactoringTransaction!(transactionId);
+                    if (activeFilePath) {
+                      await reconcileSavedRefactoring(
+                        [{ path: activeFilePath, change: "edit" as const, primary: true }],
+                        isCurrent,
+                      );
+                    }
+                    return res;
+                  }
+                : undefined,
+            };
+          })()}
           typescript={(() => {
             const isTsOrJs = Boolean(
               activeFilePath && /\.(?:ts|tsx|js|jsx|mjs|cjs)$/i.test(activeFilePath),

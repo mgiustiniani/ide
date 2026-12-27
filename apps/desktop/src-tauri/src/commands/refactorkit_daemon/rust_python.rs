@@ -53,12 +53,46 @@ pub struct RustFormatPreviewRequest {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct CppFormatPreviewRequest {
+    pub file: String,
+    #[serde(default)]
+    pub standard: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LanguageRenamePreviewRequest {
     pub language_id: String,
     pub file: String,
     pub line: u32,
     pub character: u32,
     pub new_name: String,
+    #[serde(default)]
+    pub standard: Option<String>,
+}
+
+fn validate_c_cpp_standard(standard: &str) -> Result<String, String> {
+    let normalized = standard.trim().to_ascii_lowercase();
+    const ALLOWED: &[&str] = &[
+        "c89", "c90", "iso9899:1990", "gnu89", "gnu90",
+        "c99", "iso9899:1999", "gnu99",
+        "c11", "iso9899:2011", "gnu11",
+        "c17", "c18", "iso9899:2017", "gnu17", "gnu18",
+        "c23", "c2x", "gnu23", "gnu2x",
+        "c++98", "gnu++98",
+        "c++03", "gnu++03",
+        "c++11", "gnu++11",
+        "c++14", "gnu++14",
+        "c++17", "gnu++17",
+        "c++20", "gnu++20",
+        "c++23", "gnu++23",
+        "c++26", "c++2c", "gnu++26", "gnu++2c",
+    ];
+    if ALLOWED.contains(&normalized.as_str()) {
+        Ok(normalized)
+    } else {
+        Err(format!("Unsupported C/C++ standard: {standard}"))
+    }
 }
 
 fn validate_identifier(name: &str) -> Result<String, String> {
@@ -157,14 +191,29 @@ pub fn get_python_capabilities(state: &RefactorKitDaemonState) -> Result<Value, 
     }))
 }
 
+pub fn get_cpp_capabilities(state: &RefactorKitDaemonState) -> Result<Value, String> {
+    let (_, _, raw) = call_daemon_json(state, "cpp.capabilities", json!({}), REQUEST_TIMEOUT)?;
+    Ok(json!({
+        "available": raw.get("available").and_then(Value::as_bool).unwrap_or(false),
+        "operations": raw.get("operations").cloned().unwrap_or_else(|| json!([])),
+        "standards": raw.get("standards").cloned().unwrap_or_else(|| json!({ "c": [], "cpp": [] })),
+        "extensions": raw.get("extensions").cloned().unwrap_or_else(|| json!({ "c": [], "cpp": [] })),
+        "toolchains": raw.get("toolchains").cloned().unwrap_or_else(|| json!({
+            "clang": null, "clangxx": null, "clangd": null, "clangFormat": null
+        })),
+    }))
+}
+
 pub fn check_language_diagnostics(
     language_id: &str,
     file: Option<String>,
+    standard: Option<String>,
     state: &RefactorKitDaemonState,
 ) -> Result<Value, String> {
     let method = match language_id {
         "rust" => "rust.diagnostics",
         "python" => "python.diagnostics",
+        "cpp" => "cpp.diagnostics",
         _ => return Err(format!("Unsupported language for diagnostics: {language_id}")),
     };
     let root = canonical_workspace()?;
@@ -173,7 +222,29 @@ pub fn check_language_diagnostics(
         let safe = safe_path(&raw_file, &root)?;
         params.insert("file".to_string(), Value::String(safe));
     }
+    if language_id == "cpp" {
+        if let Some(raw_std) = standard.filter(|s| !s.trim().is_empty()) {
+            params.insert("standard".to_string(), Value::String(validate_c_cpp_standard(&raw_std)?));
+        }
+    }
     let (_, _, raw) = call_daemon_json(state, method, Value::Object(params), LANGUAGE_OP_TIMEOUT)?;
+    Ok(raw)
+}
+
+pub fn preview_cpp_format(
+    request: CppFormatPreviewRequest,
+    state: &RefactorKitDaemonState,
+    lang_state: &RustPythonRefactoringState,
+) -> Result<Value, String> {
+    let root = canonical_workspace()?;
+    let safe = safe_path(&request.file, &root)?;
+    let mut params = json!({ "file": safe });
+    if let Some(raw_std) = request.standard.filter(|s| !s.trim().is_empty()) {
+        params["standard"] = Value::String(validate_c_cpp_standard(&raw_std)?);
+    }
+    let (workspace_id, canonical_root, raw) =
+        call_daemon_json(state, "cpp.format.preview", params, REQUEST_TIMEOUT)?;
+    retain_plan_if_present(lang_state, &raw, workspace_id, canonical_root)?;
     Ok(raw)
 }
 
@@ -202,17 +273,23 @@ pub fn preview_language_rename(
     let method = match request.language_id.as_str() {
         "rust" => "rust.rename.preview",
         "python" => "python.rename.preview",
+        "cpp" => "cpp.rename.preview",
         other => return Err(format!("Unsupported language for rename: {other}")),
     };
     let root = canonical_workspace()?;
     let safe = safe_path(&request.file, &root)?;
     let new_name = validate_identifier(&request.new_name)?;
-    let params = json!({
+    let mut params = json!({
         "file": safe,
         "line": request.line,
         "character": request.character,
         "newName": new_name,
     });
+    if request.language_id == "cpp" {
+        if let Some(raw_std) = request.standard.filter(|s| !s.trim().is_empty()) {
+            params["standard"] = Value::String(validate_c_cpp_standard(&raw_std)?);
+        }
+    }
     let (workspace_id, canonical_root, raw) =
         call_daemon_json(state, method, params, LANGUAGE_OP_TIMEOUT)?;
     retain_plan_if_present(lang_state, &raw, workspace_id, canonical_root)?;
@@ -336,7 +413,7 @@ fn retain_plan_if_present(
 
 #[cfg(test)]
 mod tests {
-    use super::validate_identifier;
+    use super::{validate_c_cpp_standard, validate_identifier};
 
     #[test]
     fn validates_rust_and_python_identifiers() {
@@ -346,5 +423,14 @@ mod tests {
         assert!(validate_identifier("2invalid").is_err());
         assert!(validate_identifier("bad-name").is_err());
         assert!(validate_identifier("a b").is_err());
+    }
+
+    #[test]
+    fn validates_legacy_and_modern_c_cpp_standards() {
+        for std in ["c89", "c99", "c11", "c17", "c23", "c++98", "c++03", "c++11", "c++17", "c++20", "c++23", "c++26"] {
+            assert_eq!(validate_c_cpp_standard(std).unwrap(), std);
+        }
+        assert!(validate_c_cpp_standard("c++999").is_err());
+        assert!(validate_c_cpp_standard("c17; rm -rf /").is_err());
     }
 }

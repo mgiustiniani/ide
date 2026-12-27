@@ -85,10 +85,12 @@ import type {
   TypeScriptRefactoringPreviewResult,
   RustLanguageCapabilities,
   PythonLanguageCapabilities,
+  CppLanguageCapabilities,
   LanguageDiagnosticsResult,
   LanguageRefactoringPreviewResult,
   LanguageRenamePreviewRequest,
   RustFormatPreviewRequest,
+  CppFormatPreviewRequest,
   LanguageRefactoringApplyResult,
   LanguageRefactoringRollbackResult,
   SavedCSymbolApproval,
@@ -3991,13 +3993,19 @@ export class TauriRefactorKitAdapter implements RefactorKitPort {
     return invokeTauri("get_refactorkit_python_capabilities");
   }
 
+  getCppLanguageCapabilities(): Promise<CppLanguageCapabilities> {
+    return invokeTauri("get_refactorkit_cpp_capabilities");
+  }
+
   checkLanguageDiagnostics(
-    languageId: "rust" | "python",
+    languageId: "rust" | "python" | "cpp",
     file?: string,
+    standard?: string,
   ): Promise<LanguageDiagnosticsResult> {
     return invokeTauri("check_refactorkit_language_diagnostics", {
       languageId,
       file: file ?? null,
+      standard: standard ?? null,
     });
   }
 
@@ -4005,6 +4013,12 @@ export class TauriRefactorKitAdapter implements RefactorKitPort {
     request: RustFormatPreviewRequest,
   ): Promise<LanguageRefactoringPreviewResult> {
     return invokeTauri("preview_refactorkit_rust_format", { request });
+  }
+
+  previewCppFormat(
+    request: CppFormatPreviewRequest,
+  ): Promise<LanguageRefactoringPreviewResult> {
+    return invokeTauri("preview_refactorkit_cpp_format", { request });
   }
 
   previewLanguageRename(

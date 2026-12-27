@@ -469,6 +469,25 @@ export interface PythonLanguageCapabilities {
   };
 }
 
+export interface CppLanguageCapabilities {
+  readonly available: boolean;
+  readonly operations: readonly string[];
+  readonly standards: {
+    readonly c: readonly string[];
+    readonly cpp: readonly string[];
+  };
+  readonly extensions: {
+    readonly c: readonly string[];
+    readonly cpp: readonly string[];
+  };
+  readonly toolchains: {
+    readonly clang: string | null;
+    readonly clangxx: string | null;
+    readonly clangd: string | null;
+    readonly clangFormat: string | null;
+  };
+}
+
 export interface LanguageDiagnosticItem {
   readonly message: string;
   readonly severity: string;
@@ -482,8 +501,9 @@ export interface LanguageDiagnosticItem {
 
 export interface LanguageDiagnosticsResult {
   readonly available: boolean;
-  readonly languageId: "rust" | "python";
+  readonly languageId: "rust" | "python" | "cpp" | "c";
   readonly provider: string;
+  readonly standard?: string | null;
   readonly pyrightVersion?: string | null;
   readonly diagnostics: readonly LanguageDiagnosticItem[];
 }
@@ -502,16 +522,22 @@ export interface LanguageRefactoringPreviewResult {
 }
 
 export interface LanguageRenamePreviewRequest {
-  readonly languageId: "rust" | "python";
+  readonly languageId: "rust" | "python" | "cpp";
   readonly file: string;
   readonly line: number;
   readonly character: number;
   readonly newName: string;
+  readonly standard?: string;
 }
 
 export interface RustFormatPreviewRequest {
   readonly file: string;
   readonly edition?: string;
+}
+
+export interface CppFormatPreviewRequest {
+  readonly file: string;
+  readonly standard?: string;
 }
 
 export interface LanguageRefactoringApplyResult {

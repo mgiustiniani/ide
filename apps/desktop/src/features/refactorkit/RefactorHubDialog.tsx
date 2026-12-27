@@ -1,5 +1,6 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 import type {
+  CppLanguageCapabilities,
   LanguageDiagnosticsResult,
   LanguageRefactoringApplyResult,
   LanguageRefactoringPreviewResult,
@@ -58,6 +59,16 @@ export interface RefactorHubProps {
     onUndoLastRename(): void;
     canConfigureToolchain: boolean;
     onConfigureToolchain(): void;
+    fileIsCOrCpp?: boolean;
+    cursorLine?: number | null;
+    cursorColumn?: number | null;
+    onInspectCppCapabilities?: () => Promise<CppLanguageCapabilities>;
+    onCheckCppDiagnostics?: (standard?: string) => Promise<LanguageDiagnosticsResult>;
+    onPreviewCppFormat?: (standard?: string) => Promise<LanguageRefactoringPreviewResult>;
+    onPreviewCppRename?: (newName: string, standard?: string) => Promise<LanguageRefactoringPreviewResult>;
+    onApplyCppPlan?: (planId: string) => Promise<LanguageRefactoringApplyResult>;
+    onDiscardCppPlan?: (planId: string) => Promise<void>;
+    onRollbackCppTransaction?: (transactionId: string) => Promise<LanguageRefactoringRollbackResult>;
   };
   typescript: {
     onOpenSymbolSearch(): void;
@@ -115,12 +126,23 @@ export function detectRefactorHubLanguage(filePath: string | null | undefined): 
   if (lower.endsWith(".java")) return "java";
   if (lower.endsWith(".kt") || lower.endsWith(".kts")) return "kotlin";
   if (
+    filePath.endsWith(".C") ||
     lower.endsWith(".c") ||
     lower.endsWith(".h") ||
     lower.endsWith(".cc") ||
     lower.endsWith(".cpp") ||
     lower.endsWith(".cxx") ||
-    lower.endsWith(".hpp")
+    lower.endsWith(".c++") ||
+    lower.endsWith(".hh") ||
+    lower.endsWith(".hpp") ||
+    lower.endsWith(".hxx") ||
+    lower.endsWith(".h++") ||
+    lower.endsWith(".ipp") ||
+    lower.endsWith(".tpp") ||
+    lower.endsWith(".ixx") ||
+    lower.endsWith(".cppm") ||
+    lower.endsWith(".ccm") ||
+    lower.endsWith(".cxxm")
   ) {
     return "c";
   }
@@ -201,8 +223,35 @@ export function RefactorHubDialog(props: RefactorHubProps) {
   const [pythonError, setPythonError] = useState<string | null>(null);
   const [pythonNotice, setPythonNotice] = useState<string | null>(null);
 
+  const [cppCaps, setCppCaps] = useState<CppLanguageCapabilities | null>(null);
+  const [cppCapsError, setCppCapsError] = useState<string | null>(null);
+  const [cppStandard, setCppStandard] = useState<string>("");
+  const [cppNewName, setCppNewName] = useState("");
+  const [cppBusy, setCppBusy] = useState(false);
+  const [cppPreview, setCppPreview] = useState<LanguageRefactoringPreviewResult | null>(null);
+  const [cppApplied, setCppApplied] = useState<LanguageRefactoringApplyResult | null>(null);
+  const [cppDiagnostics, setCppDiagnostics] = useState<LanguageDiagnosticsResult | null>(null);
+  const [cppError, setCppError] = useState<string | null>(null);
+  const [cppNotice, setCppNotice] = useState<string | null>(null);
+
   useEffect(() => {
     let cancelled = false;
+    if (activeLanguage === "c" && c.onInspectCppCapabilities) {
+      c.onInspectCppCapabilities()
+        .then((caps) => {
+          if (!cancelled) {
+            setCppCaps(caps);
+            setCppCapsError(null);
+          }
+        })
+        .catch((reason) => {
+          if (!cancelled) {
+            setCppCapsError(
+              reason instanceof Error ? reason.message.replace(/^\[tauri:[^\]]+\]\s*/, "") : "Could not inspect C/C++ capabilities.",
+            );
+          }
+        });
+    }
     if (activeLanguage === "rust" && rust?.onInspectCapabilities) {
       rust
         .onInspectCapabilities()
@@ -240,7 +289,7 @@ export function RefactorHubDialog(props: RefactorHubProps) {
     return () => {
       cancelled = true;
     };
-  }, [activeLanguage, rust?.onInspectCapabilities, python?.onInspectCapabilities]);
+  }, [activeLanguage, c.onInspectCppCapabilities, rust?.onInspectCapabilities, python?.onInspectCapabilities]);
 
   const formatBridgeError = (reason: unknown, fallback: string) =>
     reason instanceof Error ? reason.message.replace(/^\[tauri:[^\]]+\]\s*/, "") : fallback;
@@ -423,6 +472,106 @@ export function RefactorHubDialog(props: RefactorHubProps) {
       setPythonError(formatBridgeError(reason, "Could not roll back Python transaction."));
     } finally {
       setPythonBusy(false);
+    }
+  };
+
+  const selectedCppStandard = cppStandard.trim() || undefined;
+
+  const handleCppDiagnostics = async () => {
+    if (!c.onCheckCppDiagnostics) return;
+    setCppBusy(true);
+    setCppError(null);
+    setCppNotice(null);
+    try {
+      const res = await c.onCheckCppDiagnostics(selectedCppStandard);
+      setCppDiagnostics(res);
+    } catch (reason) {
+      setCppError(formatBridgeError(reason, "Could not run C/C++ compiler diagnostics."));
+    } finally {
+      setCppBusy(false);
+    }
+  };
+
+  const handleCppFormatPreview = async () => {
+    if (!c.onPreviewCppFormat) return;
+    setCppBusy(true);
+    setCppError(null);
+    setCppNotice(null);
+    setCppPreview(null);
+    setCppApplied(null);
+    try {
+      const plan = await c.onPreviewCppFormat(selectedCppStandard);
+      setCppPreview(plan);
+    } catch (reason) {
+      setCppError(formatBridgeError(reason, "Could not preview clang-format formatting."));
+    } finally {
+      setCppBusy(false);
+    }
+  };
+
+  const handleCppRenamePreview = async () => {
+    if (!c.onPreviewCppRename) return;
+    const trimmed = cppNewName.trim();
+    if (!isValidIdentifier(trimmed)) {
+      setCppError("Enter a valid C/C++ identifier (letters, digits, '_', not starting with a digit).");
+      return;
+    }
+    setCppBusy(true);
+    setCppError(null);
+    setCppNotice(null);
+    setCppPreview(null);
+    setCppApplied(null);
+    try {
+      const plan = await c.onPreviewCppRename(trimmed, selectedCppStandard);
+      setCppPreview(plan);
+    } catch (reason) {
+      setCppError(formatBridgeError(reason, "Could not preview C/C++ rename."));
+    } finally {
+      setCppBusy(false);
+    }
+  };
+
+  const handleCppApply = async () => {
+    if (!c.onApplyCppPlan || !cppPreview) return;
+    setCppBusy(true);
+    setCppError(null);
+    setCppNotice(null);
+    try {
+      const res = await c.onApplyCppPlan(cppPreview.planId);
+      setCppApplied(res);
+      setCppPreview(null);
+      setCppNotice(
+        `Applied (${res.status})${res.affectedFiles?.length ? `: ${res.affectedFiles.join(", ")}` : "."}`,
+      );
+    } catch (reason) {
+      setCppError(formatBridgeError(reason, "Could not apply C/C++ refactoring plan."));
+    } finally {
+      setCppBusy(false);
+    }
+  };
+
+  const handleCppDiscard = async () => {
+    if (!cppPreview) return;
+    const planId = cppPreview.planId;
+    setCppPreview(null);
+    setCppNotice("Preview discarded.");
+    if (c.onDiscardCppPlan) {
+      await c.onDiscardCppPlan(planId).catch(() => undefined);
+    }
+  };
+
+  const handleCppRollback = async () => {
+    if (!c.onRollbackCppTransaction || !cppApplied?.transactionId) return;
+    setCppBusy(true);
+    setCppError(null);
+    try {
+      const res = await c.onRollbackCppTransaction(cppApplied.transactionId);
+      setCppApplied(null);
+      setCppNotice(`Rolled back transaction ${res.transactionId} (${res.status}).`);
+    } catch (reason) {
+      setCppError(formatBridgeError(reason, "Could not roll back C/C++ transaction."));
+    } finally {
+      setCppBusy(false);
     }
   };
 
@@ -646,6 +795,189 @@ export function RefactorHubDialog(props: RefactorHubProps) {
               c.onConfigureToolchain();
             }}
           />
+          {cppCaps ? (
+            <li className="rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+              {cppCaps.available ? (
+                <span>
+                  Multi-standard Clang: <code>{cppCaps.toolchains.clangxx ?? cppCaps.toolchains.clang ?? "clang"}</code>
+                  {cppCaps.toolchains.clangd ? <> · <code>clangd</code></> : null}
+                  {cppCaps.toolchains.clangFormat ? <> · <code>clang-format</code></> : null}
+                </span>
+              ) : (
+                <span>No Clang C/C++ toolchain was detected by refactorkit-daemon.</span>
+              )}
+            </li>
+          ) : cppCapsError ? (
+            <li role="alert" className="rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-red-400">
+              {cppCapsError}
+            </li>
+          ) : null}
+          {c.onCheckCppDiagnostics || c.onPreviewCppRename || c.onPreviewCppFormat ? (
+            <li className="flex flex-wrap items-center gap-2 rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+              <label htmlFor={`${titleId}-cpp-standard`}>C / C++ standard:</label>
+              <select
+                id={`${titleId}-cpp-standard`}
+                value={cppStandard}
+                onChange={(event) => setCppStandard(event.target.value)}
+                className="rounded border border-[var(--border-default)] bg-[var(--surface-header)] px-2 py-1 text-xs text-[var(--text-primary)]"
+              >
+                <option value="">Auto (from file extension)</option>
+                <optgroup label="C (Legacy & Modern)">
+                  <option value="c89">C89 / ANSI C (c89)</option>
+                  <option value="c99">C99 (c99)</option>
+                  <option value="c11">C11 (c11)</option>
+                  <option value="c17">C17 / C18 (c17)</option>
+                  <option value="c23">C23 (c23)</option>
+                  <option value="gnu89">GNU89 (gnu89)</option>
+                  <option value="gnu99">GNU99 (gnu99)</option>
+                  <option value="gnu11">GNU11 (gnu11)</option>
+                  <option value="gnu17">GNU17 (gnu17)</option>
+                  <option value="gnu23">GNU23 (gnu23)</option>
+                </optgroup>
+                <optgroup label="C++ (Legacy & Modern)">
+                  <option value="c++98">C++98 (c++98)</option>
+                  <option value="c++03">C++03 (c++03)</option>
+                  <option value="c++11">C++11 (c++11)</option>
+                  <option value="c++14">C++14 (c++14)</option>
+                  <option value="c++17">C++17 (c++17)</option>
+                  <option value="c++20">C++20 (c++20)</option>
+                  <option value="c++23">C++23 (c++23)</option>
+                  <option value="c++26">C++26 (c++26)</option>
+                  <option value="gnu++98">GNU++98 (gnu++98)</option>
+                  <option value="gnu++17">GNU++17 (gnu++17)</option>
+                  <option value="gnu++20">GNU++20 (gnu++20)</option>
+                  <option value="gnu++23">GNU++23 (gnu++23)</option>
+                  <option value="gnu++26">GNU++26 (gnu++26)</option>
+                </optgroup>
+              </select>
+            </li>
+          ) : null}
+          {c.onPreviewCppRename ? (
+            <>
+              <ActionRow
+                id="hub-cpp-rename"
+                label={cppBusy ? "Running C/C++ Refactoring…" : "Rename C++ / Multi-Standard C Symbol (clangd)"}
+                detail={
+                  !c.fileIsCOrCpp
+                    ? "Open a saved C or C++ file (.c, .h, .cpp, .hpp, .cc, .cxx, .cppm, .ixx) and place the cursor on a symbol."
+                    : c.fileDirty
+                      ? "Save the active C/C++ file before previewing a rename."
+                      : c.cursorLine == null || c.cursorColumn == null
+                        ? "Place the cursor on a symbol in the editor."
+                        : `Preview clangd rename at Ln ${c.cursorLine + 1}, Col ${c.cursorColumn + 1} (${selectedCppStandard ?? "auto standard"}; WAL + staged clang/clang++ gate on Apply).`
+                }
+                available={Boolean(c.fileIsCOrCpp && !c.fileDirty && c.cursorLine != null && c.cursorColumn != null && !cppBusy)}
+                onRun={() => {
+                  void handleCppRenamePreview();
+                }}
+              />
+              {c.fileIsCOrCpp ? (
+                <li className="flex flex-wrap items-center gap-2 rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+                  <label htmlFor={`${titleId}-cpp-new-name`}>New C/C++ symbol name:</label>
+                  <input
+                    id={`${titleId}-cpp-new-name`}
+                    type="text"
+                    value={cppNewName}
+                    onChange={(event) => setCppNewName(event.target.value)}
+                    placeholder="new_identifier"
+                    className="min-w-0 flex-1 rounded border border-[var(--border-default)] bg-[var(--surface-header)] px-2 py-1 font-mono text-xs text-[var(--text-primary)]"
+                  />
+                </li>
+              ) : null}
+            </>
+          ) : null}
+          {c.onPreviewCppFormat ? (
+            <ActionRow
+              id="hub-cpp-format"
+              label="Format C / C++ File (clang-format preview)"
+              detail={
+                !c.fileIsCOrCpp
+                  ? "Open a saved C or C++ file to preview clang-format."
+                  : c.fileDirty
+                    ? "Save the active C/C++ file before formatting."
+                    : "Preview clang-format changes (respects .clang-format) before applying via WAL."
+              }
+              available={Boolean(c.fileIsCOrCpp && !c.fileDirty && !cppBusy)}
+              onRun={() => {
+                void handleCppFormatPreview();
+              }}
+            />
+          ) : null}
+          {c.onCheckCppDiagnostics ? (
+            <ActionRow
+              id="hub-cpp-diagnostics"
+              label="Check C / C++ Diagnostics (clang / clang++)"
+              detail={`Compile-check using ${selectedCppStandard ?? "auto-detected standard"} (supports C89..C23 and C++98..C++26).`}
+              available={!cppBusy}
+              onRun={() => {
+                void handleCppDiagnostics();
+              }}
+            />
+          ) : null}
+          {cppError ? (
+            <li role="alert" className="rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-red-400">
+              {cppError}
+            </li>
+          ) : null}
+          {cppNotice ? (
+            <li className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-primary)]">
+              <span>{cppNotice}</span>
+              {cppApplied?.transactionId && c.onRollbackCppTransaction ? (
+                <Button type="button" size="sm" variant="secondary" disabled={cppBusy} onClick={() => { void handleCppRollback(); }}>
+                  Undo / Rollback
+                </Button>
+              ) : null}
+            </li>
+          ) : null}
+          {cppPreview ? (
+            <li className="space-y-2 rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-primary)]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-medium">{cppPreview.operation} — {cppPreview.status}</span>
+                <span className="rounded border border-[var(--border-default)] px-1.5 py-0.5 text-[10px] uppercase text-[var(--text-secondary)]">
+                  {cppPreview.riskLevel} · {cppPreview.evidence}
+                </span>
+              </div>
+              <p className="text-[var(--text-secondary)]">{cppPreview.summary}</p>
+              {cppPreview.affectedFiles.length > 0 ? (
+                <p className="text-[var(--text-secondary)]">
+                  Affected files: {cppPreview.affectedFiles.join(", ")}
+                </p>
+              ) : null}
+              {cppPreview.renderedDiff ? (
+                <pre className="max-h-48 overflow-auto rounded border border-[var(--border-default)] bg-[var(--surface-header)] p-2 font-mono text-[11px] leading-snug text-[var(--text-primary)]">
+                  {cppPreview.renderedDiff}
+                </pre>
+              ) : null}
+              <div className="flex items-center justify-end gap-2 border-t border-[var(--border-default)] pt-2">
+                <Button type="button" size="sm" variant="secondary" disabled={cppBusy} onClick={() => { void handleCppDiscard(); }}>
+                  Discard
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="primary"
+                  disabled={cppBusy || cppPreview.affectedFiles.length === 0 || !c.onApplyCppPlan}
+                  onClick={() => {
+                    void handleCppApply();
+                  }}
+                >
+                  Apply C/C++ Plan
+                </Button>
+              </div>
+            </li>
+          ) : null}
+          {cppDiagnostics ? (
+            <li className="space-y-1 rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-primary)]">
+              <p className="font-medium">
+                C/C++ diagnostics ({cppDiagnostics.provider}{cppDiagnostics.standard ? ` -std=${cppDiagnostics.standard}` : ""}): {cppDiagnostics.diagnostics.length} item(s)
+              </p>
+              {cppDiagnostics.diagnostics.slice(0, 20).map((d, idx) => (
+                <p key={idx} className="font-mono text-[11px] text-[var(--text-secondary)]">
+                  [{d.severity}] {d.file ? `${d.file}:${(d.line ?? 0) + 1}:${(d.character ?? 0) + 1} ` : ""}{d.message}
+                </p>
+              ))}
+            </li>
+          ) : null}
         </ul>
       ),
     },
