@@ -51,7 +51,11 @@ export type IconType =
   | "gradle"
   | "compass"
   | "play"
-  | "layers";
+  | "layers"
+  | "python"
+  | "c"
+  | "cpp"
+  | "go";
 
 export interface IconProps {
   /** Which icon to render. */
@@ -609,6 +613,38 @@ export function Icon({ type, className, style, size = 16 }: IconProps): JSX.Elem
         <svg {...svgProps}>
           <rect x="1.5" y="1.5" width="13" height="13" rx="3" opacity="0.18" />
           <text x="8" y="11" textAnchor="middle" fontSize="8" fontWeight="700" fontFamily="ui-monospace, monospace">G</text>
+        </svg>
+      );
+
+    case "python":
+      return (
+        <svg {...svgProps}>
+          <rect x="1.5" y="1.5" width="13" height="13" rx="3" opacity="0.18" />
+          <text x="8" y="10.7" textAnchor="middle" fontSize="6.8" fontWeight="700" fontFamily="ui-monospace, monospace">PY</text>
+        </svg>
+      );
+
+    case "c":
+      return (
+        <svg {...svgProps}>
+          <rect x="1.5" y="1.5" width="13" height="13" rx="3" opacity="0.18" />
+          <text x="8" y="11" textAnchor="middle" fontSize="8" fontWeight="700" fontFamily="ui-monospace, monospace">C</text>
+        </svg>
+      );
+
+    case "cpp":
+      return (
+        <svg {...svgProps}>
+          <rect x="1.5" y="1.5" width="13" height="13" rx="3" opacity="0.18" />
+          <text x="8" y="10.5" textAnchor="middle" fontSize="5.8" fontWeight="700" fontFamily="ui-monospace, monospace">C++</text>
+        </svg>
+      );
+
+    case "go":
+      return (
+        <svg {...svgProps}>
+          <rect x="1.5" y="1.5" width="13" height="13" rx="3" opacity="0.18" />
+          <text x="8" y="10.7" textAnchor="middle" fontSize="6.8" fontWeight="700" fontFamily="ui-monospace, monospace">GO</text>
         </svg>
       );
 

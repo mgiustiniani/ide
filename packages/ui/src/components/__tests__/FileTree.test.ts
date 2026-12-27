@@ -377,12 +377,42 @@ describe("FileTree", () => {
     );
 
     await userEvent.pointer({ target: screen.getByText("Main.java"), keys: "[MouseRight]" });
-    expect(screen.queryByRole("menu")).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Paste Java Class from Clipboard" })).toBeNull();
+    expect(screen.getByRole("menuitem", { name: "Open" })).toBeDefined();
     await userEvent.pointer({ target: screen.getByText("src"), keys: "[MouseRight]" });
     await userEvent.click(
       screen.getByRole("menuitem", { name: "Paste Java Class from Clipboard" }),
     );
     expect(onPasteJavaClass).toHaveBeenCalledWith(directory);
+  });
+
+  it("opens Refactor… from a file context menu and renders python/c/cpp/go icons", async () => {
+    const onRefactorFile = vi.fn();
+    const pyFile = nodeAt("app.py", "file", "app.py");
+    render(
+      React.createElement(FileTree, {
+        nodes: [
+          pyFile,
+          nodeAt("main.c", "file", "main.c"),
+          nodeAt("util.cpp", "file", "util.cpp"),
+          nodeAt("server.go", "file", "server.go"),
+        ],
+        expandedPaths,
+        selectedFilePath: null,
+        onSelect: vi.fn(),
+        onToggle: vi.fn(),
+        onRefactorFile,
+      }),
+    );
+
+    expect(screen.getByText("app.py").closest('[role="treeitem"]')?.querySelector('[data-icon-type="python"]')).not.toBeNull();
+    expect(screen.getByText("main.c").closest('[role="treeitem"]')?.querySelector('[data-icon-type="c"]')).not.toBeNull();
+    expect(screen.getByText("util.cpp").closest('[role="treeitem"]')?.querySelector('[data-icon-type="cpp"]')).not.toBeNull();
+    expect(screen.getByText("server.go").closest('[role="treeitem"]')?.querySelector('[data-icon-type="go"]')).not.toBeNull();
+
+    await userEvent.pointer({ target: screen.getByText("app.py"), keys: "[MouseRight]" });
+    await userEvent.click(screen.getByRole("menuitem", { name: "Refactor…" }));
+    expect(onRefactorFile).toHaveBeenCalledWith(pyFile);
   });
 
   it("creates and opens a new file from the selected directory context menu", async () => {

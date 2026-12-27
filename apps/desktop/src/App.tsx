@@ -5854,6 +5854,11 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
         openCommands={() => setCommandPaletteOpen(true)}
         history={documentNavigation}
         openRefactoring={libraryDocument ? undefined : () => setRefactorHubOpen(true)}
+        openGit={() => { revealWorkbenchPanel("leftSidebar"); setActiveActivity("git-source-control"); }}
+        openStructure={() => { revealWorkbenchPanel("leftSidebar"); setActiveActivity("structure"); }}
+        openExecution={() => { revealWorkbenchPanel("leftSidebar"); setActiveActivity("java-execution"); }}
+        onToggleLeftSidebar={shell.toggleLeftSidebar}
+        onToggleBottomPanel={shell.toggleBottomPanel}
       />
       <div className="min-h-0 flex-1">
         <DesktopWorkbenchLayout
@@ -6004,6 +6009,11 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                 onDirectoryRevealed={clearDirectoryReveal}
                 onSelectDirectory={refactorKitImport.selectDirectory}
                 onFocusDirectory={refactorKitImport.focusDirectory}
+                onRefactorFile={(node) => {
+                  retireKotlinNavigation();
+                  void desktopEditorController.selectTreeFile(node);
+                  setRefactorHubOpen(true);
+                }}
                 onPasteJavaClass={(node) => {
                   void refactorKitImport.previewFromClipboard(node);
                 }}

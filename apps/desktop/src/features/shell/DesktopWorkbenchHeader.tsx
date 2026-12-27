@@ -16,6 +16,11 @@ interface Props {
   openSearch(): void;
   openCommands(): void;
   openRefactoring?: () => void;
+  openGit?: () => void;
+  openStructure?: () => void;
+  openExecution?: () => void;
+  onToggleLeftSidebar?: () => void;
+  onToggleBottomPanel?: () => void;
   history: {
     canGoBack: boolean;
     canGoForward: boolean;
@@ -82,6 +87,39 @@ export function DesktopWorkbenchHeader(props: Props) {
               <span className="inline-flex items-center gap-1.5"><Icon type="wrench" size={13} />Refactor</span>
             </Button>
           )}
+          {props.openGit && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              title="Open Git Source Control"
+              onClick={props.openGit}
+            >
+              <span className="inline-flex items-center gap-1.5"><Icon type="git-branch" size={13} />Git</span>
+            </Button>
+          )}
+          {props.openStructure && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              title="Open Document Structure"
+              onClick={props.openStructure}
+            >
+              <span className="inline-flex items-center gap-1.5"><Icon type="layers" size={13} />Structure</span>
+            </Button>
+          )}
+          {props.openExecution && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              title="Open Run / Test / Debug panel"
+              onClick={props.openExecution}
+            >
+              <span className="inline-flex items-center gap-1.5"><Icon type="play" size={13} />Run</span>
+            </Button>
+          )}
           <Button
             type="button"
             variant="ghost"
@@ -109,6 +147,23 @@ export function DesktopWorkbenchHeader(props: Props) {
           {...shortcut("workbench.commands", "Search commands")}>
           <span className="inline-flex items-center gap-1.5"><Icon type="command" size={13} />Commands</span>
         </Button>
+        {(props.onToggleLeftSidebar || props.onToggleBottomPanel) && (
+          <>
+            <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-[var(--border-default)]" />
+            {props.onToggleLeftSidebar && (
+              <Button type="button" variant="ghost" size="sm" aria-label="Toggle Left Sidebar"
+                title="Toggle Left Sidebar" onClick={props.onToggleLeftSidebar}>
+                <Icon type="sidebar" size={14} />
+              </Button>
+            )}
+            {props.onToggleBottomPanel && (
+              <Button type="button" variant="ghost" size="sm" aria-label="Toggle Bottom Panel"
+                title="Toggle Terminal / Bottom Panel" onClick={props.onToggleBottomPanel}>
+                <Icon type="terminal" size={14} />
+              </Button>
+            )}
+          </>
+        )}
         <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-[var(--border-default)]" />
         <Button type="button" variant="ghost" size="sm" onClick={props.openSettings}
           {...shortcut("workbench.settings", "Settings")}>

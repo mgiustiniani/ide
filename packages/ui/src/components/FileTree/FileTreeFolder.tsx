@@ -42,6 +42,11 @@ export interface FileTreeFolderProps {
     row: HTMLElement,
     point?: { x: number; y: number },
   ) => void;
+  onOpenFileMenu?: (
+    node: FileNode,
+    row: HTMLElement,
+    point?: { x: number; y: number },
+  ) => void;
 }
 
 const semanticStyles = {
@@ -78,6 +83,7 @@ export function FileTreeFolder({
   onSelectDirectory,
   onFocusDirectory,
   onOpenDirectoryMenu,
+  onOpenFileMenu,
 }: FileTreeFolderProps): JSX.Element {
   const presentation = presentJavaPackageFolder(node, isJavaPackageContext);
   const realNode = presentation.node;
@@ -199,6 +205,7 @@ export function FileTreeFolder({
                   onSelectDirectory={onSelectDirectory}
                   onFocusDirectory={onFocusDirectory}
                   onOpenDirectoryMenu={onOpenDirectoryMenu}
+                  onOpenFileMenu={onOpenFileMenu}
                 />
               ) : (
                 <FileTreeItem
@@ -207,6 +214,7 @@ export function FileTreeFolder({
                   depth={depth + 1}
                   isActive={selectedFilePath === child.path}
                   onSelect={onSelect}
+                  onOpenFileMenu={onOpenFileMenu}
                 />
               ),
             )}
