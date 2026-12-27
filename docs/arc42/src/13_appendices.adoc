@@ -39,6 +39,10 @@ architecture documentation.
 |Appendix G
 |link:../../runbooks/self-upgrade.md[Self-Upgrade Release Pipeline Runbook]
 |Linux AppImage channel manifest staging, optional PKI signing, S3 upload, and verified `--replace-appimage` updates.
+
+|Appendix H
+|link:../../runbooks/dev-environment-setup.md[Development Environment & Toolchain Bootstrap Runbook]
+|Complete OS, build, packaging, and ADR 0009 multi-language toolchain dependencies for reinstalling a dev workstation.
 |===
 
 === Legacy Navigation Stubs
