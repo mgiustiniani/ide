@@ -7325,6 +7325,110 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                 : undefined,
             };
           })()}
+          managedLanguages={(() => {
+            const activeTabDirty = Boolean(
+              activeFilePath &&
+                editorState.tabs.some((tab) => tab.filePath === activeFilePath && tab.isDirty),
+            );
+            const cursorLine = activeCursorPosition ? Math.max(0, activeCursorPosition.line - 1) : null;
+            const cursorColumn = activeCursorPosition ? Math.max(0, activeCursorPosition.column - 1) : null;
+            const captureCurrent = () => {
+              const snap = getWorkspaceContext();
+              return () => {
+                const now = getWorkspaceContext();
+                return now.workspaceId === snap.workspaceId && now.generation === snap.generation;
+              };
+            };
+            const makeBridge = (
+              langId: "go" | "scala" | "objc" | "swift" | "groovy" | "csharp" | "clojure",
+              pattern: RegExp,
+              supportsFormat: boolean,
+              supportsRename: boolean,
+            ) => {
+              const matches = Boolean(activeFilePath && pattern.test(activeFilePath));
+              return {
+                fileMatchesLanguage: matches,
+                fileDirty: activeTabDirty,
+                cursorLine,
+                cursorColumn,
+                onInspectCapabilities: refactorKitAdapter.getLanguageCapabilities
+                  ? () => refactorKitAdapter.getLanguageCapabilities!(langId)
+                  : undefined,
+                onCheckDiagnostics: refactorKitAdapter.checkLanguageDiagnostics
+                  ? () => refactorKitAdapter.checkLanguageDiagnostics!(langId, matches ? activeFilePath ?? undefined : undefined)
+                  : undefined,
+                onPreviewFormat:
+                  supportsFormat &&
+                  matches &&
+                  activeFilePath &&
+                  !libraryDocument &&
+                  !activeTabDirty &&
+                  refactorKitAdapter.previewLanguageFormat
+                    ? () => refactorKitAdapter.previewLanguageFormat!({ languageId: langId, file: activeFilePath })
+                    : undefined,
+                onPreviewRename:
+                  supportsRename &&
+                  matches &&
+                  activeFilePath &&
+                  !libraryDocument &&
+                  !activeTabDirty &&
+                  cursorLine !== null &&
+                  cursorColumn !== null &&
+                  refactorKitAdapter.previewLanguageRename
+                    ? (newName: string) =>
+                        refactorKitAdapter.previewLanguageRename!({
+                          languageId: langId,
+                          file: activeFilePath,
+                          line: cursorLine,
+                          character: cursorColumn,
+                          newName,
+                        })
+                    : undefined,
+                onApplyPlan: refactorKitAdapter.applyLanguageRefactoringPlan
+                  ? async (planId: string) => {
+                      const isCurrent = captureCurrent();
+                      const res = await refactorKitAdapter.applyLanguageRefactoringPlan!(planId);
+                      if (res.affectedFiles?.length) {
+                        await reconcileSavedRefactoring(
+                          res.affectedFiles.map((path) => ({
+                            path,
+                            change: "edit" as const,
+                            primary: path === activeFilePath,
+                          })),
+                          isCurrent,
+                        );
+                      }
+                      return res;
+                    }
+                  : undefined,
+                onDiscardPlan: refactorKitAdapter.discardLanguageRefactoringPlan
+                  ? (planId: string) => refactorKitAdapter.discardLanguageRefactoringPlan!(planId)
+                  : undefined,
+                onRollbackTransaction: refactorKitAdapter.rollbackLanguageRefactoringTransaction
+                  ? async (transactionId: string) => {
+                      const isCurrent = captureCurrent();
+                      const res = await refactorKitAdapter.rollbackLanguageRefactoringTransaction!(transactionId);
+                      if (activeFilePath) {
+                        await reconcileSavedRefactoring(
+                          [{ path: activeFilePath, change: "edit" as const, primary: true }],
+                          isCurrent,
+                        );
+                      }
+                      return res;
+                    }
+                  : undefined,
+              };
+            };
+            return {
+              go: makeBridge("go", /\.go$/i, true, true),
+              scala: makeBridge("scala", /\.(?:scala|sc)$/i, false, true),
+              objc: makeBridge("objc", /\.(?:m|mm)$/i, true, true),
+              swift: makeBridge("swift", /\.swift$/i, false, true),
+              groovy: makeBridge("groovy", /\.(?:groovy|gradle)$/i, false, false),
+              csharp: makeBridge("csharp", /\.(?:cs|csx)$/i, false, true),
+              clojure: makeBridge("clojure", /\.(?:clj|cljs|cljc|edn)$/i, false, true),
+            };
+          })()}
           onOpenSettings={handleOpenSettings}
           onOpenCommandPalette={() => setCommandPaletteOpen(true)}
           onClose={() => setRefactorHubOpen(false)}

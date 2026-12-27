@@ -534,4 +534,122 @@ describe("RefactorHubDialog", () => {
     await screen.findByText(/Rolled back transaction tx-cpp-1/);
     expect(onRollbackCppTransaction).toHaveBeenCalledWith("tx-cpp-1");
   });
+
+  it("detects and runs live multi-language Go, Clojure, and Groovy RefactorHub sections", async () => {
+    expect(detectRefactorHubLanguage("pkg/math.go")).toBe("go");
+    expect(detectRefactorHubLanguage("src/Main.scala")).toBe("scala");
+    expect(detectRefactorHubLanguage("src/Bridge.mm")).toBe("objc");
+    expect(detectRefactorHubLanguage("Sources/App.swift")).toBe("swift");
+    expect(detectRefactorHubLanguage("src/App.groovy")).toBe("groovy");
+    expect(detectRefactorHubLanguage("src/Service.cs")).toBe("csharp");
+    expect(detectRefactorHubLanguage("src/core.cljc")).toBe("clojure");
+
+    const onInspectCapabilities = vi.fn().mockResolvedValue({
+      available: true,
+      operations: ["go.diagnostics", "go.format.preview", "go.rename.preview"],
+      toolchains: { go: "go1.27.5", gopls: "v0.25.0" },
+    });
+    const onPreviewRename = vi.fn().mockResolvedValue({
+      planId: "go-plan-1",
+      operation: "renameSymbol",
+      status: "PREVIEW",
+      summary: "Preview gopls rename to 'Compute' across 2 file(s)",
+      riskLevel: "MEDIUM",
+      evidence: "LANGUAGE_SERVER",
+      affectedFiles: ["math.go", "main.go"],
+      renderedDiff: "-func Add()\n+func Compute()\n",
+      diffTruncated: false,
+      warnings: [],
+    });
+    const onApplyPlan = vi.fn().mockResolvedValue({
+      status: "applied",
+      transactionId: "tx-go-1",
+      affectedFiles: ["math.go", "main.go"],
+    });
+    const onRollbackTransaction = vi.fn().mockResolvedValue({
+      status: "rolledBack",
+      transactionId: "tx-go-1",
+    });
+
+    const { rerender } = render(
+      <RefactorHubDialog
+        {...makeProps({
+          activeFilePath: "math.go",
+          activeLanguage: "go",
+          managedLanguages: {
+            go: {
+              fileMatchesLanguage: true,
+              fileDirty: false,
+              cursorLine: 2,
+              cursorColumn: 5,
+              onInspectCapabilities,
+              onCheckDiagnostics: vi.fn().mockResolvedValue({
+                available: true,
+                languageId: "go",
+                provider: "go-vet",
+                diagnostics: [],
+              }),
+              onPreviewFormat: vi.fn(),
+              onPreviewRename,
+              onApplyPlan,
+              onRollbackTransaction,
+            },
+          },
+        })}
+      />,
+    );
+
+    const headings = screen.getAllByRole("heading", { level: 3 });
+    expect(headings[0]?.textContent).toContain("Go");
+    expect(headings[0]?.textContent).toContain("Active file");
+    await screen.findByText(/Go toolchain ready \(go: go1\.27\.5 · gopls: v0\.25\.0\)/);
+
+    const goNameInput = screen.getByLabelText("New Go symbol name:") as HTMLInputElement;
+    fireEvent.change(goNameInput, { target: { value: "Compute" } });
+    const goRenameRow = screen.getByText("Rename Go Symbol (gopls)").closest("li");
+    fireEvent.click(goRenameRow!.querySelector("button")!);
+    await screen.findByText(/renameSymbol — PREVIEW/);
+    expect(onPreviewRename).toHaveBeenCalledWith("Compute");
+
+    fireEvent.click(screen.getByRole("button", { name: "Apply Go Plan" }));
+    await screen.findByText(/Applied \(applied\)/);
+    fireEvent.click(screen.getByRole("button", { name: "Undo / Rollback" }));
+    await screen.findByText(/Rolled back transaction tx-go-1/);
+
+    const onCljRename = vi.fn().mockResolvedValue({
+      planId: "clj-plan-1",
+      operation: "renameSymbol",
+      status: "PREVIEW",
+      summary: "Preview clojure-lsp rename",
+      riskLevel: "MEDIUM",
+      evidence: "LANGUAGE_SERVER",
+      affectedFiles: ["core.cljc"],
+      renderedDiff: "",
+      diffTruncated: false,
+      warnings: [],
+    });
+    rerender(
+      <RefactorHubDialog
+        {...makeProps({
+          activeFilePath: "core.cljc",
+          activeLanguage: "clojure",
+          managedLanguages: {
+            clojure: {
+              fileMatchesLanguage: true,
+              fileDirty: false,
+              cursorLine: 1,
+              cursorColumn: 6,
+              onPreviewRename: onCljRename,
+            },
+          },
+        })}
+      />,
+    );
+    const cljInput = screen.getByLabelText("New Clojure symbol name:") as HTMLInputElement;
+    fireEvent.change(cljInput, { target: { value: "compute-total!" } });
+    const cljRow = screen.getByText("Rename Clojure Symbol (clojure-lsp)").closest("li");
+    fireEvent.click(cljRow!.querySelector("button")!);
+    await screen.findByText(/renameSymbol — PREVIEW/);
+    expect(onCljRename).toHaveBeenCalledWith("compute-total!");
+  });
 });

@@ -39,7 +39,10 @@ import type {
   RustLanguageCapabilities,
   PythonLanguageCapabilities,
   CppLanguageCapabilities,
+  GenericLanguageCapabilities,
+  ManagedRefactorLanguageId,
   LanguageDiagnosticsResult,
+  LanguageFormatPreviewRequest,
   LanguageRefactoringPreviewResult,
   LanguageRenamePreviewRequest,
   RustFormatPreviewRequest,
@@ -78,8 +81,11 @@ export interface RefactorKitPort {
   getRustLanguageCapabilities?(): Promise<RustLanguageCapabilities>;
   getPythonLanguageCapabilities?(): Promise<PythonLanguageCapabilities>;
   getCppLanguageCapabilities?(): Promise<CppLanguageCapabilities>;
+  getLanguageCapabilities?(
+    languageId: ManagedRefactorLanguageId,
+  ): Promise<GenericLanguageCapabilities>;
   checkLanguageDiagnostics?(
-    languageId: "rust" | "python" | "cpp",
+    languageId: ManagedRefactorLanguageId,
     file?: string,
     standard?: string,
   ): Promise<LanguageDiagnosticsResult>;
@@ -88,6 +94,9 @@ export interface RefactorKitPort {
   ): Promise<LanguageRefactoringPreviewResult>;
   previewCppFormat?(
     request: CppFormatPreviewRequest,
+  ): Promise<LanguageRefactoringPreviewResult>;
+  previewLanguageFormat?(
+    request: LanguageFormatPreviewRequest,
   ): Promise<LanguageRefactoringPreviewResult>;
   previewLanguageRename?(
     request: LanguageRenamePreviewRequest,

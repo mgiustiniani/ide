@@ -1,0 +1,193 @@
+//! Thin Tauri inbound command wrappers for TypeScript refactoring previews
+//! and managed multi-language RefactorKit daemon operations (Rust, Python,
+//! C/C++, Go, Scala, Objective-C/C++, Swift, Groovy, C#, Clojure).
+
+use serde_json::Value;
+use tauri::{Manager, State};
+
+use super::rust_python::{self, RustPythonRefactoringState};
+use super::saved_snapshot_semantic::{self, SavedSnapshotSemanticError, SavedSnapshotSemanticState};
+use super::RefactorKitDaemonState;
+
+#[tauri::command]
+pub fn list_refactorkit_typescript_refactorings(
+    language_id: String,
+    state: State<'_, SavedSnapshotSemanticState>,
+) -> Result<Value, SavedSnapshotSemanticError> {
+    saved_snapshot_semantic::list_refactorings(&language_id, &state)
+}
+
+#[tauri::command]
+pub fn preview_refactorkit_typescript_refactoring(
+    request: saved_snapshot_semantic::TypeScriptRefactoringPreviewRequest,
+    state: State<'_, SavedSnapshotSemanticState>,
+) -> Result<Value, SavedSnapshotSemanticError> {
+    saved_snapshot_semantic::preview_typescript_refactoring(request, &state)
+}
+
+#[tauri::command]
+pub async fn get_refactorkit_rust_capabilities<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+) -> Result<Value, String> {
+    crate::commands::blocking::run(move || {
+        rust_python::get_rust_capabilities(&app.state::<RefactorKitDaemonState>())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn get_refactorkit_python_capabilities<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+) -> Result<Value, String> {
+    crate::commands::blocking::run(move || {
+        rust_python::get_python_capabilities(&app.state::<RefactorKitDaemonState>())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn get_refactorkit_cpp_capabilities<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+) -> Result<Value, String> {
+    crate::commands::blocking::run(move || {
+        rust_python::get_cpp_capabilities(&app.state::<RefactorKitDaemonState>())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn get_refactorkit_language_capabilities<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    language_id: String,
+) -> Result<Value, String> {
+    crate::commands::blocking::run(move || {
+        rust_python::get_language_capabilities(
+            &language_id,
+            &app.state::<RefactorKitDaemonState>(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn check_refactorkit_language_diagnostics<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    language_id: String,
+    file: Option<String>,
+    standard: Option<String>,
+) -> Result<Value, String> {
+    crate::commands::blocking::run(move || {
+        rust_python::check_language_diagnostics(
+            &language_id,
+            file,
+            standard,
+            &app.state::<RefactorKitDaemonState>(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn preview_refactorkit_cpp_format<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    request: rust_python::CppFormatPreviewRequest,
+) -> Result<Value, String> {
+    crate::commands::blocking::run(move || {
+        rust_python::preview_cpp_format(
+            request,
+            &app.state::<RefactorKitDaemonState>(),
+            &app.state::<RustPythonRefactoringState>(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn preview_refactorkit_language_format<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    request: rust_python::LanguageFormatPreviewRequest,
+) -> Result<Value, String> {
+    crate::commands::blocking::run(move || {
+        rust_python::preview_language_format(
+            request,
+            &app.state::<RefactorKitDaemonState>(),
+            &app.state::<RustPythonRefactoringState>(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn preview_refactorkit_rust_format<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    request: rust_python::RustFormatPreviewRequest,
+) -> Result<Value, String> {
+    crate::commands::blocking::run(move || {
+        rust_python::preview_rust_format(
+            request,
+            &app.state::<RefactorKitDaemonState>(),
+            &app.state::<RustPythonRefactoringState>(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn preview_refactorkit_language_rename<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    request: rust_python::LanguageRenamePreviewRequest,
+) -> Result<Value, String> {
+    crate::commands::blocking::run(move || {
+        rust_python::preview_language_rename(
+            request,
+            &app.state::<RefactorKitDaemonState>(),
+            &app.state::<RustPythonRefactoringState>(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn apply_refactorkit_language_plan<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    plan_id: String,
+) -> Result<Value, String> {
+    crate::commands::blocking::run(move || {
+        rust_python::apply_language_plan(
+            plan_id,
+            &app.state::<RefactorKitDaemonState>(),
+            &app.state::<RustPythonRefactoringState>(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn discard_refactorkit_language_plan<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    plan_id: String,
+) -> Result<(), String> {
+    crate::commands::blocking::run(move || {
+        rust_python::discard_language_plan(
+            plan_id,
+            &app.state::<RefactorKitDaemonState>(),
+            &app.state::<RustPythonRefactoringState>(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn rollback_refactorkit_language_transaction<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    transaction_id: String,
+) -> Result<Value, String> {
+    crate::commands::blocking::run(move || {
+        rust_python::rollback_language_transaction(
+            transaction_id,
+            &app.state::<RefactorKitDaemonState>(),
+            &app.state::<RustPythonRefactoringState>(),
+        )
+    })
+    .await
+}

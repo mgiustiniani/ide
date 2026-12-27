@@ -11,8 +11,22 @@ import type {
   TypeScriptRefactoringPreviewResult,
 } from "@ide/contracts";
 import { Button, Icon, ModalDialog } from "@ide/ui";
+import {
+  MANAGED_LANGUAGE_META,
+  ManagedLanguageSection,
+  type ExtendedManagedLanguageId,
+  type ManagedLanguageBridge,
+} from "./ManagedLanguageSection";
 
-export type RefactorHubLanguage = "java" | "kotlin" | "c" | "typescript" | "python" | "rust" | "other";
+export type RefactorHubLanguage =
+  | "java"
+  | "kotlin"
+  | "c"
+  | "typescript"
+  | "python"
+  | "rust"
+  | ExtendedManagedLanguageId
+  | "other";
 
 export interface RefactorHubActionItem {
   id: string;
@@ -108,6 +122,7 @@ export interface RefactorHubProps {
     onDiscardPlan?: (planId: string) => Promise<void>;
     onRollbackTransaction?: (transactionId: string) => Promise<LanguageRefactoringRollbackResult>;
   };
+  managedLanguages?: Partial<Record<ExtendedManagedLanguageId, ManagedLanguageBridge>>;
   onOpenSettings(): void;
   onOpenCommandPalette(): void;
   onClose(): void;
@@ -158,6 +173,20 @@ export function detectRefactorHubLanguage(filePath: string | null | undefined): 
   }
   if (lower.endsWith(".py") || lower.endsWith(".pyi")) return "python";
   if (lower.endsWith(".rs")) return "rust";
+  if (lower.endsWith(".go")) return "go";
+  if (lower.endsWith(".scala") || lower.endsWith(".sc")) return "scala";
+  if (lower.endsWith(".m") || lower.endsWith(".mm")) return "objc";
+  if (lower.endsWith(".swift")) return "swift";
+  if (lower.endsWith(".groovy") || lower.endsWith(".gradle")) return "groovy";
+  if (lower.endsWith(".cs") || lower.endsWith(".csx")) return "csharp";
+  if (
+    lower.endsWith(".clj") ||
+    lower.endsWith(".cljs") ||
+    lower.endsWith(".cljc") ||
+    lower.endsWith(".edn")
+  ) {
+    return "clojure";
+  }
   return "other";
 }
 
@@ -193,7 +222,7 @@ function ActionRow({
 export function RefactorHubDialog(props: RefactorHubProps) {
   const titleId = useId();
   const descriptionId = useId();
-  const { activeFilePath, activeLanguage, engine, java, kotlin, c, typescript, rust, python } = props;
+  const { activeFilePath, activeLanguage, engine, java, kotlin, c, typescript, rust, python, managedLanguages } = props;
   const [tsCatalogue, setTsCatalogue] = useState<readonly TypeScriptRefactoringDescriptor[] | null>(null);
   const [tsCatalogueError, setTsCatalogueError] = useState<string | null>(null);
   const [loadingTsCatalogue, setLoadingTsCatalogue] = useState(false);
@@ -1483,6 +1512,19 @@ export function RefactorHubDialog(props: RefactorHubProps) {
         );
       },
     },
+    ...MANAGED_LANGUAGE_META.map((meta): SectionDescriptor => ({
+      id: meta.id,
+      title: meta.title,
+      badge: meta.badge,
+      render: () => (
+        <ManagedLanguageSection
+          meta={meta}
+          isActiveLanguage={activeLanguage === meta.id}
+          activeFilePath={activeFilePath}
+          bridge={managedLanguages?.[meta.id]}
+        />
+      ),
+    })),
   ];
 
   const orderedSections =
