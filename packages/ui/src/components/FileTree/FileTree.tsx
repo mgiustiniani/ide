@@ -53,6 +53,12 @@ export interface FileTreeProps {
   kotlinSourceRootForDirectory?: (directoryPath: string) => string | null;
   /** Opens the Refactor Hub for the selected file node. */
   onRefactorFile?: (fileNode: FileNode) => void;
+  /** Absolute root path of the active workspace (enables Copy Full Path). */
+  workspaceRootPath?: string | null;
+  /** Renames a file or folder within its parent directory. */
+  onRenameNode?: (node: FileNode, newName: string) => void | Promise<void>;
+  /** Deletes a file or folder after explicit user confirmation. */
+  onDeleteNode?: (node: FileNode) => void | Promise<void>;
   /** Provider-backed source context for the selected directory, or null when ambiguous. */
   javaTypeProjectContextForDirectory?: (directoryPath: string) => JavaTypeProjectContext | null;
 }
@@ -80,6 +86,28 @@ interface CreateEntryDialogState {
   kind: "file" | "folder" | "java-type" | "kotlin-file";
   node: FileNode;
   returnFocus: HTMLElement;
+}
+
+interface NodeActionDialogState {
+  node: FileNode;
+  returnFocus: HTMLElement;
+}
+
+function findNode(nodes: FileNode[], path: string): FileNode | null {
+  for (const node of nodes) {
+    if (node.path === path) return node;
+    const nested = node.children ? findNode(node.children, path) : null;
+    if (nested) return nested;
+  }
+  return null;
+}
+
+function joinWorkspaceFullPath(workspaceRootPath: string, relativePath: string): string {
+  const usesBackslash = workspaceRootPath.includes("\\") && !workspaceRootPath.includes("/");
+  const sep = usesBackslash ? "\\" : "/";
+  const trimmedRoot = workspaceRootPath.replace(/[\\/]+$/, "");
+  const normalizedRel = usesBackslash ? relativePath.replaceAll("/", "\\") : relativePath;
+  return `${trimmedRoot}${sep}${normalizedRel}`;
 }
 
 function findDirectory(nodes: FileNode[], path: string): FileNode | null {
@@ -124,11 +152,21 @@ export function FileTree({
   onCreateKotlinFile,
   kotlinSourceRootForDirectory,
   onRefactorFile,
+  workspaceRootPath = null,
+  onRenameNode,
+  onDeleteNode,
   javaTypeProjectContextForDirectory,
 }: FileTreeProps): JSX.Element {
   const [menu, setMenu] = useState<DirectoryMenuState | null>(null);
   const [fileMenu, setFileMenu] = useState<DirectoryMenuState | null>(null);
   const [createEntryDialog, setCreateEntryDialog] = useState<CreateEntryDialogState | null>(null);
+  const [renameDialog, setRenameDialog] = useState<NodeActionDialogState | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+  const [renameError, setRenameError] = useState<string | null>(null);
+  const [renamingNode, setRenamingNode] = useState(false);
+  const [deleteDialog, setDeleteDialog] = useState<NodeActionDialogState | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deletingNode, setDeletingNode] = useState(false);
   const [createEntryName, setCreateEntryName] = useState("");
   const [createJavaPackage, setCreateJavaPackage] = useState("");
   const [createJavaTypeKind, setCreateJavaTypeKind] = useState<JavaTypeKind>("class");
@@ -138,13 +176,25 @@ export function FileTree({
   const [creatingEntry, setCreatingEntry] = useState(false);
   const compactSource = createJavaTypeKind === "compact-source";
   const creatingKotlinFile = createEntryDialog?.kind === "kotlin-file";
-  const hasDirectoryActions = onPasteJavaClass || onCreateFile || onCreateFolder || onCreateJavaType || onCreateKotlinFile;
+  const hasDirectoryActions = Boolean(
+    onPasteJavaClass ||
+      onCreateFile ||
+      onCreateFolder ||
+      onCreateJavaType ||
+      onCreateKotlinFile ||
+      onRenameNode ||
+      onDeleteNode ||
+      workspaceRootPath,
+  );
   const entryNameLabel = createEntryDialog?.kind === "java-type"
     ? createJavaTypeKind === "module" ? "Module name" : compactSource ? "Source name" : "Type name"
     : createEntryDialog?.kind === "folder" ? "Folder name" : "File name";
   const menuItemRef = useRef<HTMLButtonElement>(null);
   const createEntryInputRef = useRef<HTMLInputElement>(null);
   const restoreCreateDialogFocusRef = useRef<HTMLElement | null>(null);
+  const renameInputRef = useRef<HTMLInputElement>(null);
+  const deleteConfirmButtonRef = useRef<HTMLButtonElement>(null);
+  const restoreActionFocusRef = useRef<HTMLElement | null>(null);
   const treeRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!revealDirectoryPath) return;
@@ -191,6 +241,89 @@ export function FileTree({
   const dismissCreateEntryDialog = () => {
     restoreCreateDialogFocusRef.current = createEntryDialog?.returnFocus ?? null;
     setCreateEntryDialog(null);
+  };
+
+  useEffect(() => {
+    if (renameDialog) {
+      renameInputRef.current?.focus();
+      renameInputRef.current?.select();
+    } else if (!deleteDialog && restoreActionFocusRef.current) {
+      restoreActionFocusRef.current.focus();
+      restoreActionFocusRef.current = null;
+    }
+  }, [renameDialog, deleteDialog]);
+
+  useEffect(() => {
+    if (deleteDialog) {
+      deleteConfirmButtonRef.current?.focus();
+    }
+  }, [deleteDialog]);
+
+  const openRenameDialog = (node: FileNode, returnFocus: HTMLElement) => {
+    setRenameValue(node.name);
+    setRenameError(null);
+    setRenameDialog({ node, returnFocus });
+  };
+
+  const dismissRenameDialog = () => {
+    restoreActionFocusRef.current = renameDialog?.returnFocus ?? null;
+    setRenameDialog(null);
+    setRenameError(null);
+  };
+
+  const submitRename = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!renameDialog || renamingNode || !onRenameNode) return;
+    const trimmed = renameValue.trim();
+    if (!trimmed || trimmed === "." || trimmed === ".." || /[\\/\0]/u.test(trimmed)) {
+      setRenameError("Enter a single valid name without directory separators.");
+      return;
+    }
+    if (trimmed === renameDialog.node.name) {
+      dismissRenameDialog();
+      return;
+    }
+    setRenamingNode(true);
+    setRenameError(null);
+    try {
+      await onRenameNode(renameDialog.node, trimmed);
+      restoreActionFocusRef.current = renameDialog.returnFocus;
+      setRenameDialog(null);
+    } catch (error) {
+      setRenameError(
+        error instanceof Error ? error.message.replace(/^\[tauri:[^\]]+\]\s*/, "") : "Could not rename item.",
+      );
+    } finally {
+      setRenamingNode(false);
+    }
+  };
+
+  const openDeleteDialog = (node: FileNode, returnFocus: HTMLElement) => {
+    setDeleteError(null);
+    setDeleteDialog({ node, returnFocus });
+  };
+
+  const dismissDeleteDialog = () => {
+    restoreActionFocusRef.current = deleteDialog?.returnFocus ?? null;
+    setDeleteDialog(null);
+    setDeleteError(null);
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteDialog || deletingNode || !onDeleteNode) return;
+    setDeletingNode(true);
+    setDeleteError(null);
+    try {
+      await onDeleteNode(deleteDialog.node);
+      restoreActionFocusRef.current = deleteDialog.returnFocus;
+      setDeleteDialog(null);
+    } catch (error) {
+      setDeleteError(
+        error instanceof Error ? error.message.replace(/^\[tauri:[^\]]+\]\s*/, "") : "Could not delete item.",
+      );
+    } finally {
+      setDeletingNode(false);
+    }
   };
 
   const submitCreateEntry = async (event: FormEvent<HTMLFormElement>) => {
@@ -292,6 +425,30 @@ export function FileTree({
         ) {
           event.preventDefault();
           onPasteJavaClass(selectedDirectory);
+          return;
+        }
+        if (
+          (event.key === "F2" || event.key === "Delete") &&
+          !isEditablePasteTarget(event.target) &&
+          !createEntryDialog &&
+          !renameDialog &&
+          !deleteDialog
+        ) {
+          const targetRow =
+            event.target instanceof HTMLElement
+              ? event.target.closest<HTMLElement>('[role="treeitem"][data-path]')
+              : null;
+          const targetPath =
+            targetRow?.dataset.path ?? selectedFilePath ?? selectedDirectoryPath ?? null;
+          const targetNode = targetPath ? findNode(nodes, targetPath) : null;
+          const returnFocus = targetRow ?? (treeRef.current as HTMLElement);
+          if (targetNode && event.key === "F2" && onRenameNode) {
+            event.preventDefault();
+            openRenameDialog(targetNode, returnFocus);
+          } else if (targetNode && event.key === "Delete" && onDeleteNode) {
+            event.preventDefault();
+            openDeleteDialog(targetNode, returnFocus);
+          }
         }
       }}
       onPointerDownCapture={(event) => {
@@ -458,6 +615,36 @@ export function FileTree({
                 Refactor…
               </button>
             )}
+            {onRenameNode && (
+              <button
+                type="button"
+                role="menuitem"
+                className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--highlight-bg)] focus:bg-[var(--highlight-bg)]"
+                onClick={() => {
+                  const { node, returnFocus } = fileMenu;
+                  setFileMenu(null);
+                  openRenameDialog(node, returnFocus);
+                }}
+              >
+                <span>Rename…</span>
+                <span className="text-[10px] text-[var(--text-muted)]">F2</span>
+              </button>
+            )}
+            {onDeleteNode && (
+              <button
+                type="button"
+                role="menuitem"
+                className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-xs text-[var(--accent-red)] hover:bg-[var(--highlight-bg)] focus:bg-[var(--highlight-bg)]"
+                onClick={() => {
+                  const { node, returnFocus } = fileMenu;
+                  setFileMenu(null);
+                  openDeleteDialog(node, returnFocus);
+                }}
+              >
+                <span>Delete…</span>
+                <span className="text-[10px] text-[var(--text-muted)]">Del</span>
+              </button>
+            )}
             <button
               type="button"
               role="menuitem"
@@ -470,6 +657,20 @@ export function FileTree({
             >
               Copy Relative Path
             </button>
+            {workspaceRootPath && (
+              <button
+                type="button"
+                role="menuitem"
+                className="w-full rounded px-2 py-1.5 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--highlight-bg)] focus:bg-[var(--highlight-bg)]"
+                onClick={() => {
+                  const full = joinWorkspaceFullPath(workspaceRootPath, fileMenu.node.path);
+                  setFileMenu(null);
+                  void navigator.clipboard?.writeText(full);
+                }}
+              >
+                Copy Full Path
+              </button>
+            )}
           </div>
         </>
       )}
@@ -624,8 +825,191 @@ export function FileTree({
                 Paste Java Class from Clipboard
               </button>
             )}
+            {onRenameNode && (
+              <button
+                ref={onCreateFile || onCreateKotlinFile || onCreateFolder || onPasteJavaClass ? undefined : menuItemRef}
+                type="button"
+                role="menuitem"
+                className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--highlight-bg)] focus:bg-[var(--highlight-bg)]"
+                onClick={() => {
+                  const { node, returnFocus } = menu;
+                  setMenu(null);
+                  openRenameDialog(node, returnFocus);
+                }}
+              >
+                <span>Rename…</span>
+                <span className="text-[10px] text-[var(--text-muted)]">F2</span>
+              </button>
+            )}
+            {onDeleteNode && (
+              <button
+                ref={onCreateFile || onCreateKotlinFile || onCreateFolder || onPasteJavaClass || onRenameNode ? undefined : menuItemRef}
+                type="button"
+                role="menuitem"
+                className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-xs text-[var(--accent-red)] hover:bg-[var(--highlight-bg)] focus:bg-[var(--highlight-bg)]"
+                onClick={() => {
+                  const { node, returnFocus } = menu;
+                  setMenu(null);
+                  openDeleteDialog(node, returnFocus);
+                }}
+              >
+                <span>Delete…</span>
+                <span className="text-[10px] text-[var(--text-muted)]">Del</span>
+              </button>
+            )}
+            <button
+              type="button"
+              role="menuitem"
+              className="w-full rounded px-2 py-1.5 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--highlight-bg)] focus:bg-[var(--highlight-bg)]"
+              onClick={() => {
+                const path = menu.node.path;
+                setMenu(null);
+                void navigator.clipboard?.writeText(path);
+              }}
+            >
+              Copy Relative Path
+            </button>
+            {workspaceRootPath && (
+              <button
+                type="button"
+                role="menuitem"
+                className="w-full rounded px-2 py-1.5 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--highlight-bg)] focus:bg-[var(--highlight-bg)]"
+                onClick={() => {
+                  const full = joinWorkspaceFullPath(workspaceRootPath, menu.node.path);
+                  setMenu(null);
+                  void navigator.clipboard?.writeText(full);
+                }}
+              >
+                Copy Full Path
+              </button>
+            )}
           </div>
         </>
+      )}
+      {renameDialog && onRenameNode && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4">
+          <form
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="file-tree-rename-title"
+            className="w-full max-w-md rounded-lg border border-[var(--border-default)] bg-[var(--surface-overlay)] p-5 shadow-2xl"
+            onSubmit={(event) => void submitRename(event)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && !renamingNode) {
+                event.preventDefault();
+                dismissRenameDialog();
+              }
+            }}
+          >
+            <h2
+              id="file-tree-rename-title"
+              className="mb-2 text-base font-semibold text-[var(--text-primary)]"
+            >
+              Rename {renameDialog.node.type === "folder" ? "folder" : "file"}
+            </h2>
+            <p className="mb-3 break-all text-xs text-[var(--text-muted)]">
+              Current path: {renameDialog.node.path}
+            </p>
+            <label
+              htmlFor="file-tree-rename-input"
+              className="mb-1 block text-sm text-[var(--text-primary)]"
+            >
+              New name
+            </label>
+            <input
+              ref={renameInputRef}
+              id="file-tree-rename-input"
+              aria-label="New name"
+              aria-invalid={Boolean(renameError)}
+              aria-describedby={renameError ? "file-tree-rename-error" : undefined}
+              className="w-full rounded border border-[var(--border-default)] bg-[var(--surface-background)] px-3 py-2 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--border-focus)]"
+              value={renameValue}
+              onChange={(event) => setRenameValue(event.target.value)}
+              disabled={renamingNode}
+            />
+            {renameError && (
+              <p
+                id="file-tree-rename-error"
+                role="alert"
+                className="mt-2 text-xs text-[var(--accent-red)]"
+              >
+                {renameError}
+              </p>
+            )}
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                className="rounded border border-[var(--border-default)] px-3 py-1.5 text-sm text-[var(--text-primary)]"
+                disabled={renamingNode}
+                onClick={dismissRenameDialog}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="rounded bg-[var(--accent-blue)] px-3 py-1.5 text-sm text-white disabled:opacity-50"
+                disabled={renamingNode || !renameValue.trim()}
+              >
+                {renamingNode ? "Renaming…" : "Rename"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+      {deleteDialog && onDeleteNode && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="file-tree-delete-title"
+            className="w-full max-w-md rounded-lg border border-[var(--border-default)] bg-[var(--surface-overlay)] p-5 shadow-2xl"
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && !deletingNode) {
+                event.preventDefault();
+                dismissDeleteDialog();
+              }
+            }}
+          >
+            <h2
+              id="file-tree-delete-title"
+              className="mb-2 text-base font-semibold text-[var(--text-primary)]"
+            >
+              Delete {deleteDialog.node.type === "folder" ? "folder" : "file"}?
+            </h2>
+            <p className="mb-2 break-all text-sm text-[var(--text-primary)]">
+              Are you sure you want to permanently delete{" "}
+              <span className="font-mono font-semibold">{deleteDialog.node.path}</span>
+              {deleteDialog.node.type === "folder" ? " and all of its contents" : ""}?
+            </p>
+            <p className="text-xs text-[var(--text-muted)]">
+              This removes the entry directly from disk.
+            </p>
+            {deleteError && (
+              <p role="alert" className="mt-2 text-xs text-[var(--accent-red)]">
+                {deleteError}
+              </p>
+            )}
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                className="rounded border border-[var(--border-default)] px-3 py-1.5 text-sm text-[var(--text-primary)]"
+                disabled={deletingNode}
+                onClick={dismissDeleteDialog}
+              >
+                Cancel
+              </button>
+              <button
+                ref={deleteConfirmButtonRef}
+                type="button"
+                className="rounded bg-[var(--accent-red)] px-3 py-1.5 text-sm text-white disabled:opacity-50"
+                disabled={deletingNode}
+                onClick={() => void confirmDelete()}
+              >
+                {deletingNode ? "Deleting…" : "Delete"}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
       {createEntryDialog &&
         ((createEntryDialog.kind === "file" && onCreateFile) ||
