@@ -223,7 +223,7 @@ pub fn get_python_capabilities(state: &RefactorKitDaemonState) -> Result<Value, 
         "available": raw.get("available").and_then(Value::as_bool).unwrap_or(false),
         "operations": raw.get("operations").cloned().unwrap_or_else(|| json!([])),
         "toolchains": raw.get("toolchains").cloned().unwrap_or_else(|| json!({
-            "python": null, "pyright": null, "pyrightLangServer": false
+            "python": null, "pyright": null, "pyrightLangServer": false, "ruff": null
         })),
     }))
 }
@@ -307,6 +307,7 @@ pub fn preview_language_format(
 ) -> Result<Value, String> {
     let method = match request.language_id.as_str() {
         "rust" => "rust.format.preview",
+        "python" => "python.format.preview",
         "cpp" => "cpp.format.preview",
         "objc" => "objc.format.preview",
         "go" => "go.format.preview",

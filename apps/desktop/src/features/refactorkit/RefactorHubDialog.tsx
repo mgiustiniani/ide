@@ -117,6 +117,7 @@ export interface RefactorHubProps {
     cursorColumn: number | null;
     onInspectCapabilities?: () => Promise<PythonLanguageCapabilities>;
     onCheckDiagnostics?: () => Promise<LanguageDiagnosticsResult>;
+    onPreviewFormat?: () => Promise<LanguageRefactoringPreviewResult>;
     onPreviewRename?: (newName: string) => Promise<LanguageRefactoringPreviewResult>;
     onApplyPlan?: (planId: string) => Promise<LanguageRefactoringApplyResult>;
     onDiscardPlan?: (planId: string) => Promise<void>;
@@ -433,6 +434,23 @@ export function RefactorHubDialog(props: RefactorHubProps) {
       setPythonDiagnostics(result);
     } catch (reason) {
       setPythonError(formatBridgeError(reason, "Could not run Python diagnostics."));
+    } finally {
+      setPythonBusy(false);
+    }
+  };
+
+  const handlePythonFormatPreview = async () => {
+    if (!python?.onPreviewFormat) return;
+    setPythonBusy(true);
+    setPythonError(null);
+    setPythonNotice(null);
+    setPythonPreview(null);
+    setPythonApplied(null);
+    try {
+      const plan = await python.onPreviewFormat();
+      setPythonPreview(plan);
+    } catch (reason) {
+      setPythonError(formatBridgeError(reason, "Could not preview Python formatting."));
     } finally {
       setPythonBusy(false);
     }
@@ -1380,7 +1398,17 @@ export function RefactorHubDialog(props: RefactorHubProps) {
             python.cursorColumn !== null &&
             !pythonBusy,
         );
+        const canRunPythonFormat = Boolean(
+          python?.onPreviewFormat && python.fileIsPythonSource && !python.fileDirty && !pythonBusy,
+        );
         const canRunPythonDiagnostics = Boolean(python?.onCheckDiagnostics && !pythonBusy);
+        const pythonFormatDetail = !python?.onPreviewFormat
+          ? "Open a saved .py or .pyi file to preview ruff formatting."
+          : !python.fileIsPythonSource
+            ? "Open a saved .py or .pyi file to preview ruff formatting."
+            : python.fileDirty
+              ? "Save the active Python file before previewing ruff formatting."
+              : "Preview ruff formatting diff before managed WAL Apply and Rollback.";
         const pythonRenameDetail = !python?.onPreviewRename
           ? "Python refactoring bridge is not wired in this session."
           : !python.fileIsPythonSource
@@ -1399,6 +1427,7 @@ export function RefactorHubDialog(props: RefactorHubProps) {
                     Detected: <code>Python {pythonCaps.toolchains.python ?? "?"}</code>
                     {pythonCaps.toolchains.pyright ? <> · <code>{pythonCaps.toolchains.pyright}</code></> : null}
                     {pythonCaps.toolchains.pyrightLangServer ? <> · <code>pyright-langserver</code></> : null}
+                    {pythonCaps.toolchains.ruff ? <> · <code>{pythonCaps.toolchains.ruff}</code></> : null}
                   </span>
                 ) : (
                   <span>No Python interpreter was detected by refactorkit-daemon.</span>
@@ -1431,6 +1460,15 @@ export function RefactorHubDialog(props: RefactorHubProps) {
                 />
               </li>
             ) : null}
+            <ActionRow
+              id="hub-python-format"
+              label="Format Python File (ruff)"
+              detail={pythonFormatDetail}
+              available={canRunPythonFormat}
+              onRun={() => {
+                void handlePythonFormatPreview();
+              }}
+            />
             <ActionRow
               id="hub-python-diagnostics"
               label="Check Python Type Diagnostics (pyright)"
