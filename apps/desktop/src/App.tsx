@@ -6133,6 +6133,100 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                   if (javaWritesInProgressRef.current) throw new Error("Wait for the workspace write to finish before creating files or folders.");
                   await desktopEditorController.createFolder(directory.path, name);
                 }}
+                workspaceRootPath={workspaceInfo?.rootPath ?? null}
+                onRenameNode={async (targetNode, newName) => {
+                  if (javaWritesInProgressRef.current) {
+                    throw new Error("Wait for the workspace write to finish before renaming files or folders.");
+                  }
+                  const matchesTarget = (filePath: string) =>
+                    filePath === targetNode.path || filePath.startsWith(`${targetNode.path}/`);
+                  const dirtyTab = editorState.tabs.find((tab) => matchesTarget(tab.filePath) && tab.isDirty);
+                  if (dirtyTab) {
+                    throw new Error(
+                      `Save or discard unsaved changes in ${dirtyTab.filePath} before renaming.`,
+                    );
+                  }
+                  const started = getWorkspaceContext();
+                  if (!started.workspaceId || started.isSwitching || started.isMetadataLoading) {
+                    throw new Error("No active workspace is ready for renaming.");
+                  }
+                  const isCurrent = () => {
+                    const now = getWorkspaceContext();
+                    return (
+                      now.workspaceId === started.workspaceId &&
+                      now.generation === started.generation &&
+                      !now.isSwitching &&
+                      !now.isMetadataLoading
+                    );
+                  };
+                  const parentIdx = targetNode.path.lastIndexOf("/");
+                  const parentPrefix = parentIdx > 0 ? `${targetNode.path.slice(0, parentIdx)}/` : "";
+                  const destinationBase = `${parentPrefix}${newName}`;
+                  const affectedOpenTabs = editorState.tabs
+                    .filter((tab) => matchesTarget(tab.filePath))
+                    .map((tab) => ({
+                      previousPath: tab.filePath,
+                      path:
+                        tab.filePath === targetNode.path
+                          ? destinationBase
+                          : `${destinationBase}${tab.filePath.slice(targetNode.path.length)}`,
+                      change: "move" as const,
+                      primary: tab.filePath === editorState.activeFilePath,
+                    }));
+                  const endWrite = editorViewModel.beginExternalWrite();
+                  try {
+                    await fileTreeViewModel.rename(targetNode.path, newName);
+                  } finally {
+                    endWrite();
+                  }
+                  if (affectedOpenTabs.length > 0) {
+                    await reconcileSavedRefactoring(affectedOpenTabs, isCurrent);
+                  } else if (fileTreeState.selectedFilePath === targetNode.path) {
+                    fileTreeViewModel.selectFile(destinationBase);
+                  }
+                }}
+                onDeleteNode={async (targetNode) => {
+                  if (javaWritesInProgressRef.current) {
+                    throw new Error("Wait for the workspace write to finish before deleting files or folders.");
+                  }
+                  const matchesTarget = (filePath: string) =>
+                    filePath === targetNode.path || filePath.startsWith(`${targetNode.path}/`);
+                  const dirtyTab = editorState.tabs.find((tab) => matchesTarget(tab.filePath) && tab.isDirty);
+                  if (dirtyTab) {
+                    throw new Error(
+                      `Save or discard unsaved changes in ${dirtyTab.filePath} before deleting.`,
+                    );
+                  }
+                  const started = getWorkspaceContext();
+                  if (!started.workspaceId || started.isSwitching || started.isMetadataLoading) {
+                    throw new Error("No active workspace is ready for deletion.");
+                  }
+                  const isCurrent = () => {
+                    const now = getWorkspaceContext();
+                    return (
+                      now.workspaceId === started.workspaceId &&
+                      now.generation === started.generation &&
+                      !now.isSwitching &&
+                      !now.isMetadataLoading
+                    );
+                  };
+                  const affectedOpenTabs = editorState.tabs
+                    .filter((tab) => matchesTarget(tab.filePath))
+                    .map((tab) => ({
+                      path: tab.filePath,
+                      change: "delete" as const,
+                      primary: tab.filePath === editorState.activeFilePath,
+                    }));
+                  const endWrite = editorViewModel.beginExternalWrite();
+                  try {
+                    await fileTreeViewModel.delete(targetNode.path);
+                  } finally {
+                    endWrite();
+                  }
+                  if (affectedOpenTabs.length > 0) {
+                    await reconcileSavedRefactoring(affectedOpenTabs, isCurrent);
+                  }
+                }}
               />
             </LeftSidebar>
           }
