@@ -466,6 +466,7 @@ export interface PythonLanguageCapabilities {
     readonly python: string | null;
     readonly pyright: string | null;
     readonly pyrightLangServer: boolean;
+    readonly ruff?: string | null;
   };
 }
 

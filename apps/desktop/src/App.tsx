@@ -7367,6 +7367,10 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
               onCheckDiagnostics: refactorKitAdapter.checkLanguageDiagnostics
                 ? () => refactorKitAdapter.checkLanguageDiagnostics!("python", isPython ? activeFilePath ?? undefined : undefined)
                 : undefined,
+              onPreviewFormat:
+                isPython && activeFilePath && !libraryDocument && !activeTabDirty && refactorKitAdapter.previewLanguageFormat
+                  ? () => refactorKitAdapter.previewLanguageFormat!({ languageId: "python", file: activeFilePath })
+                  : undefined,
               onPreviewRename:
                 isPython &&
                 activeFilePath &&

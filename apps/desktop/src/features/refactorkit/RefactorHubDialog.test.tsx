@@ -453,6 +453,51 @@ describe("RefactorHubDialog", () => {
     expect(screen.getByText(/Argument of type 'str'/)).toBeDefined();
   });
 
+  it("previews and applies Python ruff formatting when file is clean", async () => {
+    const onPreviewFormat = vi.fn().mockResolvedValue({
+      planId: "py-fmt-1",
+      operation: "formatFile",
+      status: "PREVIEW",
+      summary: "Preview ruff formatting for helper.py",
+      riskLevel: "LOW",
+      evidence: "STRUCTURAL",
+      affectedFiles: ["helper.py"],
+      renderedDiff: "-def f( x:int ):\n+def f(x: int):\n",
+      diffTruncated: false,
+      warnings: [],
+    });
+    const onApplyPlan = vi.fn().mockResolvedValue({
+      status: "applied",
+      transactionId: "tx-py-fmt-1",
+      affectedFiles: ["helper.py"],
+    });
+    render(
+      <RefactorHubDialog
+        {...makeProps({
+          activeFilePath: "helper.py",
+          activeLanguage: "python",
+          python: {
+            fileIsPythonSource: true,
+            fileDirty: false,
+            cursorLine: 0,
+            cursorColumn: 0,
+            onPreviewFormat,
+            onApplyPlan,
+          },
+        })}
+      />,
+    );
+
+    const fmtRow = screen.getByText("Format Python File (ruff)").closest("li");
+    fireEvent.click(fmtRow!.querySelector("button")!);
+    await screen.findByText(/formatFile — PREVIEW/);
+    expect(onPreviewFormat).toHaveBeenCalledOnce();
+
+    fireEvent.click(screen.getByRole("button", { name: "Apply Python Plan" }));
+    await screen.findByText(/Applied \(applied\): helper\.py/);
+    expect(onApplyPlan).toHaveBeenCalledWith("py-fmt-1");
+  });
+
   it("supports legacy C89 and modern C++26 standard selection plus live C++ rename preview/apply/rollback", async () => {
     const onCheckCppDiagnostics = vi.fn().mockResolvedValue({
       available: true,
