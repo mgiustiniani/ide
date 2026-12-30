@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import type {
   GenericLanguageCapabilities,
+  LanguageChangeSignatureParamInput,
   LanguageDiagnosticsResult,
   LanguageRefactoringApplyResult,
   LanguageRefactoringPreviewResult,
   LanguageRefactoringRollbackResult,
+  LanguageSignatureInspectResult,
 } from "@ide/contracts";
 import { Button } from "@ide/ui";
+import { PolyglotAdvancedActionsSection } from "./PolyglotAdvancedActionsSection";
 
 export type ExtendedManagedLanguageId =
   | "yaml"
@@ -27,6 +30,9 @@ export type RefactorHubInitialAction =
   | "organizeImports"
   | "extractVariable"
   | "extractFunction"
+  | "inline"
+  | "safeDelete"
+  | "changeSignature"
   | null;
 
 export interface ManagedSelectionRange {
@@ -51,6 +57,13 @@ export interface ManagedLanguageBridge {
     kind: "variable" | "function",
     newName?: string,
   ) => Promise<LanguageRefactoringPreviewResult>;
+  onPreviewInline?: () => Promise<LanguageRefactoringPreviewResult>;
+  onPreviewSafeDelete?: () => Promise<LanguageRefactoringPreviewResult>;
+  onInspectSignature?: () => Promise<LanguageSignatureInspectResult>;
+  onPreviewChangeSignature?: (
+    parameters: readonly LanguageChangeSignatureParamInput[],
+  ) => Promise<LanguageRefactoringPreviewResult>;
+  onApplyDraftPreview?: (preview: LanguageRefactoringPreviewResult) => Promise<readonly string[]>;
   onApplyPlan?: (planId: string) => Promise<LanguageRefactoringApplyResult>;
   onDiscardPlan?: (planId: string) => Promise<void>;
   onRollbackTransaction?: (transactionId: string) => Promise<LanguageRefactoringRollbackResult>;
@@ -377,14 +390,25 @@ export function ManagedLanguageSection({
   };
 
   const handleApply = async () => {
-    if (!preview || !bridge?.onApplyPlan) return;
+    if (!preview) return;
     setBusy(true);
     setError(null);
     try {
-      const res = await bridge.onApplyPlan(preview.planId);
-      setApplied(res);
-      setPreview(null);
-      setNotice(`Applied (${res.status}).${res.transactionId ? ` Transaction: ${res.transactionId}` : ""}`);
+      if (preview.isOverlayPreview) {
+        if (!bridge?.onApplyDraftPreview) {
+          throw new Error("Draft buffer apply is unavailable.");
+        }
+        const changed = await bridge.onApplyDraftPreview(preview);
+        setApplied(null);
+        setPreview(null);
+        setNotice(`Applied draft refactoring in memory (${changed.join(", ")}).`);
+      } else {
+        if (!bridge?.onApplyPlan) return;
+        const res = await bridge.onApplyPlan(preview.planId);
+        setApplied(res);
+        setPreview(null);
+        setNotice(`Applied (${res.status}).${res.transactionId ? ` Transaction: ${res.transactionId}` : ""}`);
+      }
     } catch (reason) {
       setError(formatBridgeError(reason, `Could not apply ${meta.title} plan.`));
     } finally {
@@ -397,7 +421,9 @@ export function ManagedLanguageSection({
     setBusy(true);
     setError(null);
     try {
-      if (bridge?.onDiscardPlan) await bridge.onDiscardPlan(preview.planId);
+      if (!preview.isOverlayPreview && bridge?.onDiscardPlan) {
+        await bridge.onDiscardPlan(preview.planId);
+      }
       setPreview(null);
       setNotice("Preview discarded.");
     } catch (reason) {
@@ -424,17 +450,19 @@ export function ManagedLanguageSection({
 
   const fileMatches = Boolean(bridge?.fileMatchesLanguage);
   const fileDirty = Boolean(bridge?.fileDirty);
+  const allowDirtyOverlay = Boolean(bridge?.onApplyDraftPreview);
+  const dirtyAllowed = !fileDirty || allowDirtyOverlay;
   const hasCursor = bridge?.cursorLine != null && bridge?.cursorColumn != null;
   const sel = bridge?.selectionRange ?? null;
   const hasSelection = Boolean(sel);
   const canDiagnostics = Boolean(bridge?.onCheckDiagnostics) && !busy;
-  const canFormat = Boolean(meta.formatLabel && bridge?.onPreviewFormat && fileMatches && !fileDirty) && !busy;
+  const canFormat = Boolean(meta.formatLabel && bridge?.onPreviewFormat && fileMatches && dirtyAllowed) && !busy;
   const canOrganizeImports =
-    Boolean(meta.organizeImportsLabel && bridge?.onPreviewOrganizeImports && fileMatches && !fileDirty) && !busy;
+    Boolean(meta.organizeImportsLabel && bridge?.onPreviewOrganizeImports && fileMatches && dirtyAllowed) && !busy;
   const canRename =
-    Boolean(meta.renameLabel && bridge?.onPreviewRename && fileMatches && !fileDirty && hasCursor) && !busy;
+    Boolean(meta.renameLabel && bridge?.onPreviewRename && fileMatches && dirtyAllowed && hasCursor) && !busy;
   const canExtract =
-    Boolean(meta.extractLabel && bridge?.onPreviewExtract && fileMatches && !fileDirty && hasSelection) && !busy;
+    Boolean(meta.extractLabel && bridge?.onPreviewExtract && fileMatches && dirtyAllowed && hasSelection) && !busy;
 
   useEffect(() => {
     if (!isActiveLanguage || !initialAction) return;
@@ -443,12 +471,12 @@ export function ManagedLanguageSection({
       onInitialActionHandled?.();
     } else if (initialAction === "format") {
       onInitialActionHandled?.();
-      if (meta.formatLabel && bridge?.onPreviewFormat && fileMatches && !fileDirty) {
+      if (meta.formatLabel && bridge?.onPreviewFormat && fileMatches && dirtyAllowed) {
         void handleFormatPreview();
       }
     } else if (initialAction === "organizeImports") {
       onInitialActionHandled?.();
-      if (meta.organizeImportsLabel && bridge?.onPreviewOrganizeImports && fileMatches && !fileDirty) {
+      if (meta.organizeImportsLabel && bridge?.onPreviewOrganizeImports && fileMatches && dirtyAllowed) {
         void handleOrganizeImportsPreview();
       }
     } else if (initialAction === "extractVariable") {
@@ -640,6 +668,36 @@ export function ManagedLanguageSection({
         </li>
       ) : null}
 
+      <PolyglotAdvancedActionsSection
+        languageTitle={meta.title}
+        supportsCallableSignature={
+          meta.id !== "html" &&
+          meta.id !== "css" &&
+          meta.id !== "yaml" &&
+          meta.id !== "properties"
+        }
+        fileMatches={fileMatches}
+        fileDirty={fileDirty}
+        allowDirtyOverlay={allowDirtyOverlay}
+        hasCursor={hasCursor}
+        cursorLine={bridge?.cursorLine ?? null}
+        cursorColumn={bridge?.cursorColumn ?? null}
+        busy={busy}
+        initialAction={isActiveLanguage ? initialAction : null}
+        onInitialActionHandled={onInitialActionHandled}
+        onPreviewInline={bridge?.onPreviewInline}
+        onPreviewSafeDelete={bridge?.onPreviewSafeDelete}
+        onInspectSignature={bridge?.onInspectSignature}
+        onPreviewChangeSignature={bridge?.onPreviewChangeSignature}
+        onBusyChange={setBusy}
+        onPreviewReady={(plan) => {
+          setPreview(plan);
+          setApplied(null);
+          setNotice(null);
+        }}
+        onError={setError}
+      />
+
       {error ? (
         <li role="alert" className="rounded-md border border-[var(--border-default)] bg-[var(--surface-header)] px-3 py-2 text-xs text-[var(--text-primary)]">
           {error}
@@ -664,7 +722,7 @@ export function ManagedLanguageSection({
               {preview.operation} — {preview.status}
             </span>
             <span className="text-[var(--text-secondary)]">
-              Risk: {preview.riskLevel} · Evidence: {preview.evidence}
+              {preview.isOverlayPreview ? "Draft Overlay (no disk writes) · " : ""}Risk: {preview.riskLevel} · Evidence: {preview.evidence}
             </span>
           </div>
           <p className="text-[var(--text-secondary)]">{preview.summary}</p>
@@ -684,10 +742,18 @@ export function ManagedLanguageSection({
               type="button"
               size="sm"
               variant="primary"
-              disabled={busy || preview.status !== "PREVIEW" || !bridge?.onApplyPlan}
+              disabled={
+                busy ||
+                preview.status !== "PREVIEW" ||
+                (preview.isOverlayPreview
+                  ? !bridge?.onApplyDraftPreview
+                  : !bridge?.onApplyPlan)
+              }
               onClick={() => void handleApply()}
             >
-              Apply {meta.title} Plan
+              {preview.isOverlayPreview
+                ? "Apply to Open Editor Buffer(s)"
+                : `Apply ${meta.title} Plan`}
             </Button>
           </div>
         </li>

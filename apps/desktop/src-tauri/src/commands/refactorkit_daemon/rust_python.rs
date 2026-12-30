@@ -52,6 +52,10 @@ pub struct RustFormatPreviewRequest {
     pub file: String,
     #[serde(default)]
     pub edition: Option<String>,
+    #[serde(default)]
+    pub unsaved_content: Option<String>,
+    #[serde(default)]
+    pub unsaved_overlays: Option<Vec<LanguageUnsavedOverlayInput>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -60,6 +64,10 @@ pub struct CppFormatPreviewRequest {
     pub file: String,
     #[serde(default)]
     pub standard: Option<String>,
+    #[serde(default)]
+    pub unsaved_content: Option<String>,
+    #[serde(default)]
+    pub unsaved_overlays: Option<Vec<LanguageUnsavedOverlayInput>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -71,6 +79,10 @@ pub struct LanguageFormatPreviewRequest {
     pub standard: Option<String>,
     #[serde(default)]
     pub edition: Option<String>,
+    #[serde(default)]
+    pub unsaved_content: Option<String>,
+    #[serde(default)]
+    pub unsaved_overlays: Option<Vec<LanguageUnsavedOverlayInput>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -83,6 +95,10 @@ pub struct LanguageRenamePreviewRequest {
     pub new_name: String,
     #[serde(default)]
     pub standard: Option<String>,
+    #[serde(default)]
+    pub unsaved_content: Option<String>,
+    #[serde(default)]
+    pub unsaved_overlays: Option<Vec<LanguageUnsavedOverlayInput>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -94,6 +110,10 @@ pub struct LanguageOrganizeImportsPreviewRequest {
     pub mode: Option<String>,
     #[serde(default)]
     pub standard: Option<String>,
+    #[serde(default)]
+    pub unsaved_content: Option<String>,
+    #[serde(default)]
+    pub unsaved_overlays: Option<Vec<LanguageUnsavedOverlayInput>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -118,6 +138,74 @@ pub struct LanguageExtractPreviewRequest {
     pub new_name: Option<String>,
     #[serde(default)]
     pub standard: Option<String>,
+    #[serde(default)]
+    pub unsaved_content: Option<String>,
+    #[serde(default)]
+    pub unsaved_overlays: Option<Vec<LanguageUnsavedOverlayInput>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LanguageCursorRefactorPreviewRequest {
+    pub language_id: String,
+    pub file: String,
+    pub line: u32,
+    pub character: u32,
+    #[serde(default)]
+    pub standard: Option<String>,
+    #[serde(default)]
+    pub unsaved_content: Option<String>,
+    #[serde(default)]
+    pub unsaved_overlays: Option<Vec<LanguageUnsavedOverlayInput>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LanguageChangeSignatureParamInput {
+    #[serde(default)]
+    pub original_index: Option<i32>,
+    pub name: String,
+    #[serde(default)]
+    pub type_annotation: Option<String>,
+    #[serde(default)]
+    pub default_value: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LanguageChangeSignaturePreviewRequest {
+    pub language_id: String,
+    pub file: String,
+    pub line: u32,
+    pub character: u32,
+    pub parameters: Vec<LanguageChangeSignatureParamInput>,
+    #[serde(default)]
+    pub standard: Option<String>,
+    #[serde(default)]
+    pub unsaved_content: Option<String>,
+    #[serde(default)]
+    pub unsaved_overlays: Option<Vec<LanguageUnsavedOverlayInput>>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JavaAnnotationProcessorsInspectRequest {
+    #[serde(default)]
+    pub unsaved_overlays: Option<Vec<LanguageUnsavedOverlayInput>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JavaModernizePreviewRequest {
+    #[serde(default)]
+    pub file: Option<String>,
+    pub target_jdk: u32,
+    #[serde(default)]
+    pub recipes: Option<Vec<String>>,
+    #[serde(default)]
+    pub unsaved_content: Option<String>,
+    #[serde(default)]
+    pub unsaved_overlays: Option<Vec<LanguageUnsavedOverlayInput>>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -602,10 +690,15 @@ pub fn preview_language_format(
             params["edition"] = Value::String(edition);
         }
     }
+    insert_validated_overlays(
+        &mut params,
+        &root,
+        request.unsaved_content,
+        request.unsaved_overlays,
+    )?;
     let (workspace_id, canonical_root, raw) =
         call_daemon_json(state, method, params, REQUEST_TIMEOUT)?;
-    retain_plan_if_present(lang_state, &raw, workspace_id, canonical_root)?;
-    Ok(raw)
+    finalize_preview_response(lang_state, raw, workspace_id, canonical_root)
 }
 
 pub fn preview_cpp_format(
@@ -619,10 +712,15 @@ pub fn preview_cpp_format(
     if let Some(raw_std) = request.standard.filter(|s| !s.trim().is_empty()) {
         params["standard"] = Value::String(validate_c_cpp_standard(&raw_std)?);
     }
+    insert_validated_overlays(
+        &mut params,
+        &root,
+        request.unsaved_content,
+        request.unsaved_overlays,
+    )?;
     let (workspace_id, canonical_root, raw) =
         call_daemon_json(state, "cpp.format.preview", params, REQUEST_TIMEOUT)?;
-    retain_plan_if_present(lang_state, &raw, workspace_id, canonical_root)?;
-    Ok(raw)
+    finalize_preview_response(lang_state, raw, workspace_id, canonical_root)
 }
 
 pub fn preview_rust_format(
@@ -636,10 +734,15 @@ pub fn preview_rust_format(
     if let Some(edition) = request.edition.filter(|e| !e.trim().is_empty()) {
         params["edition"] = Value::String(edition);
     }
+    insert_validated_overlays(
+        &mut params,
+        &root,
+        request.unsaved_content,
+        request.unsaved_overlays,
+    )?;
     let (workspace_id, canonical_root, raw) =
         call_daemon_json(state, "rust.format.preview", params, REQUEST_TIMEOUT)?;
-    retain_plan_if_present(lang_state, &raw, workspace_id, canonical_root)?;
-    Ok(raw)
+    finalize_preview_response(lang_state, raw, workspace_id, canonical_root)
 }
 
 pub fn preview_language_rename(
@@ -686,10 +789,15 @@ pub fn preview_language_rename(
             params["standard"] = Value::String(validate_c_cpp_standard(&raw_std)?);
         }
     }
+    insert_validated_overlays(
+        &mut params,
+        &root,
+        request.unsaved_content,
+        request.unsaved_overlays,
+    )?;
     let (workspace_id, canonical_root, raw) =
         call_daemon_json(state, method, params, LANGUAGE_OP_TIMEOUT)?;
-    retain_plan_if_present(lang_state, &raw, workspace_id, canonical_root)?;
-    Ok(raw)
+    finalize_preview_response(lang_state, raw, workspace_id, canonical_root)
 }
 
 pub fn preview_language_organize_imports(
@@ -718,14 +826,19 @@ pub fn preview_language_organize_imports(
             params["standard"] = Value::String(validate_c_cpp_standard(&raw_std)?);
         }
     }
+    insert_validated_overlays(
+        &mut params,
+        &root,
+        request.unsaved_content,
+        request.unsaved_overlays,
+    )?;
     let (workspace_id, canonical_root, raw) = call_daemon_json(
         state,
         "language.organizeImports.preview",
         params,
         LANGUAGE_OP_TIMEOUT,
     )?;
-    retain_plan_if_present(lang_state, &raw, workspace_id, canonical_root)?;
-    Ok(raw)
+    finalize_preview_response(lang_state, raw, workspace_id, canonical_root)
 }
 
 pub fn preview_language_extract(
@@ -763,14 +876,288 @@ pub fn preview_language_extract(
             params["standard"] = Value::String(validate_c_cpp_standard(&raw_std)?);
         }
     }
+    insert_validated_overlays(
+        &mut params,
+        &root,
+        request.unsaved_content,
+        request.unsaved_overlays,
+    )?;
     let (workspace_id, canonical_root, raw) = call_daemon_json(
         state,
         "language.extract.preview",
         params,
         LANGUAGE_OP_TIMEOUT,
     )?;
-    retain_plan_if_present(lang_state, &raw, workspace_id, canonical_root)?;
-    Ok(raw)
+    finalize_preview_response(lang_state, raw, workspace_id, canonical_root)
+}
+
+fn preview_cursor_language_op(
+    method: &str,
+    request: LanguageCursorRefactorPreviewRequest,
+    state: &RefactorKitDaemonState,
+    lang_state: &RustPythonRefactoringState,
+) -> Result<Value, String> {
+    let language_id = validate_navigation_language(&request.language_id)?;
+    let root = canonical_workspace()?;
+    let safe = safe_path(&request.file, &root)?;
+    let mut params = json!({
+        "languageId": language_id,
+        "file": safe,
+        "line": request.line,
+        "character": request.character,
+    });
+    if matches!(language_id, "cpp" | "objc") {
+        if let Some(raw_std) = request.standard.filter(|s| !s.trim().is_empty()) {
+            params["standard"] = Value::String(validate_c_cpp_standard(&raw_std)?);
+        }
+    }
+    insert_validated_overlays(
+        &mut params,
+        &root,
+        request.unsaved_content,
+        request.unsaved_overlays,
+    )?;
+    let (workspace_id, canonical_root, raw) =
+        call_daemon_json(state, method, params, LANGUAGE_OP_TIMEOUT)?;
+    finalize_preview_response(lang_state, raw, workspace_id, canonical_root)
+}
+
+pub fn preview_language_safe_delete(
+    request: LanguageCursorRefactorPreviewRequest,
+    state: &RefactorKitDaemonState,
+    lang_state: &RustPythonRefactoringState,
+) -> Result<Value, String> {
+    preview_cursor_language_op("language.safeDelete.preview", request, state, lang_state)
+}
+
+pub fn preview_language_inline(
+    request: LanguageCursorRefactorPreviewRequest,
+    state: &RefactorKitDaemonState,
+    lang_state: &RustPythonRefactoringState,
+) -> Result<Value, String> {
+    preview_cursor_language_op("language.inline.preview", request, state, lang_state)
+}
+
+pub fn inspect_language_signature(
+    request: LanguageCursorRefactorPreviewRequest,
+    state: &RefactorKitDaemonState,
+) -> Result<Value, String> {
+    let language_id = validate_navigation_language(&request.language_id)?;
+    let root = canonical_workspace()?;
+    let safe = safe_path(&request.file, &root)?;
+    let mut params = json!({
+        "languageId": language_id,
+        "file": safe,
+        "line": request.line,
+        "character": request.character,
+    });
+    if matches!(language_id, "cpp" | "objc") {
+        if let Some(raw_std) = request.standard.filter(|s| !s.trim().is_empty()) {
+            params["standard"] = Value::String(validate_c_cpp_standard(&raw_std)?);
+        }
+    }
+    insert_validated_overlays(
+        &mut params,
+        &root,
+        request.unsaved_content,
+        request.unsaved_overlays,
+    )?;
+    let (_, _, raw) =
+        call_daemon_json(state, "language.signature.inspect", params, LANGUAGE_OP_TIMEOUT)?;
+    let decl_file = raw
+        .get("declarationFile")
+        .and_then(Value::as_str)
+        .and_then(|p| safe_path(p, &root).ok())
+        .unwrap_or(safe);
+    Ok(json!({
+        "languageId": raw.get("languageId").and_then(Value::as_str).unwrap_or(language_id),
+        "callableName": raw.get("callableName").and_then(Value::as_str).unwrap_or("function"),
+        "declarationFile": decl_file,
+        "declarationLine": raw.get("declarationLine").and_then(Value::as_u64).unwrap_or(0),
+        "declarationCharacter": raw.get("declarationCharacter").and_then(Value::as_u64).unwrap_or(0),
+        "parameters": raw.get("parameters").cloned().unwrap_or_else(|| json!([])),
+    }))
+}
+
+pub fn preview_language_change_signature(
+    request: LanguageChangeSignaturePreviewRequest,
+    state: &RefactorKitDaemonState,
+    lang_state: &RustPythonRefactoringState,
+) -> Result<Value, String> {
+    let language_id = validate_navigation_language(&request.language_id)?;
+    if request.parameters.len() > 32 {
+        return Err("Change Signature supports at most 32 parameters.".to_string());
+    }
+    let root = canonical_workspace()?;
+    let safe = safe_path(&request.file, &root)?;
+    let mut specs = Vec::with_capacity(request.parameters.len());
+    for param in request.parameters {
+        let valid_name = validate_identifier_for_language(language_id, &param.name)?;
+        let type_ann = param
+            .type_annotation
+            .map(|t| t.trim().chars().take(128).collect::<String>())
+            .filter(|t| !t.is_empty());
+        let def_val = param
+            .default_value
+            .map(|d| d.trim().chars().take(256).collect::<String>())
+            .filter(|d| !d.is_empty());
+        specs.push(json!({
+            "originalIndex": param.original_index,
+            "name": valid_name,
+            "typeAnnotation": type_ann,
+            "defaultValue": def_val,
+        }));
+    }
+    let mut params = json!({
+        "languageId": language_id,
+        "file": safe,
+        "line": request.line,
+        "character": request.character,
+        "parameters": specs,
+    });
+    if matches!(language_id, "cpp" | "objc") {
+        if let Some(raw_std) = request.standard.filter(|s| !s.trim().is_empty()) {
+            params["standard"] = Value::String(validate_c_cpp_standard(&raw_std)?);
+        }
+    }
+    insert_validated_overlays(
+        &mut params,
+        &root,
+        request.unsaved_content,
+        request.unsaved_overlays,
+    )?;
+    let (workspace_id, canonical_root, raw) = call_daemon_json(
+        state,
+        "language.changeSignature.preview",
+        params,
+        LANGUAGE_OP_TIMEOUT,
+    )?;
+    finalize_preview_response(lang_state, raw, workspace_id, canonical_root)
+}
+
+pub fn inspect_java_annotation_processors(
+    request: JavaAnnotationProcessorsInspectRequest,
+    state: &RefactorKitDaemonState,
+) -> Result<Value, String> {
+    let root = canonical_workspace()?;
+    let mut params = json!({});
+    insert_validated_overlays(&mut params, &root, None, request.unsaved_overlays)?;
+    let (_, _, raw) = call_daemon_json(
+        state,
+        "java.annotationProcessors.inspect",
+        params,
+        LANGUAGE_OP_TIMEOUT,
+    )?;
+    let sanitize_str_paths = |val: Option<&Value>| -> Value {
+        let Some(arr) = val.and_then(Value::as_array) else {
+            return json!([]);
+        };
+        Value::Array(
+            arr.iter()
+                .take(32)
+                .filter_map(Value::as_str)
+                .filter_map(|p| safe_path(p, &root).ok())
+                .map(Value::String)
+                .collect(),
+        )
+    };
+    let processors: Vec<Value> = raw
+        .get("processors")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .take(16)
+                .filter_map(Value::as_object)
+                .map(|obj| {
+                    let mut cloned = obj.clone();
+                    cloned.insert(
+                        "sampleFiles".to_string(),
+                        sanitize_str_paths(obj.get("sampleFiles")),
+                    );
+                    Value::Object(cloned)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let diagnostics: Vec<Value> = raw
+        .get("diagnostics")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            let mut out = Vec::with_capacity(arr.len());
+            for item in arr.iter().take(64) {
+                let Some(obj) = item.as_object() else {
+                    continue;
+                };
+                let mut cloned = obj.clone();
+                if let Some(raw_file) = obj.get("file").and_then(Value::as_str) {
+                    let Ok(safe_file) = safe_path(raw_file, &root) else {
+                        continue;
+                    };
+                    cloned.insert("file".to_string(), Value::String(safe_file));
+                }
+                out.push(Value::Object(cloned));
+            }
+            out
+        })
+        .unwrap_or_default();
+    Ok(json!({
+        "available": raw.get("available").and_then(Value::as_bool).unwrap_or(true),
+        "buildDescriptors": sanitize_str_paths(raw.get("buildDescriptors")),
+        "generatedSourceRoots": sanitize_str_paths(raw.get("generatedSourceRoots")),
+        "processors": processors,
+        "diagnostics": diagnostics,
+    }))
+}
+
+pub fn preview_java_modernize(
+    request: JavaModernizePreviewRequest,
+    state: &RefactorKitDaemonState,
+    lang_state: &RustPythonRefactoringState,
+) -> Result<Value, String> {
+    if !matches!(request.target_jdk, 17 | 21 | 25) {
+        return Err(format!(
+            "Unsupported Java modernization target JDK: {} (expected 17, 21, or 25).",
+            request.target_jdk
+        ));
+    }
+    let root = canonical_workspace()?;
+    let mut params = json!({
+        "targetJdk": request.target_jdk,
+    });
+    if let Some(raw_file) = request.file.filter(|f| !f.trim().is_empty()) {
+        params["file"] = Value::String(safe_path(&raw_file, &root)?);
+    }
+    if let Some(recipes) = request.recipes {
+        const ALLOWED_RECIPES: &[&str] = &[
+            "boxed-constructors",
+            "string-formatted",
+            "stream-to-list",
+            "collection-factories",
+            "instanceof-pattern",
+            "sequenced-collections",
+        ];
+        let valid: Vec<Value> = recipes
+            .into_iter()
+            .filter(|r| ALLOWED_RECIPES.contains(&r.trim()))
+            .map(|r| Value::String(r.trim().to_string()))
+            .collect();
+        if !valid.is_empty() {
+            params["recipes"] = Value::Array(valid);
+        }
+    }
+    insert_validated_overlays(
+        &mut params,
+        &root,
+        request.unsaved_content,
+        request.unsaved_overlays,
+    )?;
+    let (workspace_id, canonical_root, raw) = call_daemon_json(
+        state,
+        "java.modernize.preview",
+        params,
+        LANGUAGE_OP_TIMEOUT,
+    )?;
+    finalize_preview_response(lang_state, raw, workspace_id, canonical_root)
 }
 
 pub fn preview_language_relocate_file(
@@ -1770,6 +2157,81 @@ pub fn preview_enterprise_config_rename(
     Ok(raw)
 }
 
+fn sanitize_draft_file_edits(raw_edits: Option<&Value>, root: &std::path::Path) -> Value {
+    let Some(files) = raw_edits.and_then(Value::as_array) else {
+        return json!([]);
+    };
+    let mut out = Vec::with_capacity(files.len());
+    for fe in files.iter().take(32) {
+        let Some(raw_file) = fe.get("file").and_then(Value::as_str) else {
+            continue;
+        };
+        let Ok(safe_file) = safe_path(raw_file, root) else {
+            continue;
+        };
+        let Some(raw_text_edits) = fe.get("textEdits").and_then(Value::as_array) else {
+            continue;
+        };
+        let mut sanitized_te = Vec::with_capacity(raw_text_edits.len());
+        let mut valid = true;
+        for te in raw_text_edits.iter().take(1024) {
+            let Some(sl) = te.get("startLine").and_then(Value::as_u64) else {
+                valid = false;
+                break;
+            };
+            let Some(sc) = te.get("startCharacter").and_then(Value::as_u64) else {
+                valid = false;
+                break;
+            };
+            let el = te.get("endLine").and_then(Value::as_u64).unwrap_or(sl);
+            let ec = te.get("endCharacter").and_then(Value::as_u64).unwrap_or(sc);
+            let Some(new_text) = te.get("newText").and_then(Value::as_str) else {
+                valid = false;
+                break;
+            };
+            if new_text.len() > MAX_OVERLAY_FILE_BYTES {
+                valid = false;
+                break;
+            }
+            sanitized_te.push(json!({
+                "startLine": sl,
+                "startCharacter": sc,
+                "endLine": el,
+                "endCharacter": ec,
+                "newText": new_text,
+            }));
+        }
+        if valid && !sanitized_te.is_empty() {
+            out.push(json!({
+                "file": safe_file,
+                "textEdits": sanitized_te,
+            }));
+        }
+    }
+    Value::Array(out)
+}
+
+fn finalize_preview_response(
+    lang_state: &RustPythonRefactoringState,
+    mut raw: Value,
+    workspace_id: String,
+    canonical_root: std::path::PathBuf,
+) -> Result<Value, String> {
+    let is_overlay = raw
+        .get("isOverlayPreview")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if is_overlay {
+        let sanitized = sanitize_draft_file_edits(raw.get("draftFileEdits"), &canonical_root);
+        if let Some(obj) = raw.as_object_mut() {
+            obj.insert("draftFileEdits".to_string(), sanitized);
+        }
+    } else {
+        retain_plan_if_present(lang_state, &raw, workspace_id, canonical_root)?;
+    }
+    Ok(raw)
+}
+
 fn retain_plan_if_present(
     lang_state: &RustPythonRefactoringState,
     raw: &Value,
@@ -1797,10 +2259,11 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        insert_validated_overlays, sanitize_call_hierarchy_edges, sanitize_code_actions,
-        sanitize_enterprise_inspection, sanitize_navigation_locations, sanitize_workspace_symbols,
-        validate_c_cpp_standard, validate_identifier, validate_identifier_for_language,
-        validate_navigation_language, LanguageUnsavedOverlayInput,
+        finalize_preview_response, insert_validated_overlays, sanitize_call_hierarchy_edges,
+        sanitize_code_actions, sanitize_draft_file_edits, sanitize_enterprise_inspection,
+        sanitize_navigation_locations, sanitize_workspace_symbols, validate_c_cpp_standard,
+        validate_identifier, validate_identifier_for_language, validate_navigation_language,
+        LanguageUnsavedOverlayInput, RustPythonRefactoringState,
     };
 
     #[test]
@@ -2030,6 +2493,69 @@ mod tests {
             1
         );
         assert_eq!(sanitized_enterprise["inspections"].as_array().unwrap().len(), 1);
+
+        let raw_draft = json!([
+            {
+                "file": "main.go",
+                "textEdits": [
+                    { "startLine": 0, "startCharacter": 0, "endLine": 0, "endCharacter": 12, "newText": "package demo" }
+                ]
+            },
+            {
+                "file": "../outside.go",
+                "textEdits": [
+                    { "startLine": 0, "startCharacter": 0, "endLine": 0, "endCharacter": 1, "newText": "bad" }
+                ]
+            },
+            {
+                "file": "/etc/passwd",
+                "textEdits": [
+                    { "startLine": 0, "startCharacter": 0, "endLine": 0, "endCharacter": 1, "newText": "bad" }
+                ]
+            }
+        ]);
+        let sanitized_draft = sanitize_draft_file_edits(Some(&raw_draft), &canonical);
+        let draft_arr = sanitized_draft.as_array().unwrap();
+        assert_eq!(draft_arr.len(), 1);
+        assert_eq!(draft_arr[0]["file"], "main.go");
+
+        let lang_state = RustPythonRefactoringState::default();
+        let finalized_overlay = finalize_preview_response(
+            &lang_state,
+            json!({
+                "planId": "overlay-plan-1",
+                "isOverlayPreview": true,
+                "applyAuthority": "editor-draft",
+                "draftFileEdits": raw_draft,
+            }),
+            "ws-1".to_string(),
+            canonical.clone(),
+        )
+        .unwrap();
+        assert_eq!(
+            finalized_overlay["draftFileEdits"].as_array().unwrap().len(),
+            1
+        );
+        assert!(
+            !lang_state
+                .plans
+                .lock()
+                .unwrap()
+                .contains_key("overlay-plan-1"),
+            "overlay draft plans must never be retained for disk WAL apply"
+        );
+
+        let _ = finalize_preview_response(
+            &lang_state,
+            json!({
+                "planId": "disk-plan-1",
+                "isOverlayPreview": false,
+            }),
+            "ws-1".to_string(),
+            canonical.clone(),
+        )
+        .unwrap();
+        assert!(lang_state.plans.lock().unwrap().contains_key("disk-plan-1"));
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

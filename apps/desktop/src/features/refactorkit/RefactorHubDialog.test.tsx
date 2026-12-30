@@ -1185,4 +1185,270 @@ describe("RefactorHubDialog", () => {
     await screen.findByText(/Applied \(applied\)/);
     expect(onApplyPlan).toHaveBeenCalledWith("yaml-ren-1");
   });
+
+  it("supports polyglot Inline, Safe Delete, Change Signature, and dirty-buffer draft overlay apply", async () => {
+    const onPreviewInline = vi.fn().mockResolvedValue({
+      planId: "py-inline-overlay-1",
+      operation: "inlineSymbol",
+      status: "PREVIEW",
+      summary: "Inline Python constant 'TAX_RATE' across 1 file(s) (unsaved editor draft overlay)",
+      riskLevel: "LOW",
+      evidence: "NATIVE_AST",
+      affectedFiles: ["pricing.py"],
+      renderedDiff: "-TAX_RATE = 0.22\n-total = price * TAX_RATE\n+total = price * (0.22)\n",
+      diffTruncated: false,
+      warnings: [],
+      isOverlayPreview: true,
+      applyAuthority: "editor-draft",
+      draftBufferApplySupported: true,
+      draftFileEdits: [
+        {
+          file: "pricing.py",
+          textEdits: [
+            { startLine: 0, startCharacter: 0, endLine: 1, endCharacter: 0, newText: "" },
+          ],
+        },
+      ],
+    });
+    const onPreviewSafeDelete = vi.fn().mockResolvedValue({
+      planId: "py-sd-1",
+      operation: "safeDelete",
+      status: "PREVIEW",
+      summary: "Safe delete unused Python declaration 'legacy_discount' (0 external usages)",
+      riskLevel: "LOW",
+      evidence: "NATIVE_AST",
+      affectedFiles: ["pricing.py"],
+      renderedDiff: "-def legacy_discount():\n-    return 0\n",
+      diffTruncated: false,
+      warnings: [],
+      isOverlayPreview: true,
+      applyAuthority: "editor-draft",
+      draftBufferApplySupported: true,
+      draftFileEdits: [
+        {
+          file: "pricing.py",
+          textEdits: [
+            { startLine: 3, startCharacter: 0, endLine: 5, endCharacter: 0, newText: "" },
+          ],
+        },
+      ],
+    });
+    const onInspectSignature = vi.fn().mockResolvedValue({
+      languageId: "python",
+      callableName: "compute_invoice",
+      declarationFile: "pricing.py",
+      declarationLine: 6,
+      declarationCharacter: 4,
+      parameters: [
+        { index: 0, name: "subtotal", typeAnnotation: "float" },
+        { index: 1, name: "tax", typeAnnotation: "float" },
+      ],
+    });
+    const onPreviewChangeSignature = vi.fn().mockResolvedValue({
+      planId: "py-sig-1",
+      operation: "changeSignature",
+      status: "PREVIEW",
+      summary: "Change signature of 'compute_invoice' across declaration and 2 call site(s)",
+      riskLevel: "MEDIUM",
+      evidence: "NATIVE_AST",
+      affectedFiles: ["pricing.py"],
+      renderedDiff: "-def compute_invoice(subtotal: float, tax: float):\n+def compute_invoice(tax: float, net_amount: float, discount: float = 0.0):\n",
+      diffTruncated: false,
+      warnings: [],
+      isOverlayPreview: true,
+      applyAuthority: "editor-draft",
+      draftBufferApplySupported: true,
+      draftFileEdits: [
+        {
+          file: "pricing.py",
+          textEdits: [
+            { startLine: 6, startCharacter: 20, endLine: 6, endCharacter: 48, newText: "tax: float, net_amount: float, discount: float = 0.0" },
+          ],
+        },
+      ],
+    });
+    const onApplyDraftPreview = vi.fn().mockResolvedValue(["pricing.py"]);
+    const onApplyPlan = vi.fn();
+
+    render(
+      <RefactorHubDialog
+        {...makeProps({
+          activeFilePath: "pricing.py",
+          activeLanguage: "python",
+          python: {
+            fileIsPythonSource: true,
+            fileDirty: true,
+            cursorLine: 0,
+            cursorColumn: 2,
+            onPreviewInline,
+            onPreviewSafeDelete,
+            onInspectSignature,
+            onPreviewChangeSignature,
+            onApplyDraftPreview,
+            onApplyPlan,
+          },
+        })}
+      />,
+    );
+
+    // 1. Dirty-buffer Inline preview -> Apply to Open Editor Buffer(s)
+    fireEvent.click(screen.getByRole("button", { name: "Preview Inline" }));
+    await screen.findByText(/inlineSymbol — PREVIEW/);
+    expect(onPreviewInline).toHaveBeenCalledOnce();
+
+    fireEvent.click(screen.getByRole("button", { name: "Apply to Open Editor Buffer(s)" }));
+    await screen.findByText(/Applied draft refactoring in memory \(pricing\.py\)/);
+    expect(onApplyDraftPreview).toHaveBeenCalledOnce();
+    expect(onApplyPlan).not.toHaveBeenCalled();
+
+    // 2. Safe Delete preview on dirty buffer
+    fireEvent.click(screen.getByRole("button", { name: "Preview Safe Delete" }));
+    await screen.findByText(/safeDelete — PREVIEW/);
+    expect(onPreviewSafeDelete).toHaveBeenCalledOnce();
+
+    // 3. Interactive Change Signature (Load -> reorder, rename, add parameter -> Preview)
+    fireEvent.click(screen.getByRole("button", { name: "Load Signature" }));
+    await screen.findByText(/Editing signature of 'compute_invoice'/);
+    expect(onInspectSignature).toHaveBeenCalledOnce();
+
+    // Move parameter #2 ('tax') up to #1
+    fireEvent.click(screen.getByRole("button", { name: "Move parameter 2 up" }));
+    // Rename parameter #2 ('subtotal') -> 'net_amount'
+    fireEvent.change(screen.getByLabelText("Parameter 2 name"), {
+      target: { value: "net_amount" },
+    });
+    // Add parameter #3 ('discount: float = 0.0')
+    fireEvent.click(screen.getByRole("button", { name: "+ Add Parameter" }));
+    fireEvent.change(screen.getByLabelText("Parameter 3 name"), {
+      target: { value: "discount" },
+    });
+    fireEvent.change(screen.getByLabelText("Parameter 3 type"), {
+      target: { value: "float" },
+    });
+    fireEvent.change(screen.getByLabelText("Parameter 3 default value"), {
+      target: { value: "0.0" },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Preview Change Signature" }));
+    await screen.findByText(/changeSignature — PREVIEW/);
+    expect(onPreviewChangeSignature).toHaveBeenCalledWith([
+      { originalIndex: 1, name: "tax", typeAnnotation: "float" },
+      { originalIndex: 0, name: "net_amount", typeAnnotation: "float" },
+      { originalIndex: null, name: "discount", typeAnnotation: "float", defaultValue: "0.0" },
+    ]);
+  });
+
+  it("audits Java annotation processors and previews/applies/rolls back JDK 21 modernization recipes", async () => {
+    const onInspectProcessors = vi.fn().mockResolvedValue({
+      available: true,
+      buildDescriptors: ["pom.xml"],
+      generatedSourceRoots: ["target/generated-sources/annotations"],
+      processors: [
+        {
+          id: "lombok",
+          name: "Project Lombok",
+          annotatedFileCount: 3,
+          sampleFiles: ["src/main/java/com/acme/OrderDto.java"],
+          dependencyDeclared: true,
+          processorConfigured: false,
+        },
+        {
+          id: "mapstruct",
+          name: "MapStruct",
+          annotatedFileCount: 1,
+          sampleFiles: ["src/main/java/com/acme/OrderMapper.java"],
+          dependencyDeclared: true,
+          processorConfigured: true,
+        },
+      ],
+      diagnostics: [
+        {
+          severity: "WARNING",
+          code: "java.processor.missingCompilerPath",
+          message: "Project Lombok annotations detected in 3 file(s), but annotationProcessorPaths is missing lombok.",
+          file: "pom.xml",
+        },
+      ],
+    });
+    const onPreviewModernize = vi.fn().mockResolvedValue({
+      planId: "java-mod-1",
+      operation: "javaModernize",
+      status: "PREVIEW",
+      summary: "Modernize 1 Java file(s) to JDK 21 (4 transformation(s))",
+      riskLevel: "LOW",
+      evidence: "NATIVE_AST",
+      affectedFiles: ["src/main/java/com/acme/LegacyReport.java"],
+      renderedDiff: "-new Integer(42)\n+Integer.valueOf(42)\n-items.get(0)\n+items.getFirst()\n",
+      diffTruncated: false,
+      warnings: [],
+    });
+    const onApplyPlan = vi.fn().mockResolvedValue({
+      status: "applied",
+      transactionId: "tx-java-mod-1",
+      affectedFiles: ["src/main/java/com/acme/LegacyReport.java"],
+    });
+    const onRollbackTransaction = vi.fn().mockResolvedValue({
+      status: "rolledBack",
+      transactionId: "tx-java-mod-1",
+    });
+
+    render(
+      <RefactorHubDialog
+        {...makeProps({
+          activeFilePath: "src/main/java/com/acme/LegacyReport.java",
+          activeLanguage: "java",
+          java: {
+            previewCount: 12,
+            applyCount: 8,
+            canOpenDialog: true,
+            onOpenDialog: vi.fn(),
+            canCleanupFile: false,
+            onCleanupFile: vi.fn(),
+            canReopenApplied: false,
+            onReopenApplied: vi.fn(),
+            onOpenProjectModel: vi.fn(),
+            modernize: {
+              activeJavaFile: "src/main/java/com/acme/LegacyReport.java",
+              activeFileDirty: false,
+              onInspectProcessors,
+              onPreviewModernize,
+              onApplyPlan,
+              onRollbackTransaction,
+            },
+          },
+        })}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Inspect Processors" }));
+    await screen.findByText("Project Lombok");
+    expect(screen.getByText(/3 file\(s\) · missing build config/)).toBeDefined();
+    expect(screen.getByText(/annotationProcessorPaths is missing lombok/)).toBeDefined();
+
+    fireEvent.change(screen.getByLabelText("Target JDK level"), {
+      target: { value: "21" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Preview Modernization" }));
+    await screen.findByText(/javaModernize — PREVIEW/);
+    expect(onPreviewModernize).toHaveBeenCalledWith({
+      targetJdk: 21,
+      scope: "file",
+      recipes: [
+        "boxed-constructors",
+        "string-formatted",
+        "stream-to-list",
+        "collection-factories",
+        "instanceof-pattern",
+        "sequenced-collections",
+      ],
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Apply Java Modernization" }));
+    await screen.findByText(/Applied JDK 21 modernization \(applied\)/);
+    expect(onApplyPlan).toHaveBeenCalledWith("java-mod-1");
+
+    fireEvent.click(screen.getByRole("button", { name: "Undo / Rollback" }));
+    await screen.findByText(/Rolled back Java modernization transaction tx-java-mod-1/);
+    expect(onRollbackTransaction).toHaveBeenCalledWith("tx-java-mod-1");
+  });
 });

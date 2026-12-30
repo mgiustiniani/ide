@@ -19,6 +19,9 @@ export type EditorCursorCommandKind =
   | "organizeImports"
   | "extractVariable"
   | "extractFunction"
+  | "inline"
+  | "safeDelete"
+  | "changeSignature"
   | "format"
   | "diagnostics";
 
@@ -50,6 +53,9 @@ export function registerEditorCursorActions(
     organizeImports: api.KeyMod.Alt | api.KeyMod.Shift | api.KeyCode.KeyO,
     extractVariable: api.KeyMod.CtrlCmd | api.KeyMod.Alt | api.KeyCode.KeyV,
     extractFunction: api.KeyMod.CtrlCmd | api.KeyMod.Alt | api.KeyCode.KeyM,
+    inline: api.KeyMod.CtrlCmd | api.KeyMod.Alt | api.KeyCode.KeyN,
+    safeDelete: api.KeyMod.Alt | api.KeyCode.Delete,
+    changeSignature: api.KeyMod.CtrlCmd | api.KeyCode.F6,
     format: api.KeyMod.Alt | api.KeyMod.Shift | api.KeyCode.KeyF,
     diagnostics: api.KeyMod.Alt | api.KeyMod.Shift | api.KeyCode.KeyD,
   };
@@ -59,6 +65,9 @@ export function registerEditorCursorActions(
       case "organizeImports":
       case "extractVariable":
       case "extractFunction":
+      case "inline":
+      case "safeDelete":
+      case "changeSignature":
       case "diagnostics":
         return "1_modification";
       default:
@@ -87,6 +96,12 @@ export function registerEditorCursorActions(
         return 1.24;
       case "extractFunction":
         return 1.26;
+      case "inline":
+        return 1.27;
+      case "safeDelete":
+        return 1.28;
+      case "changeSignature":
+        return 1.29;
       case "diagnostics":
         return 1.3;
     }
