@@ -132,3 +132,28 @@ it("keeps browsing blocked until uncertain cleanup is checked", async () => {
   expect(provider.cancel).toHaveBeenCalledTimes(2);
   expect(provider.retryCleanup).toHaveBeenCalledTimes(1);
 });
+
+it("composes and validates multi-stage MongoDB aggregation pipelines without executing mutations", () => {
+  const provider = port();
+  render(<LocalMongoMetadataBrowser port={provider} available workspaceId="one" generation={1} authorityRevision={7} workspaceSwitching={false} />);
+  fireEvent.click(screen.getByRole("button", { name: "Aggregation Pipeline Builder" }));
+  expect(screen.getByRole("region", { name: "MongoDB visual aggregation pipeline builder" })).toBeTruthy();
+
+  fireEvent.change(screen.getByLabelText("Aggregation target collection"), {
+    target: { value: "orders" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "+ Add Stage" }));
+  fireEvent.change(screen.getByLabelText("Stage 3 operator"), {
+    target: { value: "$group" },
+  });
+
+  const preview = screen.getByLabelText("Generated MongoDB aggregation query");
+  expect(preview.textContent).toContain('db.getCollection("orders").aggregate(');
+  expect(preview.textContent).toContain('"$group"');
+
+  fireEvent.change(screen.getByLabelText("Stage 1 expression"), {
+    target: { value: "{bad json" },
+  });
+  expect(screen.getByRole("alert").textContent).toContain("not valid JSON");
+  expect(provider.prepare).not.toHaveBeenCalled();
+});

@@ -15,7 +15,7 @@ import { localKeyValueProvider } from "../features/database/localKeyValueProvide
 const catalog = new DatabaseProviderCatalog([jdbcDatabaseProvider, localKeyValueProvider]);
 const localMongo: DatabaseProviderDescriptor = {
   id: "local-mongodb", label: "MongoDB (local)", paradigms: ["document"],
-  capabilities: ["connection", "metadata", "document-sample", "document-lookup", "index-inspection", "cancellation"],
+  capabilities: ["connection", "metadata", "document-sample", "document-lookup", "index-inspection", "query", "cancellation"],
 };
 const optionalMongoCatalog = new DatabaseProviderCatalog([...catalog.providers, localMongo]);
 const jdbc = new TauriJavaDatabaseAdapter();

@@ -8,9 +8,9 @@ flowchart LR
         Tools[Bottom tool-window host] -->|Keeps the database view mounted across tab changes| Workbench
         Catalog[Database provider catalog]
         Workbench[Database Workbench] --> Catalog
-        Workbench --> JDBCView[JDBC console and adapter]
+        Workbench --> JDBCView[JDBC relational workbench: SQL console, ER modeler, table designer, visual query, data grid, schema sync & import]
         Workbench --> KeyView[Local key browser and adapter]
-        Workbench --> MongoView[Local document browser and adapter]
+        Workbench --> MongoView[Local document browser, index catalog & visual aggregation builder]
         JDBCView -->|Pending operations and transactions| Guard[Workspace transition guard]
     end
     subgraph Native[Rust backend]

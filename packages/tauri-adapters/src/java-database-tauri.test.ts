@@ -388,6 +388,88 @@ describe("JDBC index metadata", () => {
   });
 });
 
+describe("JDBC PK/FK constraint metadata and extended multi-format export", () => {
+  const scope = {
+    workspaceId: "one",
+    generation: 2,
+    requestId: "constraints-1",
+    sessionId: "a".repeat(32),
+  };
+  const session = {
+    sessionId: scope.sessionId,
+    autoCommit: true,
+    supportsTransactions: true,
+    ddlCausesCommit: false,
+    statementsSinceBoundary: 0,
+  };
+  const validConstraints = {
+    ...scope,
+    primaryKeys: [
+      {
+        table: { catalog: null, schema: "PUBLIC", name: "USERS" },
+        constraintName: "PK_USERS",
+        columns: ["ID"],
+      },
+    ],
+    foreignKeys: [
+      {
+        name: "FK_ORDERS_USER",
+        fkTable: { catalog: null, schema: "PUBLIC", name: "ORDERS" },
+        fkColumns: ["USER_ID"],
+        pkTable: { catalog: null, schema: "PUBLIC", name: "USERS" },
+        pkColumns: ["ID"],
+        updateRule: "no-action" as const,
+        deleteRule: "cascade" as const,
+      },
+    ],
+    truncated: false,
+    session,
+  };
+
+  it("correlates PK/FK constraint metadata and rejects mismatched column arity", async () => {
+    vi.mocked(invoke).mockReset();
+    vi.mocked(invoke).mockResolvedValueOnce(validConstraints);
+    const adapter = new TauriJavaDatabaseAdapter();
+    await expect(adapter.inspectConstraints(scope)).resolves.toEqual(validConstraints);
+    expect(invoke).toHaveBeenCalledExactlyOnceWith("inspect_java_database_constraints", {
+      request: scope,
+    });
+
+    vi.mocked(invoke).mockResolvedValueOnce({
+      ...validConstraints,
+      foreignKeys: [
+        { ...validConstraints.foreignKeys[0]!, fkColumns: ["A", "B"], pkColumns: ["ID"] },
+      ],
+    });
+    await expect(adapter.inspectConstraints(scope)).rejects.toThrow(/Invalid JDBC constraint/);
+  });
+
+  it.each(["xml", "sql", "tsv"] as const)(
+    "accepts correlated %s result export files",
+    async (format) => {
+      vi.mocked(invoke).mockReset();
+      const req = {
+        workspaceId: "ws",
+        generation: 2,
+        requestId: `exp-${format}`,
+        sourceRequestId: "q-1",
+        format,
+        spreadsheetText: false,
+        allowPartial: false,
+      };
+      const resp = {
+        ...req,
+        filePath: `/tmp/out.${format}`,
+        byteLength: 128,
+        rowCount: 2,
+        rowsTruncated: false,
+      };
+      vi.mocked(invoke).mockResolvedValueOnce(resp);
+      await expect(new TauriJavaDatabaseAdapter().exportResult(req)).resolves.toEqual(resp);
+    },
+  );
+});
+
 describe("estimated JDBC plan boundary", () => {
   const scope = {
     workspaceId: "one",

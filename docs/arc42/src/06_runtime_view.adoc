@@ -87,7 +87,7 @@ link:../../c4/runtime-java-class-reload.md[Java debugger attachment and class re
 |link:../../c4/runtime-http-client.md[HTTP client]
 
 |Database workbenches
-|JDBC bridge executes explicit SQL and estimated plans; Redis/Valkey/MongoDB loopback browsers enforce per-scope consent and retire sockets on workspace change.
+|JDBC bridge executes explicit SQL, estimated plans, index catalogs (`IdeJdbcIndexes`), and primary/foreign-key relationship introspection (`IdeJdbcConstraints` / `inspect_java_database_constraints`), exports captured tabular results atomically (`0600` create-only) as `CSV`, `JSON`, `XML`, `SQL INSERT`, or `TSV`, and gates all visual schema DDL (`ER Model & Designer`, `Schema Sync` with explicit destructive-`DROP` opt-in) and parameterized row mutations (`Data Grid Editor` `INSERT`/`UPDATE`/`DELETE` and `CSV`/`JSON` `Data Import Wizard`) behind explicit user review and approval checkboxes on the active JDBC session; Redis/Valkey/MongoDB loopback browsers enforce per-scope consent and retire sockets on workspace change (with `MongoAggregationBuilder` synthesizing read-only aggregation pipelines in memory without mutating collections).
 |link:../../c4/runtime-java-database.md[Java database],
 link:../../c4/runtime-local-database-browsers.md[Local key and document browsers]
 

@@ -73,14 +73,26 @@ export function SqlResultExportPanel(props: Props): JSX.Element {
     <p>Export the captured rows without running SQL again. Choose a new file (up to 2 MiB).</p>
     <label>Result export format <select className="ide-field px-2 py-1" aria-label="Result export format" value={format} disabled={pending}
       onChange={(event) => setFormat(event.target.value as JavaDatabaseResultFormat)}>
-      <option value="csv">CSV</option><option value="json">JSON</option>
+      <option value="csv">CSV</option>
+      <option value="json">JSON</option>
+      <option value="xml">XML</option>
+      <option value="sql">SQL INSERT (.sql)</option>
+      <option value="tsv">TSV (.tsv)</option>
     </select></label>
     {format === "csv" ? <>
       <label><input type="checkbox" checked={spreadsheetText} disabled={pending}
         onChange={(event) => setSpreadsheetText(event.target.checked)} /> Prefix CSV text for spreadsheets</label>
       <p>CSV uses UTF-8, quoted text and CRLF records. NULL is an unquoted empty field; an empty string is quoted.
         The prefix adds an apostrophe to every non-NULL header and value. Spreadsheet imports may reinterpret data or formulas; this is not universal formula protection. Use JSON to preserve exact strings and NULL.</p>
-    </> : <p>JSON preserves column order, duplicate labels, exact strings and NULL in row arrays, with column types and partial-result metadata.</p>}
+    </> : format === "json" ? (
+      <p>JSON preserves column order, duplicate labels, exact strings and NULL in row arrays, with column types and partial-result metadata.</p>
+    ) : format === "xml" ? (
+      <p>XML exports UTF-8 <code>&lt;resultSet&gt;</code> metadata, column types, and explicit <code>null="true"</code> cell attributes.</p>
+    ) : format === "sql" ? (
+      <p>SQL export generates standard ANSI <code>INSERT INTO "exported_result"</code> dump statements with escaped string literals and typed NULLs.</p>
+    ) : (
+      <p>TSV exports UTF-8 tab-separated columns with <code>\t</code>, <code>\n</code>, and <code>\N</code> NULL markers.</p>
+    )}
     {result.rowsTruncated ? <label><input type="checkbox" checked={allowPartial} disabled={pending}
       onChange={(event) => setAllowPartial(event.target.checked)} /> Export only these {result.rows.length} captured rows; the result is partial</label> : null}
     <button type="button" disabled={!available || pending || (result.rowsTruncated && !allowPartial)}

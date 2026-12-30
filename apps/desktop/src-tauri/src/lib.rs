@@ -194,6 +194,7 @@ pub fn run() {
             commands::java_database::session::connect_java_database_session,
             commands::java_database::session::inspect_java_database_session,
             commands::java_database::session::indexes::inspect_java_database_indexes,
+            commands::java_database::session::constraints::inspect_java_database_constraints,
             commands::java_database::session::execute_java_database_session,
             commands::java_database::session::explain_java_database_session,
             commands::java_database::session::control_java_database_session,

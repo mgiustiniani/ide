@@ -116,6 +116,36 @@ export interface JavaDatabaseIndexesResult extends JavaDatabaseIndexesRequest {
   indexes: JavaDatabaseIndex[];
   session: JavaDatabaseSessionState;
 }
+
+export type JavaDatabaseReferentialRule =
+  | "cascade"
+  | "restrict"
+  | "set-null"
+  | "set-default"
+  | "no-action";
+
+export interface JavaDatabasePrimaryKey {
+  table: JavaDatabaseTableIdentity;
+  constraintName: string | null;
+  columns: string[];
+}
+
+export interface JavaDatabaseForeignKey {
+  name: string | null;
+  fkTable: JavaDatabaseTableIdentity;
+  fkColumns: string[];
+  pkTable: JavaDatabaseTableIdentity;
+  pkColumns: string[];
+  updateRule: JavaDatabaseReferentialRule | null;
+  deleteRule: JavaDatabaseReferentialRule | null;
+}
+
+export interface JavaDatabaseConstraintsResult extends JavaDatabaseSessionScope {
+  primaryKeys: JavaDatabasePrimaryKey[];
+  foreignKeys: JavaDatabaseForeignKey[];
+  truncated: boolean;
+  session: JavaDatabaseSessionState;
+}
 export type JavaDatabaseTransactionAction =
   "begin" | "commit" | "rollback" | "auto-commit" | "status" | "savepoint" | "rollback-to" | "release";
 export interface JavaDatabaseSessionConnectionResult extends JavaDatabaseConnectionResult {
@@ -161,7 +191,7 @@ export type JavaDatabaseCancelResult = JavaDatabaseCancelRequest & {
   outcome: "unknown";
 };
 
-export type JavaDatabaseResultFormat = "csv" | "json";
+export type JavaDatabaseResultFormat = "csv" | "json" | "xml" | "sql" | "tsv";
 export interface JavaDatabaseResultExportRequest {
   workspaceId: string;
   generation: number;

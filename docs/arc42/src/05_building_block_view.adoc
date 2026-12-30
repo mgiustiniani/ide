@@ -147,10 +147,12 @@ See link:../../c4/database-components.md[C4 Database Components].
 
 .Database Services Components (`DatabaseServicesComponents`)
 image::../../c4/images/DatabaseServicesComponents.png[Database Services Components,width=640]
-The Database Workbench isolates provider paradigms (JDBC, Redis/Valkey key-value,
-optional MongoDB read worker) behind a shared provider catalog and per-provider
-transition guards. The Rust backend owns worker lifecycles and retires
-connections when workspace authority changes.
+The Database Workbench isolates provider paradigms (JDBC relational suite,
+Redis/Valkey key-value, optional MongoDB read worker) behind a shared provider
+catalog and per-provider transition guards:
+
+* **Pure domain modeling, query, DML, sync & import engines (`packages/web-core/src/database/`):** `sqlDialectDdl` (PostgreSQL, MySQL/MariaDB, SQLite, H2, Oracle, SQL Server, and ANSI SQL quoting + `CREATE`/`ALTER` DDL generation), `erModelEngine` (topological Entity-Relationship SVG layout and forward DDL), `visualQueryBuilder` (FK-assisted joins, projections/aggregations, and bound `?` filter parameters), `stagedDataGridDml` (PK-anchored parameterized `DELETE`/`UPDATE`/`INSERT` staging), `schemaDiffSync` (JSON schema snapshots and structural migration scripts with destructive `DROP` gating), and `tabularImportAndMongoPipeline` (RFC 4180 CSV/JSON import mapping and read-only MongoDB `$match`/`$lookup`/`$group`/... aggregation pipeline synthesis).
+* **Native JDBC session, PK/FK constraints & multi-format export (`commands/java_database*`):** owns the isolated JDK `IdeDatabaseBridge` worker (`inspect`, `indexes`, `constraints` via `IdeJdbcConstraints`, `execute`, `explain`, transactions, and savepoints) and atomic create-only `0600` result exports (`CSV`, `JSON`, `XML`, `SQL INSERT`, `TSV`), retiring connections when workspace authority changes.
 
 ==== First-party XCOM 2 Tooling
 See link:../../c4/xcom2-components.md[C4 XCOM Integration Components]

@@ -456,6 +456,10 @@ const JDBC_BRIDGE_SOURCES: &[(&str, &[u8])] = &[
         "IdeJdbcIndexes.java",
         include_bytes!("java_database_indexes.java"),
     ),
+    (
+        "IdeJdbcConstraints.java",
+        include_bytes!("java_database_constraints.java"),
+    ),
 ];
 
 fn write_bridge_source(path: &Path, body: &[u8]) -> Result<(), String> {
