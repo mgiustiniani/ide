@@ -162,9 +162,13 @@ import {
   TauriEditorSessionAdapter,
   TauriLocalDiscoveryAdapter,
   TauriPolyglotExecutionAdapter,
+  TauriPolyglotProjectScaffoldAdapter,
   TauriSelfUpgradeAdapter,
 } from "@ide/tauri-adapters";
-import { preferredPolyglotToolchainForFile } from "@ide/contracts";
+import {
+  preferredPolyglotToolchainForFile,
+  type PolyglotProjectScaffoldResult,
+} from "@ide/contracts";
 import { PolyglotExecutionPanel } from "./features/polyglot-execution/PolyglotExecutionPanel";
 import { usePolyglotExecutionController } from "./features/polyglot-execution/usePolyglotExecutionController";
 import { useKeymapPreference } from "./features/keymap/useKeymapPreference";
@@ -354,6 +358,7 @@ const javaProjectTextSearchAdapter = new TauriJavaProjectTextSearchAdapter();
 const httpClientAdapter = new TauriHttpClientAdapter();
 const editorRecoveryAdapter = new TauriEditorRecoveryAdapter();
 const polyglotExecutionAdapter = new TauriPolyglotExecutionAdapter();
+const polyglotProjectScaffoldAdapter = new TauriPolyglotProjectScaffoldAdapter();
 
 function applyJavaSemanticEditsToOpenBuffers(
   edits: readonly JavaRenameDocumentEdits[],
@@ -4279,6 +4284,34 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     revealWorkbenchPanel("leftSidebar");
     setActiveActivity("polyglot-execution");
   }, [setActiveActivity]);
+  const adoptCreatedPolyglotProject = useCallback(
+    async (result: PolyglotProjectScaffoldResult) => {
+      const isCurrent = () => {
+        const active = getWorkspaceContext();
+        return (
+          active.workspaceId === result.workspaceId &&
+          active.generation === result.generation &&
+          !active.isSwitching &&
+          !active.isMetadataLoading
+        );
+      };
+      if (!isCurrent()) {
+        throw new Error("The workspace changed before the new project could be opened.");
+      }
+      await fileTreeViewModel.loadRoot(isCurrent);
+      if (!isCurrent()) return;
+      polyglotExecution.selectToolchain(result.toolchain);
+      polyglotExecution.setWorkingDirectory(result.projectPath);
+      void polyglotExecution.refreshCapabilities();
+      await documentNavigation.navigateToLocation(
+        result.entryFile,
+        { kind: "point", point: { lineNumber: 1, column: 1 } },
+        isCurrent,
+      );
+      openPolyglotExecution();
+    },
+    [documentNavigation, getWorkspaceContext, openPolyglotExecution, polyglotExecution],
+  );
   useEffect(() => {
     const onPolyglotKeyDown = (event: KeyboardEvent) => {
       if (!event.altKey || !event.shiftKey || event.ctrlKey || event.metaKey) return;
@@ -6203,6 +6236,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
         folderSupported={Boolean(workspace.openFolder)}
         openWorkspaces={workspaceEntry.openWorkspaces}
         openFolder={workspaceEntry.actions.openFolder}
+        openNewProject={workspaceEntry.actions.newProject}
         onSaveAll={() => { void editorCommands.saveAll(); }}
         xcomAvailable={Boolean(projectFoundry)}
         openXcom={projectFoundryController.open}
@@ -7318,8 +7352,11 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
       {workspaceEntry.dialog?.view === "new-project" && workspaceInfo && (
         <WorkspaceProjectCreation workspaceId={workspaceInfo.id} generation={workspaceEntry.dialog.generation}
           workspaceName={workspaceInfo.name}
-          javaScaffold={javaProjectScaffoldAdapter} getWorkspaceContext={getWorkspaceContext}
+          javaScaffold={javaProjectScaffoldAdapter}
+          polyglotScaffold={polyglotProjectScaffoldAdapter}
+          getWorkspaceContext={getWorkspaceContext}
           adoptJavaProject={adoptCreatedJavaProject}
+          adoptPolyglotProject={adoptCreatedPolyglotProject}
           canStartJava={!javaProjectContext.isBusy && !javaWritesInProgress && !javaProjectTextSearch.isBusy}
           openXcom={projectFoundry ? projectFoundryController.open : undefined}
           close={workspaceEntry.close} />

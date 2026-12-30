@@ -26,6 +26,7 @@ export type { JavaIntelligencePort } from "./java-intelligence-port";
 export type { JavaLspRefactoringPort } from "./java-lsp-refactoring-port";
 export type { JavaExecutionPort } from "./java-execution-port";
 export type { PolyglotExecutionPort } from "./polyglot-execution-port";
+export type { PolyglotProjectScaffoldPort } from "./polyglot-project-scaffold-port";
 export type { Xcom2ModuleConfigurationPort } from "./xcom2-module-configuration-port";
 export type { Xcom2ModuleScannerPort } from "./xcom2-module-scanner-port";
 export type {

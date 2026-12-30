@@ -14,6 +14,7 @@ interface Props {
   menuBarStyle?: MenuBarStyle;
   openWorkspaces?: (restoreFocus: () => void) => void;
   openFolder?: () => void;
+  openNewProject?: () => void;
   onSaveAll?: () => void;
   xcomAvailable: boolean;
   openXcom(): void;
@@ -65,6 +66,9 @@ export function DesktopWorkbenchHeader(props: Props) {
       id: "file",
       label: "File",
       items: [
+        ...(props.openNewProject
+          ? [{ label: "New Project…", onSelect: () => runAndClose(props.openNewProject) }]
+          : []),
         ...(props.folderSupported && props.openFolder
           ? [{ label: "Open Folder…", onSelect: () => runAndClose(props.openFolder) }]
           : []),
@@ -146,6 +150,9 @@ export function DesktopWorkbenchHeader(props: Props) {
   ];
 
   const compactMenuItems: MenuEntry[] = [
+    ...(props.openNewProject
+      ? [{ label: "New Project…", onSelect: () => runAndClose(props.openNewProject) }]
+      : []),
     ...(props.folderSupported && props.openFolder
       ? [{ label: "Open Folder…", onSelect: () => runAndClose(props.openFolder) }]
       : []),

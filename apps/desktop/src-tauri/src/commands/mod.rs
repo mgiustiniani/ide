@@ -24,6 +24,7 @@ pub mod local_discovery;
 pub mod mongodb_metadata_supervisor;
 pub mod pi_workspace_agent;
 pub mod polyglot_execution;
+pub mod polyglot_project_scaffold;
 #[cfg(target_os = "linux")]
 mod pty_io;
 pub mod refactorkit;

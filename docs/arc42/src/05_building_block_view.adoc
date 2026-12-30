@@ -111,6 +111,9 @@ image::../../c4/images/JavaIntelligenceNativeComponents.png[Java Intelligence Na
 
 |Polyglot build, test & run subsystem (`usePolyglotExecutionController`, `PolyglotExecutionPanel`, `commands/polyglot_execution/`)
 |Discover workspace manifests and external build/test binaries (`cargo`, `python3`/`pytest`, `go`, `dotnet`, `cmake`/`ctest`), execute argument-vector child processes in isolated Unix process groups without shell interpolation, stream bounded output and workspace-confined error locations to Monaco/`Problems`, and terminate process trees on Stop, workspace switch, reload, or exit.
+
+|Polyglot project scaffolding (`WorkspaceProjectCreation`, `PolyglotProjectScaffoldDialog`, `commands/polyglot_project_scaffold.rs`)
+|Generate workspace-confined starter folders for Rust (`Cargo`), Python (`pyproject.toml` + `pytest`), Go (`go.mod`), .NET (`Sdk` `.csproj`), and C/C++ (`CMake` + `CTest`) without overwriting existing paths, cleaning up on partial failure, and adopting the created folder in the file tree, editor, and polyglot runner.
 |===
 
 ==== Agent Workbench and Runtime Adapters

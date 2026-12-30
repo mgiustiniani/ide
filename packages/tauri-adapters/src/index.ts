@@ -172,3 +172,4 @@ export { TauriLocalModelPresetPersistence } from "./local-model-presets-tauri";
 export { TauriLocalDiscoveryAdapter } from "./local-discovery-tauri";
 export { TauriSelfUpgradeAdapter } from "./self-upgrade-tauri";
 export { TauriPolyglotExecutionAdapter } from "./polyglot-execution-tauri";
+export { TauriPolyglotProjectScaffoldAdapter } from "./polyglot-project-scaffold-tauri";
