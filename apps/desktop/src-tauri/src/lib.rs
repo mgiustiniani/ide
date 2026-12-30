@@ -363,6 +363,7 @@ pub fn run() {
             commands::refactorkit_daemon::run_refactorkit_engine_diagnostics,
             commands::java_execution::get_java_execution_capabilities,
             commands::java_project_scaffold::create_java_project,
+            commands::polyglot_project_scaffold::create_polyglot_project,
             commands::java_project_declaration::create_java_project_declaration,
             commands::java_execution::start_java_execution,
             commands::java_execution::start_java_project_execution,

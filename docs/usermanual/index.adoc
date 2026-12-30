@@ -34,7 +34,7 @@ From the **Welcome** screen you can:
 
 * **Open Folder** — select a local project directory using the native chooser.
 * **Clone Repository** — clone a Git repository to a chosen parent directory (Linux) and open it when ready.
-* **New Project** — start a Maven/Gradle Java or Kotlin starter, or open XCOM 2 Project Foundry.
+* **New Project** — start a Maven/Gradle Java or Kotlin starter, a polyglot starter folder (**Rust / Cargo**, **Python / `pytest`**, **Go / `go.mod`**, **C# / .NET**, or **C & C++ / CMake & CTest**), or open XCOM 2 Project Foundry (also accessible anytime from **File → New Project…** or the Command Palette).
 * **Recent Workspaces** — reopen previously registered workspaces.
 
 NOTE: TODO (Screenshot): capture `images/01-welcome-screen.png` from a running desktop release showing the Welcome view and workspace actions.

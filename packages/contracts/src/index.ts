@@ -43,6 +43,7 @@ export * from "./java-project-text-search";
 export * from "./java-context-refactoring";
 export * from "./java-execution";
 export * from "./polyglot-execution";
+export * from "./polyglot-project-scaffold";
 export * from "./key-value-database";
 export * from "./key-value-inspection";
 export * from "./mongodb-metadata";
