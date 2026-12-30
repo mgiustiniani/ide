@@ -96,6 +96,7 @@ Open **Run → Polyglot build & test** (or click **Run** in the header while edi
 * **Supported toolchains:** **Rust (`cargo`)**, **Python (`python3` / `pytest`)**, **Go (`go`)**, **.NET (`dotnet`)**, and **C / C++ (`cmake` & `ctest`)**.
 * **Actions & shortcuts:** **Build** (`Alt+Shift+B`), **Test** (`Alt+Shift+T`, with test filter support), **Run** (`Alt+Shift+X`, with non-shell tokenized program arguments), and **Stop** (terminates the active process group).
 * **Error navigation:** compiler and test failure locations reported in console output appear both as clickable links in the panel and inside the bottom **Problems** view (`F8` / `Shift+F8`).
+* **Polyglot DAP Debugger (`Run → DAP debugger`):** debug native Rust/C/C++ binaries (`lldb-dap`, `codelldb`, or GNU `gdb >= 14` via `gdb -i dap`), Python scripts (`debugpy`), Go packages/binaries (`dlv dap`), and .NET assemblies (`netcoredbg`) when the corresponding adapter is installed on `PATH`. Toggle line breakpoints at the cursor with `F9`, start debugging, inspect **Call Stack** frames and **Variables**, evaluate expressions in the active frame, and step with `F5` (**Continue**), `F10` (**Step Over**), `F11` (**Step Into**), `Shift+F11` (**Step Out**), and `Shift+F5` (**Stop**).
 
 == Local Git, HTTP Client, and Database Workbench
 

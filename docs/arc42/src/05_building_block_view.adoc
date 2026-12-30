@@ -114,6 +114,9 @@ image::../../c4/images/JavaIntelligenceNativeComponents.png[Java Intelligence Na
 
 |Polyglot project scaffolding (`WorkspaceProjectCreation`, `PolyglotProjectScaffoldDialog`, `commands/polyglot_project_scaffold.rs`)
 |Generate workspace-confined starter folders for Rust (`Cargo`), Python (`pyproject.toml` + `pytest`), Go (`go.mod`), .NET (`Sdk` `.csproj`), and C/C++ (`CMake` + `CTest`) without overwriting existing paths, cleaning up on partial failure, and adopting the created folder in the file tree, editor, and polyglot runner.
+
+|Polyglot DAP debugger (`useDapDebuggerController`, `DapDebuggerPanel`, `commands/dap_debugger/`)
+|Discover installed Debug Adapter Protocol servers (`lldb-dap`/`codelldb`/GNU `gdb -i dap`, `python3 -m debugpy.adapter`, `dlv dap`, `netcoredbg`), frame `Content-Length` JSON-DAP messages over stdio or loopback TCP, manage line breakpoints, call stacks, local variables, and REPL expression evaluation with workspace-confined source paths, and terminate adapter/debuggee process groups on Stop, workspace transition, reload, or exit.
 |===
 
 ==== Agent Workbench and Runtime Adapters
