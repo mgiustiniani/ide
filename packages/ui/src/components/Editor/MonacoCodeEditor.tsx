@@ -76,6 +76,7 @@ type MonacoCodeEditorProps = Pick<
   | "onChange"
   | "onWorkspaceDocumentChanges"
   | "onCursorPositionChange"
+  | "onSelectionChange"
   | "onFindJavaReferences"
   | "onShowKotlinCallHierarchy"
   | "onShowKotlinTypeHierarchy"
@@ -398,6 +399,7 @@ export function MonacoCodeEditor({
   onShowKotlinTypeHierarchy,
   onFindKotlinImplementations,
   onFindKotlinReferences,
+  onSelectionChange,
   onSearchKotlinDocumentSymbols,
   onReviewKotlinRename,
   onReviewKotlinExtractMethod,
@@ -436,6 +438,8 @@ export function MonacoCodeEditor({
   const synchronizedLinesRef = useRef<{ model: Monaco.editor.ITextModel; count: number } | null>(null);
   const cursorCallbackRef = useRef(onCursorPositionChange);
   cursorCallbackRef.current = onCursorPositionChange;
+  const selectionCallbackRef = useRef(onSelectionChange);
+  selectionCallbackRef.current = onSelectionChange;
   const monacoRef = useRef<typeof Monaco | null>(null);
   const markerRegistrationRef = useRef<{
     model: Monaco.editor.ITextModel;
@@ -1618,11 +1622,37 @@ export function MonacoCodeEditor({
       if (event.source !== "model") captureViewState();
       publish();
     });
-    const model = editor.onDidChangeModel(synchronizeViewState);
+    const publishSelection = () => {
+      const currentModel = editor.getModel();
+      if (!currentModel || currentModel.isDisposed?.() || currentModel.uri.toString() !== expectedModelPath) {
+        return;
+      }
+      const sel = editor.getSelection?.() ?? null;
+      if (!sel || (sel.startLineNumber === sel.endLineNumber && sel.startColumn === sel.endColumn)) {
+        selectionCallbackRef.current?.(filePath, null);
+      } else {
+        selectionCallbackRef.current?.(filePath, {
+          startLine: Math.max(0, sel.startLineNumber - 1),
+          startCharacter: Math.max(0, sel.startColumn - 1),
+          endLine: Math.max(0, sel.endLineNumber - 1),
+          endCharacter: Math.max(0, sel.endColumn - 1),
+          isEmpty: false,
+        });
+      }
+    };
+    const selectionListener = editor.onDidChangeCursorSelection?.(() => {
+      publishSelection();
+    });
+    const model = editor.onDidChangeModel(() => {
+      synchronizeViewState();
+      publishSelection();
+    });
     const scroll = editor.onDidScrollChange(captureViewState);
     synchronizeViewState();
+    publishSelection();
     return () => {
       cursor.dispose();
+      selectionListener?.dispose();
       model.dispose();
       scroll.dispose();
     };

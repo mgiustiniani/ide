@@ -85,6 +85,31 @@ pub struct LanguageRenamePreviewRequest {
     pub standard: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LanguageOrganizeImportsPreviewRequest {
+    pub language_id: String,
+    pub file: String,
+    #[serde(default)]
+    pub standard: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LanguageExtractPreviewRequest {
+    pub language_id: String,
+    pub file: String,
+    pub start_line: u32,
+    pub start_character: u32,
+    pub end_line: u32,
+    pub end_character: u32,
+    pub kind: String,
+    #[serde(default)]
+    pub new_name: Option<String>,
+    #[serde(default)]
+    pub standard: Option<String>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LanguageUnsavedOverlayInput {
@@ -103,6 +128,23 @@ pub struct LanguageNavigationRequest {
     pub standard: Option<String>,
     #[serde(default)]
     pub include_declaration: Option<bool>,
+    #[serde(default)]
+    pub unsaved_content: Option<String>,
+    #[serde(default)]
+    pub unsaved_overlays: Option<Vec<LanguageUnsavedOverlayInput>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LanguageCallHierarchyRequest {
+    pub language_id: String,
+    pub file: String,
+    pub line: u32,
+    pub character: u32,
+    #[serde(default)]
+    pub direction: Option<String>,
+    #[serde(default)]
+    pub standard: Option<String>,
     #[serde(default)]
     pub unsaved_content: Option<String>,
     #[serde(default)]
@@ -516,6 +558,7 @@ pub fn preview_language_rename(
         "scala" => "scala.rename.preview",
         "objc" => "objc.rename.preview",
         "swift" => "swift.rename.preview",
+        "groovy" => "groovy.rename.preview",
         "csharp" => "csharp.rename.preview",
         "clojure" => "clojure.rename.preview",
         other => return Err(format!("Unsupported language for rename: {other}")),
@@ -536,6 +579,78 @@ pub fn preview_language_rename(
     }
     let (workspace_id, canonical_root, raw) =
         call_daemon_json(state, method, params, LANGUAGE_OP_TIMEOUT)?;
+    retain_plan_if_present(lang_state, &raw, workspace_id, canonical_root)?;
+    Ok(raw)
+}
+
+pub fn preview_language_organize_imports(
+    request: LanguageOrganizeImportsPreviewRequest,
+    state: &RefactorKitDaemonState,
+    lang_state: &RustPythonRefactoringState,
+) -> Result<Value, String> {
+    let language_id = validate_navigation_language(&request.language_id)?;
+    let root = canonical_workspace()?;
+    let safe = safe_path(&request.file, &root)?;
+    let mut params = json!({
+        "languageId": language_id,
+        "file": safe,
+    });
+    if matches!(language_id, "cpp" | "objc") {
+        if let Some(raw_std) = request.standard.filter(|s| !s.trim().is_empty()) {
+            params["standard"] = Value::String(validate_c_cpp_standard(&raw_std)?);
+        }
+    }
+    let (workspace_id, canonical_root, raw) = call_daemon_json(
+        state,
+        "language.organizeImports.preview",
+        params,
+        LANGUAGE_OP_TIMEOUT,
+    )?;
+    retain_plan_if_present(lang_state, &raw, workspace_id, canonical_root)?;
+    Ok(raw)
+}
+
+pub fn preview_language_extract(
+    request: LanguageExtractPreviewRequest,
+    state: &RefactorKitDaemonState,
+    lang_state: &RustPythonRefactoringState,
+) -> Result<Value, String> {
+    let language_id = validate_navigation_language(&request.language_id)?;
+    let kind = match request.kind.trim().to_ascii_lowercase().as_str() {
+        "function" | "method" => "function",
+        "variable" => "variable",
+        other => return Err(format!("Unsupported extract kind: {other}")),
+    };
+    if request.end_line < request.start_line
+        || (request.end_line == request.start_line && request.end_character <= request.start_character)
+    {
+        return Err("Select a non-empty code range in the editor before previewing Extract.".to_string());
+    }
+    let root = canonical_workspace()?;
+    let safe = safe_path(&request.file, &root)?;
+    let mut params = json!({
+        "languageId": language_id,
+        "file": safe,
+        "startLine": request.start_line,
+        "startCharacter": request.start_character,
+        "endLine": request.end_line,
+        "endCharacter": request.end_character,
+        "kind": kind,
+    });
+    if let Some(raw_name) = request.new_name.filter(|n| !n.trim().is_empty()) {
+        params["newName"] = Value::String(validate_identifier_for_language(language_id, &raw_name)?);
+    }
+    if matches!(language_id, "cpp" | "objc") {
+        if let Some(raw_std) = request.standard.filter(|s| !s.trim().is_empty()) {
+            params["standard"] = Value::String(validate_c_cpp_standard(&raw_std)?);
+        }
+    }
+    let (workspace_id, canonical_root, raw) = call_daemon_json(
+        state,
+        "language.extract.preview",
+        params,
+        LANGUAGE_OP_TIMEOUT,
+    )?;
     retain_plan_if_present(lang_state, &raw, workspace_id, canonical_root)?;
     Ok(raw)
 }
@@ -642,9 +757,10 @@ fn validate_navigation_language(language_id: &str) -> Result<&'static str, Strin
         "go" => Ok("go"),
         "scala" => Ok("scala"),
         "swift" => Ok("swift"),
+        "groovy" => Ok("groovy"),
         "csharp" => Ok("csharp"),
         "clojure" => Ok("clojure"),
-        other => Err(format!("LSP navigation is not supported for language: {other}")),
+        other => Err(format!("Semantic navigation is not supported for language: {other}")),
     }
 }
 
@@ -867,11 +983,163 @@ pub fn query_language_definition(
     query_language_navigation("language.definition", request, state)
 }
 
+pub fn query_language_type_definition(
+    request: LanguageNavigationRequest,
+    state: &RefactorKitDaemonState,
+) -> Result<Value, String> {
+    query_language_navigation("language.typeDefinition", request, state)
+}
+
+pub fn query_language_implementation(
+    request: LanguageNavigationRequest,
+    state: &RefactorKitDaemonState,
+) -> Result<Value, String> {
+    query_language_navigation("language.implementation", request, state)
+}
+
 pub fn query_language_references(
     request: LanguageNavigationRequest,
     state: &RefactorKitDaemonState,
 ) -> Result<Value, String> {
     query_language_navigation("language.references", request, state)
+}
+
+fn sanitize_range_value(raw: Option<&Value>) -> Value {
+    let start_line = raw
+        .and_then(|v| v.get("startLine"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let start_char = raw
+        .and_then(|v| v.get("startCharacter"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let end_line = raw
+        .and_then(|v| v.get("endLine"))
+        .and_then(Value::as_u64)
+        .unwrap_or(start_line)
+        .max(start_line);
+    let raw_end_char = raw
+        .and_then(|v| v.get("endCharacter"))
+        .and_then(Value::as_u64)
+        .unwrap_or(start_char);
+    let end_char = if end_line == start_line && raw_end_char < start_char {
+        start_char
+    } else {
+        raw_end_char
+    };
+    json!({
+        "startLine": start_line,
+        "startCharacter": start_char,
+        "endLine": end_line,
+        "endCharacter": end_char,
+    })
+}
+
+fn sanitize_call_hierarchy_node(raw: Option<&Value>, root: &std::path::Path) -> Option<Value> {
+    let obj = raw?;
+    let name = obj.get("name").and_then(Value::as_str)?.trim();
+    if name.is_empty() {
+        return None;
+    }
+    let raw_file = obj.get("file").and_then(Value::as_str)?;
+    let safe_file = safe_path(raw_file, root).ok()?;
+    let kind = obj
+        .get("kind")
+        .and_then(Value::as_str)
+        .unwrap_or("function");
+    let detail = obj
+        .get("detail")
+        .and_then(Value::as_str)
+        .map(|d| Value::String(d.chars().take(240).collect()))
+        .unwrap_or(Value::Null);
+    let range = sanitize_range_value(obj.get("range"));
+    let selection_range = obj
+        .get("selectionRange")
+        .map(|sr| sanitize_range_value(Some(sr)))
+        .unwrap_or_else(|| range.clone());
+    Some(json!({
+        "name": name.chars().take(180).collect::<String>(),
+        "kind": kind.chars().take(64).collect::<String>(),
+        "detail": detail,
+        "file": safe_file,
+        "range": range,
+        "selectionRange": selection_range,
+    }))
+}
+
+fn sanitize_call_hierarchy_edges(raw_edges: Option<&Value>, root: &std::path::Path) -> Value {
+    let Some(items) = raw_edges.and_then(Value::as_array) else {
+        return json!([]);
+    };
+    let mut out = Vec::with_capacity(items.len());
+    for item in items.iter().take(128) {
+        let Some(node) = sanitize_call_hierarchy_node(item.get("node"), root) else {
+            continue;
+        };
+        let ranges: Vec<Value> = item
+            .get("fromRanges")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .take(32)
+                    .map(|r| sanitize_range_value(Some(r)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        out.push(json!({
+            "node": node,
+            "fromRanges": ranges,
+        }));
+    }
+    Value::Array(out)
+}
+
+pub fn query_language_call_hierarchy(
+    request: LanguageCallHierarchyRequest,
+    state: &RefactorKitDaemonState,
+) -> Result<Value, String> {
+    let language_id = validate_navigation_language(&request.language_id)?;
+    let root = canonical_workspace()?;
+    let safe_file = safe_path(&request.file, &root)?;
+    let direction = match request
+        .direction
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        None | Some("both") => "both",
+        Some("incoming") => "incoming",
+        Some("outgoing") => "outgoing",
+        Some(other) => return Err(format!("Unsupported call hierarchy direction: {other}")),
+    };
+    let mut params = json!({
+        "languageId": language_id,
+        "file": safe_file,
+        "line": request.line,
+        "character": request.character,
+        "direction": direction,
+    });
+    if matches!(language_id, "cpp" | "objc") {
+        if let Some(raw_std) = request.standard.filter(|s| !s.trim().is_empty()) {
+            params["standard"] = Value::String(validate_c_cpp_standard(&raw_std)?);
+        }
+    }
+    insert_validated_overlays(
+        &mut params,
+        &root,
+        request.unsaved_content,
+        request.unsaved_overlays,
+    )?;
+    let (_, _, raw) =
+        call_daemon_json(state, "language.callHierarchy", params, LANGUAGE_OP_TIMEOUT)?;
+    let target = sanitize_call_hierarchy_node(raw.get("target"), &root).unwrap_or(Value::Null);
+    Ok(json!({
+        "languageId": raw.get("languageId").and_then(Value::as_str).unwrap_or(language_id),
+        "provider": raw.get("provider").and_then(Value::as_str).unwrap_or("lsp"),
+        "target": target,
+        "incoming": sanitize_call_hierarchy_edges(raw.get("incoming"), &root),
+        "outgoing": sanitize_call_hierarchy_edges(raw.get("outgoing"), &root),
+    }))
 }
 
 fn sanitize_workspace_symbols(raw_symbols: Option<&Value>, root: &std::path::Path) -> Value {
@@ -1184,9 +1452,9 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        insert_validated_overlays, sanitize_code_actions, sanitize_navigation_locations,
-        sanitize_workspace_symbols, validate_c_cpp_standard, validate_identifier,
-        validate_identifier_for_language, validate_navigation_language,
+        insert_validated_overlays, sanitize_call_hierarchy_edges, sanitize_code_actions,
+        sanitize_navigation_locations, sanitize_workspace_symbols, validate_c_cpp_standard,
+        validate_identifier, validate_identifier_for_language, validate_navigation_language,
         LanguageUnsavedOverlayInput,
     };
 
@@ -1220,10 +1488,11 @@ mod tests {
 
     #[test]
     fn validates_supported_navigation_languages_and_sanitizes_locations() {
-        for lang in ["rust", "python", "cpp", "objc", "go", "scala", "swift", "csharp", "clojure"] {
+        for lang in [
+            "rust", "python", "cpp", "objc", "go", "scala", "swift", "groovy", "csharp", "clojure",
+        ] {
             assert_eq!(validate_navigation_language(lang).unwrap(), lang);
         }
-        assert!(validate_navigation_language("groovy").is_err());
         assert!(validate_navigation_language("unknown").is_err());
 
         let tmp = std::env::temp_dir().join(format!("ide-nav-sanitize-{}", std::process::id()));
@@ -1311,6 +1580,36 @@ mod tests {
         assert_eq!(actions_arr.len(), 1);
         assert_eq!(actions_arr[0]["title"], "Organize imports");
         assert_eq!(actions_arr[0]["edits"][0]["file"], "main.go");
+
+        let raw_hierarchy = json!([
+            {
+                "node": {
+                    "name": "Caller",
+                    "kind": "function",
+                    "detail": "func()",
+                    "file": "main.go",
+                    "range": { "startLine": 1, "startCharacter": 0, "endLine": 4, "endCharacter": 1 },
+                    "selectionRange": { "startLine": 1, "startCharacter": 5, "endLine": 1, "endCharacter": 11 }
+                },
+                "fromRanges": [
+                    { "startLine": 2, "startCharacter": 4, "endLine": 2, "endCharacter": 14 }
+                ]
+            },
+            {
+                "node": {
+                    "name": "OutsideCaller",
+                    "kind": "function",
+                    "file": "../outside.go",
+                    "range": { "startLine": 0, "startCharacter": 0, "endLine": 0, "endCharacter": 1 }
+                },
+                "fromRanges": []
+            }
+        ]);
+        let sanitized_edges = sanitize_call_hierarchy_edges(Some(&raw_hierarchy), &canonical);
+        let edges_arr = sanitized_edges.as_array().unwrap();
+        assert_eq!(edges_arr.len(), 1);
+        assert_eq!(edges_arr[0]["node"]["name"], "Caller");
+        assert_eq!(edges_arr[0]["node"]["file"], "main.go");
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

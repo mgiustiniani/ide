@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   EditorPoint,
+  LanguageCallHierarchyRequest,
+  LanguageCallHierarchyResult,
   LanguageNavigationLocation,
   LanguageNavigationRequest,
   LanguageNavigationResult,
@@ -10,24 +12,37 @@ import type {
 } from "@ide/contracts";
 import { managedLanguageDisplayName } from "./useMultiLanguageDiagnosticsController";
 
-export function supportsManagedNavigation(languageId: ManagedRefactorLanguageId): boolean {
-  return languageId !== "groovy";
+export function supportsManagedNavigation(_languageId: ManagedRefactorLanguageId): boolean {
+  return true;
 }
 
+export type LanguageLocationsDialogKind =
+  | "definitions"
+  | "typeDefinitions"
+  | "implementations"
+  | "references"
+  | "callHierarchy";
+
 export interface LanguageLocationsDialogState {
-  readonly kind: "definitions" | "references";
+  readonly kind: LanguageLocationsDialogKind;
   readonly languageId: ManagedRefactorLanguageId;
   readonly sourceFile: string;
   readonly sourceLine: number;
   readonly sourceColumn: number;
   readonly provider: string | null;
   readonly locations: readonly LanguageNavigationLocation[];
+  readonly callHierarchy?: LanguageCallHierarchyResult | null;
   readonly error: string | null;
 }
 
 export interface UseMultiLanguageNavigationControllerOptions {
   queryDefinition?: (request: LanguageNavigationRequest) => Promise<LanguageNavigationResult>;
+  queryTypeDefinition?: (request: LanguageNavigationRequest) => Promise<LanguageNavigationResult>;
+  queryImplementation?: (request: LanguageNavigationRequest) => Promise<LanguageNavigationResult>;
   queryReferences?: (request: LanguageNavigationRequest) => Promise<LanguageNavigationResult>;
+  queryCallHierarchy?: (
+    request: LanguageCallHierarchyRequest,
+  ) => Promise<LanguageCallHierarchyResult>;
   navigateToLocation: (
     filePath: string,
     location: { kind: "range"; range: LanguageRange; select?: boolean },
@@ -103,44 +118,43 @@ export function useMultiLanguageNavigationController(
     );
   }, []);
 
-  const goToDefinition = useCallback(
+  const runJumpOrListQuery = useCallback(
     async (
+      kind: "definitions" | "typeDefinitions" | "implementations",
+      queryFn: ((request: LanguageNavigationRequest) => Promise<LanguageNavigationResult>) | undefined,
+      nounSingular: string,
+      nounPlural: string,
       languageId: ManagedRefactorLanguageId,
       filePath: string,
       point: EditorPoint,
       standard?: string,
     ) => {
-      const {
-        queryDefinition,
-        isFileDirty,
-        getUnsavedOverlays,
-        getWorkspaceContext,
-        navigateToLocation,
-      } = latest.current;
+      const { isFileDirty, getUnsavedOverlays, getWorkspaceContext, navigateToLocation } =
+        latest.current;
       const snap = getWorkspaceContext();
       if (!snap.workspaceId || snap.isSwitching || snap.isMetadataLoading) return;
-      if (!queryDefinition || !supportsManagedNavigation(languageId)) return;
+      if (!queryFn || !supportsManagedNavigation(languageId)) return;
 
       const displayName = managedLanguageDisplayName(languageId);
       if (isFileDirty(filePath) && !getUnsavedOverlays) {
         setDialog({
-          kind: "definitions",
+          kind,
           languageId,
           sourceFile: filePath,
           sourceLine: point.lineNumber,
           sourceColumn: point.column,
           provider: null,
           locations: [],
-          error: `Save ${filePath} before resolving ${displayName} definitions.`,
+          error: `Save ${filePath} before resolving ${displayName} ${nounPlural}.`,
         });
         return;
       }
 
       const overlays = getUnsavedOverlays?.(languageId, filePath);
       const seq = ++requestSeq.current;
-      setTaskLabel(`Resolving ${displayName} definition…`);
+      setTaskLabel(`Resolving ${displayName} ${nounSingular}…`);
       try {
-        const result = await queryDefinition({
+        const result = await queryFn({
           languageId,
           file: filePath,
           line: Math.max(0, point.lineNumber - 1),
@@ -174,7 +188,7 @@ export function useMultiLanguageNavigationController(
           return;
         }
         setDialog({
-          kind: "definitions",
+          kind,
           languageId,
           sourceFile: filePath,
           sourceLine: point.lineNumber,
@@ -194,14 +208,14 @@ export function useMultiLanguageNavigationController(
           return;
         }
         setDialog({
-          kind: "definitions",
+          kind,
           languageId,
           sourceFile: filePath,
           sourceLine: point.lineNumber,
           sourceColumn: point.column,
           provider: null,
           locations: [],
-          error: cleanBridgeError(reason, `Could not resolve ${displayName} definition.`),
+          error: cleanBridgeError(reason, `Could not resolve ${displayName} ${nounSingular}.`),
         });
       } finally {
         if (seq === requestSeq.current) {
@@ -210,6 +224,66 @@ export function useMultiLanguageNavigationController(
       }
     },
     [],
+  );
+
+  const goToDefinition = useCallback(
+    (
+      languageId: ManagedRefactorLanguageId,
+      filePath: string,
+      point: EditorPoint,
+      standard?: string,
+    ) =>
+      runJumpOrListQuery(
+        "definitions",
+        latest.current.queryDefinition,
+        "definition",
+        "definitions",
+        languageId,
+        filePath,
+        point,
+        standard,
+      ),
+    [runJumpOrListQuery],
+  );
+
+  const goToTypeDefinition = useCallback(
+    (
+      languageId: ManagedRefactorLanguageId,
+      filePath: string,
+      point: EditorPoint,
+      standard?: string,
+    ) =>
+      runJumpOrListQuery(
+        "typeDefinitions",
+        latest.current.queryTypeDefinition,
+        "type definition",
+        "type definitions",
+        languageId,
+        filePath,
+        point,
+        standard,
+      ),
+    [runJumpOrListQuery],
+  );
+
+  const goToImplementation = useCallback(
+    (
+      languageId: ManagedRefactorLanguageId,
+      filePath: string,
+      point: EditorPoint,
+      standard?: string,
+    ) =>
+      runJumpOrListQuery(
+        "implementations",
+        latest.current.queryImplementation,
+        "implementation",
+        "implementations",
+        languageId,
+        filePath,
+        point,
+        standard,
+      ),
+    [runJumpOrListQuery],
   );
 
   const findReferences = useCallback(
@@ -301,6 +375,98 @@ export function useMultiLanguageNavigationController(
     [],
   );
 
+  const showCallHierarchy = useCallback(
+    async (
+      languageId: ManagedRefactorLanguageId,
+      filePath: string,
+      point: EditorPoint,
+      standard?: string,
+    ) => {
+      const { queryCallHierarchy, isFileDirty, getUnsavedOverlays, getWorkspaceContext } =
+        latest.current;
+      const snap = getWorkspaceContext();
+      if (!snap.workspaceId || snap.isSwitching || snap.isMetadataLoading) return;
+      if (!queryCallHierarchy || !supportsManagedNavigation(languageId)) return;
+
+      const displayName = managedLanguageDisplayName(languageId);
+      if (isFileDirty(filePath) && !getUnsavedOverlays) {
+        setDialog({
+          kind: "callHierarchy",
+          languageId,
+          sourceFile: filePath,
+          sourceLine: point.lineNumber,
+          sourceColumn: point.column,
+          provider: null,
+          locations: [],
+          callHierarchy: null,
+          error: `Save ${filePath} before inspecting ${displayName} call hierarchy.`,
+        });
+        return;
+      }
+
+      const overlays = getUnsavedOverlays?.(languageId, filePath);
+      const seq = ++requestSeq.current;
+      setTaskLabel(`Inspecting ${displayName} call hierarchy…`);
+      try {
+        const result = await queryCallHierarchy({
+          languageId,
+          file: filePath,
+          line: Math.max(0, point.lineNumber - 1),
+          character: Math.max(0, point.column - 1),
+          direction: "both",
+          standard,
+          ...overlays,
+        });
+        const after = getWorkspaceContext();
+        if (
+          seq !== requestSeq.current ||
+          after.isSwitching ||
+          after.workspaceId !== snap.workspaceId ||
+          after.generation !== snap.generation
+        ) {
+          return;
+        }
+        setDialog({
+          kind: "callHierarchy",
+          languageId,
+          sourceFile: filePath,
+          sourceLine: point.lineNumber,
+          sourceColumn: point.column,
+          provider: result.provider,
+          locations: [],
+          callHierarchy: result,
+          error: null,
+        });
+      } catch (reason) {
+        const after = getWorkspaceContext();
+        if (
+          seq !== requestSeq.current ||
+          after.isSwitching ||
+          after.workspaceId !== snap.workspaceId ||
+          after.generation !== snap.generation
+        ) {
+          return;
+        }
+        setDialog({
+          kind: "callHierarchy",
+          languageId,
+          sourceFile: filePath,
+          sourceLine: point.lineNumber,
+          sourceColumn: point.column,
+          provider: null,
+          locations: [],
+          callHierarchy: null,
+          error: cleanBridgeError(reason, `Could not inspect ${displayName} call hierarchy.`),
+        });
+      } finally {
+        if (seq === requestSeq.current) {
+          setTaskLabel(null);
+        }
+      }
+    },
+    [],
+  );
+
   const closeDialog = useCallback(() => {
     setDialog(null);
   }, []);
@@ -310,7 +476,10 @@ export function useMultiLanguageNavigationController(
     isNavigating: taskLabel !== null,
     dialog,
     goToDefinition,
+    goToTypeDefinition,
+    goToImplementation,
     findReferences,
+    showCallHierarchy,
     selectLocation,
     closeDialog,
   };

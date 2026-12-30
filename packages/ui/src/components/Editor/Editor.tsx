@@ -1,5 +1,5 @@
 import type { JavaEditorFileActions } from "./javaReviewCommands";
-import type { EditorCursorCommand } from "./editorCursorActions";
+import type { EditorCursorCommand, EditorSelectionSpan } from "./editorCursorActions";
 import type { KotlinTestTemplateFramework } from "./kotlinTemplates";
 import type {
   EditorTab as EditorTabType,
@@ -221,6 +221,7 @@ export interface JavaEditorKotlinRenameActions {
 
 export interface EditorProps {
   onCursorPositionChange?(filePath: string, position: CursorPosition): void;
+  onSelectionChange?(filePath: string, selection: EditorSelectionSpan | null): void;
   /** Opens Java Intelligence and searches JDT LS references from this editor cursor. */
   onFindJavaReferences?(filePath: string, position: CursorPosition): void;
   onShowKotlinCallHierarchy?(filePath: string, position: CursorPosition): void;
@@ -646,6 +647,7 @@ export function Editor(props: EditorProps): JSX.Element {
                       onChange={onChange}
                       onWorkspaceDocumentChanges={props.onWorkspaceDocumentChanges}
                       onCursorPositionChange={props.onCursorPositionChange}
+                      onSelectionChange={props.onSelectionChange}
                       onFindJavaReferences={props.onFindJavaReferences}
                       onShowKotlinCallHierarchy={props.onShowKotlinCallHierarchy}
                       onShowKotlinTypeHierarchy={props.onShowKotlinTypeHierarchy}

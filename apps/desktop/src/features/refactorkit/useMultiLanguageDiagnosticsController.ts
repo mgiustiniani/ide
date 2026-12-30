@@ -87,8 +87,8 @@ export function supportsManagedFormat(languageId: ManagedRefactorLanguageId): bo
   );
 }
 
-export function supportsManagedRename(languageId: ManagedRefactorLanguageId): boolean {
-  return languageId !== "groovy";
+export function supportsManagedRename(_languageId: ManagedRefactorLanguageId): boolean {
+  return true;
 }
 
 function normalizeSeverity(raw: string): LanguageDiagnosticSeverity {

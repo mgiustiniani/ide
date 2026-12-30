@@ -16,7 +16,11 @@ import {
   ManagedLanguageSection,
   type ExtendedManagedLanguageId,
   type ManagedLanguageBridge,
+  type ManagedSelectionRange,
+  type RefactorHubInitialAction,
 } from "./ManagedLanguageSection";
+
+export type { RefactorHubInitialAction } from "./ManagedLanguageSection";
 
 export type RefactorHubLanguage =
   | "java"
@@ -76,10 +80,17 @@ export interface RefactorHubProps {
     fileIsCOrCpp?: boolean;
     cursorLine?: number | null;
     cursorColumn?: number | null;
+    selectionRange?: ManagedSelectionRange | null;
     onInspectCppCapabilities?: () => Promise<CppLanguageCapabilities>;
     onCheckCppDiagnostics?: (standard?: string) => Promise<LanguageDiagnosticsResult>;
     onPreviewCppFormat?: (standard?: string) => Promise<LanguageRefactoringPreviewResult>;
+    onPreviewCppOrganizeImports?: (standard?: string) => Promise<LanguageRefactoringPreviewResult>;
     onPreviewCppRename?: (newName: string, standard?: string) => Promise<LanguageRefactoringPreviewResult>;
+    onPreviewCppExtract?: (
+      kind: "variable" | "function",
+      newName?: string,
+      standard?: string,
+    ) => Promise<LanguageRefactoringPreviewResult>;
     onApplyCppPlan?: (planId: string) => Promise<LanguageRefactoringApplyResult>;
     onDiscardCppPlan?: (planId: string) => Promise<void>;
     onRollbackCppTransaction?: (transactionId: string) => Promise<LanguageRefactoringRollbackResult>;
@@ -102,10 +113,16 @@ export interface RefactorHubProps {
     fileDirty: boolean;
     cursorLine: number | null;
     cursorColumn: number | null;
+    selectionRange?: ManagedSelectionRange | null;
     onInspectCapabilities?: () => Promise<RustLanguageCapabilities>;
     onCheckDiagnostics?: () => Promise<LanguageDiagnosticsResult>;
     onPreviewFormat?: () => Promise<LanguageRefactoringPreviewResult>;
+    onPreviewOrganizeImports?: () => Promise<LanguageRefactoringPreviewResult>;
     onPreviewRename?: (newName: string) => Promise<LanguageRefactoringPreviewResult>;
+    onPreviewExtract?: (
+      kind: "variable" | "function",
+      newName?: string,
+    ) => Promise<LanguageRefactoringPreviewResult>;
     onApplyPlan?: (planId: string) => Promise<LanguageRefactoringApplyResult>;
     onDiscardPlan?: (planId: string) => Promise<void>;
     onRollbackTransaction?: (transactionId: string) => Promise<LanguageRefactoringRollbackResult>;
@@ -115,16 +132,22 @@ export interface RefactorHubProps {
     fileDirty: boolean;
     cursorLine: number | null;
     cursorColumn: number | null;
+    selectionRange?: ManagedSelectionRange | null;
     onInspectCapabilities?: () => Promise<PythonLanguageCapabilities>;
     onCheckDiagnostics?: () => Promise<LanguageDiagnosticsResult>;
     onPreviewFormat?: () => Promise<LanguageRefactoringPreviewResult>;
+    onPreviewOrganizeImports?: () => Promise<LanguageRefactoringPreviewResult>;
     onPreviewRename?: (newName: string) => Promise<LanguageRefactoringPreviewResult>;
+    onPreviewExtract?: (
+      kind: "variable" | "function",
+      newName?: string,
+    ) => Promise<LanguageRefactoringPreviewResult>;
     onApplyPlan?: (planId: string) => Promise<LanguageRefactoringApplyResult>;
     onDiscardPlan?: (planId: string) => Promise<void>;
     onRollbackTransaction?: (transactionId: string) => Promise<LanguageRefactoringRollbackResult>;
   };
   managedLanguages?: Partial<Record<ExtendedManagedLanguageId, ManagedLanguageBridge>>;
-  initialAction?: "rename" | "format" | null;
+  initialAction?: RefactorHubInitialAction;
   onInitialActionHandled?: () => void;
   onOpenSettings(): void;
   onOpenCommandPalette(): void;
@@ -268,6 +291,15 @@ export function RefactorHubDialog(props: RefactorHubProps) {
   const rustRenameInputRef = useRef<HTMLInputElement>(null);
   const pythonRenameInputRef = useRef<HTMLInputElement>(null);
   const cppRenameInputRef = useRef<HTMLInputElement>(null);
+  const rustExtractInputRef = useRef<HTMLInputElement>(null);
+  const pythonExtractInputRef = useRef<HTMLInputElement>(null);
+  const cppExtractInputRef = useRef<HTMLInputElement>(null);
+  const [rustExtractKind, setRustExtractKind] = useState<"variable" | "function">("variable");
+  const [rustExtractName, setRustExtractName] = useState("");
+  const [pythonExtractKind, setPythonExtractKind] = useState<"variable" | "function">("variable");
+  const [pythonExtractName, setPythonExtractName] = useState("");
+  const [cppExtractKind, setCppExtractKind] = useState<"variable" | "function">("variable");
+  const [cppExtractName, setCppExtractName] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -358,6 +390,45 @@ export function RefactorHubDialog(props: RefactorHubProps) {
       setRustPreview(plan);
     } catch (reason) {
       setRustError(formatBridgeError(reason, "Could not preview rustfmt formatting."));
+    } finally {
+      setRustBusy(false);
+    }
+  };
+
+  const handleRustOrganizeImportsPreview = async () => {
+    if (!rust?.onPreviewOrganizeImports) return;
+    setRustBusy(true);
+    setRustError(null);
+    setRustNotice(null);
+    setRustPreview(null);
+    setRustApplied(null);
+    try {
+      const plan = await rust.onPreviewOrganizeImports();
+      setRustPreview(plan);
+    } catch (reason) {
+      setRustError(formatBridgeError(reason, "Could not preview Rust organize imports."));
+    } finally {
+      setRustBusy(false);
+    }
+  };
+
+  const handleRustExtractPreview = async () => {
+    if (!rust?.onPreviewExtract) return;
+    const trimmed = rustExtractName.trim();
+    if (trimmed && !isValidIdentifier(trimmed)) {
+      setRustError("Enter a valid Rust identifier (or leave blank for default).");
+      return;
+    }
+    setRustBusy(true);
+    setRustError(null);
+    setRustNotice(null);
+    setRustPreview(null);
+    setRustApplied(null);
+    try {
+      const plan = await rust.onPreviewExtract(rustExtractKind, trimmed || undefined);
+      setRustPreview(plan);
+    } catch (reason) {
+      setRustError(formatBridgeError(reason, `Could not preview Rust extract ${rustExtractKind}.`));
     } finally {
       setRustBusy(false);
     }
@@ -456,6 +527,45 @@ export function RefactorHubDialog(props: RefactorHubProps) {
       setPythonPreview(plan);
     } catch (reason) {
       setPythonError(formatBridgeError(reason, "Could not preview Python formatting."));
+    } finally {
+      setPythonBusy(false);
+    }
+  };
+
+  const handlePythonOrganizeImportsPreview = async () => {
+    if (!python?.onPreviewOrganizeImports) return;
+    setPythonBusy(true);
+    setPythonError(null);
+    setPythonNotice(null);
+    setPythonPreview(null);
+    setPythonApplied(null);
+    try {
+      const plan = await python.onPreviewOrganizeImports();
+      setPythonPreview(plan);
+    } catch (reason) {
+      setPythonError(formatBridgeError(reason, "Could not preview Python organize imports."));
+    } finally {
+      setPythonBusy(false);
+    }
+  };
+
+  const handlePythonExtractPreview = async () => {
+    if (!python?.onPreviewExtract) return;
+    const trimmed = pythonExtractName.trim();
+    if (trimmed && !isValidIdentifier(trimmed)) {
+      setPythonError("Enter a valid Python identifier (or leave blank for default).");
+      return;
+    }
+    setPythonBusy(true);
+    setPythonError(null);
+    setPythonNotice(null);
+    setPythonPreview(null);
+    setPythonApplied(null);
+    try {
+      const plan = await python.onPreviewExtract(pythonExtractKind, trimmed || undefined);
+      setPythonPreview(plan);
+    } catch (reason) {
+      setPythonError(formatBridgeError(reason, `Could not preview Python extract ${pythonExtractKind}.`));
     } finally {
       setPythonBusy(false);
     }
@@ -561,6 +671,45 @@ export function RefactorHubDialog(props: RefactorHubProps) {
     }
   };
 
+  const handleCppOrganizeImportsPreview = async () => {
+    if (!c.onPreviewCppOrganizeImports) return;
+    setCppBusy(true);
+    setCppError(null);
+    setCppNotice(null);
+    setCppPreview(null);
+    setCppApplied(null);
+    try {
+      const plan = await c.onPreviewCppOrganizeImports(selectedCppStandard);
+      setCppPreview(plan);
+    } catch (reason) {
+      setCppError(formatBridgeError(reason, "Could not preview C/C++ #include sorting."));
+    } finally {
+      setCppBusy(false);
+    }
+  };
+
+  const handleCppExtractPreview = async () => {
+    if (!c.onPreviewCppExtract) return;
+    const trimmed = cppExtractName.trim();
+    if (trimmed && !isValidIdentifier(trimmed)) {
+      setCppError("Enter a valid C/C++ identifier (or leave blank for default).");
+      return;
+    }
+    setCppBusy(true);
+    setCppError(null);
+    setCppNotice(null);
+    setCppPreview(null);
+    setCppApplied(null);
+    try {
+      const plan = await c.onPreviewCppExtract(cppExtractKind, trimmed || undefined, selectedCppStandard);
+      setCppPreview(plan);
+    } catch (reason) {
+      setCppError(formatBridgeError(reason, `Could not preview C/C++ extract ${cppExtractKind}.`));
+    } finally {
+      setCppBusy(false);
+    }
+  };
+
   const handleCppRenamePreview = async () => {
     if (!c.onPreviewCppRename) return;
     const trimmed = cppNewName.trim();
@@ -638,6 +787,19 @@ export function RefactorHubDialog(props: RefactorHubProps) {
         if (rust?.onPreviewFormat && rust.fileIsRustSource && !rust.fileDirty) {
           void handleRustFormatPreview();
         }
+      } else if (props.initialAction === "organizeImports") {
+        props.onInitialActionHandled?.();
+        if (rust?.onPreviewOrganizeImports && rust.fileIsRustSource && !rust.fileDirty) {
+          void handleRustOrganizeImportsPreview();
+        }
+      } else if (props.initialAction === "extractVariable") {
+        setRustExtractKind("variable");
+        rustExtractInputRef.current?.focus();
+        props.onInitialActionHandled?.();
+      } else if (props.initialAction === "extractFunction") {
+        setRustExtractKind("function");
+        rustExtractInputRef.current?.focus();
+        props.onInitialActionHandled?.();
       }
     } else if (activeLanguage === "python") {
       if (props.initialAction === "rename") {
@@ -648,6 +810,19 @@ export function RefactorHubDialog(props: RefactorHubProps) {
         if (python?.onPreviewFormat && python.fileIsPythonSource && !python.fileDirty) {
           void handlePythonFormatPreview();
         }
+      } else if (props.initialAction === "organizeImports") {
+        props.onInitialActionHandled?.();
+        if (python?.onPreviewOrganizeImports && python.fileIsPythonSource && !python.fileDirty) {
+          void handlePythonOrganizeImportsPreview();
+        }
+      } else if (props.initialAction === "extractVariable") {
+        setPythonExtractKind("variable");
+        pythonExtractInputRef.current?.focus();
+        props.onInitialActionHandled?.();
+      } else if (props.initialAction === "extractFunction") {
+        setPythonExtractKind("function");
+        pythonExtractInputRef.current?.focus();
+        props.onInitialActionHandled?.();
       }
     } else if (activeLanguage === "c") {
       if (props.initialAction === "rename") {
@@ -658,6 +833,19 @@ export function RefactorHubDialog(props: RefactorHubProps) {
         if (c.onPreviewCppFormat && c.fileIsCOrCpp && !c.fileDirty) {
           void handleCppFormatPreview();
         }
+      } else if (props.initialAction === "organizeImports") {
+        props.onInitialActionHandled?.();
+        if (c.onPreviewCppOrganizeImports && c.fileIsCOrCpp && !c.fileDirty) {
+          void handleCppOrganizeImportsPreview();
+        }
+      } else if (props.initialAction === "extractVariable") {
+        setCppExtractKind("variable");
+        cppExtractInputRef.current?.focus();
+        props.onInitialActionHandled?.();
+      } else if (props.initialAction === "extractFunction") {
+        setCppExtractKind("function");
+        cppExtractInputRef.current?.focus();
+        props.onInitialActionHandled?.();
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -997,6 +1185,83 @@ export function RefactorHubDialog(props: RefactorHubProps) {
                 void handleCppFormatPreview();
               }}
             />
+          ) : null}
+          {c.onPreviewCppOrganizeImports ? (
+            <ActionRow
+              id="hub-cpp-organize-imports"
+              label="Sort C / C++ #include Directives (clang-format preview)"
+              shortcut="Alt+Shift+O"
+              detail={
+                !c.fileIsCOrCpp
+                  ? "Open a saved C or C++ file to preview #include sorting."
+                  : c.fileDirty
+                    ? "Save the active C/C++ file before sorting #include directives."
+                    : "Preview clang-format --sort-includes diff before WAL Apply + staged clang gate."
+              }
+              available={Boolean(c.fileIsCOrCpp && !c.fileDirty && !cppBusy)}
+              onRun={() => {
+                void handleCppOrganizeImportsPreview();
+              }}
+            />
+          ) : null}
+          {c.onPreviewCppExtract ? (
+            <li className="space-y-2 rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium text-[var(--text-primary)]">
+                    Extract C / C++ Variable or Function (clangd preview)
+                  </p>
+                  <p>
+                    {!c.fileIsCOrCpp
+                      ? "Open a saved C or C++ file and select an expression or block."
+                      : c.fileDirty
+                        ? "Save the active C/C++ file before previewing Extract."
+                        : !c.selectionRange
+                          ? "Select a non-empty code range in the C/C++ editor first."
+                          : `Selection Ln ${c.selectionRange.startLine + 1}:${c.selectionRange.startCharacter + 1} – Ln ${c.selectionRange.endLine + 1}:${c.selectionRange.endCharacter + 1} · WAL Apply + Rollback`}
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={c.fileIsCOrCpp && !c.fileDirty && c.selectionRange && !cppBusy ? "primary" : "secondary"}
+                  disabled={!c.fileIsCOrCpp || c.fileDirty || !c.selectionRange || cppBusy}
+                  onClick={() => {
+                    void handleCppExtractPreview();
+                  }}
+                >
+                  Run
+                </Button>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="flex items-center gap-1.5">
+                  <span>Kind:</span>
+                  <select
+                    value={cppExtractKind}
+                    onChange={(event) =>
+                      setCppExtractKind(event.target.value === "function" ? "function" : "variable")
+                    }
+                    aria-label="C/C++ extract kind"
+                    className="rounded border border-[var(--border-default)] bg-[var(--surface-header)] px-2 py-1 text-xs text-[var(--text-primary)]"
+                  >
+                    <option value="variable">Variable</option>
+                    <option value="function">Function</option>
+                  </select>
+                </label>
+                <label className="flex min-w-0 flex-1 items-center gap-1.5">
+                  <span>Name:</span>
+                  <input
+                    ref={cppExtractInputRef}
+                    type="text"
+                    value={cppExtractName}
+                    onChange={(event) => setCppExtractName(event.target.value)}
+                    placeholder="extracted_name (optional)"
+                    aria-label="Extracted C/C++ symbol name"
+                    className="min-w-0 flex-1 rounded border border-[var(--border-default)] bg-[var(--surface-header)] px-2 py-1 font-mono text-xs text-[var(--text-primary)]"
+                  />
+                </label>
+              </div>
+            </li>
           ) : null}
           {c.onCheckCppDiagnostics ? (
             <ActionRow
@@ -1351,6 +1616,83 @@ export function RefactorHubDialog(props: RefactorHubProps) {
                 void handleRustFormatPreview();
               }}
             />
+            {rust?.onPreviewOrganizeImports ? (
+              <ActionRow
+                id="hub-rust-organize-imports"
+                label="Organize Rust Imports (rust-analyzer preview)"
+                shortcut="Alt+Shift+O"
+                detail={
+                  !rust.fileIsRustSource
+                    ? "Open a saved .rs file to organize Rust use imports."
+                    : rust.fileDirty
+                      ? "Save the active Rust file before organizing imports."
+                      : "Preview rust-analyzer use cleanup diff before WAL Apply + staged cargo check."
+                }
+                available={Boolean(rust.fileIsRustSource && !rust.fileDirty && !rustBusy)}
+                onRun={() => {
+                  void handleRustOrganizeImportsPreview();
+                }}
+              />
+            ) : null}
+            {rust?.onPreviewExtract ? (
+              <li className="space-y-2 rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-medium text-[var(--text-primary)]">
+                      Extract Rust Variable / Function (rust-analyzer preview)
+                    </p>
+                    <p>
+                      {!rust.fileIsRustSource
+                        ? "Open a saved .rs file and select an expression or block."
+                        : rust.fileDirty
+                          ? "Save the active Rust file before previewing Extract."
+                          : !rust.selectionRange
+                            ? "Select a non-empty code range in the Rust editor first."
+                            : `Selection Ln ${rust.selectionRange.startLine + 1}:${rust.selectionRange.startCharacter + 1} – Ln ${rust.selectionRange.endLine + 1}:${rust.selectionRange.endCharacter + 1} · WAL Apply + Rollback`}
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={rust.fileIsRustSource && !rust.fileDirty && rust.selectionRange && !rustBusy ? "primary" : "secondary"}
+                    disabled={!rust.fileIsRustSource || rust.fileDirty || !rust.selectionRange || rustBusy}
+                    onClick={() => {
+                      void handleRustExtractPreview();
+                    }}
+                  >
+                    Run
+                  </Button>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="flex items-center gap-1.5">
+                    <span>Kind:</span>
+                    <select
+                      value={rustExtractKind}
+                      onChange={(event) =>
+                        setRustExtractKind(event.target.value === "function" ? "function" : "variable")
+                      }
+                      aria-label="Rust extract kind"
+                      className="rounded border border-[var(--border-default)] bg-[var(--surface-header)] px-2 py-1 text-xs text-[var(--text-primary)]"
+                    >
+                      <option value="variable">Variable</option>
+                      <option value="function">Function</option>
+                    </select>
+                  </label>
+                  <label className="flex min-w-0 flex-1 items-center gap-1.5">
+                    <span>Name:</span>
+                    <input
+                      ref={rustExtractInputRef}
+                      type="text"
+                      value={rustExtractName}
+                      onChange={(event) => setRustExtractName(event.target.value)}
+                      placeholder="extracted_name (optional)"
+                      aria-label="Extracted Rust symbol name"
+                      className="min-w-0 flex-1 rounded border border-[var(--border-default)] bg-[var(--surface-header)] px-2 py-1 font-mono text-xs text-[var(--text-primary)]"
+                    />
+                  </label>
+                </div>
+              </li>
+            ) : null}
             <ActionRow
               id="hub-rust-diagnostics"
               label="Check Rust Diagnostics (cargo / rustc)"
@@ -1531,6 +1873,83 @@ export function RefactorHubDialog(props: RefactorHubProps) {
                 void handlePythonFormatPreview();
               }}
             />
+            {python?.onPreviewOrganizeImports ? (
+              <ActionRow
+                id="hub-python-organize-imports"
+                label="Organize Python Imports (ruff / AST preview)"
+                shortcut="Alt+Shift+O"
+                detail={
+                  !python.fileIsPythonSource
+                    ? "Open a saved .py or .pyi file to organize Python imports."
+                    : python.fileDirty
+                      ? "Save the active Python file before organizing imports."
+                      : "Preview sorted & unused-pruned Python imports before WAL Apply + staged pyright gate."
+                }
+                available={Boolean(python.fileIsPythonSource && !python.fileDirty && !pythonBusy)}
+                onRun={() => {
+                  void handlePythonOrganizeImportsPreview();
+                }}
+              />
+            ) : null}
+            {python?.onPreviewExtract ? (
+              <li className="space-y-2 rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-medium text-[var(--text-primary)]">
+                      Extract Python Variable / Function (AST preview)
+                    </p>
+                    <p>
+                      {!python.fileIsPythonSource
+                        ? "Open a saved .py file and select a Python expression."
+                        : python.fileDirty
+                          ? "Save the active Python file before previewing Extract."
+                          : !python.selectionRange
+                            ? "Select a non-empty expression in the Python editor first."
+                            : `Selection Ln ${python.selectionRange.startLine + 1}:${python.selectionRange.startCharacter + 1} – Ln ${python.selectionRange.endLine + 1}:${python.selectionRange.endCharacter + 1} · WAL Apply + Rollback`}
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={python.fileIsPythonSource && !python.fileDirty && python.selectionRange && !pythonBusy ? "primary" : "secondary"}
+                    disabled={!python.fileIsPythonSource || python.fileDirty || !python.selectionRange || pythonBusy}
+                    onClick={() => {
+                      void handlePythonExtractPreview();
+                    }}
+                  >
+                    Run
+                  </Button>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="flex items-center gap-1.5">
+                    <span>Kind:</span>
+                    <select
+                      value={pythonExtractKind}
+                      onChange={(event) =>
+                        setPythonExtractKind(event.target.value === "function" ? "function" : "variable")
+                      }
+                      aria-label="Python extract kind"
+                      className="rounded border border-[var(--border-default)] bg-[var(--surface-header)] px-2 py-1 text-xs text-[var(--text-primary)]"
+                    >
+                      <option value="variable">Variable</option>
+                      <option value="function">Function</option>
+                    </select>
+                  </label>
+                  <label className="flex min-w-0 flex-1 items-center gap-1.5">
+                    <span>Name:</span>
+                    <input
+                      ref={pythonExtractInputRef}
+                      type="text"
+                      value={pythonExtractName}
+                      onChange={(event) => setPythonExtractName(event.target.value)}
+                      placeholder="extracted_name (optional)"
+                      aria-label="Extracted Python symbol name"
+                      className="min-w-0 flex-1 rounded border border-[var(--border-default)] bg-[var(--surface-header)] px-2 py-1 font-mono text-xs text-[var(--text-primary)]"
+                    />
+                  </label>
+                </div>
+              </li>
+            ) : null}
             <ActionRow
               id="hub-python-diagnostics"
               label="Check Python Type Diagnostics (pyright)"

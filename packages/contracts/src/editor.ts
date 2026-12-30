@@ -60,6 +60,8 @@ export interface WorkspaceEditorPreferences {
   showKotlinArgumentHints?: boolean;
   /** Show Kotlin inferred types beside declarations. Enabled when omitted. */
   showKotlinTypeHints?: boolean;
+  /** Automatically check RefactorKit diagnostics when saving a managed-language file. Enabled when omitted. */
+  checkManagedDiagnosticsOnSave?: boolean;
 }
 
 export const DEFAULT_WORKSPACE_EDITOR_PREFERENCES: Readonly<WorkspaceEditorPreferences> =

@@ -90,6 +90,8 @@ import type {
   ManagedRefactorLanguageId,
   LanguageDiagnosticsResult,
   LanguageFormatPreviewRequest,
+  LanguageOrganizeImportsPreviewRequest,
+  LanguageExtractPreviewRequest,
   LanguageRefactoringPreviewResult,
   LanguageRenamePreviewRequest,
   RustFormatPreviewRequest,
@@ -98,6 +100,8 @@ import type {
   LanguageRefactoringRollbackResult,
   LanguageNavigationRequest,
   LanguageNavigationResult,
+  LanguageCallHierarchyRequest,
+  LanguageCallHierarchyResult,
   LanguageDocumentSymbolsRequest,
   LanguageDocumentSymbolsResult,
   LanguageWorkspaceSymbolsRequest,
@@ -4130,6 +4134,46 @@ export class TauriRefactorKitAdapter implements RefactorKitPort {
     request: LanguageCodeActionsRequest,
   ): Promise<LanguageCodeActionsResult> {
     return invokeTauri("query_refactorkit_language_code_actions", {
+      request,
+    });
+  }
+
+  previewLanguageOrganizeImports(
+    request: LanguageOrganizeImportsPreviewRequest,
+  ): Promise<LanguageRefactoringPreviewResult> {
+    return invokeTauri("preview_refactorkit_language_organize_imports", {
+      request,
+    });
+  }
+
+  previewLanguageExtract(
+    request: LanguageExtractPreviewRequest,
+  ): Promise<LanguageRefactoringPreviewResult> {
+    return invokeTauri("preview_refactorkit_language_extract", {
+      request,
+    });
+  }
+
+  queryLanguageTypeDefinition(
+    request: LanguageNavigationRequest,
+  ): Promise<LanguageNavigationResult> {
+    return invokeTauri("query_refactorkit_language_type_definition", {
+      request,
+    });
+  }
+
+  queryLanguageImplementation(
+    request: LanguageNavigationRequest,
+  ): Promise<LanguageNavigationResult> {
+    return invokeTauri("query_refactorkit_language_implementation", {
+      request,
+    });
+  }
+
+  queryLanguageCallHierarchy(
+    request: LanguageCallHierarchyRequest,
+  ): Promise<LanguageCallHierarchyResult> {
+    return invokeTauri("query_refactorkit_language_call_hierarchy", {
       request,
     });
   }
