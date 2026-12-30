@@ -219,3 +219,31 @@ pub async fn query_refactorkit_language_references<R: tauri::Runtime>(
     })
     .await
 }
+
+#[tauri::command]
+pub async fn query_refactorkit_language_document_symbols<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    request: rust_python::LanguageDocumentSymbolsRequest,
+) -> Result<Value, String> {
+    crate::commands::blocking::run(move || {
+        rust_python::query_language_document_symbols(
+            request,
+            &app.state::<RefactorKitDaemonState>(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn query_refactorkit_language_workspace_symbols<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    request: rust_python::LanguageWorkspaceSymbolsRequest,
+) -> Result<Value, String> {
+    crate::commands::blocking::run(move || {
+        rust_python::query_language_workspace_symbols(
+            request,
+            &app.state::<RefactorKitDaemonState>(),
+        )
+    })
+    .await
+}

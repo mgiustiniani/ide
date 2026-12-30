@@ -603,6 +603,58 @@ export interface LanguageNavigationResult {
   readonly locations: readonly LanguageNavigationLocation[];
 }
 
+export interface LanguageDocumentSymbolRange {
+  readonly startLine: number;
+  readonly startCharacter: number;
+  readonly endLine: number;
+  readonly endCharacter: number;
+}
+
+export interface LanguageDocumentSymbolItem {
+  readonly name: string;
+  readonly kind: string;
+  readonly detail: string | null;
+  readonly range: LanguageDocumentSymbolRange;
+  readonly selectionRange: LanguageDocumentSymbolRange;
+  readonly children: readonly LanguageDocumentSymbolItem[];
+}
+
+export interface LanguageDocumentSymbolsRequest {
+  readonly languageId: ManagedRefactorLanguageId;
+  readonly file: string;
+  readonly standard?: string;
+}
+
+export interface LanguageDocumentSymbolsResult {
+  readonly languageId: ManagedRefactorLanguageId;
+  readonly provider: string;
+  readonly file: string;
+  readonly symbols: readonly LanguageDocumentSymbolItem[];
+}
+
+export interface LanguageWorkspaceSymbolItem {
+  readonly name: string;
+  readonly kind: string;
+  readonly containerName: string | null;
+  readonly file: string;
+  readonly line: number;
+  readonly character: number;
+  readonly endLine: number;
+  readonly endCharacter: number;
+}
+
+export interface LanguageWorkspaceSymbolsRequest {
+  readonly languageId: ManagedRefactorLanguageId;
+  readonly query: string;
+  readonly standard?: string;
+}
+
+export interface LanguageWorkspaceSymbolsResult {
+  readonly languageId: ManagedRefactorLanguageId;
+  readonly provider: string;
+  readonly symbols: readonly LanguageWorkspaceSymbolItem[];
+}
+
 export interface RefactorKitCapabilities {
   api: string;
   apiVersion: string;

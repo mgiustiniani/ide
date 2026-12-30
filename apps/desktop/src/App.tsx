@@ -32,6 +32,7 @@ import {
   type RefactorKitStatus,
   type JavaCompilerDiagnostic,
   type JavaProjectContextAuthority,
+  type ManagedRefactorLanguageId,
 } from "@ide/contracts";
 
 // ── Store creation ──────────────────────────────────────────────────────
@@ -89,6 +90,7 @@ import {
 } from "./features/java-execution/javaTestSourceNavigation";
 import { useJavaTestMethodNavigation } from "./features/java-execution/useJavaTestMethodNavigation";
 import { structureActivity } from "./features/document-structure/structureActivity";
+import { managedLanguageStructureView } from "./features/document-structure/ManagedLanguageStructurePanel";
 import { readWebStructureDocument } from "./features/document-structure/webStructureDocument";
 import { javaStructureView, kotlinStructureView } from "./composition/desktopJvmStructure";
 import { webStructureView } from "./composition/desktopWebStructure";
@@ -269,6 +271,7 @@ import { WorkspaceFileQuickOpenDialog } from "./features/workspace/WorkspaceFile
 import { SearchEverywhereDialog } from "./features/workspace/SearchEverywhereDialog";
 import {
   javaSymbolSource,
+  managedLanguageSymbolSource,
   projectTextSource,
   workspaceFileSource,
   type SearchEverywhereTarget,
@@ -4939,13 +4942,64 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     else openJavaWorkspaceSymbolSearch();
   };
   useJavaWorkspaceSymbolSearchShortcut(openPreferredJavaSymbolSearch);
+  const managedWorkspaceSymbolLanguage = useMemo<ManagedRefactorLanguageId | null>(() => {
+    if (activeManagedLanguage && supportsManagedNavigation(activeManagedLanguage)) {
+      return activeManagedLanguage;
+    }
+    const caps = polyglotExecution.capabilities;
+    const rec = caps?.recommendedToolchain;
+    if (!caps || !rec) return null;
+    const tc = caps.toolchains.find((item) => item.id === rec);
+    if (!tc || !tc.available || tc.detectedManifests.length === 0) return null;
+    switch (rec) {
+      case "rust":
+        return "rust";
+      case "python":
+        return "python";
+      case "go":
+        return "go";
+      case "dotnet":
+        return "csharp";
+      case "cmake":
+        return "cpp";
+    }
+  }, [activeManagedLanguage, polyglotExecution.capabilities]);
+  const queryManagedWorkspaceSymbols = useCallback(
+    (req: Parameters<typeof refactorKitAdapter.queryLanguageWorkspaceSymbols>[0]) =>
+      refactorKitAdapter.queryLanguageWorkspaceSymbols(req),
+    [],
+  );
+  const queryManagedDocumentSymbols = useCallback(
+    (req: Parameters<typeof refactorKitAdapter.queryLanguageDocumentSymbols>[0]) =>
+      refactorKitAdapter.queryLanguageDocumentSymbols(req),
+    [],
+  );
   const javaSymbolSession = javaLanguage.capabilities.workspaceSymbols ? javaLanguageStatus?.generation ?? 0 : null;
   const workbenchSearchSources = useMemo(() => [
     workspaceFileSource(searchWorkspaceFiles, openWorkspaceQuickOpenFile),
     ...(javaSymbolSession === null ? [] : [javaSymbolSource(searchJavaWorkspaceSymbols, navigateSearchEverywhereResult)]),
+    ...(managedWorkspaceSymbolLanguage && refactorKitStatus.status?.available
+      ? [
+          managedLanguageSymbolSource(
+            managedWorkspaceSymbolLanguage,
+            managedLanguageDisplayName(managedWorkspaceSymbolLanguage),
+            queryManagedWorkspaceSymbols,
+            navigateSearchEverywhereResult,
+          ),
+        ]
+      : []),
     projectTextSource(searchProjectTextEverywhere, navigateSearchEverywhereResult),
-  ], [javaSymbolSession, navigateSearchEverywhereResult, openWorkspaceQuickOpenFile,
-    searchJavaWorkspaceSymbols, searchProjectTextEverywhere, searchWorkspaceFiles]);
+  ], [
+    javaSymbolSession,
+    managedWorkspaceSymbolLanguage,
+    navigateSearchEverywhereResult,
+    openWorkspaceQuickOpenFile,
+    queryManagedWorkspaceSymbols,
+    refactorKitStatus.status?.available,
+    searchJavaWorkspaceSymbols,
+    searchProjectTextEverywhere,
+    searchWorkspaceFiles,
+  ]);
   const searchEverywhereKotlinSymbols = useMemo(
     () => kotlinWorkspaceSymbolsAvailable && kotlinWorkspaceSymbolContext
       ? { search: queryKotlinWorkspaceSymbols, open: openKotlinWorkspaceSymbol, recover: recoverKotlinSymbolSearch }
@@ -5150,6 +5204,18 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
   const getWebStructureDocument = useCallback(() => libraryDocument ? null :
     readWebStructureDocument(editorStore.getState(), editorViewModel), [libraryDocument]);
   const webStructureDocument = getWebStructureDocument();
+  const activeManagedStructureLanguage =
+    !libraryDocument &&
+    !kotlinDocument &&
+    !webStructureDocument &&
+    activeFilePath &&
+    activeManagedLanguage &&
+    supportsManagedNavigation(activeManagedLanguage)
+      ? activeManagedLanguage
+      : null;
+  const activeManagedFileDirty = Boolean(
+    activeFilePath && editorState.tabs.some((tab) => tab.filePath === activeFilePath && tab.isDirty),
+  );
   const activityContributions = useMemo<
     readonly Readonly<PanelLayoutActivityContribution>[]
   >(() => {
@@ -5175,7 +5241,14 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
       } satisfies PanelLayoutActivityContribution),
       Object.freeze(structureActivity({
         active: structureActive,
-        languageId: kotlinDocument ? "kotlin" : webStructureDocument?.languageId ?? (libraryDocument ? "java" : activeLanguage),
+        languageId: kotlinDocument
+          ? "kotlin"
+          : webStructureDocument?.languageId ??
+            (libraryDocument
+              ? "java"
+              : activeManagedStructureLanguage
+                ? `managed:${activeManagedStructureLanguage}`
+                : activeLanguage),
         workspaceId: workspace.currentWorkspaceId,
         generation: workspace.generation,
         getWorkspaceContext,
@@ -5188,6 +5261,17 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
           capable: javaLanguage.status?.capabilities.documentSymbols === true,
           getCurrentDocument: readJavaStructureDocument,
         }),
+        ...(activeManagedStructureLanguage && activeFilePath
+          ? [
+              managedLanguageStructureView({
+                languageId: activeManagedStructureLanguage,
+                displayName: managedLanguageDisplayName(activeManagedStructureLanguage),
+                filePath: activeFilePath,
+                fileDirty: activeManagedFileDirty,
+                queryDocumentSymbols: queryManagedDocumentSymbols,
+              }),
+            ]
+          : []),
         ...(kotlinDocument ? [kotlinStructureView({
           document: kotlinDocument,
           searchRequested: !commandPaletteOpen && kotlinSymbolSearch?.current() === true && !kotlinSymbolSearch.status,
@@ -5571,6 +5655,9 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     activeActivity,
     activeLanguage,
     activeFilePath,
+    activeManagedFileDirty,
+    activeManagedStructureLanguage,
+    queryManagedDocumentSymbols,
     workspace.currentWorkspaceId,
     workspace.generation,
     gitWorkspace,
@@ -6314,6 +6401,18 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
   if (activeFilePath && activeManagedLanguage && !libraryDocument) {
     const displayName = managedLanguageDisplayName(activeManagedLanguage);
     const isPlainCWithSavedNav = activeFilePath.endsWith(".c") && savedCCursorCommands.length > 0;
+    if (supportsManagedNavigation(activeManagedLanguage)) {
+      commandPaletteCommands.push({
+        id: `refactorkit.${activeManagedLanguage}.document-symbols`,
+        label: `Go to ${displayName} Symbol in File`,
+        category: `${displayName} · RefactorKit`,
+        shortcut: "Ctrl/Cmd+Shift+O",
+        run: () => {
+          revealWorkbenchPanel("leftSidebar");
+          setActiveActivity("structure");
+        },
+      });
+    }
     if (!isPlainCWithSavedNav && activeCursorPosition && supportsManagedNavigation(activeManagedLanguage)) {
       const point = { lineNumber: activeCursorPosition.line, column: activeCursorPosition.column };
       commandPaletteCommands.push(
