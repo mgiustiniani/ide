@@ -61,6 +61,8 @@ export function managedLanguageForFile(
   ) {
     return "typescript";
   }
+  if (lower.endsWith(".html") || lower.endsWith(".htm")) return "html";
+  if (lower.endsWith(".css") || lower.endsWith(".scss")) return "css";
   return null;
 }
 
@@ -88,6 +90,10 @@ export function managedLanguageDisplayName(languageId: ManagedRefactorLanguageId
       return "Clojure";
     case "typescript":
       return "TypeScript / JS";
+    case "html":
+      return "HTML";
+    case "css":
+      return "CSS";
   }
 }
 
@@ -97,7 +103,9 @@ export function supportsManagedFormat(languageId: ManagedRefactorLanguageId): bo
     languageId === "python" ||
     languageId === "cpp" ||
     languageId === "objc" ||
-    languageId === "go"
+    languageId === "go" ||
+    languageId === "html" ||
+    languageId === "css"
   );
 }
 

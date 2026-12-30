@@ -8766,7 +8766,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
               };
             };
             const makeBridge = (
-              langId: "go" | "scala" | "objc" | "swift" | "groovy" | "csharp" | "clojure",
+              langId: "html" | "css" | "go" | "scala" | "objc" | "swift" | "groovy" | "csharp" | "clojure",
               pattern: RegExp,
               supportsFormat: boolean,
               supportsRename: boolean,
@@ -8895,6 +8895,8 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
               };
             };
             return {
+              html: makeBridge("html", /\.(?:html|htm)$/i, true, true),
+              css: makeBridge("css", /\.(?:css|scss)$/i, true, true),
               go: makeBridge("go", /\.go$/i, true, true),
               scala: makeBridge("scala", /\.(?:scala|sc)$/i, false, true),
               objc: makeBridge("objc", /\.(?:m|mm)$/i, true, true),

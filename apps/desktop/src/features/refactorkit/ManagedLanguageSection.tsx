@@ -9,6 +9,8 @@ import type {
 import { Button } from "@ide/ui";
 
 export type ExtendedManagedLanguageId =
+  | "html"
+  | "css"
   | "go"
   | "scala"
   | "objc"
@@ -65,6 +67,28 @@ export interface ManagedLanguageMeta {
 }
 
 export const MANAGED_LANGUAGE_META: readonly ManagedLanguageMeta[] = [
+  {
+    id: "html",
+    title: "HTML",
+    badge: "HTML5 AST · Embedded CSS · Cross-File",
+    diagnosticsLabel: "Check HTML Diagnostics (AST & Accessibility)",
+    formatLabel: "Format HTML File",
+    organizeImportsLabel: "Deduplicate <head> Stylesheet Links",
+    renameLabel: "Rename HTML / CSS Class or ID",
+    renamePlaceholder: "new-class-or-id",
+    extractLabel: "Extract Inline Style to <style> Class",
+  },
+  {
+    id: "css",
+    title: "CSS & CSS Modules",
+    badge: "CSS3 AST · Custom Properties · CSS Modules",
+    diagnosticsLabel: "Check CSS Diagnostics (AST & var() Tokens)",
+    formatLabel: "Format CSS File",
+    organizeImportsLabel: "Organize CSS @import Directives",
+    renameLabel: "Rename CSS Selector or --custom-property",
+    renamePlaceholder: "--new-token or new-class",
+    extractLabel: "Extract Value to :root Custom Property",
+  },
   {
     id: "go",
     title: "Go",
@@ -142,6 +166,9 @@ export const MANAGED_LANGUAGE_META: readonly ManagedLanguageMeta[] = [
 function isValidLanguageIdentifier(languageId: ExtendedManagedLanguageId, value: string): boolean {
   const trimmed = value.trim();
   if (!trimmed) return false;
+  if (languageId === "html" || languageId === "css") {
+    return /^(?:--|\.|#)?[A-Za-z0-9_][A-Za-z0-9_:-]*$/.test(trimmed);
+  }
   if (languageId === "clojure") {
     return /^[A-Za-z_*+!\-?<>=][A-Za-z0-9_*+!\-?<>=.]*$/.test(trimmed);
   }
