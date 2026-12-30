@@ -77,8 +77,71 @@ fn is_executable_file(path: &Path) -> bool {
     }
 }
 
+const APPIMAGE_PATH_LIST_ENV_KEYS: &[&str] = &[
+    "PYTHONHOME",
+    "PYTHONPATH",
+    "LD_LIBRARY_PATH",
+    "PERLLIB",
+    "GI_TYPELIB_PATH",
+    "GSETTINGS_SCHEMA_DIR",
+    "QT_PLUGIN_PATH",
+    "GTK_PATH",
+    "GTK_EXE_PREFIX",
+    "GDK_PIXBUF_MODULE_FILE",
+    "GDK_PIXBUF_MODULEDIR",
+];
+
+fn sanitize_command_for_appdir<F>(command: &mut Command, app_dir: &Path, read_env: F)
+where
+    F: Fn(&str) -> Option<std::ffi::OsString>,
+{
+    for key in ["APPDIR", "APPIMAGE", "ARGV0", "OWD"] {
+        if read_env(key).is_some() {
+            command.env_remove(key);
+        }
+    }
+    for key in APPIMAGE_PATH_LIST_ENV_KEYS {
+        let Some(value) = read_env(key) else {
+            continue;
+        };
+        let entries: Vec<PathBuf> = env::split_paths(&value).collect();
+        if entries.iter().any(|entry| entry.starts_with(app_dir)) {
+            let host_entries: Vec<&PathBuf> = entries
+                .iter()
+                .filter(|entry| !entry.as_os_str().is_empty() && !entry.starts_with(app_dir))
+                .collect();
+            if host_entries.is_empty() {
+                command.env_remove(key);
+            } else if let Ok(joined) = env::join_paths(host_entries) {
+                command.env(key, joined);
+            } else {
+                command.env_remove(key);
+            }
+        }
+    }
+}
+
+/// Remove AppImage-injected runtime overrides (`$APPDIR/...`) before spawning
+/// external host toolchains (`python3`, `pytest`, `gdb`, `cargo`, `go`, `dotnet`, `cmake`).
+pub fn sanitize_host_toolchain_command(command: &mut Command) {
+    #[cfg(target_os = "linux")]
+    if let Some(app_dir) = env::var_os("APPDIR")
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute())
+    {
+        sanitize_command_for_appdir(command, &app_dir, |key| env::var_os(key));
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = command;
+        let _ = sanitize_command_for_appdir::<fn(&str) -> Option<std::ffi::OsString>>;
+    }
+}
+
 pub fn probe_version(program: &Path, args: &[&str]) -> Option<String> {
-    let output = Command::new(program)
+    let mut cmd = Command::new(program);
+    sanitize_host_toolchain_command(&mut cmd);
+    let output = cmd
         .args(args)
         .env("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
         .env("DOTNET_NOLOGO", "1")
@@ -372,4 +435,43 @@ pub fn discover_toolchains(
         .map(|cap| cap.id);
 
     (list, recommended)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::ffi::{OsStr, OsString};
+    use std::path::Path;
+    use std::process::Command;
+
+    use super::sanitize_command_for_appdir;
+
+    #[test]
+    fn strips_appimage_python_and_ld_paths_while_preserving_host_entries() {
+        let app_dir = Path::new("/tmp/appimage_extracted_demo");
+        let fake_env: HashMap<&str, OsString> = HashMap::from([
+            ("APPDIR", OsString::from("/tmp/appimage_extracted_demo")),
+            ("PYTHONHOME", OsString::from("/tmp/appimage_extracted_demo/usr")),
+            (
+                "PYTHONPATH",
+                OsString::from("/tmp/appimage_extracted_demo/usr/share/pyshared:/opt/custom/py"),
+            ),
+            (
+                "LD_LIBRARY_PATH",
+                OsString::from("/tmp/appimage_extracted_demo/usr/lib"),
+            ),
+        ]);
+
+        let mut cmd = Command::new("/bin/true");
+        sanitize_command_for_appdir(&mut cmd, app_dir, |k| fake_env.get(k).cloned());
+
+        let envs: HashMap<&OsStr, Option<&OsStr>> = cmd.get_envs().collect();
+        assert_eq!(envs.get(OsStr::new("APPDIR")), Some(&None));
+        assert_eq!(envs.get(OsStr::new("PYTHONHOME")), Some(&None));
+        assert_eq!(envs.get(OsStr::new("LD_LIBRARY_PATH")), Some(&None));
+        assert_eq!(
+            envs.get(OsStr::new("PYTHONPATH")),
+            Some(&Some(OsStr::new("/opt/custom/py")))
+        );
+    }
 }

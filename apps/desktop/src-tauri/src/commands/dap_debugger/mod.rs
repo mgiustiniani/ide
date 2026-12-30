@@ -850,6 +850,7 @@ pub(crate) fn launch_session_at(
             display_name,
         } => {
             let mut cmd = Command::new(&binary);
+            crate::commands::polyglot_execution::toolchains::sanitize_host_toolchain_command(&mut cmd);
             if flavor == NativeAdapterFlavor::GdbDap {
                 cmd.args(["-q", "-i", "dap"]);
             }
@@ -900,6 +901,7 @@ pub(crate) fn launch_session_at(
             display_name,
         } => {
             let mut cmd = Command::new(&python);
+            crate::commands::polyglot_execution::toolchains::sanitize_host_toolchain_command(&mut cmd);
             cmd.args(["-m", "debugpy.adapter"])
                 .current_dir(&working_dir)
                 .stdin(Stdio::piped())
@@ -943,6 +945,7 @@ pub(crate) fn launch_session_at(
                 .port();
             let addr = format!("127.0.0.1:{port}");
             let mut cmd = Command::new(&dlv);
+            crate::commands::polyglot_execution::toolchains::sanitize_host_toolchain_command(&mut cmd);
             cmd.args(["dap", &format!("--listen={addr}")])
                 .current_dir(&working_dir)
                 .stdin(Stdio::null())
@@ -1003,6 +1006,7 @@ pub(crate) fn launch_session_at(
             display_name,
         } => {
             let mut cmd = Command::new(&netcoredbg);
+            crate::commands::polyglot_execution::toolchains::sanitize_host_toolchain_command(&mut cmd);
             cmd.arg("--interpreter=vscode")
                 .current_dir(&working_dir)
                 .stdin(Stdio::piped())

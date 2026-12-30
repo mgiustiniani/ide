@@ -37,7 +37,8 @@ From the **Welcome** screen you can:
 * **New Project** — start a Maven/Gradle Java or Kotlin starter, a polyglot starter folder (**Rust / Cargo**, **Python / `pytest`**, **Go / `go.mod`**, **C# / .NET**, or **C & C++ / CMake & CTest**), or open XCOM 2 Project Foundry (also accessible anytime from **File → New Project…** or the Command Palette).
 * **Recent Workspaces** — reopen previously registered workspaces.
 
-NOTE: TODO (Screenshot): capture `images/01-welcome-screen.png` from a running desktop release showing the Welcome view and workspace actions.
+.Desktop workspace view on Linux x86-64 showing quick actions (`Go to File`, `Create File`, `Open Folder…`, `New Project…`, and `Clone Repository…`) alongside the File Explorer.
+image::01-welcome-screen.png[Paranoid IDE desktop workspace welcome view showing current workspace card, file creation input, and Open Folder, New Project, and Clone Repository buttons,width=720]
 
 == Workbench Layout, Appearance, and Keymap
 
@@ -57,7 +58,11 @@ image::02-workbench-layout-dark.png[Paranoid IDE web workbench in dark theme sho
 .Web workbench layout (`apps/web`) in light theme with the same demo workspace and open file.
 image::02-workbench-layout-light.png[Paranoid IDE web workbench in light theme showing File Explorer, App.tsx open in Monaco, and the bottom Terminal panel reporting browser unavailability,width=720]
 
-NOTE: TODO (Screenshot): capture `images/03-settings-appearance-keymap.png` and a native desktop workbench capture from a running desktop release (clean demo workspace, no private paths).
+.Native Linux x86-64 AppImage workbench running a Python module through `Polyglot Build, Test & Run` (`SUCCEEDED`), with Monaco, the interactive Terminal dock, and RefactorKit 0.8.0 active in the StatusBar.
+image::03-native-desktop-workbench.png[Paranoid IDE native desktop workbench showing Polyglot Build Test and Run executing analytics.py with exit 0 alongside Monaco and Terminal,width=720]
+
+.Settings dialog opened on `Appearance`, allowing live switching between `System`, `Light`, and `Dark` color themes and between `New UI (Compact ☰)` and the classic menu bar.
+image::03-settings-appearance-keymap.png[Paranoid IDE Settings dialog showing searchable sections on the left and Appearance color theme and menu bar controls on the right,width=720]
 
 == Editing, Saving, and Recovery
 
@@ -65,7 +70,8 @@ NOTE: TODO (Screenshot): capture `images/03-settings-appearance-keymap.png` and 
 * **Save & conflicts:** saves verify disk revisions before writing. If a file changes externally (e.g., via Git or an agent), the IDE warns you and lets you inspect the disk diff without silently overwriting your draft.
 * **Crash recovery:** acknowledged unsaved drafts are stored as workspace-scoped checkpoints and offered explicitly when you reopen the workspace after an unexpected exit.
 
-NOTE: TODO (Screenshot): capture `images/04-editor-disk-conflict.png` showing the editor warning and unified diff view.
+.External file-change warning and `Compare with disk` modal comparing the unsaved editor buffer against the updated on-disk source without overwriting user edits.
+image::04-editor-disk-conflict.png[Paranoid IDE Compare with disk dialog showing current editor buffer next to inspected disk version with Keep editor buffer and Discard buffer edits controls,width=720]
 
 == Language Tooling and Refactoring
 
@@ -76,7 +82,8 @@ NOTE: TODO (Screenshot): capture `images/04-editor-disk-conflict.png` showing th
 
 To select an extracted RefactorKit runtime on Linux, open **Settings → Languages → RefactorKit runtime**, set the absolute path containing `bin`, save, and restart the IDE.
 
-NOTE: TODO (Screenshot): capture `images/05-java-refactoring-review.png` showing a RefactorKit diff preview with Apply/Cancel controls.
+.RefactorKit-backed `Java Refactor` review dialog showing provider evidence (`JDT_BINDING`), affected files, unified diff preview, and explicit `Apply` / `Cancel` controls.
+image::05-java-refactoring-review.png[Paranoid IDE Java Refactor review dialog showing organize-imports plan evidence, primary affected file Sample.java, unified diff preview, and Apply and Cancel buttons,width=720]
 
 == Build, Run, Test, and Debug (JVM & Polyglot)
 
@@ -87,7 +94,8 @@ NOTE: TODO (Screenshot): capture `images/05-java-refactoring-review.png` showing
 3. Run tests to browse structured reports, rerun failures, or measure JaCoCo coverage.
 4. Start a debugging session using the JDK `jdb` console or the structured **JDI** debugger (breakpoints, stack frames, watches, locals, external JVM attach, and explicit class reload).
 
-NOTE: TODO (Screenshot): capture `images/06-java-run-and-jdi-debug.png` showing a suspended JDI frame, breakpoints, and variables view.
+.Structured **JDI** debugging session suspended at a line breakpoint in `Main.java`, showing the active execution marker in Monaco, stack frame `Main.main (Main.java:7)`, local variables, watches, and HotSwap controls.
+image::06-java-run-and-jdi-debug.png[Paranoid IDE structured JDI debugger paused at Main.java line 7 showing stack frames, local variables base and label, watch expression evaluator, and active line arrow in Monaco,width=720]
 
 === Polyglot Build, Test, and Run (Rust, Python, Go, .NET, C/C++)
 
@@ -104,7 +112,14 @@ Open **Run → Polyglot build & test** (or click **Run** in the header while edi
 * **HTTP Client:** send explicit HTTP/HTTPS requests, import bounded OpenAPI definitions, and authorize browser OAuth via native PKCE loopback callback.
 * **Database Workbench:** connect explicitly to JDBC databases (SQL console, indexes, estimated plans for H2/SQLite/PostgreSQL, captured-result export), browse local read-only Redis/Valkey keys, or inspect local MongoDB metadata and documents (optional Linux package).
 
-NOTE: TODO (Screenshot): capture `images/07-git-review.png`, `images/08-http-client.png`, and `images/09-database-workbench.png` from a demo workspace.
+.Local **Git Source Control** view showing the active `main` branch, change count badge on the activity rail, unstaged files, linked `Worktrees` tab, and explicit commit controls.
+image::07-git-review.png[Paranoid IDE Git Source Control panel showing trusted repository on branch main, modified analytics.py entry, Changes Branches History Worktrees tabs, and commit form,width=720]
+
+.Bottom **HTTP Client** workbench after sending an explicit `POST` request to a local JSON endpoint (`200 OK`) alongside the `.http` request file in Monaco.
+image::08-http-client.png[Paranoid IDE HTTP Client panel showing POST headers, JSON request body, and 200 OK formatted JSON response beside deployments.http in Monaco,width=720]
+
+.Bottom **Database** workbench inspecting keys, expiry (`PTTL`), and JSON string values from a trusted loopback Redis/Valkey instance.
+image::09-database-workbench.png[Paranoid IDE Database workbench Local key browser showing scanned keys and inspected key details including hex bytes, string type, remaining TTL, and JSON payload,width=720]
 
 == Agent Workbench (Pi and Codex)
 
@@ -115,7 +130,8 @@ Toggle **Agent** on the right side of the workbench to:
 * Browse saved **Codex App Server** conversations and send authorized read-only turns.
 * Configure a per-launch loopback **Synapse-LIE** model profile for Pi and check endpoint health/loaded models on demand from the Agent dock (`Check endpoint`).
 
-NOTE: TODO (Screenshot): capture `images/10-agent-workbench.png` showing the right Agent dock beside an open file.
+.**Agent** dock opened on the right side of the workbench, attached to a live workspace-scoped **Pi** terminal session alongside `Main.java` in Monaco.
+image::10-agent-workbench.png[Paranoid IDE Agent Workbench dock on the right showing a running Pi v1.4.0 interactive TUI session, Changes tab, and harness controls beside Main.java in Monaco,width=720]
 
 == XCOM 2 Tooling
 
@@ -123,7 +139,8 @@ First-party XCOM 2 support includes machine setup monitoring, digest-approved
 vanilla SDK setup transactions, **Project Foundry** scaffolding, and lexical
 UnrealScript syntax highlighting.
 
-NOTE: TODO (Screenshot): capture `images/11-xcom2-editor.png` showing an UnrealScript file with syntax highlighting.
+.UnrealScript `.uc` ability template open in Monaco with first-party XCOM 2 lexical syntax highlighting.
+image::11-xcom2-editor.png[Paranoid IDE editing X2Ability_OverwatchPlus.uc with lexical UnrealScript syntax highlighting and project tree on the left,width=720]
 
 == Updates and Troubleshooting
 
