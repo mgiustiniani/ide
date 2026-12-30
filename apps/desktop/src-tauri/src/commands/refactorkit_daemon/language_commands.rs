@@ -335,6 +335,21 @@ pub async fn preview_refactorkit_language_extract<R: tauri::Runtime>(
 }
 
 #[tauri::command]
+pub async fn preview_refactorkit_language_relocate_file<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    request: rust_python::LanguageRelocateFilePreviewRequest,
+) -> Result<Value, String> {
+    crate::commands::blocking::run(move || {
+        rust_python::preview_language_relocate_file(
+            request,
+            &app.state::<RefactorKitDaemonState>(),
+            &app.state::<RustPythonRefactoringState>(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn query_refactorkit_language_type_definition<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     request: rust_python::LanguageNavigationRequest,

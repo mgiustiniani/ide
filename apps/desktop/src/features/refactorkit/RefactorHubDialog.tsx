@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type {
   CppLanguageCapabilities,
+  GenericLanguageCapabilities,
   LanguageDiagnosticsResult,
   LanguageRefactoringApplyResult,
   LanguageRefactoringPreviewResult,
@@ -107,6 +108,29 @@ export interface RefactorHubProps {
       targetFile: string,
     ) => Promise<TypeScriptRefactoringPreviewResult>;
     organizeImportsDisabledReason?: string;
+    managed?: {
+      fileIsTypeScriptOrJs: boolean;
+      fileDirty: boolean;
+      cursorLine: number | null;
+      cursorColumn: number | null;
+      selectionRange?: ManagedSelectionRange | null;
+      onInspectCapabilities?: () => Promise<GenericLanguageCapabilities>;
+      onCheckDiagnostics?: () => Promise<LanguageDiagnosticsResult>;
+      onPreviewOrganizeImports?: (
+        mode: "All" | "SortAndCombine" | "RemoveUnused",
+      ) => Promise<LanguageRefactoringPreviewResult>;
+      onPreviewRename?: (newName: string) => Promise<LanguageRefactoringPreviewResult>;
+      onPreviewExtract?: (
+        kind: "variable" | "function",
+        newName?: string,
+      ) => Promise<LanguageRefactoringPreviewResult>;
+      onPreviewRelocateFile?: (
+        targetFile: string,
+      ) => Promise<LanguageRefactoringPreviewResult>;
+      onApplyPlan?: (planId: string) => Promise<LanguageRefactoringApplyResult>;
+      onDiscardPlan?: (planId: string) => Promise<void>;
+      onRollbackTransaction?: (transactionId: string) => Promise<LanguageRefactoringRollbackResult>;
+    };
   };
   rust?: {
     fileIsRustSource: boolean;
@@ -190,6 +214,8 @@ export function detectRefactorHubLanguage(filePath: string | null | undefined): 
   if (
     lower.endsWith(".ts") ||
     lower.endsWith(".tsx") ||
+    lower.endsWith(".mts") ||
+    lower.endsWith(".cts") ||
     lower.endsWith(".js") ||
     lower.endsWith(".jsx") ||
     lower.endsWith(".mjs") ||
@@ -257,6 +283,19 @@ export function RefactorHubDialog(props: RefactorHubProps) {
   const [tsPreview, setTsPreview] = useState<TypeScriptRefactoringPreviewResult | null>(null);
   const [tsPreviewError, setTsPreviewError] = useState<string | null>(null);
   const [loadingTsPreview, setLoadingTsPreview] = useState(false);
+  const [tsManagedCaps, setTsManagedCaps] = useState<GenericLanguageCapabilities | null>(null);
+  const [tsManagedCapsError, setTsManagedCapsError] = useState<string | null>(null);
+  const [tsManagedNewName, setTsManagedNewName] = useState("");
+  const [tsManagedExtractKind, setTsManagedExtractKind] = useState<"variable" | "function">("variable");
+  const [tsManagedExtractName, setTsManagedExtractName] = useState("");
+  const [tsManagedBusy, setTsManagedBusy] = useState(false);
+  const [tsManagedPreview, setTsManagedPreview] = useState<LanguageRefactoringPreviewResult | null>(null);
+  const [tsManagedApplied, setTsManagedApplied] = useState<LanguageRefactoringApplyResult | null>(null);
+  const [tsManagedDiagnostics, setTsManagedDiagnostics] = useState<LanguageDiagnosticsResult | null>(null);
+  const [tsManagedError, setTsManagedError] = useState<string | null>(null);
+  const [tsManagedNotice, setTsManagedNotice] = useState<string | null>(null);
+  const tsRenameInputRef = useRef<HTMLInputElement>(null);
+  const tsExtractInputRef = useRef<HTMLInputElement>(null);
 
   const [rustCaps, setRustCaps] = useState<RustLanguageCapabilities | null>(null);
   const [rustCapsError, setRustCapsError] = useState<string | null>(null);
@@ -353,15 +392,201 @@ export function RefactorHubDialog(props: RefactorHubProps) {
           }
         });
     }
+    if (activeLanguage === "typescript" && typescript.managed?.onInspectCapabilities) {
+      typescript.managed
+        .onInspectCapabilities()
+        .then((caps) => {
+          if (!cancelled) {
+            setTsManagedCaps(caps);
+            setTsManagedCapsError(null);
+          }
+        })
+        .catch((reason) => {
+          if (!cancelled) {
+            setTsManagedCapsError(
+              reason instanceof Error
+                ? reason.message.replace(/^\[tauri:[^\]]+\]\s*/, "")
+                : "Could not inspect TypeScript/JavaScript capabilities.",
+            );
+          }
+        });
+    }
     return () => {
       cancelled = true;
     };
-  }, [activeLanguage, c.onInspectCppCapabilities, rust?.onInspectCapabilities, python?.onInspectCapabilities]);
+  }, [
+    activeLanguage,
+    c.onInspectCppCapabilities,
+    rust?.onInspectCapabilities,
+    python?.onInspectCapabilities,
+    typescript.managed?.onInspectCapabilities,
+  ]);
 
   const formatBridgeError = (reason: unknown, fallback: string) =>
     reason instanceof Error ? reason.message.replace(/^\[tauri:[^\]]+\]\s*/, "") : fallback;
 
   const isValidIdentifier = (value: string) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(value.trim());
+  const isValidTsIdentifier = (value: string) => /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(value.trim());
+
+  const handleTsManagedDiagnostics = async () => {
+    if (!typescript.managed?.onCheckDiagnostics) return;
+    setTsManagedBusy(true);
+    setTsManagedError(null);
+    setTsManagedNotice(null);
+    try {
+      const res = await typescript.managed.onCheckDiagnostics();
+      setTsManagedDiagnostics(res);
+    } catch (reason) {
+      setTsManagedError(formatBridgeError(reason, "Could not run TypeScript/JavaScript diagnostics."));
+    } finally {
+      setTsManagedBusy(false);
+    }
+  };
+
+  const handleTsManagedOrganizeImportsPreview = async () => {
+    if (!typescript.managed?.onPreviewOrganizeImports) return;
+    setTsManagedBusy(true);
+    setTsManagedError(null);
+    setTsManagedNotice(null);
+    setTsManagedPreview(null);
+    setTsManagedApplied(null);
+    try {
+      const plan = await typescript.managed.onPreviewOrganizeImports(tsOrganizeMode);
+      setTsManagedPreview(plan);
+    } catch (reason) {
+      setTsManagedError(formatBridgeError(reason, "Could not preview TypeScript/JavaScript organize imports."));
+    } finally {
+      setTsManagedBusy(false);
+    }
+  };
+
+  const handleTsManagedRenamePreview = async () => {
+    if (!typescript.managed?.onPreviewRename) return;
+    const trimmed = tsManagedNewName.trim();
+    if (!isValidTsIdentifier(trimmed)) {
+      setTsManagedError(
+        "Enter a valid TypeScript/JavaScript identifier (letters, digits, '_', or '$', not starting with a digit).",
+      );
+      return;
+    }
+    setTsManagedBusy(true);
+    setTsManagedError(null);
+    setTsManagedNotice(null);
+    setTsManagedPreview(null);
+    setTsManagedApplied(null);
+    try {
+      const plan = await typescript.managed.onPreviewRename(trimmed);
+      setTsManagedPreview(plan);
+    } catch (reason) {
+      setTsManagedError(formatBridgeError(reason, "Could not preview TypeScript/JavaScript rename."));
+    } finally {
+      setTsManagedBusy(false);
+    }
+  };
+
+  const handleTsManagedExtractPreview = async () => {
+    if (!typescript.managed?.onPreviewExtract) return;
+    const trimmed = tsManagedExtractName.trim();
+    if (trimmed && !isValidTsIdentifier(trimmed)) {
+      setTsManagedError("Enter a valid TypeScript/JavaScript identifier (or leave blank for default).");
+      return;
+    }
+    setTsManagedBusy(true);
+    setTsManagedError(null);
+    setTsManagedNotice(null);
+    setTsManagedPreview(null);
+    setTsManagedApplied(null);
+    try {
+      const plan = await typescript.managed.onPreviewExtract(
+        tsManagedExtractKind,
+        trimmed || undefined,
+      );
+      setTsManagedPreview(plan);
+    } catch (reason) {
+      setTsManagedError(
+        formatBridgeError(reason, `Could not preview TypeScript/JavaScript extract ${tsManagedExtractKind}.`),
+      );
+    } finally {
+      setTsManagedBusy(false);
+    }
+  };
+
+  const handleTsManagedRelocatePreview = async () => {
+    if (!typescript.managed?.onPreviewRelocateFile) return;
+    const target = tsRelocationTarget.trim();
+    if (
+      !target ||
+      target === activeFilePath ||
+      target.startsWith("/") ||
+      target.includes("\\") ||
+      target.includes("\0") ||
+      /^[A-Za-z]:/.test(target) ||
+      target.split("/").some((seg) => seg === "" || seg === "." || seg === "..")
+    ) {
+      setTsManagedPreview(null);
+      setTsManagedError(
+        "Enter a safe workspace-relative target file path distinct from the active file.",
+      );
+      return;
+    }
+    setTsManagedBusy(true);
+    setTsManagedError(null);
+    setTsManagedNotice(null);
+    setTsManagedPreview(null);
+    setTsManagedApplied(null);
+    try {
+      const plan = await typescript.managed.onPreviewRelocateFile(target);
+      setTsManagedPreview(plan);
+    } catch (reason) {
+      setTsManagedError(formatBridgeError(reason, "Could not preview source file relocation."));
+    } finally {
+      setTsManagedBusy(false);
+    }
+  };
+
+  const handleTsManagedApply = async () => {
+    if (!typescript.managed?.onApplyPlan || !tsManagedPreview) return;
+    setTsManagedBusy(true);
+    setTsManagedError(null);
+    setTsManagedNotice(null);
+    try {
+      const res = await typescript.managed.onApplyPlan(tsManagedPreview.planId);
+      setTsManagedApplied(res);
+      setTsManagedPreview(null);
+      setTsManagedNotice(
+        `Applied (${res.status})${res.affectedFiles?.length ? `: ${res.affectedFiles.join(", ")}` : "."}`,
+      );
+    } catch (reason) {
+      setTsManagedError(formatBridgeError(reason, "Could not apply TypeScript/JavaScript refactoring plan."));
+    } finally {
+      setTsManagedBusy(false);
+    }
+  };
+
+  const handleTsManagedDiscard = async () => {
+    if (!tsManagedPreview) return;
+    const planId = tsManagedPreview.planId;
+    setTsManagedPreview(null);
+    setTsManagedNotice("Preview discarded.");
+    if (typescript.managed?.onDiscardPlan) {
+      await typescript.managed.onDiscardPlan(planId).catch(() => undefined);
+    }
+  };
+
+  const handleTsManagedRollback = async () => {
+    if (!typescript.managed?.onRollbackTransaction || !tsManagedApplied?.transactionId) return;
+    setTsManagedBusy(true);
+    setTsManagedError(null);
+    try {
+      const res = await typescript.managed.onRollbackTransaction(tsManagedApplied.transactionId);
+      setTsManagedApplied(null);
+      setTsManagedNotice(`Rolled back transaction ${res.transactionId} (${res.status}).`);
+    } catch (reason) {
+      setTsManagedError(formatBridgeError(reason, "Could not roll back TypeScript/JavaScript transaction."));
+    } finally {
+      setTsManagedBusy(false);
+    }
+  };
 
   const handleRustDiagnostics = async () => {
     if (!rust?.onCheckDiagnostics) return;
@@ -845,6 +1070,28 @@ export function RefactorHubDialog(props: RefactorHubProps) {
       } else if (props.initialAction === "extractFunction") {
         setCppExtractKind("function");
         cppExtractInputRef.current?.focus();
+        props.onInitialActionHandled?.();
+      }
+    } else if (activeLanguage === "typescript" && typescript.managed) {
+      if (props.initialAction === "rename") {
+        tsRenameInputRef.current?.focus();
+        props.onInitialActionHandled?.();
+      } else if (props.initialAction === "organizeImports") {
+        props.onInitialActionHandled?.();
+        if (
+          typescript.managed.onPreviewOrganizeImports &&
+          typescript.managed.fileIsTypeScriptOrJs &&
+          !typescript.managed.fileDirty
+        ) {
+          void handleTsManagedOrganizeImportsPreview();
+        }
+      } else if (props.initialAction === "extractVariable") {
+        setTsManagedExtractKind("variable");
+        tsExtractInputRef.current?.focus();
+        props.onInitialActionHandled?.();
+      } else if (props.initialAction === "extractFunction") {
+        setTsManagedExtractKind("function");
+        tsExtractInputRef.current?.focus();
         props.onInitialActionHandled?.();
       }
     }
@@ -1344,178 +1591,499 @@ export function RefactorHubDialog(props: RefactorHubProps) {
     {
       id: "typescript",
       title: "TypeScript / JavaScript",
-      badge: "Search & diagnostics",
-      render: () => (
-        <ul className="space-y-2">
-          <ActionRow
-            id="hub-ts-symbols"
-            label="Open TypeScript / JS Symbol Search"
-            detail="Browse workspace symbols, definitions, and references in the Search activity."
-            available
-            onRun={() => {
-              props.onClose();
-              typescript.onOpenSymbolSearch();
-            }}
-          />
-          <ActionRow
-            id="hub-ts-diagnostics"
-            label="Check TypeScript / JS Diagnostics"
-            detail={
-              typescript.canCheckDiagnostics
-                ? "Run RefactorKit diagnostics on the active TypeScript or JavaScript file."
-                : "Open a TypeScript or JavaScript file when diagnostics are enabled."
-            }
-            available={typescript.canCheckDiagnostics}
-            onRun={() => {
-              props.onClose();
-              typescript.onCheckDiagnostics();
-            }}
-          />
-          <ActionRow
-            id="hub-ts-catalogue"
-            label={loadingTsCatalogue ? "Inspecting TS/JS Refactorings…" : "Inspect TS/JS Refactoring Catalogue"}
-            detail="Query RefactorKit's read-only typescript.refactorings list from the active semantic session."
-            available={Boolean(typescript.onListRefactorings) && !loadingTsCatalogue}
-            onRun={() => {
-              void handleInspectTsRefactorings();
-            }}
-          />
-          {tsCatalogueError ? (
-            <li role="alert" className="rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-red-400">
-              {tsCatalogueError}
-            </li>
-          ) : null}
-          {tsCatalogue ? (
-            <li className="rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-primary)]">
-              {tsCatalogue.length === 0 ? (
-                <span>No TypeScript/JavaScript refactorings were returned for this session.</span>
-              ) : (
-                <ul className="space-y-1">
-                  {tsCatalogue.map((item) => (
-                    <li key={item.id} className="flex items-center justify-between gap-2">
-                      <span>{item.label} <code className="text-[var(--text-muted)]">({item.id})</code></span>
-                      <span className="rounded border border-[var(--border-default)] px-1.5 py-0.5 text-[10px] uppercase text-[var(--text-secondary)]">
-                        {item.riskLevel}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </li>
-          ) : null}
-          <ActionRow
-            id="hub-ts-organize-imports-preview"
-            label={
-              loadingTsPreview
-                ? "Previewing Organize Imports…"
-                : "Preview Organize Imports (Read-Only)"
-            }
-            detail={
-              typescript.onPreviewOrganizeImports
-                ? `Run a lease-bound refactor.preview (mode: ${tsOrganizeMode}) without modifying workspace files.`
-                : typescript.organizeImportsDisabledReason ??
-                  "Open a saved TypeScript/JavaScript file with an active semantic session to preview organizeImports."
-            }
-            available={Boolean(typescript.onPreviewOrganizeImports) && !loadingTsPreview}
-            onRun={() => {
-              void handlePreviewTsOrganizeImports();
-            }}
-          />
-          {typescript.onPreviewOrganizeImports ? (
-            <li className="flex flex-wrap items-center gap-2 rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-secondary)]">
-              <label htmlFor={`${titleId}-ts-organize-mode`}>Organize mode:</label>
-              <select
-                id={`${titleId}-ts-organize-mode`}
-                value={tsOrganizeMode}
-                onChange={(event) =>
-                  setTsOrganizeMode(
-                    event.target.value as "All" | "SortAndCombine" | "RemoveUnused",
-                  )
+      badge: tsManagedCaps
+        ? tsManagedCaps.available
+          ? `Node ${tsManagedCaps.toolchains.node ?? ""} · TS ${tsManagedCaps.toolchains.typescript ?? "ready"}`.trim()
+          : "Toolchain unavailable"
+        : typescript.managed
+          ? "Compiler API · WAL Apply & Undo"
+          : "Search & diagnostics",
+      render: () => {
+        const tsManaged = typescript.managed;
+        const canTsRename = Boolean(
+          tsManaged?.onPreviewRename &&
+            tsManaged.fileIsTypeScriptOrJs &&
+            !tsManaged.fileDirty &&
+            tsManaged.cursorLine !== null &&
+            tsManaged.cursorColumn !== null &&
+            !tsManagedBusy,
+        );
+        const canTsOrganize = Boolean(
+          tsManaged?.onPreviewOrganizeImports &&
+            tsManaged.fileIsTypeScriptOrJs &&
+            !tsManaged.fileDirty &&
+            !tsManagedBusy,
+        );
+        const canTsExtract = Boolean(
+          tsManaged?.onPreviewExtract &&
+            tsManaged.fileIsTypeScriptOrJs &&
+            !tsManaged.fileDirty &&
+            tsManaged.selectionRange &&
+            !tsManagedBusy,
+        );
+        const canTsRelocate = Boolean(
+          tsManaged?.onPreviewRelocateFile &&
+            tsManaged.fileIsTypeScriptOrJs &&
+            !tsManaged.fileDirty &&
+            !tsManagedBusy,
+        );
+        return (
+          <ul className="space-y-2">
+            {tsManagedCaps ? (
+              <li className="rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+                {tsManagedCaps.available ? (
+                  <span>
+                    Detected: <code>Node {String(tsManagedCaps.toolchains.node ?? "ready")}</code> ·{" "}
+                    <code>TypeScript {String(tsManagedCaps.toolchains.typescript ?? "ready")}</code>
+                  </span>
+                ) : (
+                  <span>Node.js / TypeScript Compiler API was not detected by refactorkit-daemon.</span>
+                )}
+              </li>
+            ) : tsManagedCapsError ? (
+              <li role="alert" className="rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-red-400">
+                {tsManagedCapsError}
+              </li>
+            ) : null}
+            <ActionRow
+              id="hub-ts-symbols"
+              label="Open TypeScript / JS Symbol Search"
+              detail="Browse workspace symbols, definitions, and references in the Search activity."
+              available
+              onRun={() => {
+                props.onClose();
+                typescript.onOpenSymbolSearch();
+              }}
+            />
+            <ActionRow
+              id="hub-ts-diagnostics"
+              label="Check TypeScript / JS Diagnostics"
+              detail={
+                tsManaged?.onCheckDiagnostics
+                  ? "Run TypeScript Compiler API diagnostics on the active saved TS/JS file."
+                  : typescript.canCheckDiagnostics
+                    ? "Run RefactorKit diagnostics on the active TypeScript or JavaScript file."
+                    : "Open a TypeScript or JavaScript file when diagnostics are enabled."
+              }
+              available={
+                tsManaged?.onCheckDiagnostics
+                  ? !tsManagedBusy
+                  : typescript.canCheckDiagnostics
+              }
+              onRun={() => {
+                if (tsManaged?.onCheckDiagnostics) {
+                  void handleTsManagedDiagnostics();
+                } else {
+                  props.onClose();
+                  typescript.onCheckDiagnostics();
                 }
-                className="rounded border border-[var(--border-default)] bg-[var(--surface-header)] px-2 py-1 text-xs text-[var(--text-primary)]"
-              >
-                <option value="All">All</option>
-                <option value="SortAndCombine">SortAndCombine</option>
-                <option value="RemoveUnused">RemoveUnused</option>
-              </select>
-            </li>
-          ) : null}
-          <ActionRow
-            id="hub-ts-relocation-preview"
-            label={
-              loadingTsPreview
-                ? "Previewing TS/JS Preview…"
-                : "Preview Source File Relocation (Read-Only)"
-            }
-            detail={
-              typescript.onPreviewSourceFileRelocation
-                ? "Preview compiler-proven import/export updates via getEditsForFileRename without modifying workspace files."
-                : typescript.organizeImportsDisabledReason ??
-                  "Open a saved TypeScript/JavaScript file with an active semantic session to preview sourceFileRelocation."
-            }
-            available={Boolean(typescript.onPreviewSourceFileRelocation) && !loadingTsPreview}
-            onRun={() => {
-              void handlePreviewTsRelocation();
-            }}
-          />
-          {typescript.onPreviewSourceFileRelocation ? (
-            <li className="flex flex-wrap items-center gap-2 rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-secondary)]">
-              <label htmlFor={`${titleId}-ts-relocation-target`}>Target path:</label>
-              <input
-                id={`${titleId}-ts-relocation-target`}
-                type="text"
-                value={tsRelocationTarget}
-                onChange={(event) => setTsRelocationTarget(event.target.value)}
-                placeholder="src/moved/file.ts"
-                className="min-w-0 flex-1 rounded border border-[var(--border-default)] bg-[var(--surface-header)] px-2 py-1 font-mono text-xs text-[var(--text-primary)]"
-              />
-            </li>
-          ) : null}
-          {tsPreviewError ? (
-            <li role="alert" className="rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-red-400">
-              {tsPreviewError}
-            </li>
-          ) : null}
-          {tsPreview ? (
-            <li className="space-y-2 rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-primary)]">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-medium">
-                  {tsPreview.operation} — {tsPreview.status}
-                  {tsPreview.refusalCode ? ` (${tsPreview.refusalCode})` : ""}
-                </span>
-                <span className="rounded border border-[var(--border-default)] px-1.5 py-0.5 text-[10px] uppercase text-[var(--text-secondary)]">
-                  {tsPreview.riskLevel} · {tsPreview.evidence}
-                </span>
-              </div>
-              <p className="text-[var(--text-secondary)]">{tsPreview.summary}</p>
-              {tsPreview.affectedFiles.length > 0 ? (
-                <p className="text-[var(--text-secondary)]">
-                  Affected files: {tsPreview.affectedFiles.join(", ")}
-                </p>
-              ) : null}
-              {tsPreview.renderedDiff ? (
-                <pre className="max-h-48 overflow-auto rounded border border-[var(--border-default)] bg-[var(--surface-header)] p-2 font-mono text-[11px] leading-snug text-[var(--text-primary)]">
-                  {tsPreview.renderedDiff}
-                </pre>
-              ) : null}
-              {tsPreview.diffTruncated ? (
-                <p className="text-[var(--text-muted)]">Diff output was truncated by the provider.</p>
-              ) : null}
-              <div className="flex items-center justify-between gap-2 border-t border-[var(--border-default)] pt-2">
-                <span className="text-[var(--text-muted)]">
-                  Read-only preview — Apply is not enabled for TypeScript/JavaScript yet.
-                </span>
-                <Button type="button" size="sm" variant="secondary" disabled>
-                  Apply (unavailable)
-                </Button>
-              </div>
-            </li>
-          ) : null}
-          <li className="rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-secondary)]">
-            Guided Apply/Undo review for TypeScript/JavaScript refactorings is not wired into this desktop workbench yet.
-          </li>
-        </ul>
-      ),
+              }}
+            />
+            {tsManaged ? (
+              <>
+                <ActionRow
+                  id="hub-ts-managed-rename"
+                  label={
+                    tsManagedBusy
+                      ? "Running TypeScript / JS Refactoring…"
+                      : "Rename TypeScript / JS Symbol (Compiler API)"
+                  }
+                  shortcut="F2"
+                  detail={
+                    !tsManaged.fileIsTypeScriptOrJs
+                      ? "Open a saved .ts, .tsx, .mts, .cts, .js, .jsx, .mjs, or .cjs file first."
+                      : tsManaged.fileDirty
+                        ? "Save the active file before previewing a rename."
+                        : tsManaged.cursorLine === null || tsManaged.cursorColumn === null
+                          ? "Place the cursor on a TypeScript or JavaScript symbol."
+                          : `Preview cross-file semantic rename at Ln ${tsManaged.cursorLine + 1}, Col ${tsManaged.cursorColumn + 1} (WAL + staged tsc gate on Apply).`
+                  }
+                  available={canTsRename}
+                  onRun={() => {
+                    void handleTsManagedRenamePreview();
+                  }}
+                />
+                {tsManaged.fileIsTypeScriptOrJs ? (
+                  <li className="flex flex-wrap items-center gap-2 rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+                    <label htmlFor={`${titleId}-ts-managed-new-name`}>New TS/JS symbol name:</label>
+                    <input
+                      ref={tsRenameInputRef}
+                      id={`${titleId}-ts-managed-new-name`}
+                      type="text"
+                      value={tsManagedNewName}
+                      onChange={(event) => setTsManagedNewName(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" && canTsRename) {
+                          event.preventDefault();
+                          void handleTsManagedRenamePreview();
+                        }
+                      }}
+                      placeholder="newIdentifier"
+                      className="min-w-0 flex-1 rounded border border-[var(--border-default)] bg-[var(--surface-header)] px-2 py-1 font-mono text-xs text-[var(--text-primary)]"
+                    />
+                  </li>
+                ) : null}
+
+                <ActionRow
+                  id="hub-ts-managed-organize-imports"
+                  label="Organize TypeScript / JS Imports (WAL Preview)"
+                  shortcut="Alt+Shift+O"
+                  detail={
+                    !tsManaged.fileIsTypeScriptOrJs
+                      ? "Open a saved TypeScript or JavaScript file first."
+                      : tsManaged.fileDirty
+                        ? "Save the active file before organizing imports."
+                        : `Preview TypeScript Compiler API organizeImports (mode: ${tsOrganizeMode}) before WAL Apply.`
+                  }
+                  available={canTsOrganize}
+                  onRun={() => {
+                    void handleTsManagedOrganizeImportsPreview();
+                  }}
+                />
+                {tsManaged.fileIsTypeScriptOrJs ? (
+                  <li className="flex flex-wrap items-center gap-2 rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+                    <label htmlFor={`${titleId}-ts-organize-mode`}>Organize mode:</label>
+                    <select
+                      id={`${titleId}-ts-organize-mode`}
+                      value={tsOrganizeMode}
+                      onChange={(event) =>
+                        setTsOrganizeMode(
+                          event.target.value as "All" | "SortAndCombine" | "RemoveUnused",
+                        )
+                      }
+                      className="rounded border border-[var(--border-default)] bg-[var(--surface-header)] px-2 py-1 text-xs text-[var(--text-primary)]"
+                    >
+                      <option value="All">All</option>
+                      <option value="SortAndCombine">SortAndCombine</option>
+                      <option value="RemoveUnused">RemoveUnused</option>
+                    </select>
+                  </li>
+                ) : null}
+
+                <li className="space-y-2 rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-medium text-[var(--text-primary)]">
+                        Extract TypeScript / JS Variable / Function (Compiler API)
+                      </p>
+                      <p>
+                        {!tsManaged.fileIsTypeScriptOrJs
+                          ? "Open a saved TypeScript or JavaScript file and select an expression or statements."
+                          : tsManaged.fileDirty
+                            ? "Save the active file before previewing Extract."
+                            : !tsManaged.selectionRange
+                              ? "Select a non-empty code range in the editor first."
+                              : `Selected Ln ${tsManaged.selectionRange.startLine + 1}:${tsManaged.selectionRange.startCharacter + 1} – Ln ${tsManaged.selectionRange.endLine + 1}:${tsManaged.selectionRange.endCharacter + 1}.`}
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={canTsExtract ? "primary" : "secondary"}
+                      disabled={!canTsExtract}
+                      onClick={() => {
+                        void handleTsManagedExtractPreview();
+                      }}
+                    >
+                      Preview Extract
+                    </Button>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="flex items-center gap-1.5">
+                      <span>Kind:</span>
+                      <select
+                        value={tsManagedExtractKind}
+                        onChange={(event) =>
+                          setTsManagedExtractKind(event.target.value as "variable" | "function")
+                        }
+                        aria-label="TypeScript extract kind"
+                        className="rounded border border-[var(--border-default)] bg-[var(--surface-header)] px-2 py-1 text-xs text-[var(--text-primary)]"
+                      >
+                        <option value="variable">Variable / Constant (Ctrl+Alt+V)</option>
+                        <option value="function">Function / Method (Ctrl+Alt+M)</option>
+                      </select>
+                    </label>
+                    <label className="flex min-w-0 flex-1 items-center gap-1.5">
+                      <span>Name:</span>
+                      <input
+                        ref={tsExtractInputRef}
+                        type="text"
+                        value={tsManagedExtractName}
+                        onChange={(event) => setTsManagedExtractName(event.target.value)}
+                        placeholder="extractedName (optional)"
+                        aria-label="Extracted TypeScript symbol name"
+                        className="min-w-0 flex-1 rounded border border-[var(--border-default)] bg-[var(--surface-header)] px-2 py-1 font-mono text-xs text-[var(--text-primary)]"
+                      />
+                    </label>
+                  </div>
+                </li>
+
+                <ActionRow
+                  id="hub-ts-managed-relocation"
+                  label="Relocate / Move Source File (WAL Preview)"
+                  detail={
+                    !tsManaged.fileIsTypeScriptOrJs
+                      ? "Open a saved TypeScript or JavaScript file first."
+                      : tsManaged.fileDirty
+                        ? "Save the active file before relocating it."
+                        : "Move the active file and rewrite all workspace module imports/exports via getEditsForFileRename (WAL + Undo)."
+                  }
+                  available={canTsRelocate}
+                  onRun={() => {
+                    void handleTsManagedRelocatePreview();
+                  }}
+                />
+                {tsManaged.fileIsTypeScriptOrJs ? (
+                  <li className="flex flex-wrap items-center gap-2 rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+                    <label htmlFor={`${titleId}-ts-relocation-target`}>Target path:</label>
+                    <input
+                      id={`${titleId}-ts-relocation-target`}
+                      type="text"
+                      value={tsRelocationTarget}
+                      onChange={(event) => setTsRelocationTarget(event.target.value)}
+                      placeholder="src/moved/file.ts"
+                      className="min-w-0 flex-1 rounded border border-[var(--border-default)] bg-[var(--surface-header)] px-2 py-1 font-mono text-xs text-[var(--text-primary)]"
+                    />
+                  </li>
+                ) : null}
+
+                {tsManagedError ? (
+                  <li role="alert" className="rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-red-400">
+                    {tsManagedError}
+                  </li>
+                ) : null}
+                {tsManagedNotice ? (
+                  <li className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-primary)]">
+                    <span>{tsManagedNotice}</span>
+                    {tsManagedApplied?.transactionId && tsManaged.onRollbackTransaction ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        disabled={tsManagedBusy}
+                        onClick={() => {
+                          void handleTsManagedRollback();
+                        }}
+                      >
+                        Undo / Rollback
+                      </Button>
+                    ) : null}
+                  </li>
+                ) : null}
+                {tsManagedPreview ? (
+                  <li className="space-y-2 rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-primary)]">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-medium">
+                        {tsManagedPreview.operation} — {tsManagedPreview.status}
+                      </span>
+                      <span className="rounded border border-[var(--border-default)] px-1.5 py-0.5 text-[10px] uppercase text-[var(--text-secondary)]">
+                        {tsManagedPreview.riskLevel} · {tsManagedPreview.evidence}
+                      </span>
+                    </div>
+                    <p className="text-[var(--text-secondary)]">{tsManagedPreview.summary}</p>
+                    {tsManagedPreview.affectedFiles.length > 0 ? (
+                      <p className="text-[var(--text-secondary)]">
+                        Affected files: {tsManagedPreview.affectedFiles.join(", ")}
+                      </p>
+                    ) : null}
+                    {tsManagedPreview.renderedDiff ? (
+                      <pre className="max-h-48 overflow-auto rounded border border-[var(--border-default)] bg-[var(--surface-header)] p-2 font-mono text-[11px] leading-snug text-[var(--text-primary)]">
+                        {tsManagedPreview.renderedDiff}
+                      </pre>
+                    ) : null}
+                    <div className="flex items-center justify-end gap-2 border-t border-[var(--border-default)] pt-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        disabled={tsManagedBusy}
+                        onClick={() => {
+                          void handleTsManagedDiscard();
+                        }}
+                      >
+                        Discard
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="primary"
+                        disabled={
+                          tsManagedBusy ||
+                          tsManagedPreview.affectedFiles.length === 0 ||
+                          !tsManaged.onApplyPlan
+                        }
+                        onClick={() => {
+                          void handleTsManagedApply();
+                        }}
+                      >
+                        Apply TypeScript / JS Plan
+                      </Button>
+                    </div>
+                  </li>
+                ) : null}
+                {tsManagedDiagnostics ? (
+                  <li className="space-y-1 rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-primary)]">
+                    <p className="font-medium">
+                      TypeScript / JS diagnostics ({tsManagedDiagnostics.provider}):{" "}
+                      {tsManagedDiagnostics.diagnostics.length} item(s)
+                    </p>
+                    {tsManagedDiagnostics.diagnostics.slice(0, 20).map((d, idx) => (
+                      <p key={idx} className="font-mono text-[11px] text-[var(--text-secondary)]">
+                        [{d.severity}]{d.code ? ` ${d.code}` : ""}{" "}
+                        {d.file ? `${d.file}:${(d.line ?? 0) + 1}:${(d.character ?? 0) + 1} ` : ""}
+                        {d.message}
+                      </p>
+                    ))}
+                  </li>
+                ) : null}
+              </>
+            ) : (
+              <>
+                <ActionRow
+                  id="hub-ts-organize-imports-preview"
+                  label={
+                    loadingTsPreview
+                      ? "Previewing Organize Imports…"
+                      : "Preview Organize Imports (Read-Only)"
+                  }
+                  detail={
+                    typescript.onPreviewOrganizeImports
+                      ? `Run a lease-bound refactor.preview (mode: ${tsOrganizeMode}) without modifying workspace files.`
+                      : typescript.organizeImportsDisabledReason ??
+                        "Open a saved TypeScript/JavaScript file with an active semantic session to preview organizeImports."
+                  }
+                  available={Boolean(typescript.onPreviewOrganizeImports) && !loadingTsPreview}
+                  onRun={() => {
+                    void handlePreviewTsOrganizeImports();
+                  }}
+                />
+                {typescript.onPreviewOrganizeImports ? (
+                  <li className="flex flex-wrap items-center gap-2 rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+                    <label htmlFor={`${titleId}-ts-organize-mode`}>Organize mode:</label>
+                    <select
+                      id={`${titleId}-ts-organize-mode`}
+                      value={tsOrganizeMode}
+                      onChange={(event) =>
+                        setTsOrganizeMode(
+                          event.target.value as "All" | "SortAndCombine" | "RemoveUnused",
+                        )
+                      }
+                      className="rounded border border-[var(--border-default)] bg-[var(--surface-header)] px-2 py-1 text-xs text-[var(--text-primary)]"
+                    >
+                      <option value="All">All</option>
+                      <option value="SortAndCombine">SortAndCombine</option>
+                      <option value="RemoveUnused">RemoveUnused</option>
+                    </select>
+                  </li>
+                ) : null}
+                <ActionRow
+                  id="hub-ts-relocation-preview"
+                  label={
+                    loadingTsPreview
+                      ? "Previewing TS/JS Preview…"
+                      : "Preview Source File Relocation (Read-Only)"
+                  }
+                  detail={
+                    typescript.onPreviewSourceFileRelocation
+                      ? "Preview compiler-proven import/export updates via getEditsForFileRename without modifying workspace files."
+                      : typescript.organizeImportsDisabledReason ??
+                        "Open a saved TypeScript/JavaScript file with an active semantic session to preview sourceFileRelocation."
+                  }
+                  available={Boolean(typescript.onPreviewSourceFileRelocation) && !loadingTsPreview}
+                  onRun={() => {
+                    void handlePreviewTsRelocation();
+                  }}
+                />
+                {typescript.onPreviewSourceFileRelocation ? (
+                  <li className="flex flex-wrap items-center gap-2 rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+                    <label htmlFor={`${titleId}-ts-relocation-target`}>Target path:</label>
+                    <input
+                      id={`${titleId}-ts-relocation-target`}
+                      type="text"
+                      value={tsRelocationTarget}
+                      onChange={(event) => setTsRelocationTarget(event.target.value)}
+                      placeholder="src/moved/file.ts"
+                      className="min-w-0 flex-1 rounded border border-[var(--border-default)] bg-[var(--surface-header)] px-2 py-1 font-mono text-xs text-[var(--text-primary)]"
+                    />
+                  </li>
+                ) : null}
+                {tsPreviewError ? (
+                  <li role="alert" className="rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-red-400">
+                    {tsPreviewError}
+                  </li>
+                ) : null}
+                {tsPreview ? (
+                  <li className="space-y-2 rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-primary)]">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-medium">
+                        {tsPreview.operation} — {tsPreview.status}
+                        {tsPreview.refusalCode ? ` (${tsPreview.refusalCode})` : ""}
+                      </span>
+                      <span className="rounded border border-[var(--border-default)] px-1.5 py-0.5 text-[10px] uppercase text-[var(--text-secondary)]">
+                        {tsPreview.riskLevel} · {tsPreview.evidence}
+                      </span>
+                    </div>
+                    <p className="text-[var(--text-secondary)]">{tsPreview.summary}</p>
+                    {tsPreview.affectedFiles.length > 0 ? (
+                      <p className="text-[var(--text-secondary)]">
+                        Affected files: {tsPreview.affectedFiles.join(", ")}
+                      </p>
+                    ) : null}
+                    {tsPreview.renderedDiff ? (
+                      <pre className="max-h-48 overflow-auto rounded border border-[var(--border-default)] bg-[var(--surface-header)] p-2 font-mono text-[11px] leading-snug text-[var(--text-primary)]">
+                        {tsPreview.renderedDiff}
+                      </pre>
+                    ) : null}
+                    {tsPreview.diffTruncated ? (
+                      <p className="text-[var(--text-muted)]">Diff output was truncated by the provider.</p>
+                    ) : null}
+                    <div className="flex items-center justify-between gap-2 border-t border-[var(--border-default)] pt-2">
+                      <span className="text-[var(--text-muted)]">
+                        Read-only preview — Apply is not enabled for TypeScript/JavaScript yet.
+                      </span>
+                      <Button type="button" size="sm" variant="secondary" disabled>
+                        Apply (unavailable)
+                      </Button>
+                    </div>
+                  </li>
+                ) : null}
+              </>
+            )}
+            <ActionRow
+              id="hub-ts-catalogue"
+              label={loadingTsCatalogue ? "Inspecting TS/JS Refactorings…" : "Inspect TS/JS Refactoring Catalogue"}
+              detail="Query RefactorKit's read-only typescript.refactorings list from the active semantic session."
+              available={Boolean(typescript.onListRefactorings) && !loadingTsCatalogue}
+              onRun={() => {
+                void handleInspectTsRefactorings();
+              }}
+            />
+            {tsCatalogueError ? (
+              <li role="alert" className="rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-red-400">
+                {tsCatalogueError}
+              </li>
+            ) : null}
+            {tsCatalogue ? (
+              <li className="rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-primary)]">
+                {tsCatalogue.length === 0 ? (
+                  <span>No TypeScript/JavaScript refactorings were returned for this session.</span>
+                ) : (
+                  <ul className="space-y-1">
+                    {tsCatalogue.map((item) => (
+                      <li key={item.id} className="flex items-center justify-between gap-2">
+                        <span>{item.label} <code className="text-[var(--text-muted)]">({item.id})</code></span>
+                        <span className="rounded border border-[var(--border-default)] px-1.5 py-0.5 text-[10px] uppercase text-[var(--text-secondary)]">
+                          {item.riskLevel}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </li>
+            ) : null}
+          </ul>
+        );
+      },
     },
     {
       id: "rust",

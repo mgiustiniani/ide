@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::commands::polyglot_execution::toolchains::{
-    find_binary, probe_version, resolve_python_tools, user_toolchain_dirs,
+    find_binary, parse_node_major, probe_version, resolve_python_tools, user_toolchain_dirs,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,6 +29,10 @@ pub enum ResolvedDapLauncher {
     },
     DotnetNetCoreDbg {
         netcoredbg: PathBuf,
+        display_name: String,
+    },
+    NodeJsInspector {
+        node: PathBuf,
         display_name: String,
     },
 }
@@ -130,6 +134,22 @@ pub fn resolve_dotnet_netcoredbg() -> Option<(ResolvedDapLauncher, String)> {
     ))
 }
 
+pub fn resolve_nodejs_inspector() -> Option<(ResolvedDapLauncher, String)> {
+    let node = find_binary("node", &user_toolchain_dirs())?;
+    let ver = probe_version(&node, &["--version"])?;
+    let major = parse_node_major(&ver)?;
+    if major < 21 {
+        return None;
+    }
+    Some((
+        ResolvedDapLauncher::NodeJsInspector {
+            node,
+            display_name: "node --inspect-brk (V8 Inspector DAP)".to_string(),
+        },
+        format!("Node {ver} (V8 Inspector)"),
+    ))
+}
+
 pub fn resolve_adapter_for_kind(
     kind: &str,
     workspace_root: &Path,
@@ -156,6 +176,12 @@ pub fn resolve_adapter_for_kind(
         "dotnet-netcoredbg" => resolve_dotnet_netcoredbg()
             .map(|(l, _)| l)
             .ok_or_else(|| "`netcoredbg` is not installed on PATH.".to_string()),
+        "nodejs-inspector" => resolve_nodejs_inspector()
+            .map(|(l, _)| l)
+            .ok_or_else(|| {
+                "Node.js (`node >= 22`) is not installed on PATH for V8 Inspector DAP debugging."
+                    .to_string()
+            }),
         other => Err(format!("Unsupported DAP adapter kind: {other}")),
     }
 }
@@ -210,7 +236,18 @@ pub fn discover_dap_adapters(
         install_hint: Some("Install `netcoredbg` on PATH to debug .NET assemblies via DAP."),
     };
 
-    let list = vec![native_cap, py_cap, go_cap, net_cap];
+    let node = resolve_nodejs_inspector();
+    let node_cap = DapAdapterCapability {
+        id: "nodejs-inspector",
+        label: "Node.js / TypeScript (V8 Inspector DAP)",
+        languages: vec!["typescript", "javascript"],
+        available: node.is_some(),
+        adapter_binary: node.as_ref().map(|_| "node --inspect-brk".to_string()),
+        version: node.map(|(_, v)| v),
+        install_hint: Some("Install Node.js (`node >= 22`) on PATH to debug JavaScript and TypeScript via V8 Inspector."),
+    };
+
+    let list = vec![native_cap, py_cap, go_cap, net_cap, node_cap];
     let recommended = list.iter().find(|c| c.available).map(|c| c.id);
     (list, recommended)
 }

@@ -91,7 +91,17 @@ pub struct LanguageOrganizeImportsPreviewRequest {
     pub language_id: String,
     pub file: String,
     #[serde(default)]
+    pub mode: Option<String>,
+    #[serde(default)]
     pub standard: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LanguageRelocateFilePreviewRequest {
+    pub language_id: String,
+    pub file: String,
+    pub target_file: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -302,6 +312,17 @@ fn validate_identifier_for_language(language_id: &str, name: &str) -> Result<Str
         }
         return Ok(trimmed.to_string());
     }
+    if matches!(language_id, "typescript" | "javascript") {
+        let mut chars = trimmed.chars();
+        let first_ok = chars
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_' || c == '$');
+        let rest_ok = chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$');
+        if !first_ok || !rest_ok {
+            return Err("Enter a valid TypeScript/JavaScript identifier (letters, digits, '_', or '$').".to_string());
+        }
+        return Ok(trimmed.to_string());
+    }
     let body = if language_id == "csharp" {
         trimmed.strip_prefix('@').unwrap_or(trimmed)
     } else {
@@ -435,6 +456,7 @@ pub fn get_language_capabilities(
         "groovy" => "groovy.capabilities",
         "csharp" => "csharp.capabilities",
         "clojure" => "clojure.capabilities",
+        "typescript" | "javascript" => "typescript.capabilities",
         other => return Err(format!("Unsupported language for capabilities: {other}")),
     };
     let (_, _, raw) = call_daemon_json(state, method, json!({}), REQUEST_TIMEOUT)?;
@@ -462,6 +484,7 @@ pub fn check_language_diagnostics(
         "groovy" => "groovy.diagnostics",
         "csharp" => "csharp.diagnostics",
         "clojure" => "clojure.diagnostics",
+        "typescript" | "javascript" => "typescript.diagnostics",
         _ => return Err(format!("Unsupported language for diagnostics: {language_id}")),
     };
     let root = canonical_workspace()?;
@@ -561,6 +584,7 @@ pub fn preview_language_rename(
         "groovy" => "groovy.rename.preview",
         "csharp" => "csharp.rename.preview",
         "clojure" => "clojure.rename.preview",
+        "typescript" | "javascript" => "typescript.rename.preview",
         other => return Err(format!("Unsupported language for rename: {other}")),
     };
     let root = canonical_workspace()?;
@@ -595,6 +619,15 @@ pub fn preview_language_organize_imports(
         "languageId": language_id,
         "file": safe,
     });
+    if let Some(raw_mode) = request.mode.filter(|m| !m.trim().is_empty()) {
+        let valid_mode = match raw_mode.trim() {
+            "All" => "All",
+            "SortAndCombine" => "SortAndCombine",
+            "RemoveUnused" => "RemoveUnused",
+            other => return Err(format!("Unsupported organizeImports mode: {other}")),
+        };
+        params["mode"] = Value::String(valid_mode.to_string());
+    }
     if matches!(language_id, "cpp" | "objc") {
         if let Some(raw_std) = request.standard.filter(|s| !s.trim().is_empty()) {
             params["standard"] = Value::String(validate_c_cpp_standard(&raw_std)?);
@@ -655,6 +688,73 @@ pub fn preview_language_extract(
     Ok(raw)
 }
 
+pub fn preview_language_relocate_file(
+    request: LanguageRelocateFilePreviewRequest,
+    state: &RefactorKitDaemonState,
+    lang_state: &RustPythonRefactoringState,
+) -> Result<Value, String> {
+    if !matches!(request.language_id.trim(), "typescript" | "javascript") {
+        return Err(format!(
+            "Source file relocation is only supported for TypeScript/JavaScript (got `{}`).",
+            request.language_id
+        ));
+    }
+    let root = canonical_workspace()?;
+    let safe_source = safe_path(&request.file, &root)?;
+    let safe_target = safe_path(request.target_file.trim(), &root)?;
+    if safe_source == safe_target {
+        return Err("Destination path must differ from the source file path.".to_string());
+    }
+    let params = json!({
+        "file": safe_source,
+        "targetFile": safe_target,
+    });
+    let (workspace_id, canonical_root, raw) = call_daemon_json(
+        state,
+        "typescript.relocate.preview",
+        params,
+        LANGUAGE_OP_TIMEOUT,
+    )?;
+    retain_plan_if_present(lang_state, &raw, workspace_id, canonical_root)?;
+    Ok(raw)
+}
+
+fn sanitize_changed_files(raw_changes: Option<&Value>, root: &std::path::Path) -> Value {
+    let Some(items) = raw_changes.and_then(Value::as_array) else {
+        return json!([]);
+    };
+    let mut out = Vec::with_capacity(items.len());
+    for item in items.iter().take(256) {
+        let Some(raw_path) = item.get("path").and_then(Value::as_str) else {
+            continue;
+        };
+        let Ok(safe) = safe_path(raw_path, root) else {
+            continue;
+        };
+        let change = match item.get("change").and_then(Value::as_str).unwrap_or("modify") {
+            "create" => "create",
+            "delete" => "delete",
+            "move" => "move",
+            _ => "edit",
+        };
+        let prev = item
+            .get("previousPath")
+            .and_then(Value::as_str)
+            .and_then(|p| safe_path(p, root).ok());
+        let primary = item.get("primary").and_then(Value::as_bool).unwrap_or(false);
+        let mut entry = json!({
+            "change": change,
+            "path": safe,
+            "primary": primary,
+        });
+        if let Some(prev_safe) = prev {
+            entry["previousPath"] = Value::String(prev_safe);
+        }
+        out.push(entry);
+    }
+    Value::Array(out)
+}
+
 pub fn apply_language_plan(
     plan_id: String,
     state: &RefactorKitDaemonState,
@@ -696,6 +796,7 @@ pub fn apply_language_plan(
         "status": raw.get("status").and_then(Value::as_str).unwrap_or("applied"),
         "transactionId": raw.get("transactionId").cloned().unwrap_or(Value::Null),
         "affectedFiles": raw.get("changedFilePaths").cloned().unwrap_or_else(|| json!([])),
+        "changedFiles": sanitize_changed_files(raw.get("changedFiles"), &root),
     }))
 }
 
@@ -745,6 +846,7 @@ pub fn rollback_language_transaction(
     Ok(json!({
         "status": raw.get("status").and_then(Value::as_str).unwrap_or("rolledBack"),
         "transactionId": transaction_id,
+        "changedFiles": sanitize_changed_files(raw.get("changedFiles"), &root),
     }))
 }
 
@@ -760,6 +862,7 @@ fn validate_navigation_language(language_id: &str) -> Result<&'static str, Strin
         "groovy" => Ok("groovy"),
         "csharp" => Ok("csharp"),
         "clojure" => Ok("clojure"),
+        "typescript" | "javascript" => Ok("typescript"),
         other => Err(format!("Semantic navigation is not supported for language: {other}")),
     }
 }
@@ -1490,9 +1593,11 @@ mod tests {
     fn validates_supported_navigation_languages_and_sanitizes_locations() {
         for lang in [
             "rust", "python", "cpp", "objc", "go", "scala", "swift", "groovy", "csharp", "clojure",
+            "typescript",
         ] {
             assert_eq!(validate_navigation_language(lang).unwrap(), lang);
         }
+        assert_eq!(validate_navigation_language("javascript").unwrap(), "typescript");
         assert!(validate_navigation_language("unknown").is_err());
 
         let tmp = std::env::temp_dir().join(format!("ide-nav-sanitize-{}", std::process::id()));

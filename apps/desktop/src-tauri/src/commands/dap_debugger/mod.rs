@@ -8,6 +8,7 @@
 //! locations are confined to the active authorized workspace root.
 
 pub mod adapters;
+pub mod node_inspector_dap;
 pub mod protocol;
 
 use std::collections::HashMap;
@@ -1040,6 +1041,45 @@ pub(crate) fn launch_session_at(
                 launch_payload,
             )
         }
+        ResolvedDapLauncher::NodeJsInspector { node, display_name } => {
+            let mut cmd = Command::new(&node);
+            crate::commands::polyglot_execution::toolchains::sanitize_host_toolchain_command(
+                &mut cmd,
+            );
+            cmd.args(["-e", self::node_inspector_dap::NODE_INSPECTOR_DAP_SCRIPT])
+                .current_dir(&working_dir)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            #[cfg(unix)]
+            {
+                use std::os::unix::process::CommandExt;
+                cmd.process_group(0);
+            }
+            let mut c = cmd
+                .spawn()
+                .map_err(|e| format!("Failed to spawn Node.js V8 Inspector DAP bridge: {e}"))?;
+            let stdin = c.stdin.take().ok_or("Missing Node.js DAP stdin")?;
+            let stdout = c.stdout.take().ok_or("Missing Node.js DAP stdout")?;
+            let launch_payload = json!({
+                "name": "Paranoid IDE Node.js / TypeScript Debug",
+                "type": "pwa-node",
+                "request": "launch",
+                "nodeExecutable": node.to_string_lossy(),
+                "program": resolved_program.to_string_lossy(),
+                "cwd": working_dir.to_string_lossy(),
+                "args": args,
+                "stopOnEntry": stop_on_entry,
+            });
+            (
+                c,
+                Box::new(stdin),
+                Box::new(stdout),
+                display_name,
+                "nodejs-inspector",
+                launch_payload,
+            )
+        }
     };
 
     let pid = child.id();
@@ -1503,6 +1543,106 @@ mod tests {
             thread::sleep(Duration::from_millis(50));
         }
         assert_eq!(sess.snapshot().status, "terminated");
+        sess.shutdown();
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn live_nodejs_inspector_dap_hits_typescript_breakpoint_reads_locals_evaluates_and_resumes() {
+        if super::adapters::resolve_nodejs_inspector().is_none() {
+            return;
+        }
+
+        let tmp = std::env::temp_dir().join(format!("ide-dap-node-ts-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let root = tmp.canonicalize().unwrap();
+
+        let src_path = root.join("demo.ts");
+        fs::write(
+            &src_path,
+            [
+                "function computeTotal(a: number, b: number): number {",
+                "  const total = a + b;",
+                "  return total;",
+                "}",
+                "const result = computeTotal(20, 22);",
+                "console.log('node-dap-ok', result);",
+                "",
+            ]
+            .join("\n"),
+        )
+        .unwrap();
+
+        let sess = launch_session_at(
+            &root,
+            DapLaunchRequest {
+                workspace_id: "ws-node-dap".to_string(),
+                generation: 1,
+                adapter: "nodejs-inspector".to_string(),
+                program: "demo.ts".to_string(),
+                working_directory: None,
+                args: None,
+                stop_on_entry: Some(false),
+                breakpoints: vec![DapSourceBreakpointInput {
+                    file: "demo.ts".to_string(),
+                    line: 3,
+                    condition: None,
+                }],
+            },
+        )
+        .unwrap();
+
+        let mut suspended_snap = None;
+        for _ in 0..80 {
+            let snap = sess.snapshot();
+            if snap.status == "suspended" && !snap.frames.is_empty() && !snap.variables.is_empty() {
+                suspended_snap = Some(snap);
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+
+        let snap = suspended_snap
+            .expect("Expected Node.js V8 Inspector DAP session to suspend at demo.ts:3");
+        assert_eq!(snap.frames[0].name, "computeTotal");
+        assert_eq!(snap.frames[0].file.as_deref(), Some("demo.ts"));
+        assert_eq!(snap.frames[0].line, Some(3));
+        assert!(
+            snap.variables
+                .iter()
+                .any(|v| v["name"] == "total" && v["value"] == "42"),
+            "Expected local variable total=42, got {:?}",
+            snap.variables
+        );
+
+        let fid = snap.selected_frame_id.unwrap();
+        let eval_res = sess
+            .request(
+                "evaluate",
+                json!({ "expression": "total * 2", "frameId": fid, "context": "watch" }),
+                DAP_REQUEST_TIMEOUT,
+            )
+            .unwrap();
+        assert_eq!(eval_res["result"].as_str(), Some("84"));
+
+        let tid = snap.active_thread_id.unwrap_or(1);
+        sess.request("continue", json!({ "threadId": tid }), DAP_REQUEST_TIMEOUT)
+            .unwrap();
+
+        for _ in 0..60 {
+            if sess.snapshot().status == "terminated" {
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        let final_snap = sess.snapshot();
+        assert_eq!(final_snap.status, "terminated");
+        assert!(
+            final_snap.output.contains("node-dap-ok 42"),
+            "Expected stdout in DAP output, got: {}",
+            final_snap.output
+        );
         sess.shutdown();
         let _ = fs::remove_dir_all(&tmp);
     }

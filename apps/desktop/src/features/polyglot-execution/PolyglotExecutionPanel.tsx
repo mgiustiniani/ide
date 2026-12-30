@@ -8,6 +8,7 @@ import { Button, Icon } from "@ide/ui";
 import type { PolyglotExecutionController } from "./usePolyglotExecutionController";
 
 const TOOLCHAIN_OPTIONS: ReadonlyArray<{ id: PolyglotToolchainId; label: string }> = [
+  { id: "nodejs", label: "Node.js / TypeScript" },
   { id: "rust", label: "Rust (Cargo)" },
   { id: "python", label: "Python / pytest" },
   { id: "go", label: "Go" },
@@ -32,6 +33,8 @@ function targetPlaceholderFor(toolchain: PolyglotToolchainId): string {
       return "Optional .csproj or .sln path";
     case "cmake":
       return "Build target or executable (e.g. build/app)";
+    case "nodejs":
+      return "Script or test file (e.g. src/index.ts, tests/math.test.ts)";
   }
 }
 
@@ -47,6 +50,8 @@ function filterPlaceholderFor(toolchain: PolyglotToolchainId): string {
       return "dotnet test --filter (e.g. FullyQualifiedName~Math)";
     case "cmake":
       return "ctest -R regex (e.g. unit_.*)";
+    case "nodejs":
+      return "vitest -t or node --test-name-pattern (e.g. adds)";
   }
 }
 
@@ -113,7 +118,7 @@ export function PolyglotExecutionPanel({
             Polyglot Build, Test & Run
           </h2>
           <p className="truncate text-[11px] text-[var(--text-secondary)]">
-            Cargo · Python / pytest · Go · .NET · CMake / CTest
+            Node.js / TypeScript · Cargo · Python / pytest · Go · .NET · CMake / CTest
           </p>
         </div>
         <Button

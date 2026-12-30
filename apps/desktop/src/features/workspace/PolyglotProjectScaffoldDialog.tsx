@@ -76,6 +76,20 @@ const LANGUAGE_META: Readonly<Record<PolyglotScaffoldLanguage, LanguageMeta>> = 
     ],
     optionLabel: "Language Standard",
   },
+  nodejs: {
+    label: "Node.js / TypeScript",
+    defaultName: "node-ts-starter",
+    templates: [
+      {
+        id: "node-ts-app",
+        label: "TypeScript ESM Application (tsconfig.json + src/index.ts + node:test)",
+      },
+      {
+        id: "node-js-app",
+        label: "JavaScript ESM Application (jsconfig.json + src/index.mjs + node:test)",
+      },
+    ],
+  },
 };
 
 export interface PolyglotProjectScaffoldDialogProps {

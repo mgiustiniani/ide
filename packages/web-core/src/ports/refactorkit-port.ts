@@ -45,6 +45,7 @@ import type {
   LanguageFormatPreviewRequest,
   LanguageOrganizeImportsPreviewRequest,
   LanguageExtractPreviewRequest,
+  LanguageRelocateFilePreviewRequest,
   LanguageRefactoringPreviewResult,
   LanguageRenamePreviewRequest,
   RustFormatPreviewRequest,
@@ -124,6 +125,9 @@ export interface RefactorKitPort {
   ): Promise<LanguageRefactoringPreviewResult>;
   previewLanguageExtract?(
     request: LanguageExtractPreviewRequest,
+  ): Promise<LanguageRefactoringPreviewResult>;
+  previewLanguageRelocateFile?(
+    request: LanguageRelocateFilePreviewRequest,
   ): Promise<LanguageRefactoringPreviewResult>;
   applyLanguageRefactoringPlan?(
     planId: string,

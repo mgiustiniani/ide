@@ -28,6 +28,18 @@ pub struct ResolvedPythonTools {
     pub pytest_version: Option<String>,
 }
 
+#[derive(Debug, Clone)]
+pub struct ResolvedNodeTools {
+    pub node: Option<PathBuf>,
+    pub node_version: Option<String>,
+    pub node_major: Option<u32>,
+    pub tsc: Option<PathBuf>,
+    pub tsc_version: Option<String>,
+    pub vitest: Option<PathBuf>,
+    pub vitest_version: Option<String>,
+    pub tsx: Option<PathBuf>,
+}
+
 pub fn find_binary(name: &str, extra_dirs: &[PathBuf]) -> Option<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
     if let Some(path_os) = env::var_os("PATH") {
@@ -51,12 +63,28 @@ pub fn user_toolchain_dirs() -> Vec<PathBuf> {
     let Some(home) = env::var_os("HOME").map(PathBuf::from) else {
         return Vec::new();
     };
-    vec![
+    let mut dirs = vec![
         home.join(".cargo/bin"),
         home.join(".local/bin"),
         home.join(".dotnet/tools"),
         home.join("go/bin"),
-    ]
+        home.join(".local/share/refactorkit-tools/node_modules/.bin"),
+        home.join(".local/share/pnpm"),
+        home.join(".nvm/current/bin"),
+        home.join(".volta/bin"),
+    ];
+    let pi_node_root = home.join(".local/share/pi-node");
+    if let Ok(entries) = fs::read_dir(&pi_node_root) {
+        let mut node_dirs: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path().join("bin"))
+            .filter(|p| p.is_dir())
+            .collect();
+        node_dirs.sort();
+        node_dirs.reverse();
+        dirs.extend(node_dirs);
+    }
+    dirs
 }
 
 fn is_executable_file(path: &Path) -> bool {
@@ -211,12 +239,64 @@ pub fn resolve_python_tools(workspace_root: &Path) -> ResolvedPythonTools {
     }
 }
 
+fn find_workspace_node_bin(
+    workspace_root: &Path,
+    working_dir: &Path,
+    name: &str,
+) -> Option<PathBuf> {
+    let rel = format!("node_modules/.bin/{name}");
+    for base in [working_dir, workspace_root] {
+        let candidate = base.join(&rel);
+        if let Ok(resolved) = resolve_existing_path_in_root(workspace_root, &candidate) {
+            if is_executable_file(&resolved) {
+                return Some(resolved);
+            }
+        }
+    }
+    None
+}
+
+pub fn parse_node_major(version_line: &str) -> Option<u32> {
+    let trimmed = version_line.trim().strip_prefix('v').unwrap_or(version_line.trim());
+    trimmed.split('.').next()?.parse::<u32>().ok()
+}
+
+pub fn resolve_node_tools(workspace_root: &Path, working_dir: &Path) -> ResolvedNodeTools {
+    let extra = user_toolchain_dirs();
+    let node = find_binary("node", &extra);
+    let node_version = node.as_deref().and_then(|b| probe_version(b, &["--version"]));
+    let node_major = node_version.as_deref().and_then(parse_node_major);
+
+    let tsc = find_workspace_node_bin(workspace_root, working_dir, "tsc")
+        .or_else(|| find_binary("tsc", &extra));
+    let tsc_version = tsc.as_deref().and_then(|b| probe_version(b, &["--version"]));
+
+    let vitest = find_workspace_node_bin(workspace_root, working_dir, "vitest");
+    let vitest_version = vitest
+        .as_deref()
+        .and_then(|b| probe_version(b, &["--version"]));
+
+    let tsx = find_workspace_node_bin(workspace_root, working_dir, "tsx");
+
+    ResolvedNodeTools {
+        node,
+        node_version,
+        node_major,
+        tsc,
+        tsc_version,
+        vitest,
+        vitest_version,
+        tsx,
+    }
+}
+
 struct WorkspaceManifestScan {
     rust: Vec<String>,
     python: Vec<String>,
     go: Vec<String>,
     dotnet: Vec<String>,
     cmake: Vec<String>,
+    nodejs: Vec<String>,
 }
 
 fn scan_workspace_manifests(root: &Path) -> WorkspaceManifestScan {
@@ -238,6 +318,7 @@ fn scan_workspace_manifests(root: &Path) -> WorkspaceManifestScan {
         go: Vec::new(),
         dotnet: Vec::new(),
         cmake: Vec::new(),
+        nodejs: Vec::new(),
     };
 
     let mut inspect_dir = |dir: &Path, prefix: &str| {
@@ -287,7 +368,22 @@ fn scan_workspace_manifests(root: &Path) -> WorkspaceManifestScan {
                 scan.dotnet.push(rel.clone());
             }
             if name_str == "CMakeLists.txt" && scan.cmake.len() < 8 {
-                scan.cmake.push(rel);
+                scan.cmake.push(rel.clone());
+            }
+            if matches!(
+                lower.as_str(),
+                "package.json" | "tsconfig.json" | "jsconfig.json"
+            ) && scan.nodejs.len() < 8
+            {
+                scan.nodejs.push(rel);
+            } else if (lower.ends_with(".ts")
+                || lower.ends_with(".tsx")
+                || lower.ends_with(".mts")
+                || lower.ends_with(".js")
+                || lower.ends_with(".mjs"))
+                && scan.nodejs.is_empty()
+            {
+                scan.nodejs.push(rel);
             }
         }
     };
@@ -427,7 +523,38 @@ pub fn discover_toolchains(
         actions: cmake_actions,
     };
 
-    let list = vec![rust_cap, python_cap, go_cap, dotnet_cap, cmake_cap];
+    let node_tools = resolve_node_tools(workspace_root, workspace_root);
+    let node_available = node_tools.node.is_some();
+    let node_display_ver = match (&node_tools.node_version, &node_tools.tsc_version) {
+        (Some(nv), Some(tv)) => Some(format!("Node {nv} · TypeScript ({tv})")),
+        (Some(nv), None) => Some(format!("Node {nv}")),
+        _ => None,
+    };
+    let node_test_ok =
+        node_tools.vitest.is_some() || node_tools.node_major.is_some_and(|m| m >= 18);
+    let node_test_ver = node_tools.vitest_version.or_else(|| {
+        if node_test_ok {
+            Some("node --test".to_string())
+        } else {
+            None
+        }
+    });
+    let nodejs_cap = PolyglotToolchainCapability {
+        id: "nodejs",
+        label: "Node.js / TypeScript",
+        available: node_available,
+        version: node_display_ver,
+        test_runner_available: node_test_ok,
+        test_runner_version: node_test_ver,
+        detected_manifests: manifests.nodejs,
+        actions: if node_available {
+            vec!["build", "test", "run"]
+        } else {
+            Vec::new()
+        },
+    };
+
+    let list = vec![rust_cap, python_cap, go_cap, dotnet_cap, cmake_cap, nodejs_cap];
     let recommended = list
         .iter()
         .find(|cap| cap.available && !cap.detected_manifests.is_empty())

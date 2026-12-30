@@ -6,7 +6,8 @@ export type DapAdapterKind =
   | "native-lldb-gdb"
   | "python-debugpy"
   | "go-delve"
-  | "dotnet-netcoredbg";
+  | "dotnet-netcoredbg"
+  | "nodejs-inspector";
 
 export type DapSessionStatus =
   | "starting"
@@ -141,6 +142,18 @@ export function preferredDapAdapterForFile(
     lower.endsWith("cmakelists.txt")
   ) {
     return "native-lldb-gdb";
+  }
+  if (
+    lower.endsWith(".ts") ||
+    lower.endsWith(".tsx") ||
+    lower.endsWith(".mts") ||
+    lower.endsWith(".cts") ||
+    lower.endsWith(".js") ||
+    lower.endsWith(".jsx") ||
+    lower.endsWith(".mjs") ||
+    lower.endsWith(".cjs")
+  ) {
+    return "nodejs-inspector";
   }
   return null;
 }

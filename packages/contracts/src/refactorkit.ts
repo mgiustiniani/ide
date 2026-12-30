@@ -480,7 +480,8 @@ export type ManagedRefactorLanguageId =
   | "swift"
   | "groovy"
   | "csharp"
-  | "clojure";
+  | "clojure"
+  | "typescript";
 
 export interface GenericLanguageCapabilities {
   readonly available: boolean;
@@ -559,7 +560,14 @@ export interface LanguageFormatPreviewRequest {
 export interface LanguageOrganizeImportsPreviewRequest {
   readonly languageId: ManagedRefactorLanguageId;
   readonly file: string;
+  readonly mode?: "All" | "SortAndCombine" | "RemoveUnused";
   readonly standard?: string;
+}
+
+export interface LanguageRelocateFilePreviewRequest {
+  readonly languageId: "typescript";
+  readonly file: string;
+  readonly targetFile: string;
 }
 
 export interface LanguageExtractPreviewRequest {
@@ -589,12 +597,14 @@ export interface LanguageRefactoringApplyResult {
   readonly transactionId?: string;
   readonly summary?: string;
   readonly affectedFiles?: readonly string[];
+  readonly changedFiles?: readonly RefactorKitAffectedFile[];
 }
 
 export interface LanguageRefactoringRollbackResult {
   readonly status: string;
   readonly transactionId: string;
   readonly summary?: string;
+  readonly changedFiles?: readonly RefactorKitAffectedFile[];
 }
 
 export interface LanguageUnsavedOverlay {

@@ -5174,6 +5174,8 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
         return "csharp";
       case "cmake":
         return "cpp";
+      case "nodejs":
+        return "typescript";
     }
   }, [activeManagedLanguage, polyglotExecution.capabilities]);
   const queryManagedWorkspaceSymbols = useCallback(
@@ -8267,7 +8269,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
           })()}
           typescript={(() => {
             const isTsOrJs = Boolean(
-              activeFilePath && /\.(?:ts|tsx|js|jsx|mjs|cjs)$/i.test(activeFilePath),
+              activeFilePath && /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/i.test(activeFilePath),
             );
             const activeTsLang =
               activeFilePath && /\.(?:js|jsx|mjs|cjs)$/i.test(activeFilePath)
@@ -8277,6 +8279,19 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
               activeFilePath &&
                 editorState.tabs.some((tab) => tab.filePath === activeFilePath && tab.isDirty),
             );
+            const cursorLine = activeCursorPosition
+              ? Math.max(0, activeCursorPosition.line - 1)
+              : null;
+            const cursorColumn = activeCursorPosition
+              ? Math.max(0, activeCursorPosition.column - 1)
+              : null;
+            const captureCurrent = () => {
+              const snap = getWorkspaceContext();
+              return () => {
+                const now = getWorkspaceContext();
+                return now.workspaceId === snap.workspaceId && now.generation === snap.generation;
+              };
+            };
             const accepted = refactorKitSymbolNavigation.acceptedSession;
             const matchingSession =
               accepted && accepted.languageId === activeTsLang ? accepted : null;
@@ -8340,6 +8355,138 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                       })
                   : undefined,
               organizeImportsDisabledReason,
+              managed: {
+                fileIsTypeScriptOrJs: isTsOrJs,
+                fileDirty: activeTabDirty,
+                cursorLine,
+                cursorColumn,
+                selectionRange: isTsOrJs ? activeSelectionForManagedFile : null,
+                onInspectCapabilities: refactorKitAdapter.getLanguageCapabilities
+                  ? () => refactorKitAdapter.getLanguageCapabilities!("typescript")
+                  : undefined,
+                onCheckDiagnostics: () =>
+                  multiLanguageDiagnostics.checkFile(
+                    "typescript",
+                    isTsOrJs ? activeFilePath ?? undefined : undefined,
+                  ),
+                onPreviewOrganizeImports:
+                  isTsOrJs &&
+                  activeFilePath &&
+                  !libraryDocument &&
+                  !activeTabDirty &&
+                  refactorKitAdapter.previewLanguageOrganizeImports
+                    ? (mode) =>
+                        refactorKitAdapter.previewLanguageOrganizeImports!({
+                          languageId: "typescript",
+                          file: activeFilePath,
+                          mode,
+                        })
+                    : undefined,
+                onPreviewRename:
+                  isTsOrJs &&
+                  activeFilePath &&
+                  !libraryDocument &&
+                  !activeTabDirty &&
+                  cursorLine !== null &&
+                  cursorColumn !== null &&
+                  refactorKitAdapter.previewLanguageRename
+                    ? (newName) =>
+                        refactorKitAdapter.previewLanguageRename!({
+                          languageId: "typescript",
+                          file: activeFilePath,
+                          line: cursorLine,
+                          character: cursorColumn,
+                          newName,
+                        })
+                    : undefined,
+                onPreviewExtract:
+                  isTsOrJs &&
+                  activeFilePath &&
+                  !libraryDocument &&
+                  !activeTabDirty &&
+                  activeSelectionForManagedFile &&
+                  refactorKitAdapter.previewLanguageExtract
+                    ? (kind, newName) =>
+                        refactorKitAdapter.previewLanguageExtract!({
+                          languageId: "typescript",
+                          file: activeFilePath,
+                          startLine: activeSelectionForManagedFile.startLine,
+                          startCharacter: activeSelectionForManagedFile.startCharacter,
+                          endLine: activeSelectionForManagedFile.endLine,
+                          endCharacter: activeSelectionForManagedFile.endCharacter,
+                          kind,
+                          ...(newName ? { newName } : {}),
+                        })
+                    : undefined,
+                onPreviewRelocateFile:
+                  isTsOrJs &&
+                  activeFilePath &&
+                  !libraryDocument &&
+                  !activeTabDirty &&
+                  refactorKitAdapter.previewLanguageRelocateFile
+                    ? (targetFile) =>
+                        refactorKitAdapter.previewLanguageRelocateFile!({
+                          languageId: "typescript",
+                          file: activeFilePath,
+                          targetFile,
+                        })
+                    : undefined,
+                onApplyPlan: refactorKitAdapter.applyLanguageRefactoringPlan
+                  ? async (planId) => {
+                      const isCurrent = captureCurrent();
+                      const res = await refactorKitAdapter.applyLanguageRefactoringPlan!(planId);
+                      if (res.transactionId && res.affectedFiles?.length) {
+                        appliedLanguageTransactionsRef.current.set(
+                          res.transactionId,
+                          res.affectedFiles,
+                        );
+                      }
+                      const changes =
+                        res.changedFiles && res.changedFiles.length > 0
+                          ? res.changedFiles
+                          : (res.affectedFiles ?? []).map((path) => ({
+                              path,
+                              change: "edit" as const,
+                              primary: path === activeFilePath,
+                            }));
+                      if (changes.length > 0) {
+                        await reconcileSavedRefactoring(changes, isCurrent);
+                      }
+                      return res;
+                    }
+                  : undefined,
+                onDiscardPlan: refactorKitAdapter.discardLanguageRefactoringPlan
+                  ? (planId) => refactorKitAdapter.discardLanguageRefactoringPlan!(planId)
+                  : undefined,
+                onRollbackTransaction: refactorKitAdapter.rollbackLanguageRefactoringTransaction
+                  ? async (transactionId) => {
+                      const isCurrent = captureCurrent();
+                      const res = await refactorKitAdapter.rollbackLanguageRefactoringTransaction!(
+                        transactionId,
+                      );
+                      const tracked = appliedLanguageTransactionsRef.current.get(transactionId);
+                      appliedLanguageTransactionsRef.current.delete(transactionId);
+                      const changes =
+                        res.changedFiles && res.changedFiles.length > 0
+                          ? res.changedFiles
+                          : (
+                              tracked && tracked.length > 0
+                                ? tracked
+                                : activeFilePath
+                                  ? [activeFilePath]
+                                  : []
+                            ).map((path) => ({
+                              path,
+                              change: "edit" as const,
+                              primary: path === activeFilePath,
+                            }));
+                      if (changes.length > 0) {
+                        await reconcileSavedRefactoring(changes, isCurrent);
+                      }
+                      return res;
+                    }
+                  : undefined,
+              },
             };
           })()}
           rust={(() => {
