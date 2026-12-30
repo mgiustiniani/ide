@@ -17,7 +17,7 @@ workspace-scoped AI agent sessions, and first-party XCOM 2 tooling.
 ## Features
 
 - **Safe editing & recovery** — local Monaco editor, revision-checked saves, external-change diff warnings, and crash-recovery draft checkpoints.
-- **Code intelligence & refactoring** — Eclipse JDT LS and RefactorKit integration for Java, plus scoped Kotlin, TypeScript/JavaScript, and saved C workflows.
+- **Code intelligence & refactoring** — Eclipse JDT LS and RefactorKit integration for Java, scoped Kotlin and TypeScript/JavaScript workflows, saved C symbol tools, and RefactorKit-backed multi-language diagnostics, LSP navigation (`F12` / `Shift+F12`), formatting preview, and WAL-gated rename across Rust, Python, C/C++, Objective-C/C++, Go, Scala, Swift, Groovy, C#, and Clojure when external toolchains are installed.
 - **Build, test & debug** — Maven and Gradle project synchronization, JUnit/TestNG execution, JaCoCo coverage, JFR profiling, and structured JDI/jdb debugging.
 - **Git, HTTP & databases** — reviewed local Git operations, explicit HTTP/OAuth client, JDBC SQL console, local Redis/Valkey key browser, and optional MongoDB read browser.
 - **Agent Workbench** — workspace-scoped Pi terminal sessions, discovered terminal agents, Codex App Server conversations, and optional loopback Synapse-LIE profiles.

@@ -97,6 +97,19 @@ image::../../c4/images/JavaIntelligenceNativeComponents.png[Java Intelligence Na
 |Verify execution permission and selected target; invoke JDK, Maven, or Gradle; own output streams, coverage, JFR, and debugger lifecycle.
 |===
 
+==== Multi-Language RefactorKit Editor & Daemon Bridge
+
+[cols="3,5",options="header"]
+|===
+|Component |Responsibility
+
+|Multi-language editor controllers (`useMultiLanguageDiagnosticsController`, `useMultiLanguageNavigationController`, `RefactorHubDialog`)
+|Bind Monaco editor actions (`F12` definition, `Shift+F12` references, `F2` rename, `Alt+Shift+F` format preview, `Alt+Shift+D` diagnostics) and `Problems` markers to saved workspace files across Rust, Python, C/C++, Objective-C/C++, Go, Scala, Swift, Groovy, C#, and Clojure; clear markers and refuse saved-snapshot mutations or LSP jumps when buffers are dirty or workspace generation changes.
+
+|Native RefactorKit multi-language bridge (`commands/refactorkit_daemon/language_commands.rs`, `rust_python.rs`)
+|Validate workspace binding, path confinement, language identifiers, and C/C++ standard flags before delegating capabilities, compiler diagnostics, LSP definition/references, formatter previews, and WAL-backed `refactor.apply` / `patch.rollback` to `refactorkit-daemon`.
+|===
+
 ==== Agent Workbench and Runtime Adapters
 See link:../../c4/agent-workbench-components.md[C4 Agent Workbench Components].
 

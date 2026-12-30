@@ -61,7 +61,7 @@ NOTE: TODO (Screenshot): capture `images/03-settings-appearance-keymap.png` and 
 
 == Editing, Saving, and Recovery
 
-* **Open & navigate:** use the File Explorer, **Go to File**, **Navigate Back/Forward**, and **Search Everywhere**.
+* **Open & navigate:** use the File Explorer, **Go to File**, **Go to Line:Column…** (`Ctrl+G` or click `Ln X, Col Y` in the StatusBar), **Navigate Back/Forward**, and **Search Everywhere**. The StatusBar also displays an active spinner whenever background diagnostics, LSP navigation, or workspace tasks are running.
 * **Save & conflicts:** saves verify disk revisions before writing. If a file changes externally (e.g., via Git or an agent), the IDE warns you and lets you inspect the disk diff without silently overwriting your draft.
 * **Crash recovery:** acknowledged unsaved drafts are stored as workspace-scoped checkpoints and offered explicitly when you reopen the workspace after an unexpected exit.
 
@@ -71,6 +71,7 @@ NOTE: TODO (Screenshot): capture `images/04-editor-disk-conflict.png` showing th
 
 * **Java:** uses Eclipse JDT LS for synchronized editor assistance (diagnostics, completion, hover, signatures, semantic tokens) and RefactorKit for project context, cursor navigation, and reviewed refactoring.
 * **Kotlin, TypeScript/JavaScript, and C:** scoped navigation, structure, and provider-qualified refactoring are available when the corresponding external toolchain/runtime is configured.
+* **Multi-language RefactorKit workflows (Rust, Python, C/C++, Objective-C/C++, Go, Scala, Swift, Groovy, C#, Clojure):** when the corresponding compiler, formatter, or language server (`rustc`/`rust-analyzer`/`rustfmt`, `python`/`pyright`/`pyright-langserver`/`ruff`, `clang`/`clang++`/`clangd`/`clang-format`, `go`/`gofmt`/`gopls`, `scalac`/`metals`, `swiftc`/`sourcekit-lsp`, `groovyc`, `dotnet`/`csharp-ls`, `clojure`/`clj-kondo`/`clojure-lsp`) is installed on `PATH`, the editor provides direct shortcuts and context-menu actions for **Go to Definition** (`F12`), **Find References** (`Shift+F12`), **Rename Symbol** (`F2`), **Format File Preview** (`Alt+Shift+F`, where supported), and **Check Diagnostics** (`Alt+Shift+D`, rendering inline Monaco squiggles and `Problems` entries). Clicking the language badge in the StatusBar opens **Refactor Hub** focused on the active language. Saved-snapshot operations explicitly prompt you to save dirty buffers first rather than silently writing files.
 * **Reviewed refactoring:** every managed refactoring shows a preview bound to exact source and project revisions before **Apply**. Clean tabs reload automatically; dirty buffers are preserved.
 
 To select an extracted RefactorKit runtime on Linux, open **Settings → Languages → RefactorKit runtime**, set the absolute path containing `bin`, save, and restart the IDE.
