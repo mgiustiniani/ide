@@ -35,6 +35,11 @@ pub enum ResolvedDapLauncher {
         node: PathBuf,
         display_name: String,
     },
+    BrowserChromiumCdp {
+        node: PathBuf,
+        browser: PathBuf,
+        display_name: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -150,6 +155,40 @@ pub fn resolve_nodejs_inspector() -> Option<(ResolvedDapLauncher, String)> {
     ))
 }
 
+pub fn resolve_browser_chromium_cdp() -> Option<(ResolvedDapLauncher, String)> {
+    let extra = user_toolchain_dirs();
+    let node = find_binary("node", &extra)?;
+    let node_ver = probe_version(&node, &["--version"])?;
+    if parse_node_major(&node_ver)? < 21 {
+        return None;
+    }
+    const BROWSER_CANDIDATES: &[&str] = &[
+        "chromium",
+        "chromium-browser",
+        "google-chrome",
+        "google-chrome-stable",
+        "brave",
+        "brave-browser",
+        "microsoft-edge",
+        "microsoft-edge-stable",
+    ];
+    for candidate in BROWSER_CANDIDATES {
+        if let Some(browser) = find_binary(candidate, &extra) {
+            let browser_ver = probe_version(&browser, &["--version"])
+                .unwrap_or_else(|| (*candidate).to_string());
+            return Some((
+                ResolvedDapLauncher::BrowserChromiumCdp {
+                    node,
+                    browser,
+                    display_name: format!("{candidate} (CDP → DAP)"),
+                },
+                format!("{browser_ver} · Node {node_ver}"),
+            ));
+        }
+    }
+    None
+}
+
 pub fn resolve_adapter_for_kind(
     kind: &str,
     workspace_root: &Path,
@@ -180,6 +219,12 @@ pub fn resolve_adapter_for_kind(
             .map(|(l, _)| l)
             .ok_or_else(|| {
                 "Node.js (`node >= 22`) is not installed on PATH for V8 Inspector DAP debugging."
+                    .to_string()
+            }),
+        "browser-chromium-cdp" => resolve_browser_chromium_cdp()
+            .map(|(l, _)| l)
+            .ok_or_else(|| {
+                "A Chromium-family browser (`chromium`, `google-chrome`, `brave`, or `microsoft-edge`) and Node.js (`node >= 22`) are required for Browser CDP debugging."
                     .to_string()
             }),
         other => Err(format!("Unsupported DAP adapter kind: {other}")),
@@ -247,7 +292,23 @@ pub fn discover_dap_adapters(
         install_hint: Some("Install Node.js (`node >= 22`) on PATH to debug JavaScript and TypeScript via V8 Inspector."),
     };
 
-    let list = vec![native_cap, py_cap, go_cap, net_cap, node_cap];
+    let browser = resolve_browser_chromium_cdp();
+    let browser_cap = DapAdapterCapability {
+        id: "browser-chromium-cdp",
+        label: "Browser Chromium / Chrome / Edge (CDP → DAP)",
+        languages: vec!["html", "vue", "svelte", "typescript", "javascript"],
+        available: browser.is_some(),
+        adapter_binary: browser.as_ref().map(|(l, _)| match l {
+            ResolvedDapLauncher::BrowserChromiumCdp { display_name, .. } => display_name.clone(),
+            _ => "chromium".to_string(),
+        }),
+        version: browser.map(|(_, v)| v),
+        install_hint: Some(
+            "Install `chromium` (or `google-chrome` / `brave` / `microsoft-edge`) and Node.js (`node >= 22`) on PATH.",
+        ),
+    };
+
+    let list = vec![native_cap, py_cap, go_cap, net_cap, node_cap, browser_cap];
     let recommended = list.iter().find(|c| c.available).map(|c| c.id);
     (list, recommended)
 }

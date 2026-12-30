@@ -8,6 +8,7 @@
 //! locations are confined to the active authorized workspace root.
 
 pub mod adapters;
+pub mod browser_cdp_dap;
 pub mod node_inspector_dap;
 pub mod protocol;
 
@@ -799,23 +800,38 @@ pub(crate) fn launch_session_at(
         None => workspace_root.to_path_buf(),
     };
 
-    let prog_rel_path = validate_relative_path(&request.program)?;
-    let resolved_program =
-        resolve_existing_path_in_root(workspace_root, working_dir.join(&prog_rel_path))
-            .or_else(|_| resolve_existing_path_in_root(workspace_root, &prog_rel_path))
-            .map_err(|_| {
-                format!(
-                    "Debug target `{}` does not exist in the workspace. Build it first.",
-                    request.program
-                )
-            })?;
-    ensure_within_root(workspace_root, &resolved_program)?;
-    let program_rel_display = resolved_program
-        .strip_prefix(workspace_root)
-        .ok()
-        .and_then(|p| p.to_str())
-        .unwrap_or(&request.program)
-        .to_string();
+    let is_browser_cdp = matches!(&launcher, ResolvedDapLauncher::BrowserChromiumCdp { .. });
+    let (resolved_program, browser_target_url, program_rel_display) = if is_browser_cdp {
+        let validated = self::browser_cdp_dap::validate_browser_debug_target(
+            workspace_root,
+            &working_dir,
+            &request.program,
+        )?;
+        (
+            workspace_root.to_path_buf(),
+            Some(validated.target_url),
+            validated.display_label,
+        )
+    } else {
+        let prog_rel_path = validate_relative_path(&request.program)?;
+        let resolved =
+            resolve_existing_path_in_root(workspace_root, working_dir.join(&prog_rel_path))
+                .or_else(|_| resolve_existing_path_in_root(workspace_root, &prog_rel_path))
+                .map_err(|_| {
+                    format!(
+                        "Debug target `{}` does not exist in the workspace. Build it first.",
+                        request.program
+                    )
+                })?;
+        ensure_within_root(workspace_root, &resolved)?;
+        let display = resolved
+            .strip_prefix(workspace_root)
+            .ok()
+            .and_then(|p| p.to_str())
+            .unwrap_or(&request.program)
+            .to_string();
+        (resolved, None, display)
+    };
 
     let mut validated_bps = Vec::new();
     for bp in &request.breakpoints {
@@ -1077,6 +1093,53 @@ pub(crate) fn launch_session_at(
                 Box::new(stdout),
                 display_name,
                 "nodejs-inspector",
+                launch_payload,
+            )
+        }
+        ResolvedDapLauncher::BrowserChromiumCdp {
+            node,
+            browser,
+            display_name,
+        } => {
+            let safe_browser_args = self::browser_cdp_dap::validate_browser_extra_args(&args)?;
+            let target_url = browser_target_url
+                .ok_or_else(|| "Missing validated browser debug target URL.".to_string())?;
+            let mut cmd = Command::new(&node);
+            crate::commands::polyglot_execution::toolchains::sanitize_host_toolchain_command(
+                &mut cmd,
+            );
+            cmd.args(["-e", self::browser_cdp_dap::BROWSER_CDP_DAP_SCRIPT])
+                .current_dir(&working_dir)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            #[cfg(unix)]
+            {
+                use std::os::unix::process::CommandExt;
+                cmd.process_group(0);
+            }
+            let mut c = cmd
+                .spawn()
+                .map_err(|e| format!("Failed to spawn Browser Chromium CDP-DAP bridge: {e}"))?;
+            let stdin = c.stdin.take().ok_or("Missing Browser CDP-DAP stdin")?;
+            let stdout = c.stdout.take().ok_or("Missing Browser CDP-DAP stdout")?;
+            let launch_payload = json!({
+                "name": "Paranoid IDE Browser Chromium CDP Debug",
+                "type": "pwa-chrome",
+                "request": "launch",
+                "browserExecutable": browser.to_string_lossy(),
+                "targetUrl": target_url,
+                "workspaceRoot": workspace_root.to_string_lossy(),
+                "cwd": working_dir.to_string_lossy(),
+                "args": safe_browser_args,
+                "stopOnEntry": stop_on_entry,
+            });
+            (
+                c,
+                Box::new(stdin),
+                Box::new(stdout),
+                display_name,
+                "browser-chromium-cdp",
                 launch_payload,
             )
         }
@@ -1642,6 +1705,354 @@ mod tests {
             final_snap.output.contains("node-dap-ok 42"),
             "Expected stdout in DAP output, got: {}",
             final_snap.output
+        );
+        sess.shutdown();
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn browser_cdp_validates_loopback_urls_and_workspace_html_and_rejects_remote_or_unsafe_targets() {
+        use super::browser_cdp_dap::{
+            validate_browser_debug_target, validate_browser_extra_args,
+        };
+
+        let tmp = std::env::temp_dir().join(format!("ide-cdp-target-val-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join("public")).unwrap();
+        let root = tmp.canonicalize().unwrap();
+        fs::write(root.join("public/index.html"), "<!doctype html><title>ok</title>").unwrap();
+        fs::write(root.join("public/app.ts"), "export const x = 1;").unwrap();
+
+        // Loopback dev-server URLs succeed
+        let vite = validate_browser_debug_target(&root, &root, "http://localhost:5173/app?tab=1")
+            .expect("localhost dev server should be accepted");
+        assert_eq!(vite.target_url, "http://localhost:5173/app?tab=1");
+
+        let v4 = validate_browser_debug_target(&root, &root, "http://127.0.0.1:4200/")
+            .expect("127.0.0.1 dev server should be accepted");
+        assert_eq!(v4.target_url, "http://127.0.0.1:4200/");
+
+        let v6 = validate_browser_debug_target(&root, &root, "http://[::1]:3000/")
+            .expect("[::1] dev server should be accepted");
+        assert_eq!(v6.target_url, "http://[::1]:3000/");
+
+        // Workspace HTML file resolves to confined `file://` URL
+        let html = validate_browser_debug_target(&root, &root, "public/index.html")
+            .expect("workspace HTML file should be accepted");
+        assert!(html.target_url.starts_with("file://"));
+        assert_eq!(html.display_label, "public/index.html");
+
+        // Remote, credentialed, dangerous schemes, traversal, and non-HTML paths are rejected
+        for rejected in [
+            "https://example.com/app",
+            "http://192.168.1.42:5173/",
+            "http://localhost.attacker.example:5173/",
+            "http://admin:secret@localhost:5173/",
+            "javascript:alert(1)",
+            "data:text/html,<h1>x</h1>",
+            "file:///etc/passwd",
+            "../outside.html",
+            "/etc/hosts",
+            "public/app.ts",
+        ] {
+            assert!(
+                validate_browser_debug_target(&root, &root, rejected).is_err(),
+                "Expected browser target `{rejected}` to be rejected"
+            );
+        }
+
+        // Safe flags allowed; sandbox/profile override flags rejected
+        assert_eq!(
+            validate_browser_extra_args(&[
+                "--headless=new".to_string(),
+                "--window-size=1280,800".to_string()
+            ])
+            .unwrap(),
+            vec!["--headless=new", "--window-size=1280,800"]
+        );
+        assert!(validate_browser_extra_args(&["--no-sandbox".to_string()]).is_err());
+        assert!(validate_browser_extra_args(&["--user-data-dir=/tmp/hijack".to_string()]).is_err());
+        assert!(validate_browser_extra_args(&["--disable-web-security".to_string()]).is_err());
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn live_browser_cdp_dap_bridge_maps_vite_urls_hits_breakpoint_evaluates_and_cleans_temp_profile() {
+        let Some((super::adapters::ResolvedDapLauncher::NodeJsInspector { node, .. }, _)) =
+            super::adapters::resolve_nodejs_inspector()
+        else {
+            return;
+        };
+
+        let tmp = std::env::temp_dir().join(format!("ide-dap-browser-mock-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join("src")).unwrap();
+        let root = tmp.canonicalize().unwrap();
+        fs::write(
+            root.join("src/Counter.vue"),
+            "<script setup>\nconst count = ref(21);\nfunction increment() {\n  count.value *= 2;\n}\n</script>\n",
+        )
+        .unwrap();
+
+        // Create a deterministic mock Chromium executable speaking HTTP `/json/list` + RFC-6455 WebSocket CDP
+        let mock_browser = root.join("mock-chromium.js");
+        fs::write(
+            &mock_browser,
+            r#"#!/usr/bin/env node
+'use strict';
+const crypto = require('crypto');
+const fs = require('fs');
+const http = require('http');
+
+const profileArg = process.argv.find(a => a.startsWith('--user-data-dir='));
+if (profileArg) {
+  const dir = profileArg.slice('--user-data-dir='.length);
+  fs.writeFileSync(process.env.MOCK_PROFILE_RECORD, dir, 'utf8');
+}
+
+function encodeWsText(str) {
+  const payload = Buffer.from(str, 'utf8');
+  const len = payload.length;
+  let header;
+  if (len < 126) {
+    header = Buffer.from([0x81, len]);
+  } else {
+    header = Buffer.alloc(4);
+    header[0] = 0x81;
+    header[1] = 126;
+    header.writeUInt16BE(len, 2);
+  }
+  return Buffer.concat([header, payload]);
+}
+
+let port = 0;
+let savedBpRegex = '';
+const server = http.createServer((req, res) => {
+  if (req.url && req.url.startsWith('/json/list')) {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify([{
+      id: 'page-1',
+      type: 'page',
+      url: 'about:blank',
+      webSocketDebuggerUrl: 'ws://127.0.0.1:' + port + '/devtools/page/1',
+    }]));
+    return;
+  }
+  res.writeHead(404);
+  res.end();
+});
+
+server.on('upgrade', (req, socket) => {
+  const key = req.headers['sec-websocket-key'];
+  const accept = crypto
+    .createHash('sha1')
+    .update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11')
+    .digest('base64');
+  socket.write(
+    'HTTP/1.1 101 Switching Protocols\r\n' +
+    'Upgrade: websocket\r\n' +
+    'Connection: Upgrade\r\n' +
+    'Sec-WebSocket-Accept: ' + accept + '\r\n\r\n'
+  );
+
+  let buf = Buffer.alloc(0);
+  const sendJson = obj => socket.write(encodeWsText(JSON.stringify(obj)));
+
+  socket.on('data', chunk => {
+    buf = Buffer.concat([buf, chunk]);
+    while (buf.length >= 2) {
+      const b1 = buf[1];
+      const masked = (b1 & 0x80) !== 0;
+      let len = b1 & 0x7f;
+      let offset = 2;
+      if (len === 126) {
+        if (buf.length < 4) return;
+        len = buf.readUInt16BE(2);
+        offset = 4;
+      } else if (len === 127) {
+        if (buf.length < 10) return;
+        len = Number(buf.readBigUInt64BE(2));
+        offset = 10;
+      }
+      const maskLen = masked ? 4 : 0;
+      if (buf.length < offset + maskLen + len) return;
+      const mask = masked ? buf.slice(offset, offset + 4) : null;
+      const data = Buffer.from(buf.slice(offset + maskLen, offset + maskLen + len));
+      buf = buf.slice(offset + maskLen + len);
+      if ((buf[0] & 0x0f) === 0x08) return;
+      if (mask) {
+        for (let i = 0; i < data.length; i++) data[i] ^= mask[i & 3];
+      }
+      let msg;
+      try { msg = JSON.parse(data.toString('utf8')); } catch (_) { continue; }
+      const { id, method, params } = msg;
+      if (method === 'Debugger.setBreakpointByUrl') {
+        savedBpRegex = params.urlRegex || '';
+        sendJson({ id, result: { breakpointId: 'bp-1', locations: [{ scriptId: 's1', lineNumber: params.lineNumber }] } });
+      } else if (method === 'Page.navigate') {
+        sendJson({ id, result: { frameId: 'f1' } });
+        const devScriptUrl = 'http://localhost:5173/src/Counter.vue?t=1700000';
+        const matched = savedBpRegex && new RegExp(savedBpRegex).test(devScriptUrl);
+        sendJson({ method: 'Debugger.scriptParsed', params: { scriptId: 's1', url: devScriptUrl } });
+        sendJson({ method: 'Runtime.consoleAPICalled', params: { type: 'log', args: [{ type: 'string', value: 'vite-hmr-ready:' + matched }] } });
+        sendJson({
+          method: 'Debugger.paused',
+          params: {
+            reason: 'other',
+            callFrames: [{
+              callFrameId: 'cf-1',
+              functionName: 'increment',
+              url: devScriptUrl,
+              location: { scriptId: 's1', lineNumber: 3, columnNumber: 2 },
+              scopeChain: [{ type: 'local', object: { type: 'object', objectId: 'scope-1' } }],
+            }],
+          },
+        });
+      } else if (method === 'Runtime.getProperties') {
+        sendJson({
+          id,
+          result: {
+            result: [{ name: 'count', value: { type: 'number', value: 21 } }],
+          },
+        });
+      } else if (method === 'Debugger.evaluateOnCallFrame') {
+        sendJson({
+          id,
+          result: { result: { type: 'number', value: 42 } },
+        });
+      } else if (method === 'Debugger.resume') {
+        sendJson({ id, result: {} });
+        sendJson({ method: 'Debugger.resumed', params: {} });
+        setTimeout(() => process.exit(0), 20);
+      } else {
+        sendJson({ id, result: {} });
+      }
+    }
+  });
+});
+
+server.listen(0, '127.0.0.1', () => {
+  port = server.address().port;
+  process.stderr.write('DevTools listening on ws://127.0.0.1:' + port + '/devtools/browser/mock-1\n');
+});
+"#,
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&mock_browser, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+
+        let profile_record = root.join("recorded-profile.txt");
+        let mut cmd = Command::new(&node);
+        crate::commands::polyglot_execution::toolchains::sanitize_host_toolchain_command(&mut cmd);
+        cmd.env("MOCK_PROFILE_RECORD", &profile_record)
+            .args(["-e", super::browser_cdp_dap::BROWSER_CDP_DAP_SCRIPT])
+            .current_dir(&root)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        let mut child = cmd.spawn().unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+
+        let sess = std::sync::Arc::new(super::DapSession {
+            session_id: 999,
+            workspace_id: "ws-cdp".to_string(),
+            generation: 1,
+            workspace_root: root.clone(),
+            adapter_kind: "browser-chromium-cdp".to_string(),
+            adapter_name: "mock-chromium (CDP → DAP)".to_string(),
+            program_rel: "http://localhost:5173/".to_string(),
+            child_pid: std::sync::atomic::AtomicU32::new(child.id()),
+            child: std::sync::Mutex::new(Some(child)),
+            writer: std::sync::Mutex::new(Some(Box::new(stdin))),
+            next_seq: std::sync::atomic::AtomicU64::new(1),
+            pending: std::sync::Mutex::new(std::collections::HashMap::new()),
+            closed: std::sync::atomic::AtomicBool::new(false),
+            state: std::sync::Mutex::new(super::MutableDapState {
+                status: "starting",
+                stopped_reason: None,
+                active_thread_id: None,
+                selected_frame_id: None,
+                threads: Vec::new(),
+                frames: Vec::new(),
+                variables: Vec::new(),
+                requested_breakpoints: vec![(
+                    "src/Counter.vue".to_string(),
+                    root.join("src/Counter.vue"),
+                    4,
+                    None,
+                )],
+                verified_breakpoints: Vec::new(),
+                initialized_received: false,
+                configured_sent: false,
+                output: String::new(),
+                output_truncated: false,
+                exit_code: None,
+                error: None,
+                last_evaluation: None,
+            }),
+        });
+
+        super::spawn_reader_loop(std::sync::Arc::clone(&sess), Box::new(stdout));
+        sess.request("initialize", json!({ "adapterID": "browser-chromium-cdp" }), DAP_REQUEST_TIMEOUT)
+            .unwrap();
+        sess.complete_initial_configuration();
+        sess.request(
+            "launch",
+            json!({
+                "browserExecutable": mock_browser.to_string_lossy(),
+                "targetUrl": "http://localhost:5173/",
+                "workspaceRoot": root.to_string_lossy(),
+                "cwd": root.to_string_lossy(),
+                "args": ["--headless=new"],
+                "stopOnEntry": false,
+            }),
+            DAP_REQUEST_TIMEOUT,
+        )
+        .unwrap();
+
+        let mut suspended = None;
+        for _ in 0..80 {
+            let snap = sess.snapshot();
+            if snap.status == "suspended" && !snap.frames.is_empty() && !snap.variables.is_empty() {
+                suspended = Some(snap);
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        let snap = suspended.expect("Expected Browser CDP-DAP bridge to suspend on Vite dev-server Counter.vue");
+        assert_eq!(snap.frames[0].name, "increment");
+        assert_eq!(snap.frames[0].file.as_deref(), Some("src/Counter.vue"));
+        assert_eq!(snap.frames[0].line, Some(4));
+        assert!(snap.output.contains("vite-hmr-ready:true"));
+        assert!(snap.variables.iter().any(|v| v["name"] == "count" && v["value"] == "21"));
+
+        let eval_res = sess
+            .request(
+                "evaluate",
+                json!({ "expression": "count * 2", "frameId": 1, "context": "watch" }),
+                DAP_REQUEST_TIMEOUT,
+            )
+            .unwrap();
+        assert_eq!(eval_res["result"].as_str(), Some("42"));
+
+        let recorded_profile = fs::read_to_string(&profile_record).unwrap();
+        assert!(!recorded_profile.trim().is_empty());
+
+        let _ = sess.request("disconnect", json!({ "terminateDebuggee": true }), Duration::from_secs(2));
+        for _ in 0..40 {
+            if !std::path::Path::new(recorded_profile.trim()).exists() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert!(
+            !std::path::Path::new(recorded_profile.trim()).exists(),
+            "Expected isolated 0700 temp browser profile directory to be removed on disconnect"
         );
         sess.shutdown();
         let _ = fs::remove_dir_all(&tmp);

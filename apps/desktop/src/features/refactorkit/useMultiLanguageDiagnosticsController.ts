@@ -61,7 +61,14 @@ export function managedLanguageForFile(
   ) {
     return "typescript";
   }
-  if (lower.endsWith(".html") || lower.endsWith(".htm")) return "html";
+  if (
+    lower.endsWith(".html") ||
+    lower.endsWith(".htm") ||
+    lower.endsWith(".vue") ||
+    lower.endsWith(".svelte")
+  ) {
+    return "html";
+  }
   if (lower.endsWith(".css") || lower.endsWith(".scss")) return "css";
   if (lower.endsWith(".yml") || lower.endsWith(".yaml")) return "yaml";
   if (lower.endsWith(".properties")) return "properties";
@@ -93,7 +100,7 @@ export function managedLanguageDisplayName(languageId: ManagedRefactorLanguageId
     case "typescript":
       return "TypeScript / JS";
     case "html":
-      return "HTML";
+      return "HTML / Vue / Svelte";
     case "css":
       return "CSS";
     case "yaml":

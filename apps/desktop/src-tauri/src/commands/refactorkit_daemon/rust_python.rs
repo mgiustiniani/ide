@@ -412,8 +412,9 @@ fn validate_web_identifier(name: &str) -> Result<String, String> {
     let mut chars = body.chars();
     let first_ok = chars
         .next()
-        .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
-    let rest_ok = chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | ':'));
+        .is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '$'));
+    let rest_ok =
+        chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | ':' | '$'));
     if !first_ok || !rest_ok {
         return Err("Enter a valid HTML/CSS selector or `--custom-property` name.".to_string());
     }
@@ -447,7 +448,7 @@ fn validate_identifier_for_language(language_id: &str, name: &str) -> Result<Str
     if matches!(language_id, "yaml" | "yml" | "properties") {
         return validate_config_key_identifier(trimmed);
     }
-    if matches!(language_id, "html" | "css") {
+    if matches!(language_id, "html" | "css" | "vue" | "svelte") {
         return validate_web_identifier(trimmed);
     }
     if language_id == "clojure" {
@@ -607,7 +608,7 @@ pub fn get_language_capabilities(
         "csharp" => "csharp.capabilities",
         "clojure" => "clojure.capabilities",
         "typescript" | "javascript" => "typescript.capabilities",
-        "html" => "html.capabilities",
+        "html" | "vue" | "svelte" => "html.capabilities",
         "css" => "css.capabilities",
         "yaml" | "yml" => "yaml.capabilities",
         "properties" => "properties.capabilities",
@@ -639,7 +640,7 @@ pub fn check_language_diagnostics(
         "csharp" => "csharp.diagnostics",
         "clojure" => "clojure.diagnostics",
         "typescript" | "javascript" => "typescript.diagnostics",
-        "html" => "html.diagnostics",
+        "html" | "vue" | "svelte" => "html.diagnostics",
         "css" => "css.diagnostics",
         "yaml" | "yml" => "yaml.diagnostics",
         "properties" => "properties.diagnostics",
@@ -762,7 +763,7 @@ pub fn preview_language_rename(
         "csharp" => "csharp.rename.preview",
         "clojure" => "clojure.rename.preview",
         "typescript" | "javascript" => "typescript.rename.preview",
-        "html" => "html.rename.preview",
+        "html" | "vue" | "svelte" => "html.rename.preview",
         "css" => "css.rename.preview",
         "yaml" | "yml" => "yaml.rename.preview",
         "properties" => "properties.rename.preview",
@@ -771,7 +772,9 @@ pub fn preview_language_rename(
     let root = canonical_workspace()?;
     let safe = safe_path(&request.file, &root)?;
     let is_jsx_file = matches!(request.language_id.as_str(), "typescript" | "javascript")
-        && (safe.ends_with(".tsx") || safe.ends_with(".jsx"));
+        && (safe.ends_with(".tsx")
+            || safe.ends_with(".jsx")
+            || safe.ends_with(".component.ts"));
     let new_name = if is_jsx_file {
         validate_identifier_for_language(&request.language_id, &request.new_name)
             .or_else(|_| validate_web_identifier(&request.new_name))?
@@ -1335,7 +1338,7 @@ fn validate_navigation_language(language_id: &str) -> Result<&'static str, Strin
         "csharp" => Ok("csharp"),
         "clojure" => Ok("clojure"),
         "typescript" | "javascript" => Ok("typescript"),
-        "html" => Ok("html"),
+        "html" | "vue" | "svelte" => Ok("html"),
         "css" => Ok("css"),
         "yaml" | "yml" => Ok("yaml"),
         "properties" => Ok("properties"),

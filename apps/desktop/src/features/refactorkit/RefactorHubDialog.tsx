@@ -276,7 +276,14 @@ export function detectRefactorHubLanguage(filePath: string | null | undefined): 
   ) {
     return "clojure";
   }
-  if (lower.endsWith(".html") || lower.endsWith(".htm")) return "html";
+  if (
+    lower.endsWith(".html") ||
+    lower.endsWith(".htm") ||
+    lower.endsWith(".vue") ||
+    lower.endsWith(".svelte")
+  ) {
+    return "html";
+  }
   if (lower.endsWith(".css") || lower.endsWith(".scss")) return "css";
   if (lower.endsWith(".yml") || lower.endsWith(".yaml")) return "yaml";
   if (lower.endsWith(".properties")) return "properties";

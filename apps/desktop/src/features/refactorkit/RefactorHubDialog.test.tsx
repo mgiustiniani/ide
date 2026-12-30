@@ -1451,4 +1451,65 @@ describe("RefactorHubDialog", () => {
     await screen.findByText(/Rolled back Java modernization transaction tx-java-mod-1/);
     expect(onRollbackTransaction).toHaveBeenCalledWith("tx-java-mod-1");
   });
+
+  it("maps Vue SFCs (.vue) and Svelte components (.svelte) to managed HTML/Web Refactor Hub actions", async () => {
+    expect(detectRefactorHubLanguage("src/Counter.vue")).toBe("html");
+    expect(detectRefactorHubLanguage("src/Widget.svelte")).toBe("html");
+    expect(detectRefactorHubLanguage("src/orders.component.html")).toBe("html");
+
+    const onInspectCapabilities = vi.fn().mockResolvedValue({
+      available: true,
+      operations: ["html.diagnostics", "html.format.preview", "html.rename.preview"],
+      toolchains: {
+        engine: "refactorkit-web-ast (0.8.0)",
+        vueSfc: true,
+        svelteRunes: true,
+        angularTemplates: true,
+        tailwindCss: true,
+      },
+    });
+    const onPreviewRename = vi.fn().mockResolvedValue({
+      planId: "vue-ren-1",
+      operation: "renameSymbol",
+      status: "PREVIEW",
+      summary: "Rename component binding 'count' to 'totalCount' across 1 file(s)",
+      riskLevel: "LOW",
+      evidence: "NATIVE_AST",
+      affectedFiles: ["src/Counter.vue"],
+      renderedDiff: "-const count = ref(0);\n+const totalCount = ref(0);",
+      diffTruncated: false,
+      warnings: [],
+    });
+
+    render(
+      <RefactorHubDialog
+        {...makeProps({
+          activeFilePath: "src/Counter.vue",
+          activeLanguage: "html",
+          managedLanguages: {
+            html: {
+              fileMatchesLanguage: true,
+              fileDirty: false,
+              cursorLine: 7,
+              cursorColumn: 42,
+              onInspectCapabilities,
+              onPreviewRename,
+            },
+          },
+        })}
+      />,
+    );
+
+    await screen.findByText(/refactorkit-web-ast/);
+    fireEvent.change(
+      screen.getByLabelText("New HTML · Vue · Svelte · Angular symbol name:"),
+      { target: { value: "totalCount" } },
+    );
+    const renameRow = screen
+      .getByText("Rename Component Binding, CSS Class, or DOM ID")
+      .closest("li");
+    fireEvent.click(renameRow!.querySelector("button")!);
+    await screen.findByText(/Rename component binding 'count' to 'totalCount'/);
+    expect(onPreviewRename).toHaveBeenCalledWith("totalCount");
+  });
 });
