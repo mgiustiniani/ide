@@ -779,4 +779,90 @@ describe("RefactorHubDialog", () => {
     expect(onPreviewGoFormat).toHaveBeenCalledTimes(1);
     expect(onGoActionHandled).toHaveBeenCalledTimes(1);
   });
+
+  it("supports Groovy Organize Imports, Rename, and Extract Closure/Variable with WAL Apply and Rollback", async () => {
+    const onPreviewOrganizeImports = vi.fn().mockResolvedValue({
+      planId: "groovy-imp-1",
+      operation: "organizeImports",
+      status: "PREVIEW",
+      summary: "Organize Groovy imports in Service.groovy",
+      riskLevel: "LOW",
+      evidence: "NATIVE_AST",
+      affectedFiles: ["Service.groovy"],
+      renderedDiff: "-import java.util.Date\n",
+      diffTruncated: false,
+      warnings: [],
+    });
+    const onPreviewExtract = vi.fn().mockResolvedValue({
+      planId: "groovy-ext-1",
+      operation: "extractFunction",
+      status: "PREVIEW",
+      summary: "Extract Groovy function 'calcSubtotal' in Service.groovy",
+      riskLevel: "MEDIUM",
+      evidence: "NATIVE_AST",
+      affectedFiles: ["Service.groovy"],
+      renderedDiff: "+    def calcSubtotal = { -> return price * qty }\n",
+      diffTruncated: false,
+      warnings: [],
+    });
+    const onApplyPlan = vi.fn().mockResolvedValue({
+      status: "applied",
+      transactionId: "tx-groovy-1",
+      affectedFiles: ["Service.groovy"],
+    });
+    const onRollbackTransaction = vi.fn().mockResolvedValue({
+      status: "rolledBack",
+      transactionId: "tx-groovy-1",
+    });
+
+    render(
+      <RefactorHubDialog
+        {...makeProps({
+          activeFilePath: "Service.groovy",
+          activeLanguage: "groovy",
+          initialAction: "organizeImports",
+          managedLanguages: {
+            groovy: {
+              fileMatchesLanguage: true,
+              fileDirty: false,
+              cursorLine: 4,
+              cursorColumn: 8,
+              selectionRange: {
+                startLine: 4,
+                startCharacter: 15,
+                endLine: 4,
+                endCharacter: 26,
+              },
+              onPreviewOrganizeImports,
+              onPreviewRename: vi.fn(),
+              onPreviewExtract,
+              onApplyPlan,
+              onRollbackTransaction,
+            },
+          },
+        })}
+      />,
+    );
+
+    await screen.findByText(/Organize Groovy imports in Service\.groovy/);
+    expect(onPreviewOrganizeImports).toHaveBeenCalledTimes(1);
+
+    const kindSelect = screen.getByLabelText("Groovy extract kind") as HTMLSelectElement;
+    fireEvent.change(kindSelect, { target: { value: "function" } });
+    const extractInput = screen.getByLabelText("Extracted Groovy symbol name") as HTMLInputElement;
+    fireEvent.change(extractInput, { target: { value: "calcSubtotal" } });
+    const extractRow = screen.getByText("Extract Groovy Variable / Closure (Groovy AST)").closest("li");
+    fireEvent.click(extractRow!.querySelector("button")!);
+
+    await screen.findByText(/Extract Groovy function 'calcSubtotal'/);
+    expect(onPreviewExtract).toHaveBeenCalledWith("function", "calcSubtotal");
+
+    fireEvent.click(screen.getByRole("button", { name: "Apply Groovy Plan" }));
+    await screen.findByText(/Applied \(applied\)/);
+    expect(onApplyPlan).toHaveBeenCalledWith("groovy-ext-1");
+
+    fireEvent.click(screen.getByRole("button", { name: "Undo / Rollback" }));
+    await screen.findByText(/Rolled back transaction tx-groovy-1/);
+    expect(onRollbackTransaction).toHaveBeenCalledWith("tx-groovy-1");
+  });
 });

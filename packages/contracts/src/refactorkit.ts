@@ -556,6 +556,24 @@ export interface LanguageFormatPreviewRequest {
   readonly edition?: string;
 }
 
+export interface LanguageOrganizeImportsPreviewRequest {
+  readonly languageId: ManagedRefactorLanguageId;
+  readonly file: string;
+  readonly standard?: string;
+}
+
+export interface LanguageExtractPreviewRequest {
+  readonly languageId: ManagedRefactorLanguageId;
+  readonly file: string;
+  readonly startLine: number;
+  readonly startCharacter: number;
+  readonly endLine: number;
+  readonly endCharacter: number;
+  readonly kind: "function" | "variable";
+  readonly newName?: string;
+  readonly standard?: string;
+}
+
 export interface RustFormatPreviewRequest {
   readonly file: string;
   readonly edition?: string;
@@ -796,6 +814,39 @@ export interface LanguageCodeActionsResult {
   readonly languageId: ManagedRefactorLanguageId;
   readonly provider: string;
   readonly actions: readonly LanguageCodeActionItem[];
+}
+
+export interface LanguageCallHierarchyNode {
+  readonly name: string;
+  readonly kind: string;
+  readonly detail: string | null;
+  readonly file: string;
+  readonly range: LanguageDocumentSymbolRange;
+  readonly selectionRange: LanguageDocumentSymbolRange;
+}
+
+export interface LanguageCallHierarchyEdge {
+  readonly node: LanguageCallHierarchyNode;
+  readonly fromRanges: readonly LanguageDocumentSymbolRange[];
+}
+
+export interface LanguageCallHierarchyRequest {
+  readonly languageId: ManagedRefactorLanguageId;
+  readonly file: string;
+  readonly line: number;
+  readonly character: number;
+  readonly direction?: "incoming" | "outgoing" | "both";
+  readonly standard?: string;
+  readonly unsavedContent?: string;
+  readonly unsavedOverlays?: readonly LanguageUnsavedOverlay[];
+}
+
+export interface LanguageCallHierarchyResult {
+  readonly languageId: ManagedRefactorLanguageId;
+  readonly provider: string;
+  readonly target: LanguageCallHierarchyNode | null;
+  readonly incoming: readonly LanguageCallHierarchyEdge[];
+  readonly outgoing: readonly LanguageCallHierarchyEdge[];
 }
 
 export interface RefactorKitCapabilities {

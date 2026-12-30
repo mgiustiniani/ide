@@ -243,6 +243,7 @@ import { CRenameReviewDialog } from "./features/refactorkit-c/CRenameReviewDialo
 import {
   RefactorHubDialog,
   detectRefactorHubLanguage,
+  type RefactorHubInitialAction,
 } from "./features/refactorkit/RefactorHubDialog";
 import {
   managedLanguageDisplayName,
@@ -304,7 +305,13 @@ import { useWorkspaceEntryController } from "./features/workspace/useWorkspaceEn
 import { WorkspaceWelcome } from "./features/workspace/WorkspaceWelcome";
 import { WorkspaceProjectCreation } from "./features/workspace/WorkspaceProjectCreation";
 import { RepositoryCloneDialog } from "./features/workspace/RepositoryCloneDialog";
-import { Editor, type EditorCursorCommand, type JavaEditorKotlinRenameActions, type JavaKotlinReviewKind } from "@ide/ui";
+import {
+  Editor,
+  type EditorCursorCommand,
+  type EditorSelectionSpan,
+  type JavaEditorKotlinRenameActions,
+  type JavaKotlinReviewKind,
+} from "@ide/ui";
 import { DocumentPreviewPanel } from "@ide/ui";
 import { TauriHttpClientAdapter } from "@ide/tauri-adapters/http-client-tauri";
 import { createDatabaseTransitionGuard } from "./composition/DatabaseFeature";
@@ -4126,7 +4133,24 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
 
   const [showRecovery, setShowRecovery] = useState(false);
   const [goToLineOpen, setGoToLineOpen] = useState(false);
-  const [refactorHubInitialAction, setRefactorHubInitialAction] = useState<"rename" | "format" | null>(null);
+  const [refactorHubInitialAction, setRefactorHubInitialAction] =
+    useState<RefactorHubInitialAction>(null);
+  const [managedEditorSelection, setManagedEditorSelection] = useState<{
+    readonly filePath: string;
+    readonly span: EditorSelectionSpan;
+  } | null>(null);
+  const appliedLanguageTransactionsRef = useRef(new Map<string, readonly string[]>());
+  const activeSelectionForManagedFile = useMemo(() => {
+    if (
+      !activeFilePath ||
+      !managedEditorSelection ||
+      managedEditorSelection.filePath !== activeFilePath ||
+      managedEditorSelection.span.isEmpty
+    ) {
+      return null;
+    }
+    return managedEditorSelection.span;
+  }, [activeFilePath, managedEditorSelection]);
 
   useEffect(() => {
     const onWindowKeyDown = (event: KeyboardEvent) => {
@@ -4168,6 +4192,15 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
       );
     });
   }, [getWorkspaceContext]);
+  const handleAfterFileSaved = useCallback(
+    (savedPath: string) => {
+      if (workspaceEditorPreferences.preferences.checkManagedDiagnosticsOnSave === false) return;
+      const savedLang = managedLanguageForFile(savedPath);
+      if (!savedLang) return;
+      void multiLanguageDiagnostics.checkFile(savedLang, savedPath).catch(() => undefined);
+    },
+    [multiLanguageDiagnostics, workspaceEditorPreferences.preferences.checkManagedDiagnosticsOnSave],
+  );
   const editorCommands = useEditorCommandController({
     activeFilePath: editorState.activeFilePath,
     activeContent,
@@ -4181,6 +4214,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     documents: javaLanguage,
     checkpointBeforeSave: editorRecovery.flush,
     afterNewFileSaved: refreshTreeAfterNewFileSave,
+    afterFileSaved: handleAfterFileSaved,
   });
   const [pendingCloseBlockReason, setPendingCloseBlockReason] = useState<string | null>(null);
   const getCloseGuardState = useCallback(() => ({
@@ -4752,7 +4786,10 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
   const { activateBottomTab } = shell;
   const multiLanguageNavigation = useMultiLanguageNavigationController({
     queryDefinition: (req) => refactorKitAdapter.queryLanguageDefinition(req),
+    queryTypeDefinition: (req) => refactorKitAdapter.queryLanguageTypeDefinition(req),
+    queryImplementation: (req) => refactorKitAdapter.queryLanguageImplementation(req),
     queryReferences: (req) => refactorKitAdapter.queryLanguageReferences(req),
+    queryCallHierarchy: (req) => refactorKitAdapter.queryLanguageCallHierarchy(req),
     navigateToLocation: (filePath, location, isCurrent) =>
       documentNavigation.navigateToLocation(filePath, location, isCurrent),
     isFileDirty: (filePath) =>
@@ -4882,11 +4919,41 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
             }),
         },
         {
+          id: `ide.refactorkit.${activeManagedLanguage}.typeDefinition`,
+          label: `Go to ${displayName} Type Definition`,
+          kind: "typeDefinition",
+          run: (path, point) =>
+            multiLanguageNavigation.goToTypeDefinition(activeManagedLanguage, path, {
+              lineNumber: point.line,
+              column: point.column,
+            }),
+        },
+        {
+          id: `ide.refactorkit.${activeManagedLanguage}.implementation`,
+          label: `Go to ${displayName} Implementation`,
+          kind: "implementation",
+          run: (path, point) =>
+            multiLanguageNavigation.goToImplementation(activeManagedLanguage, path, {
+              lineNumber: point.line,
+              column: point.column,
+            }),
+        },
+        {
           id: `ide.refactorkit.${activeManagedLanguage}.references`,
           label: `Find ${displayName} References`,
           kind: "references",
           run: (path, point) =>
             multiLanguageNavigation.findReferences(activeManagedLanguage, path, {
+              lineNumber: point.line,
+              column: point.column,
+            }),
+        },
+        {
+          id: `ide.refactorkit.${activeManagedLanguage}.callHierarchy`,
+          label: `Show ${displayName} Call Hierarchy`,
+          kind: "callHierarchy",
+          run: (path, point) =>
+            multiLanguageNavigation.showCallHierarchy(activeManagedLanguage, path, {
               lineNumber: point.line,
               column: point.column,
             }),
@@ -4904,6 +4971,41 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
         },
       });
     }
+    cmds.push(
+      {
+        id: `ide.refactorkit.${activeManagedLanguage}.organizeImports`,
+        label: `Organize ${displayName} Imports (Preview)…`,
+        kind: "organizeImports",
+        run: () => {
+          setRefactorHubInitialAction("organizeImports");
+          setRefactorHubOpen(true);
+        },
+      },
+      {
+        id: `ide.refactorkit.${activeManagedLanguage}.extractVariable`,
+        label: `Extract ${displayName} Variable (Preview)…`,
+        kind: "extractVariable",
+        run: (path, _point, selection) => {
+          if (selection && !selection.isEmpty) {
+            setManagedEditorSelection({ filePath: path, span: selection });
+          }
+          setRefactorHubInitialAction("extractVariable");
+          setRefactorHubOpen(true);
+        },
+      },
+      {
+        id: `ide.refactorkit.${activeManagedLanguage}.extractFunction`,
+        label: `Extract ${displayName} Function (Preview)…`,
+        kind: "extractFunction",
+        run: (path, _point, selection) => {
+          if (selection && !selection.isEmpty) {
+            setManagedEditorSelection({ filePath: path, span: selection });
+          }
+          setRefactorHubInitialAction("extractFunction");
+          setRefactorHubOpen(true);
+        },
+      },
+    );
     if (supportsManagedFormat(activeManagedLanguage)) {
       cmds.push({
         id: `ide.refactorkit.${activeManagedLanguage}.format`,
@@ -6562,6 +6664,32 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
           },
         },
         {
+          id: `refactorkit.${activeManagedLanguage}.type-definition`,
+          label: `Go to ${displayName} Type Definition`,
+          category: `${displayName} · RefactorKit`,
+          shortcut: "Ctrl/Cmd+Shift+F12",
+          run: () => {
+            void multiLanguageNavigation.goToTypeDefinition(
+              activeManagedLanguage,
+              activeFilePath,
+              point,
+            );
+          },
+        },
+        {
+          id: `refactorkit.${activeManagedLanguage}.implementation`,
+          label: `Go to ${displayName} Implementation`,
+          category: `${displayName} · RefactorKit`,
+          shortcut: "Ctrl/Cmd+F12",
+          run: () => {
+            void multiLanguageNavigation.goToImplementation(
+              activeManagedLanguage,
+              activeFilePath,
+              point,
+            );
+          },
+        },
+        {
           id: `refactorkit.${activeManagedLanguage}.references`,
           label: `Find ${displayName} References`,
           category: `${displayName} · RefactorKit`,
@@ -6570,22 +6698,67 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
             void multiLanguageNavigation.findReferences(activeManagedLanguage, activeFilePath, point);
           },
         },
+        {
+          id: `refactorkit.${activeManagedLanguage}.call-hierarchy`,
+          label: `Show ${displayName} Call Hierarchy`,
+          category: `${displayName} · RefactorKit`,
+          shortcut: "Ctrl/Cmd+Alt+H",
+          run: () => {
+            void multiLanguageNavigation.showCallHierarchy(
+              activeManagedLanguage,
+              activeFilePath,
+              point,
+            );
+          },
+        },
       );
     }
-    commandPaletteCommands.push({
-      id: `refactorkit.${activeManagedLanguage}.check-diagnostics`,
-      label: `Check ${displayName} Diagnostics`,
-      category: `${displayName} · RefactorKit`,
-      shortcut: "Alt+Shift+D",
-      run: () => {
-        void multiLanguageDiagnostics.checkFile(activeManagedLanguage, activeFilePath).then((res) => {
-          if (res.diagnostics.length > 0) {
-            revealWorkbenchPanel("bottomPanel");
-            activateBottomTab("problems");
-          }
-        }).catch(() => undefined);
+    commandPaletteCommands.push(
+      {
+        id: `refactorkit.${activeManagedLanguage}.check-diagnostics`,
+        label: `Check ${displayName} Diagnostics`,
+        category: `${displayName} · RefactorKit`,
+        shortcut: "Alt+Shift+D",
+        run: () => {
+          void multiLanguageDiagnostics.checkFile(activeManagedLanguage, activeFilePath).then((res) => {
+            if (res.diagnostics.length > 0) {
+              revealWorkbenchPanel("bottomPanel");
+              activateBottomTab("problems");
+            }
+          }).catch(() => undefined);
+        },
       },
-    });
+      {
+        id: `refactorkit.${activeManagedLanguage}.organize-imports-preview`,
+        label: `Organize ${displayName} Imports (Preview)…`,
+        category: `${displayName} · RefactorKit`,
+        shortcut: "Alt+Shift+O",
+        run: () => {
+          setRefactorHubInitialAction("organizeImports");
+          setRefactorHubOpen(true);
+        },
+      },
+      {
+        id: `refactorkit.${activeManagedLanguage}.extract-variable-preview`,
+        label: `Extract ${displayName} Variable (Preview)…`,
+        category: `${displayName} · RefactorKit`,
+        shortcut: "Ctrl/Cmd+Alt+V",
+        run: () => {
+          setRefactorHubInitialAction("extractVariable");
+          setRefactorHubOpen(true);
+        },
+      },
+      {
+        id: `refactorkit.${activeManagedLanguage}.extract-function-preview`,
+        label: `Extract ${displayName} Function (Preview)…`,
+        category: `${displayName} · RefactorKit`,
+        shortcut: "Ctrl/Cmd+Alt+M",
+        run: () => {
+          setRefactorHubInitialAction("extractFunction");
+          setRefactorHubOpen(true);
+        },
+      },
+    );
     if (supportsManagedFormat(activeManagedLanguage)) {
       commandPaletteCommands.push({
         id: `refactorkit.${activeManagedLanguage}.format-preview`,
@@ -6610,6 +6783,23 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
         },
       });
     }
+  }
+  if (workspaceInfo) {
+    const onSaveEnabled =
+      workspaceEditorPreferences.preferences.checkManagedDiagnosticsOnSave !== false;
+    commandPaletteCommands.push({
+      id: "refactorkit.toggle-diagnostics-on-save",
+      label: onSaveEnabled
+        ? "Disable Automatic Multi-Language Diagnostics on Save"
+        : "Enable Automatic Multi-Language Diagnostics on Save",
+      category: "Refactor",
+      run: () => {
+        workspaceEditorPreferences.save({
+          ...workspaceEditorPreferences.preferences,
+          checkManagedDiagnosticsOnSave: !onSaveEnabled,
+        });
+      },
+    });
   }
 
   const activeBackgroundTask = workspaceSwitching
@@ -7375,6 +7565,13 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                         kotlinUsageHighlights={activeKotlinUsages}
                         onChange={editorCommands.changeContent}
                         onWorkspaceDocumentChanges={editorCommands.changeOpenDocumentContents}
+                        onSelectionChange={
+                          libraryDocument
+                            ? undefined
+                            : (path, span) => {
+                                setManagedEditorSelection(span ? { filePath: path, span } : null);
+                              }
+                        }
                         filePath={libraryDocument?.uri ?? editorFilePath}
                         modelUri={
                           !libraryDocument &&
@@ -7950,6 +8147,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
               fileIsCOrCpp: isCOrCpp,
               cursorLine,
               cursorColumn,
+              selectionRange: isCOrCpp ? activeSelectionForManagedFile : null,
               onInspectCppCapabilities: refactorKitAdapter.getCppLanguageCapabilities
                 ? () => refactorKitAdapter.getCppLanguageCapabilities!()
                 : undefined,
@@ -7962,6 +8160,19 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
               onPreviewCppFormat:
                 isCOrCpp && activeFilePath && !libraryDocument && !activeTabDirty && refactorKitAdapter.previewCppFormat
                   ? (standard) => refactorKitAdapter.previewCppFormat!({ file: activeFilePath, standard })
+                  : undefined,
+              onPreviewCppOrganizeImports:
+                isCOrCpp &&
+                activeFilePath &&
+                !libraryDocument &&
+                !activeTabDirty &&
+                refactorKitAdapter.previewLanguageOrganizeImports
+                  ? (standard) =>
+                      refactorKitAdapter.previewLanguageOrganizeImports!({
+                        languageId: "cpp",
+                        file: activeFilePath,
+                        standard,
+                      })
                   : undefined,
               onPreviewCppRename:
                 isCOrCpp &&
@@ -7981,10 +8192,36 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                         standard,
                       })
                   : undefined,
+              onPreviewCppExtract:
+                isCOrCpp &&
+                activeFilePath &&
+                !libraryDocument &&
+                !activeTabDirty &&
+                activeSelectionForManagedFile &&
+                refactorKitAdapter.previewLanguageExtract
+                  ? (kind, newName, standard) =>
+                      refactorKitAdapter.previewLanguageExtract!({
+                        languageId: "cpp",
+                        file: activeFilePath,
+                        startLine: activeSelectionForManagedFile.startLine,
+                        startCharacter: activeSelectionForManagedFile.startCharacter,
+                        endLine: activeSelectionForManagedFile.endLine,
+                        endCharacter: activeSelectionForManagedFile.endCharacter,
+                        kind,
+                        ...(newName ? { newName } : {}),
+                        standard,
+                      })
+                  : undefined,
               onApplyCppPlan: refactorKitAdapter.applyLanguageRefactoringPlan
                 ? async (planId) => {
                     const isCurrent = captureCurrent();
                     const res = await refactorKitAdapter.applyLanguageRefactoringPlan!(planId);
+                    if (res.transactionId && res.affectedFiles?.length) {
+                      appliedLanguageTransactionsRef.current.set(
+                        res.transactionId,
+                        res.affectedFiles,
+                      );
+                    }
                     if (res.affectedFiles?.length) {
                       await reconcileSavedRefactoring(
                         res.affectedFiles.map((path) => ({
@@ -8005,9 +8242,21 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                 ? async (transactionId) => {
                     const isCurrent = captureCurrent();
                     const res = await refactorKitAdapter.rollbackLanguageRefactoringTransaction!(transactionId);
-                    if (activeFilePath) {
+                    const tracked = appliedLanguageTransactionsRef.current.get(transactionId);
+                    appliedLanguageTransactionsRef.current.delete(transactionId);
+                    const filesToReconcile =
+                      tracked && tracked.length > 0
+                        ? tracked
+                        : activeFilePath
+                          ? [activeFilePath]
+                          : [];
+                    if (filesToReconcile.length > 0) {
                       await reconcileSavedRefactoring(
-                        [{ path: activeFilePath, change: "edit" as const, primary: true }],
+                        filesToReconcile.map((path) => ({
+                          path,
+                          change: "edit" as const,
+                          primary: path === activeFilePath,
+                        })),
                         isCurrent,
                       );
                     }
@@ -8113,6 +8362,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
               fileDirty: activeTabDirty,
               cursorLine,
               cursorColumn,
+              selectionRange: isRust ? activeSelectionForManagedFile : null,
               onInspectCapabilities: refactorKitAdapter.getRustLanguageCapabilities
                 ? () => refactorKitAdapter.getRustLanguageCapabilities!()
                 : undefined,
@@ -8121,6 +8371,18 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
               onPreviewFormat:
                 isRust && activeFilePath && !libraryDocument && !activeTabDirty && refactorKitAdapter.previewRustFormat
                   ? () => refactorKitAdapter.previewRustFormat!({ file: activeFilePath })
+                  : undefined,
+              onPreviewOrganizeImports:
+                isRust &&
+                activeFilePath &&
+                !libraryDocument &&
+                !activeTabDirty &&
+                refactorKitAdapter.previewLanguageOrganizeImports
+                  ? () =>
+                      refactorKitAdapter.previewLanguageOrganizeImports!({
+                        languageId: "rust",
+                        file: activeFilePath,
+                      })
                   : undefined,
               onPreviewRename:
                 isRust &&
@@ -8139,10 +8401,35 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                         newName,
                       })
                   : undefined,
+              onPreviewExtract:
+                isRust &&
+                activeFilePath &&
+                !libraryDocument &&
+                !activeTabDirty &&
+                activeSelectionForManagedFile &&
+                refactorKitAdapter.previewLanguageExtract
+                  ? (kind, newName) =>
+                      refactorKitAdapter.previewLanguageExtract!({
+                        languageId: "rust",
+                        file: activeFilePath,
+                        startLine: activeSelectionForManagedFile.startLine,
+                        startCharacter: activeSelectionForManagedFile.startCharacter,
+                        endLine: activeSelectionForManagedFile.endLine,
+                        endCharacter: activeSelectionForManagedFile.endCharacter,
+                        kind,
+                        ...(newName ? { newName } : {}),
+                      })
+                  : undefined,
               onApplyPlan: refactorKitAdapter.applyLanguageRefactoringPlan
                 ? async (planId) => {
                     const isCurrent = captureCurrent();
                     const res = await refactorKitAdapter.applyLanguageRefactoringPlan!(planId);
+                    if (res.transactionId && res.affectedFiles?.length) {
+                      appliedLanguageTransactionsRef.current.set(
+                        res.transactionId,
+                        res.affectedFiles,
+                      );
+                    }
                     if (res.affectedFiles?.length) {
                       await reconcileSavedRefactoring(
                         res.affectedFiles.map((path) => ({
@@ -8163,9 +8450,21 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                 ? async (transactionId) => {
                     const isCurrent = captureCurrent();
                     const res = await refactorKitAdapter.rollbackLanguageRefactoringTransaction!(transactionId);
-                    if (activeFilePath) {
+                    const tracked = appliedLanguageTransactionsRef.current.get(transactionId);
+                    appliedLanguageTransactionsRef.current.delete(transactionId);
+                    const filesToReconcile =
+                      tracked && tracked.length > 0
+                        ? tracked
+                        : activeFilePath
+                          ? [activeFilePath]
+                          : [];
+                    if (filesToReconcile.length > 0) {
                       await reconcileSavedRefactoring(
-                        [{ path: activeFilePath, change: "edit" as const, primary: true }],
+                        filesToReconcile.map((path) => ({
+                          path,
+                          change: "edit" as const,
+                          primary: path === activeFilePath,
+                        })),
                         isCurrent,
                       );
                     }
@@ -8194,6 +8493,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
               fileDirty: activeTabDirty,
               cursorLine,
               cursorColumn,
+              selectionRange: isPython ? activeSelectionForManagedFile : null,
               onInspectCapabilities: refactorKitAdapter.getPythonLanguageCapabilities
                 ? () => refactorKitAdapter.getPythonLanguageCapabilities!()
                 : undefined,
@@ -8202,6 +8502,18 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
               onPreviewFormat:
                 isPython && activeFilePath && !libraryDocument && !activeTabDirty && refactorKitAdapter.previewLanguageFormat
                   ? () => refactorKitAdapter.previewLanguageFormat!({ languageId: "python", file: activeFilePath })
+                  : undefined,
+              onPreviewOrganizeImports:
+                isPython &&
+                activeFilePath &&
+                !libraryDocument &&
+                !activeTabDirty &&
+                refactorKitAdapter.previewLanguageOrganizeImports
+                  ? () =>
+                      refactorKitAdapter.previewLanguageOrganizeImports!({
+                        languageId: "python",
+                        file: activeFilePath,
+                      })
                   : undefined,
               onPreviewRename:
                 isPython &&
@@ -8220,10 +8532,35 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                         newName,
                       })
                   : undefined,
+              onPreviewExtract:
+                isPython &&
+                activeFilePath &&
+                !libraryDocument &&
+                !activeTabDirty &&
+                activeSelectionForManagedFile &&
+                refactorKitAdapter.previewLanguageExtract
+                  ? (kind, newName) =>
+                      refactorKitAdapter.previewLanguageExtract!({
+                        languageId: "python",
+                        file: activeFilePath,
+                        startLine: activeSelectionForManagedFile.startLine,
+                        startCharacter: activeSelectionForManagedFile.startCharacter,
+                        endLine: activeSelectionForManagedFile.endLine,
+                        endCharacter: activeSelectionForManagedFile.endCharacter,
+                        kind,
+                        ...(newName ? { newName } : {}),
+                      })
+                  : undefined,
               onApplyPlan: refactorKitAdapter.applyLanguageRefactoringPlan
                 ? async (planId) => {
                     const isCurrent = captureCurrent();
                     const res = await refactorKitAdapter.applyLanguageRefactoringPlan!(planId);
+                    if (res.transactionId && res.affectedFiles?.length) {
+                      appliedLanguageTransactionsRef.current.set(
+                        res.transactionId,
+                        res.affectedFiles,
+                      );
+                    }
                     if (res.affectedFiles?.length) {
                       await reconcileSavedRefactoring(
                         res.affectedFiles.map((path) => ({
@@ -8244,9 +8581,21 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                 ? async (transactionId) => {
                     const isCurrent = captureCurrent();
                     const res = await refactorKitAdapter.rollbackLanguageRefactoringTransaction!(transactionId);
-                    if (activeFilePath) {
+                    const tracked = appliedLanguageTransactionsRef.current.get(transactionId);
+                    appliedLanguageTransactionsRef.current.delete(transactionId);
+                    const filesToReconcile =
+                      tracked && tracked.length > 0
+                        ? tracked
+                        : activeFilePath
+                          ? [activeFilePath]
+                          : [];
+                    if (filesToReconcile.length > 0) {
                       await reconcileSavedRefactoring(
-                        [{ path: activeFilePath, change: "edit" as const, primary: true }],
+                        filesToReconcile.map((path) => ({
+                          path,
+                          change: "edit" as const,
+                          primary: path === activeFilePath,
+                        })),
                         isCurrent,
                       );
                     }
@@ -8281,6 +8630,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                 fileDirty: activeTabDirty,
                 cursorLine,
                 cursorColumn,
+                selectionRange: matches ? activeSelectionForManagedFile : null,
                 onInspectCapabilities: refactorKitAdapter.getLanguageCapabilities
                   ? () => refactorKitAdapter.getLanguageCapabilities!(langId)
                   : undefined,
@@ -8294,6 +8644,18 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                   !activeTabDirty &&
                   refactorKitAdapter.previewLanguageFormat
                     ? () => refactorKitAdapter.previewLanguageFormat!({ languageId: langId, file: activeFilePath })
+                    : undefined,
+                onPreviewOrganizeImports:
+                  matches &&
+                  activeFilePath &&
+                  !libraryDocument &&
+                  !activeTabDirty &&
+                  refactorKitAdapter.previewLanguageOrganizeImports
+                    ? () =>
+                        refactorKitAdapter.previewLanguageOrganizeImports!({
+                          languageId: langId,
+                          file: activeFilePath,
+                        })
                     : undefined,
                 onPreviewRename:
                   supportsRename &&
@@ -8313,10 +8675,35 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                           newName,
                         })
                     : undefined,
+                onPreviewExtract:
+                  matches &&
+                  activeFilePath &&
+                  !libraryDocument &&
+                  !activeTabDirty &&
+                  activeSelectionForManagedFile &&
+                  refactorKitAdapter.previewLanguageExtract
+                    ? (kind: "variable" | "function", newName?: string) =>
+                        refactorKitAdapter.previewLanguageExtract!({
+                          languageId: langId,
+                          file: activeFilePath,
+                          startLine: activeSelectionForManagedFile.startLine,
+                          startCharacter: activeSelectionForManagedFile.startCharacter,
+                          endLine: activeSelectionForManagedFile.endLine,
+                          endCharacter: activeSelectionForManagedFile.endCharacter,
+                          kind,
+                          ...(newName ? { newName } : {}),
+                        })
+                    : undefined,
                 onApplyPlan: refactorKitAdapter.applyLanguageRefactoringPlan
                   ? async (planId: string) => {
                       const isCurrent = captureCurrent();
                       const res = await refactorKitAdapter.applyLanguageRefactoringPlan!(planId);
+                      if (res.transactionId && res.affectedFiles?.length) {
+                        appliedLanguageTransactionsRef.current.set(
+                          res.transactionId,
+                          res.affectedFiles,
+                        );
+                      }
                       if (res.affectedFiles?.length) {
                         await reconcileSavedRefactoring(
                           res.affectedFiles.map((path) => ({
@@ -8337,9 +8724,21 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                   ? async (transactionId: string) => {
                       const isCurrent = captureCurrent();
                       const res = await refactorKitAdapter.rollbackLanguageRefactoringTransaction!(transactionId);
-                      if (activeFilePath) {
+                      const tracked = appliedLanguageTransactionsRef.current.get(transactionId);
+                      appliedLanguageTransactionsRef.current.delete(transactionId);
+                      const filesToReconcile =
+                        tracked && tracked.length > 0
+                          ? tracked
+                          : activeFilePath
+                            ? [activeFilePath]
+                            : [];
+                      if (filesToReconcile.length > 0) {
                         await reconcileSavedRefactoring(
-                          [{ path: activeFilePath, change: "edit" as const, primary: true }],
+                          filesToReconcile.map((path) => ({
+                            path,
+                            change: "edit" as const,
+                            primary: path === activeFilePath,
+                          })),
                           isCurrent,
                         );
                       }
@@ -8353,7 +8752,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
               scala: makeBridge("scala", /\.(?:scala|sc)$/i, false, true),
               objc: makeBridge("objc", /\.(?:m|mm)$/i, true, true),
               swift: makeBridge("swift", /\.swift$/i, false, true),
-              groovy: makeBridge("groovy", /\.(?:groovy|gradle)$/i, false, false),
+              groovy: makeBridge("groovy", /\.(?:groovy|gradle)$/i, false, true),
               csharp: makeBridge("csharp", /\.(?:cs|csx)$/i, false, true),
               clojure: makeBridge("clojure", /\.(?:clj|cljs|cljc|edn)$/i, false, true),
             };

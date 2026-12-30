@@ -43,6 +43,8 @@ import type {
   ManagedRefactorLanguageId,
   LanguageDiagnosticsResult,
   LanguageFormatPreviewRequest,
+  LanguageOrganizeImportsPreviewRequest,
+  LanguageExtractPreviewRequest,
   LanguageRefactoringPreviewResult,
   LanguageRenamePreviewRequest,
   RustFormatPreviewRequest,
@@ -51,6 +53,8 @@ import type {
   LanguageRefactoringRollbackResult,
   LanguageNavigationRequest,
   LanguageNavigationResult,
+  LanguageCallHierarchyRequest,
+  LanguageCallHierarchyResult,
   LanguageDocumentSymbolsRequest,
   LanguageDocumentSymbolsResult,
   LanguageWorkspaceSymbolsRequest,
@@ -115,6 +119,12 @@ export interface RefactorKitPort {
   previewLanguageRename?(
     request: LanguageRenamePreviewRequest,
   ): Promise<LanguageRefactoringPreviewResult>;
+  previewLanguageOrganizeImports?(
+    request: LanguageOrganizeImportsPreviewRequest,
+  ): Promise<LanguageRefactoringPreviewResult>;
+  previewLanguageExtract?(
+    request: LanguageExtractPreviewRequest,
+  ): Promise<LanguageRefactoringPreviewResult>;
   applyLanguageRefactoringPlan?(
     planId: string,
   ): Promise<LanguageRefactoringApplyResult>;
@@ -125,9 +135,18 @@ export interface RefactorKitPort {
   queryLanguageDefinition?(
     request: LanguageNavigationRequest,
   ): Promise<LanguageNavigationResult>;
+  queryLanguageTypeDefinition?(
+    request: LanguageNavigationRequest,
+  ): Promise<LanguageNavigationResult>;
+  queryLanguageImplementation?(
+    request: LanguageNavigationRequest,
+  ): Promise<LanguageNavigationResult>;
   queryLanguageReferences?(
     request: LanguageNavigationRequest,
   ): Promise<LanguageNavigationResult>;
+  queryLanguageCallHierarchy?(
+    request: LanguageCallHierarchyRequest,
+  ): Promise<LanguageCallHierarchyResult>;
   queryLanguageDocumentSymbols?(
     request: LanguageDocumentSymbolsRequest,
   ): Promise<LanguageDocumentSymbolsResult>;

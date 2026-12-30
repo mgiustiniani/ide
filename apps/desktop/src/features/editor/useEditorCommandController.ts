@@ -52,6 +52,8 @@ export interface UseEditorCommandControllerDependencies {
   checkpointBeforeSave?(): Promise<void>;
   /** Refresh the tree after the first save of a client-managed CreateFile draft. */
   afterNewFileSaved?(filePath: string): Promise<void>;
+  /** Invoked in the background after any file finishes saving cleanly to disk. */
+  afterFileSaved?(filePath: string): void | Promise<void>;
 }
 
 const BUFFER_CHANGED_MESSAGE =
@@ -82,6 +84,7 @@ export function useEditorCommandController({
   documents,
   checkpointBeforeSave,
   afterNewFileSaved,
+  afterFileSaved,
 }: UseEditorCommandControllerDependencies) {
   const [error, setError] = useState<string | null>(null);
   const currentWorkspace = useRef({ workspaceId, workspaceGeneration });
@@ -111,8 +114,9 @@ export function useEditorCommandController({
     async (filePath: string, isNewFile: boolean) => {
       await notifySaved(filePath);
       if (isNewFile) await afterNewFileSaved?.(filePath).catch(() => undefined);
+      void Promise.resolve(afterFileSaved?.(filePath)).catch(() => undefined);
     },
-    [afterNewFileSaved, notifySaved],
+    [afterFileSaved, afterNewFileSaved, notifySaved],
   );
   const scheduleJavaLanguageServiceSync = useCallback(
     (filePath: string, matches: () => boolean) => {

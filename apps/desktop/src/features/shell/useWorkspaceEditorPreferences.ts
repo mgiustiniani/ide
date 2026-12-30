@@ -54,6 +54,7 @@ function validPreferences(value: unknown): value is WorkspaceEditorPreferences {
     (candidate.formatJavaOnType === undefined || typeof candidate.formatJavaOnType === "boolean") &&
     (candidate.showKotlinArgumentHints === undefined || typeof candidate.showKotlinArgumentHints === "boolean") &&
     (candidate.showKotlinTypeHints === undefined || typeof candidate.showKotlinTypeHints === "boolean") &&
+    (candidate.checkManagedDiagnosticsOnSave === undefined || typeof candidate.checkManagedDiagnosticsOnSave === "boolean") &&
     validProfile
   );
 }
@@ -113,6 +114,7 @@ function readPreferences(workspaceId: string | null): PreferenceSnapshot {
         ...(preferences.javaFormatterProfile ? { javaFormatterProfile: preferences.javaFormatterProfile } : {}),
         ...(preferences.showKotlinArgumentHints !== undefined ? { showKotlinArgumentHints: preferences.showKotlinArgumentHints } : {}),
         ...(preferences.showKotlinTypeHints !== undefined ? { showKotlinTypeHints: preferences.showKotlinTypeHints } : {}),
+        ...(preferences.checkManagedDiagnosticsOnSave !== undefined ? { checkManagedDiagnosticsOnSave: preferences.checkManagedDiagnosticsOnSave } : {}),
       },
       error: null,
     };

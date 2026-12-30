@@ -303,3 +303,75 @@ pub async fn query_refactorkit_language_code_actions<R: tauri::Runtime>(
     })
     .await
 }
+
+#[tauri::command]
+pub async fn preview_refactorkit_language_organize_imports<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    request: rust_python::LanguageOrganizeImportsPreviewRequest,
+) -> Result<Value, String> {
+    crate::commands::blocking::run(move || {
+        rust_python::preview_language_organize_imports(
+            request,
+            &app.state::<RefactorKitDaemonState>(),
+            &app.state::<RustPythonRefactoringState>(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn preview_refactorkit_language_extract<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    request: rust_python::LanguageExtractPreviewRequest,
+) -> Result<Value, String> {
+    crate::commands::blocking::run(move || {
+        rust_python::preview_language_extract(
+            request,
+            &app.state::<RefactorKitDaemonState>(),
+            &app.state::<RustPythonRefactoringState>(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn query_refactorkit_language_type_definition<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    request: rust_python::LanguageNavigationRequest,
+) -> Result<Value, String> {
+    crate::commands::blocking::run(move || {
+        rust_python::query_language_type_definition(
+            request,
+            &app.state::<RefactorKitDaemonState>(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn query_refactorkit_language_implementation<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    request: rust_python::LanguageNavigationRequest,
+) -> Result<Value, String> {
+    crate::commands::blocking::run(move || {
+        rust_python::query_language_implementation(
+            request,
+            &app.state::<RefactorKitDaemonState>(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn query_refactorkit_language_call_hierarchy<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    request: rust_python::LanguageCallHierarchyRequest,
+) -> Result<Value, String> {
+    crate::commands::blocking::run(move || {
+        rust_python::query_language_call_hierarchy(
+            request,
+            &app.state::<RefactorKitDaemonState>(),
+        )
+    })
+    .await
+}

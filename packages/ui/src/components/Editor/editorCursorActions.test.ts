@@ -20,8 +20,17 @@ describe("registerEditorCursorActions", () => {
       },
     };
     const api = {
-      KeyCode: { F12: 70, F2: 60, KeyF: 36, KeyD: 34 },
-      KeyMod: { Shift: 1024, Alt: 512 },
+      KeyCode: {
+        F12: 70,
+        F2: 60,
+        KeyF: 36,
+        KeyD: 34,
+        KeyH: 38,
+        KeyO: 45,
+        KeyV: 52,
+        KeyM: 43,
+      },
+      KeyMod: { Shift: 1024, Alt: 512, CtrlCmd: 2048 },
     };
 
     const runRename = vi.fn();
@@ -56,5 +65,70 @@ describe("registerEditorCursorActions", () => {
 
     reg.dispose();
     expect(disposed).toEqual(["test.rename", "test.format", "test.diag"]);
+  });
+
+  it("registers hierarchy and advanced refactoring actions and forwards non-empty Monaco selections", () => {
+    const added: Array<{
+      id: string;
+      contextMenuGroupId: string;
+      run(): unknown;
+    }> = [];
+    const model = { isDisposed: () => false };
+    const editor = {
+      getModel: () => model,
+      getPosition: () => ({ lineNumber: 5, column: 10 }),
+      getSelection: () => ({
+        startLineNumber: 5,
+        startColumn: 10,
+        endLineNumber: 5,
+        endColumn: 24,
+      }),
+      addAction: (descriptor: (typeof added)[number]) => {
+        added.push(descriptor);
+        return { dispose: () => {} };
+      },
+    };
+    const api = {
+      KeyCode: {
+        F12: 70,
+        F2: 60,
+        KeyF: 36,
+        KeyD: 34,
+        KeyH: 38,
+        KeyO: 45,
+        KeyV: 52,
+        KeyM: 43,
+      },
+      KeyMod: { Shift: 1024, Alt: 512, CtrlCmd: 2048 },
+    };
+    const runImpl = vi.fn();
+    const runCalls = vi.fn();
+    const runExtract = vi.fn();
+    registerEditorCursorActions(api as never, editor as never, model as never, "Service.groovy", [
+      { id: "groovy.impl", label: "Go to Groovy Implementation", kind: "implementation", run: runImpl },
+      { id: "groovy.calls", label: "Show Groovy Call Hierarchy", kind: "callHierarchy", run: runCalls },
+      { id: "groovy.extract", label: "Extract Groovy Function…", kind: "extractFunction", run: runExtract },
+    ]);
+
+    expect(added.map((a) => [a.id, a.contextMenuGroupId])).toEqual([
+      ["groovy.impl", "navigation"],
+      ["groovy.calls", "navigation"],
+      ["groovy.extract", "1_modification"],
+    ]);
+
+    added[0]!.run();
+    added[1]!.run();
+    added[2]!.run();
+
+    const expectedSpan = {
+      startLine: 4,
+      startCharacter: 9,
+      endLine: 4,
+      endCharacter: 23,
+      isEmpty: false,
+    };
+    expect(runImpl).toHaveBeenCalledWith("Service.groovy", { line: 5, column: 10 }, expectedSpan);
+    expect(runCalls).toHaveBeenCalledWith("Service.groovy", { line: 5, column: 10 }, expectedSpan);
+    expect(runExtract).toHaveBeenCalledWith("Service.groovy", { line: 5, column: 10 }, expectedSpan);
   });
 });

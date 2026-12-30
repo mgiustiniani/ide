@@ -17,15 +17,36 @@ export type ExtendedManagedLanguageId =
   | "csharp"
   | "clojure";
 
+export type RefactorHubInitialAction =
+  | "rename"
+  | "format"
+  | "organizeImports"
+  | "extractVariable"
+  | "extractFunction"
+  | null;
+
+export interface ManagedSelectionRange {
+  readonly startLine: number;
+  readonly startCharacter: number;
+  readonly endLine: number;
+  readonly endCharacter: number;
+}
+
 export interface ManagedLanguageBridge {
   fileMatchesLanguage: boolean;
   fileDirty: boolean;
   cursorLine: number | null;
   cursorColumn: number | null;
+  selectionRange?: ManagedSelectionRange | null;
   onInspectCapabilities?: () => Promise<GenericLanguageCapabilities>;
   onCheckDiagnostics?: () => Promise<LanguageDiagnosticsResult>;
   onPreviewFormat?: () => Promise<LanguageRefactoringPreviewResult>;
+  onPreviewOrganizeImports?: () => Promise<LanguageRefactoringPreviewResult>;
   onPreviewRename?: (newName: string) => Promise<LanguageRefactoringPreviewResult>;
+  onPreviewExtract?: (
+    kind: "variable" | "function",
+    newName?: string,
+  ) => Promise<LanguageRefactoringPreviewResult>;
   onApplyPlan?: (planId: string) => Promise<LanguageRefactoringApplyResult>;
   onDiscardPlan?: (planId: string) => Promise<void>;
   onRollbackTransaction?: (transactionId: string) => Promise<LanguageRefactoringRollbackResult>;
@@ -37,8 +58,10 @@ export interface ManagedLanguageMeta {
   badge: string;
   diagnosticsLabel: string;
   formatLabel?: string;
+  organizeImportsLabel?: string;
   renameLabel?: string;
   renamePlaceholder?: string;
+  extractLabel?: string;
 }
 
 export const MANAGED_LANGUAGE_META: readonly ManagedLanguageMeta[] = [
@@ -48,16 +71,20 @@ export const MANAGED_LANGUAGE_META: readonly ManagedLanguageMeta[] = [
     badge: "go vet · gofmt · gopls",
     diagnosticsLabel: "Check Go Diagnostics (go vet)",
     formatLabel: "Format Go File (gofmt)",
+    organizeImportsLabel: "Organize Go Imports (gopls)",
     renameLabel: "Rename Go Symbol (gopls)",
     renamePlaceholder: "newIdentifier",
+    extractLabel: "Extract Go Variable / Function (gopls)",
   },
   {
     id: "scala",
     title: "Scala",
     badge: "scalac · Metals",
     diagnosticsLabel: "Check Scala Diagnostics (scalac)",
+    organizeImportsLabel: "Organize Scala Imports (Metals)",
     renameLabel: "Rename Scala Symbol (Metals)",
     renamePlaceholder: "newIdentifier",
+    extractLabel: "Extract Scala Value / Method (Metals)",
   },
   {
     id: "objc",
@@ -65,38 +92,50 @@ export const MANAGED_LANGUAGE_META: readonly ManagedLanguageMeta[] = [
     badge: "clang · clang-format · clangd",
     diagnosticsLabel: "Check Objective-C / C++ Diagnostics (clang)",
     formatLabel: "Format Objective-C / C++ File (clang-format)",
+    organizeImportsLabel: "Sort #import / #include Directives (clang-format)",
     renameLabel: "Rename Objective-C / C++ Symbol (clangd)",
     renamePlaceholder: "newIdentifier",
+    extractLabel: "Extract Objective-C / C++ Variable / Function (clangd)",
   },
   {
     id: "swift",
     title: "Swift",
     badge: "swiftc · sourcekit-lsp",
     diagnosticsLabel: "Check Swift Diagnostics (swiftc)",
+    organizeImportsLabel: "Organize Swift Imports (sourcekit-lsp)",
     renameLabel: "Rename Swift Symbol (sourcekit-lsp)",
     renamePlaceholder: "newIdentifier",
+    extractLabel: "Extract Swift Variable / Function (sourcekit-lsp)",
   },
   {
     id: "groovy",
     title: "Groovy",
-    badge: "groovyc",
+    badge: "groovyc · Groovy AST",
     diagnosticsLabel: "Check Groovy Diagnostics (groovyc)",
+    organizeImportsLabel: "Organize Groovy Imports (Groovy AST)",
+    renameLabel: "Rename Groovy Symbol (Groovy AST)",
+    renamePlaceholder: "newIdentifier",
+    extractLabel: "Extract Groovy Variable / Closure (Groovy AST)",
   },
   {
     id: "csharp",
     title: "C# (.NET)",
     badge: "Roslyn · csharp-ls",
     diagnosticsLabel: "Check C# Diagnostics (Roslyn)",
+    organizeImportsLabel: "Organize C# Usings (csharp-ls)",
     renameLabel: "Rename C# Symbol (csharp-ls)",
     renamePlaceholder: "NewIdentifier",
+    extractLabel: "Extract C# Variable / Method (csharp-ls)",
   },
   {
     id: "clojure",
     title: "Clojure",
     badge: "LispReader / clj-kondo · clojure-lsp",
     diagnosticsLabel: "Check Clojure Diagnostics (reader / clj-kondo)",
+    organizeImportsLabel: "Clean Clojure Namespace Imports (clojure-lsp)",
     renameLabel: "Rename Clojure Symbol (clojure-lsp)",
     renamePlaceholder: "new-symbol!",
+    extractLabel: "Extract Clojure Let / Defn (clojure-lsp)",
   },
 ];
 
@@ -140,13 +179,16 @@ export function ManagedLanguageSection({
   isActiveLanguage: boolean;
   activeFilePath: string | null;
   bridge?: ManagedLanguageBridge;
-  initialAction?: "rename" | "format" | null;
+  initialAction?: RefactorHubInitialAction;
   onInitialActionHandled?: () => void;
 }) {
   const renameInputRef = useRef<HTMLInputElement>(null);
+  const extractInputRef = useRef<HTMLInputElement>(null);
   const [caps, setCaps] = useState<GenericLanguageCapabilities | null>(null);
   const [capsError, setCapsError] = useState<string | null>(null);
   const [newName, setNewName] = useState("");
+  const [extractKind, setExtractKind] = useState<"variable" | "function">("variable");
+  const [extractName, setExtractName] = useState("");
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<LanguageRefactoringPreviewResult | null>(null);
   const [applied, setApplied] = useState<LanguageRefactoringApplyResult | null>(null);
@@ -208,6 +250,23 @@ export function ManagedLanguageSection({
     }
   };
 
+  const handleOrganizeImportsPreview = async () => {
+    if (!bridge?.onPreviewOrganizeImports) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    setPreview(null);
+    setApplied(null);
+    try {
+      const res = await bridge.onPreviewOrganizeImports();
+      setPreview(res);
+    } catch (reason) {
+      setError(formatBridgeError(reason, `Could not preview ${meta.title} organize imports.`));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleRenamePreview = async () => {
     if (!bridge?.onPreviewRename) return;
     const trimmed = newName.trim();
@@ -229,6 +288,32 @@ export function ManagedLanguageSection({
       setPreview(res);
     } catch (reason) {
       setError(formatBridgeError(reason, `Could not preview ${meta.title} rename.`));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleExtractPreview = async () => {
+    if (!bridge?.onPreviewExtract) return;
+    const trimmed = extractName.trim();
+    if (trimmed && !isValidLanguageIdentifier(meta.id, trimmed)) {
+      setError(
+        meta.id === "clojure"
+          ? "Enter a valid Clojure symbol identifier (or leave blank for default)."
+          : `Enter a valid ${meta.title} identifier (or leave blank for default).`,
+      );
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    setPreview(null);
+    setApplied(null);
+    try {
+      const res = await bridge.onPreviewExtract(extractKind, trimmed || undefined);
+      setPreview(res);
+    } catch (reason) {
+      setError(formatBridgeError(reason, `Could not preview ${meta.title} extract ${extractKind}.`));
     } finally {
       setBusy(false);
     }
@@ -283,10 +368,16 @@ export function ManagedLanguageSection({
   const fileMatches = Boolean(bridge?.fileMatchesLanguage);
   const fileDirty = Boolean(bridge?.fileDirty);
   const hasCursor = bridge?.cursorLine != null && bridge?.cursorColumn != null;
+  const sel = bridge?.selectionRange ?? null;
+  const hasSelection = Boolean(sel);
   const canDiagnostics = Boolean(bridge?.onCheckDiagnostics) && !busy;
   const canFormat = Boolean(meta.formatLabel && bridge?.onPreviewFormat && fileMatches && !fileDirty) && !busy;
+  const canOrganizeImports =
+    Boolean(meta.organizeImportsLabel && bridge?.onPreviewOrganizeImports && fileMatches && !fileDirty) && !busy;
   const canRename =
     Boolean(meta.renameLabel && bridge?.onPreviewRename && fileMatches && !fileDirty && hasCursor) && !busy;
+  const canExtract =
+    Boolean(meta.extractLabel && bridge?.onPreviewExtract && fileMatches && !fileDirty && hasSelection) && !busy;
 
   useEffect(() => {
     if (!isActiveLanguage || !initialAction) return;
@@ -298,6 +389,19 @@ export function ManagedLanguageSection({
       if (meta.formatLabel && bridge?.onPreviewFormat && fileMatches && !fileDirty) {
         void handleFormatPreview();
       }
+    } else if (initialAction === "organizeImports") {
+      onInitialActionHandled?.();
+      if (meta.organizeImportsLabel && bridge?.onPreviewOrganizeImports && fileMatches && !fileDirty) {
+        void handleOrganizeImportsPreview();
+      }
+    } else if (initialAction === "extractVariable") {
+      setExtractKind("variable");
+      extractInputRef.current?.focus();
+      onInitialActionHandled?.();
+    } else if (initialAction === "extractFunction") {
+      setExtractKind("function");
+      extractInputRef.current?.focus();
+      onInitialActionHandled?.();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isActiveLanguage, initialAction]);
@@ -329,6 +433,35 @@ export function ManagedLanguageSection({
           Run
         </Button>
       </li>
+
+      {meta.organizeImportsLabel ? (
+        <li className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2">
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-medium text-[var(--text-primary)]">{meta.organizeImportsLabel}</p>
+            <p className="text-xs text-[var(--text-secondary)]">
+              {!fileMatches
+                ? `Open a ${meta.title} source file to organize imports`
+                : fileDirty
+                  ? `Save the active ${meta.title} file before organizing imports`
+                  : "Preview import cleanup diff before WAL Apply + compiler gate + Rollback"}
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <kbd className="rounded border border-[var(--border-default)] bg-[var(--surface-header)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
+              Alt+Shift+O
+            </kbd>
+            <Button
+              type="button"
+              size="sm"
+              variant={canOrganizeImports ? "primary" : "secondary"}
+              disabled={!canOrganizeImports}
+              onClick={() => void handleOrganizeImportsPreview()}
+            >
+              Run
+            </Button>
+          </div>
+        </li>
+      ) : null}
 
       {meta.formatLabel ? (
         <li className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2">
@@ -385,6 +518,68 @@ export function ManagedLanguageSection({
               className="min-w-0 flex-1 rounded border border-[var(--border-default)] bg-[var(--surface-header)] px-2 py-1 text-xs text-[var(--text-primary)]"
             />
           </label>
+        </li>
+      ) : null}
+
+      {meta.extractLabel ? (
+        <li className="space-y-2 rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-medium text-[var(--text-primary)]">{meta.extractLabel}</p>
+              <p className="text-xs text-[var(--text-secondary)]">
+                {!fileMatches
+                  ? `Open a ${meta.title} source file and select an expression or block`
+                  : fileDirty
+                    ? `Save the active ${meta.title} file before previewing Extract`
+                    : !sel
+                      ? `Select a non-empty code range in the ${meta.title} editor first`
+                      : `Selection Ln ${sel.startLine + 1}:${sel.startCharacter + 1} – Ln ${sel.endLine + 1}:${sel.endCharacter + 1} · WAL Apply + Rollback`}
+              </p>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant={canExtract ? "primary" : "secondary"}
+              disabled={!canExtract}
+              onClick={() => void handleExtractPreview()}
+            >
+              Run
+            </Button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)]">
+            <label className="flex items-center gap-1.5">
+              <span>Kind:</span>
+              <select
+                value={extractKind}
+                onChange={(event) =>
+                  setExtractKind(event.target.value === "function" ? "function" : "variable")
+                }
+                aria-label={`${meta.title} extract kind`}
+                className="rounded border border-[var(--border-default)] bg-[var(--surface-header)] px-2 py-1 text-xs text-[var(--text-primary)]"
+              >
+                <option value="variable">Variable</option>
+                <option value="function">Function / Method</option>
+              </select>
+            </label>
+            <label className="flex min-w-0 flex-1 items-center gap-1.5">
+              <span>Name:</span>
+              <input
+                ref={extractInputRef}
+                type="text"
+                value={extractName}
+                onChange={(event) => setExtractName(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && canExtract) {
+                    event.preventDefault();
+                    void handleExtractPreview();
+                  }
+                }}
+                placeholder={meta.renamePlaceholder ?? "extractedName (optional)"}
+                aria-label={`Extracted ${meta.title} symbol name`}
+                className="min-w-0 flex-1 rounded border border-[var(--border-default)] bg-[var(--surface-header)] px-2 py-1 text-xs text-[var(--text-primary)]"
+              />
+            </label>
+          </div>
         </li>
       ) : null}
 

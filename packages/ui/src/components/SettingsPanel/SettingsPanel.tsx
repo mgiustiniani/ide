@@ -1178,6 +1178,29 @@ export function SettingsPanel({
                     </fieldset>
                   </section>
                 ) : null}
+                {workspaceInfo ? (
+                  <section className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-panel)] p-5">
+                    <fieldset className="grid gap-3" disabled={!onChangeWorkspaceEditorPreferences}>
+                      <legend className="mb-3 text-base font-semibold text-[var(--text-primary)]">
+                        Multi-language RefactorKit diagnostics
+                      </legend>
+                      <label className="flex items-center gap-2 text-sm">
+                        <input
+                          type="checkbox"
+                          checked={workspaceEditorPreferences.checkManagedDiagnosticsOnSave !== false}
+                          onChange={(event) => onChangeWorkspaceEditorPreferences?.({
+                            ...workspaceEditorPreferences,
+                            checkManagedDiagnosticsOnSave: event.target.checked,
+                          })}
+                        />
+                        Automatically check multi-language diagnostics on save
+                      </label>
+                      <p className="text-xs text-[var(--text-secondary)]">
+                        Runs RefactorKit compiler/analyzer checks in the background whenever a Rust, Python, C/C++, Objective-C/C++, Go, Scala, Swift, Groovy, C#, or Clojure file is saved.
+                      </p>
+                    </fieldset>
+                  </section>
+                ) : null}
                 <section className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-panel)] p-5">
                   <div className="mb-5">
                     <h4 className="text-base font-semibold text-[var(--text-primary)]">
