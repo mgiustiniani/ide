@@ -29,8 +29,8 @@ use crate::workspace::{
 
 use self::diagnostics::{extract_output_locations, PolyglotOutputLocation};
 use self::toolchains::{
-    discover_toolchains, find_binary, resolve_python_tools, user_toolchain_dirs,
-    PolyglotToolchainCapability,
+    discover_toolchains, find_binary, resolve_node_tools, resolve_python_tools,
+    user_toolchain_dirs, PolyglotToolchainCapability,
 };
 
 const MAX_OUTPUT_BYTES: usize = 256 * 1024;
@@ -672,6 +672,221 @@ fn plan_commands(
             vec![PlannedCommandStep {
                 program: resolved_exe,
                 args: prog_args,
+                extra_env: Vec::new(),
+                cleanup_dir: None,
+            }]
+        }
+        ("nodejs", "build") => {
+            let node_tools = resolve_node_tools(workspace_root, working_dir);
+            let node = node_tools
+                .node
+                .ok_or_else(|| "Node.js (`node`) is not installed on PATH.".to_string())?;
+            if let Some(t) = target {
+                let rel = validate_relative_subpath(t)?;
+                let resolved =
+                    resolve_existing_path_in_root(workspace_root, working_dir.join(&rel))?;
+                ensure_within_root(workspace_root, &resolved)?;
+                let lower = t.to_ascii_lowercase();
+                let is_js = lower.ends_with(".js")
+                    || lower.ends_with(".mjs")
+                    || lower.ends_with(".cjs");
+                if is_js && !working_dir.join("tsconfig.json").is_file() {
+                    vec![PlannedCommandStep {
+                        program: node,
+                        args: vec!["--check".to_string(), rel.to_string_lossy().into_owned()],
+                        extra_env: Vec::new(),
+                        cleanup_dir: None,
+                    }]
+                } else if let Some(tsc) = node_tools.tsc {
+                    let args = if lower.ends_with("tsconfig.json") {
+                        vec![
+                            "-p".to_string(),
+                            rel.to_string_lossy().into_owned(),
+                            "--noEmit".to_string(),
+                            "--pretty".to_string(),
+                            "false".to_string(),
+                        ]
+                    } else if working_dir.join("tsconfig.json").is_file() {
+                        vec![
+                            "-p".to_string(),
+                            "tsconfig.json".to_string(),
+                            "--noEmit".to_string(),
+                            "--pretty".to_string(),
+                            "false".to_string(),
+                        ]
+                    } else {
+                        vec![
+                            "--noEmit".to_string(),
+                            "--pretty".to_string(),
+                            "false".to_string(),
+                            "--strict".to_string(),
+                            "--target".to_string(),
+                            "ES2022".to_string(),
+                            "--moduleResolution".to_string(),
+                            "bundler".to_string(),
+                            rel.to_string_lossy().into_owned(),
+                        ]
+                    };
+                    vec![PlannedCommandStep {
+                        program: tsc,
+                        args,
+                        extra_env: Vec::new(),
+                        cleanup_dir: None,
+                    }]
+                } else if is_js {
+                    vec![PlannedCommandStep {
+                        program: node,
+                        args: vec!["--check".to_string(), rel.to_string_lossy().into_owned()],
+                        extra_env: Vec::new(),
+                        cleanup_dir: None,
+                    }]
+                } else {
+                    return Err(
+                        "TypeScript compiler (`tsc`) was not found for `.ts` type-checking."
+                            .to_string(),
+                    );
+                }
+            } else if working_dir.join("tsconfig.json").is_file() {
+                let tsc = node_tools.tsc.ok_or_else(|| {
+                    "TypeScript compiler (`tsc`) was not found on PATH or `node_modules/.bin`."
+                        .to_string()
+                })?;
+                vec![PlannedCommandStep {
+                    program: tsc,
+                    args: vec![
+                        "-p".to_string(),
+                        "tsconfig.json".to_string(),
+                        "--noEmit".to_string(),
+                        "--pretty".to_string(),
+                        "false".to_string(),
+                    ],
+                    extra_env: Vec::new(),
+                    cleanup_dir: None,
+                }]
+            } else {
+                let js_entry = ["src/index.mjs", "src/index.js", "index.mjs", "index.js", "app.js"]
+                    .into_iter()
+                    .find(|cand| working_dir.join(cand).is_file())
+                    .ok_or_else(|| {
+                        "Add a `tsconfig.json` or specify a `.ts` / `.js` target file to check."
+                            .to_string()
+                    })?;
+                vec![PlannedCommandStep {
+                    program: node,
+                    args: vec!["--check".to_string(), js_entry.to_string()],
+                    extra_env: Vec::new(),
+                    cleanup_dir: None,
+                }]
+            }
+        }
+        ("nodejs", "test") => {
+            let node_tools = resolve_node_tools(workspace_root, working_dir);
+            if let Some(vitest) = node_tools.vitest {
+                let mut args = vec!["run".to_string(), "--no-color".to_string()];
+                if let Some(f) = filter {
+                    args.push("-t".to_string());
+                    args.push(validate_safe_token("Vitest filter", f)?);
+                }
+                if let Some(t) = target {
+                    let rel = validate_relative_subpath(t)?;
+                    let resolved =
+                        resolve_existing_path_in_root(workspace_root, working_dir.join(&rel))?;
+                    ensure_within_root(workspace_root, &resolved)?;
+                    args.push(rel.to_string_lossy().into_owned());
+                }
+                vec![PlannedCommandStep {
+                    program: vitest,
+                    args,
+                    extra_env: vec![("CI".to_string(), "1".to_string())],
+                    cleanup_dir: None,
+                }]
+            } else {
+                let node = node_tools
+                    .node
+                    .ok_or_else(|| "Node.js (`node`) is not installed on PATH.".to_string())?;
+                let mut args = Vec::new();
+                if node_tools.node_major == Some(22) {
+                    args.push("--experimental-strip-types".to_string());
+                }
+                args.push("--test".to_string());
+                if let Some(f) = filter {
+                    let tok = validate_safe_token("Node test filter", f)?;
+                    args.push(format!("--test-name-pattern={tok}"));
+                }
+                if let Some(t) = target {
+                    let rel = validate_relative_subpath(t)?;
+                    let resolved =
+                        resolve_existing_path_in_root(workspace_root, working_dir.join(&rel))?;
+                    ensure_within_root(workspace_root, &resolved)?;
+                    args.push(rel.to_string_lossy().into_owned());
+                }
+                vec![PlannedCommandStep {
+                    program: node,
+                    args,
+                    extra_env: vec![("NO_COLOR".to_string(), "1".to_string())],
+                    cleanup_dir: None,
+                }]
+            }
+        }
+        ("nodejs", "run") => {
+            let node_tools = resolve_node_tools(workspace_root, working_dir);
+            let node = node_tools
+                .node
+                .ok_or_else(|| "Node.js (`node`) is not installed on PATH.".to_string())?;
+            let script_rel = if let Some(t) = target {
+                validate_relative_subpath(t)?
+            } else {
+                let fallback = [
+                    "src/index.ts",
+                    "src/main.ts",
+                    "index.ts",
+                    "main.ts",
+                    "src/index.mts",
+                    "src/index.mjs",
+                    "src/index.js",
+                    "index.mjs",
+                    "index.js",
+                    "app.ts",
+                    "app.js",
+                ]
+                .into_iter()
+                .find(|cand| working_dir.join(cand).is_file())
+                .ok_or_else(|| {
+                    "Specify a workspace-relative `.ts` or `.js` entry script to run.".to_string()
+                })?;
+                PathBuf::from(fallback)
+            };
+            let resolved =
+                resolve_existing_path_in_root(workspace_root, working_dir.join(&script_rel))?;
+            ensure_within_root(workspace_root, &resolved)?;
+            if !resolved.is_file() {
+                return Err(format!(
+                    "Node.js entry script does not exist: {}",
+                    script_rel.display()
+                ));
+            }
+            let lower = script_rel.to_string_lossy().to_ascii_lowercase();
+            let (program, mut args) = if (lower.ends_with(".tsx") || lower.ends_with(".jsx"))
+                && node_tools.tsx.is_some()
+            {
+                (
+                    node_tools.tsx.unwrap(),
+                    vec![script_rel.to_string_lossy().into_owned()],
+                )
+            } else {
+                let mut node_args = Vec::new();
+                if (lower.ends_with(".ts") || lower.ends_with(".mts") || lower.ends_with(".cts"))
+                    && node_tools.node_major == Some(22)
+                {
+                    node_args.push("--experimental-strip-types".to_string());
+                }
+                node_args.push(script_rel.to_string_lossy().into_owned());
+                (node, node_args)
+            };
+            args.extend(prog_args);
+            vec![PlannedCommandStep {
+                program,
+                args,
                 extra_env: Vec::new(),
                 cleanup_dir: None,
             }]

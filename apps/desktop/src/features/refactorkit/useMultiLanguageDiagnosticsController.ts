@@ -49,6 +49,18 @@ export function managedLanguageForFile(
   ) {
     return "clojure";
   }
+  if (
+    lower.endsWith(".ts") ||
+    lower.endsWith(".tsx") ||
+    lower.endsWith(".mts") ||
+    lower.endsWith(".cts") ||
+    lower.endsWith(".js") ||
+    lower.endsWith(".jsx") ||
+    lower.endsWith(".mjs") ||
+    lower.endsWith(".cjs")
+  ) {
+    return "typescript";
+  }
   return null;
 }
 
@@ -74,6 +86,8 @@ export function managedLanguageDisplayName(languageId: ManagedRefactorLanguageId
       return "C#";
     case "clojure":
       return "Clojure";
+    case "typescript":
+      return "TypeScript / JS";
   }
 }
 

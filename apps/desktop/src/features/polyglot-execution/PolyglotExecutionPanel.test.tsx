@@ -1,9 +1,10 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type {
-  PolyglotExecutionCapabilities,
-  PolyglotExecutionSnapshot,
-  PolyglotOutputLocation,
+import {
+  preferredPolyglotToolchainForFile,
+  type PolyglotExecutionCapabilities,
+  type PolyglotExecutionSnapshot,
+  type PolyglotOutputLocation,
 } from "@ide/contracts";
 import type { PolyglotExecutionPort } from "@ide/web-core/ports";
 import { PolyglotExecutionPanel } from "./PolyglotExecutionPanel";
@@ -54,6 +55,9 @@ describe("PolyglotExecutionPanel & usePolyglotExecutionController", () => {
       "hello world",
       "single arg",
     ]);
+    expect(preferredPolyglotToolchainForFile("src/index.ts")).toBe("nodejs");
+    expect(preferredPolyglotToolchainForFile("src/worker.mjs")).toBe("nodejs");
+    expect(preferredPolyglotToolchainForFile("tsconfig.json")).toBe("nodejs");
   });
 
   it("discovers toolchains, saves before running, displays output + locations, and supports Stop", async () => {

@@ -51,6 +51,7 @@ describe("WorkspaceProjectCreation polyglot starters", () => {
 
     expect(screen.getByRole("button", { name: "Maven" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Gradle" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Node.js / TypeScript" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Rust (Cargo)" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Python (pytest)" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Go (go.mod)" })).toBeTruthy();
@@ -88,5 +89,67 @@ describe("WorkspaceProjectCreation polyglot starters", () => {
       }),
     );
     expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("scaffolds a Node.js / TypeScript ESM starter project", async () => {
+    const javaScaffold = { createProject: vi.fn() } as unknown as JavaProjectScaffoldPort;
+    const createProject = vi.fn().mockResolvedValue({
+      workspaceId: "ws-1",
+      generation: 2,
+      projectPath: "api-service",
+      entryFile: "api-service/src/index.ts",
+      toolchain: "nodejs",
+      createdFiles: [
+        "api-service/package.json",
+        "api-service/tsconfig.json",
+        "api-service/src/index.ts",
+        "api-service/tests/math.test.ts",
+      ],
+    });
+    const adoptPolyglotProject = vi.fn().mockResolvedValue(undefined);
+    const close = vi.fn();
+
+    render(
+      <WorkspaceProjectCreation
+        workspaceId="ws-1"
+        generation={2}
+        workspaceName="DemoWorkspace"
+        javaScaffold={javaScaffold}
+        polyglotScaffold={{ createProject }}
+        getWorkspaceContext={() => ({
+          workspaceId: "ws-1",
+          generation: 2,
+          isSwitching: false,
+          isMetadataLoading: false,
+        })}
+        adoptJavaProject={vi.fn()}
+        adoptPolyglotProject={adoptPolyglotProject}
+        canStartJava
+        close={close}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Node.js / TypeScript" }));
+    fireEvent.change(screen.getByLabelText("Project folder name"), {
+      target: { value: "api-service" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create Project" }));
+
+    await waitFor(() => {
+      expect(createProject).toHaveBeenCalledWith({
+        workspaceId: "ws-1",
+        generation: 2,
+        language: "nodejs",
+        template: "node-ts-app",
+        projectName: "api-service",
+        languageStandardOrModule: undefined,
+      });
+    });
+    expect(adoptPolyglotProject).toHaveBeenCalledWith(
+      expect.objectContaining({
+        entryFile: "api-service/src/index.ts",
+        toolchain: "nodejs",
+      }),
+    );
   });
 });

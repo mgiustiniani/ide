@@ -4,7 +4,13 @@
 // Build tools and native language runtimes (Cargo, Python/pytest, Go, .NET,
 // CMake/CTest) own compilation, test execution, and application execution.
 
-export type PolyglotToolchainId = "rust" | "python" | "go" | "dotnet" | "cmake";
+export type PolyglotToolchainId =
+  | "rust"
+  | "python"
+  | "go"
+  | "dotnet"
+  | "cmake"
+  | "nodejs";
 export type PolyglotExecutionAction = "build" | "test" | "run";
 export type PolyglotExecutionStatus = "running" | "succeeded" | "failed" | "stopped";
 
@@ -119,6 +125,24 @@ export function preferredPolyglotToolchainForFile(
     lower.endsWith(".mm")
   ) {
     return "cmake";
+  }
+  if (
+    lower.endsWith(".ts") ||
+    lower.endsWith(".tsx") ||
+    lower.endsWith(".mts") ||
+    lower.endsWith(".cts") ||
+    lower.endsWith(".js") ||
+    lower.endsWith(".jsx") ||
+    lower.endsWith(".mjs") ||
+    lower.endsWith(".cjs") ||
+    base === "package.json" ||
+    base === "tsconfig.json" ||
+    base === "jsconfig.json" ||
+    base === "vitest.config.ts" ||
+    base === "vitest.config.mts" ||
+    base === "vitest.config.js"
+  ) {
+    return "nodejs";
   }
   return null;
 }

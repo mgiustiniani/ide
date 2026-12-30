@@ -4,7 +4,13 @@
 
 import type { PolyglotToolchainId } from "./polyglot-execution";
 
-export type PolyglotScaffoldLanguage = "rust" | "python" | "go" | "dotnet" | "cmake";
+export type PolyglotScaffoldLanguage =
+  | "rust"
+  | "python"
+  | "go"
+  | "dotnet"
+  | "cmake"
+  | "nodejs";
 
 export type PolyglotScaffoldTemplate =
   | "rust-binary"
@@ -16,7 +22,9 @@ export type PolyglotScaffoldTemplate =
   | "dotnet-console"
   | "dotnet-classlib"
   | "cmake-cpp"
-  | "cmake-c";
+  | "cmake-c"
+  | "node-ts-app"
+  | "node-js-app";
 
 export interface PolyglotProjectScaffoldRequest {
   readonly workspaceId: string;

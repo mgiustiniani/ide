@@ -288,6 +288,7 @@ pub fn run() {
             commands::refactorkit_daemon::language_commands::query_refactorkit_language_code_actions,
             commands::refactorkit_daemon::language_commands::preview_refactorkit_language_organize_imports,
             commands::refactorkit_daemon::language_commands::preview_refactorkit_language_extract,
+            commands::refactorkit_daemon::language_commands::preview_refactorkit_language_relocate_file,
             commands::refactorkit_daemon::language_commands::query_refactorkit_language_type_definition,
             commands::refactorkit_daemon::language_commands::query_refactorkit_language_implementation,
             commands::refactorkit_daemon::language_commands::query_refactorkit_language_call_hierarchy,

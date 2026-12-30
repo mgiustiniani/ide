@@ -369,6 +369,131 @@ fn build_template_files(
                 ],
             })
         }
+        ("nodejs", "node-ts-app") => {
+            let package_json = format!(
+                "{{\n  \"name\": \"{project_name}\",\n  \"version\": \"0.1.0\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {{\n    \"build\": \"tsc --noEmit\",\n    \"test\": \"node --test\",\n    \"start\": \"node src/index.ts\"\n  }}\n}}\n"
+            );
+            let tsconfig_json = [
+                "{",
+                "  \"compilerOptions\": {",
+                "    \"target\": \"ES2022\",",
+                "    \"module\": \"ESNext\",",
+                "    \"moduleResolution\": \"Bundler\",",
+                "    \"allowImportingTsExtensions\": true,",
+                "    \"strict\": true,",
+                "    \"noEmit\": true,",
+                "    \"skipLibCheck\": true",
+                "  },",
+                "  \"include\": [\"src/**/*.ts\", \"tests/**/*.ts\"]",
+                "}",
+                "",
+            ]
+            .join("\n");
+            let env_dts = [
+                "declare module \"node:test\" {",
+                "  const test: (name: string, fn: () => void | Promise<void>) => void;",
+                "  export default test;",
+                "  export { test };",
+                "}",
+                "declare module \"node:assert/strict\" {",
+                "  export function equal<T>(actual: T, expected: T, message?: string): void;",
+                "  export function ok(value: unknown, message?: string): void;",
+                "}",
+                "",
+            ]
+            .join("\n");
+            let math_ts = [
+                "export function add(left: number, right: number): number {",
+                "  return left + right;",
+                "}",
+                "",
+            ]
+            .join("\n");
+            let index_ts = format!(
+                "import {{ add }} from \"./math.ts\";\n\nconst total = add(20, 22);\nconsole.log(`{project_name}: 20 + 22 = ${{total}}`);\n"
+            );
+            let test_ts = [
+                "import test from \"node:test\";",
+                "import { equal } from \"node:assert/strict\";",
+                "import { add } from \"../src/math.ts\";",
+                "",
+                "test(\"adds two numbers\", () => {",
+                "  equal(add(20, 22), 42);",
+                "});",
+                "",
+            ]
+            .join("\n");
+            Ok(GeneratedTemplate {
+                toolchain: "nodejs",
+                entry_rel: "src/index.ts".to_string(),
+                files: vec![
+                    (
+                        ".gitignore".to_string(),
+                        "node_modules/\ndist/\n".to_string(),
+                    ),
+                    ("package.json".to_string(), package_json),
+                    ("tsconfig.json".to_string(), tsconfig_json),
+                    ("src/env.d.ts".to_string(), env_dts),
+                    ("src/math.ts".to_string(), math_ts),
+                    ("src/index.ts".to_string(), index_ts),
+                    ("tests/math.test.ts".to_string(), test_ts),
+                ],
+            })
+        }
+        ("nodejs", "node-js-app") => {
+            let package_json = format!(
+                "{{\n  \"name\": \"{project_name}\",\n  \"version\": \"0.1.0\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {{\n    \"test\": \"node --test\",\n    \"start\": \"node src/index.mjs\"\n  }}\n}}\n"
+            );
+            let jsconfig_json = [
+                "{",
+                "  \"compilerOptions\": {",
+                "    \"target\": \"ES2022\",",
+                "    \"module\": \"ESNext\",",
+                "    \"moduleResolution\": \"Bundler\",",
+                "    \"checkJs\": false",
+                "  },",
+                "  \"include\": [\"src/**/*.mjs\", \"tests/**/*.mjs\"]",
+                "}",
+                "",
+            ]
+            .join("\n");
+            let math_mjs = [
+                "export function add(left, right) {",
+                "  return left + right;",
+                "}",
+                "",
+            ]
+            .join("\n");
+            let index_mjs = format!(
+                "import {{ add }} from \"./math.mjs\";\n\nconst total = add(20, 22);\nconsole.log(`{project_name}: 20 + 22 = ${{total}}`);\n"
+            );
+            let test_mjs = [
+                "import test from \"node:test\";",
+                "import assert from \"node:assert/strict\";",
+                "import { add } from \"../src/math.mjs\";",
+                "",
+                "test(\"adds two numbers\", () => {",
+                "  assert.equal(add(20, 22), 42);",
+                "});",
+                "",
+            ]
+            .join("\n");
+            Ok(GeneratedTemplate {
+                toolchain: "nodejs",
+                entry_rel: "src/index.mjs".to_string(),
+                files: vec![
+                    (
+                        ".gitignore".to_string(),
+                        "node_modules/\ndist/\n".to_string(),
+                    ),
+                    ("package.json".to_string(), package_json),
+                    ("jsconfig.json".to_string(), jsconfig_json),
+                    ("src/math.mjs".to_string(), math_mjs),
+                    ("src/index.mjs".to_string(), index_mjs),
+                    ("tests/math.test.mjs".to_string(), test_mjs),
+                ],
+            })
+        }
         (other_lang, other_tpl) => Err(format!(
             "Unsupported polyglot scaffold template `{other_tpl}` for `{other_lang}`."
         )),
@@ -472,6 +597,8 @@ mod tests {
             ("dotnet", "dotnet-console", "demo-cs", Some("auto"), "demo-cs/Program.cs"),
             ("cmake", "cmake-cpp", "demo-cpp", Some("20"), "demo-cpp/src/main.cpp"),
             ("cmake", "cmake-c", "demo-c", Some("17"), "demo-c/src/main.c"),
+            ("nodejs", "node-ts-app", "demo-ts", None, "demo-ts/src/index.ts"),
+            ("nodejs", "node-js-app", "demo-js", None, "demo-js/src/index.mjs"),
         ];
 
         for (lang, tpl, name, opt, expected_entry) in cases {

@@ -4,6 +4,7 @@ import { Button, Icon } from "@ide/ui";
 import type { DapDebuggerController } from "./useDapDebuggerController";
 
 const ADAPTER_OPTIONS: ReadonlyArray<{ id: DapAdapterKind; label: string }> = [
+  { id: "nodejs-inspector", label: "Node.js / TypeScript (V8 Inspector DAP)" },
   { id: "native-lldb-gdb", label: "Rust / C / C++ (LLDB / GDB DAP)" },
   { id: "python-debugpy", label: "Python (debugpy)" },
   { id: "go-delve", label: "Go (Delve DAP)" },
@@ -20,6 +21,8 @@ function programPlaceholderFor(adapter: DapAdapterKind): string {
       return ". or cmd/server/main.go";
     case "dotnet-netcoredbg":
       return "bin/Debug/net10.0/MyApp.dll";
+    case "nodejs-inspector":
+      return "src/index.ts or app.mjs";
   }
 }
 
@@ -86,7 +89,7 @@ export function DapDebuggerPanel({
             Polyglot DAP Debugger
           </h2>
           <p className="truncate text-[11px] text-[var(--text-secondary)]">
-            Debug Adapter Protocol · LLDB / GDB · debugpy · Delve · NetCoreDbg
+            Debug Adapter Protocol · Node V8 Inspector · LLDB / GDB · debugpy · Delve · NetCoreDbg
           </p>
         </div>
         <Button

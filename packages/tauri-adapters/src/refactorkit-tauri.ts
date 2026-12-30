@@ -92,6 +92,7 @@ import type {
   LanguageFormatPreviewRequest,
   LanguageOrganizeImportsPreviewRequest,
   LanguageExtractPreviewRequest,
+  LanguageRelocateFilePreviewRequest,
   LanguageRefactoringPreviewResult,
   LanguageRenamePreviewRequest,
   RustFormatPreviewRequest,
@@ -4150,6 +4151,14 @@ export class TauriRefactorKitAdapter implements RefactorKitPort {
     request: LanguageExtractPreviewRequest,
   ): Promise<LanguageRefactoringPreviewResult> {
     return invokeTauri("preview_refactorkit_language_extract", {
+      request,
+    });
+  }
+
+  previewLanguageRelocateFile(
+    request: LanguageRelocateFilePreviewRequest,
+  ): Promise<LanguageRefactoringPreviewResult> {
+    return invokeTauri("preview_refactorkit_language_relocate_file", {
       request,
     });
   }

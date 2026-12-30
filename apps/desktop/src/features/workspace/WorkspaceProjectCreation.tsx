@@ -27,6 +27,7 @@ const POLYGLOT_STARTERS: ReadonlyArray<{
   id: PolyglotScaffoldLanguage;
   label: string;
 }> = [
+  { id: "nodejs", label: "Node.js / TypeScript" },
   { id: "rust", label: "Rust (Cargo)" },
   { id: "python", label: "Python (pytest)" },
   { id: "go", label: "Go (go.mod)" },

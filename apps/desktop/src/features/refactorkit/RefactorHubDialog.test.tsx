@@ -68,6 +68,8 @@ describe("detectRefactorHubLanguage", () => {
     expect(detectRefactorHubLanguage("include/impl.ipp")).toBe("c");
     expect(detectRefactorHubLanguage("legacy/main.C")).toBe("c");
     expect(detectRefactorHubLanguage("src/index.tsx")).toBe("typescript");
+    expect(detectRefactorHubLanguage("src/worker.mts")).toBe("typescript");
+    expect(detectRefactorHubLanguage("src/legacy.cts")).toBe("typescript");
     expect(detectRefactorHubLanguage("src/app.py")).toBe("python");
     expect(detectRefactorHubLanguage("stubs/api.pyi")).toBe("python");
     expect(detectRefactorHubLanguage("src/lib.rs")).toBe("rust");
@@ -864,5 +866,157 @@ describe("RefactorHubDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Undo / Rollback" }));
     await screen.findByText(/Rolled back transaction tx-groovy-1/);
     expect(onRollbackTransaction).toHaveBeenCalledWith("tx-groovy-1");
+  });
+
+  it("supports managed TypeScript / JavaScript Rename, Organize Imports, Extract, and File Relocation with WAL Apply and Rollback", async () => {
+    const onPreviewOrganizeImports = vi.fn().mockResolvedValue({
+      planId: "ts-org-1",
+      operation: "organizeImports",
+      status: "PREVIEW",
+      summary: "Organize imports (RemoveUnused) in src/math.ts",
+      riskLevel: "LOW",
+      evidence: "COMPILER_PROVEN",
+      affectedFiles: ["src/math.ts"],
+      renderedDiff: "-import { UNUSED } from './constants';\n",
+      diffTruncated: false,
+      warnings: [],
+    });
+    const onPreviewRename = vi.fn().mockResolvedValue({
+      planId: "ts-ren-1",
+      operation: "renameSymbol",
+      status: "PREVIEW",
+      summary: "Rename 'computeTotal' to 'calculateGrandTotal' across 2 file(s)",
+      riskLevel: "LOW",
+      evidence: "COMPILER_PROVEN",
+      affectedFiles: ["src/math.ts", "src/app.ts"],
+      renderedDiff: "+export function calculateGrandTotal",
+      diffTruncated: false,
+      warnings: [],
+    });
+    const onPreviewExtract = vi.fn().mockResolvedValue({
+      planId: "ts-ext-1",
+      operation: "extractVariable",
+      status: "PREVIEW",
+      summary: "Extract to constant in enclosing scope ('doubledSeed') in src/math.ts",
+      riskLevel: "MEDIUM",
+      evidence: "COMPILER_PROVEN",
+      affectedFiles: ["src/math.ts"],
+      renderedDiff: "+  const doubledSeed = seed * 2;\n",
+      diffTruncated: false,
+      warnings: [],
+    });
+    const onPreviewRelocateFile = vi.fn().mockResolvedValue({
+      planId: "ts-reloc-1",
+      operation: "sourceFileRelocation",
+      status: "PREVIEW",
+      summary: "Relocate src/math.ts to src/core/math.ts and rewrite 2 module import/export file(s)",
+      riskLevel: "LOW",
+      evidence: "COMPILER_PROVEN",
+      affectedFiles: ["src/app.ts", "src/core/math.ts", "src/math.ts"],
+      renderedDiff: "-import { computeTotal } from \"./math\";\n+import { computeTotal } from \"./core/math\";\n",
+      diffTruncated: false,
+      warnings: [],
+    });
+    const onApplyPlan = vi.fn().mockResolvedValue({
+      status: "applied",
+      transactionId: "tx-ts-reloc-1",
+      affectedFiles: ["src/app.ts", "src/core/math.ts"],
+      changedFiles: [
+        { change: "edit", path: "src/app.ts", primary: false },
+        { change: "move", path: "src/core/math.ts", previousPath: "src/math.ts", primary: true },
+      ],
+    });
+    const onRollbackTransaction = vi.fn().mockResolvedValue({
+      status: "rolledBack",
+      transactionId: "tx-ts-reloc-1",
+      changedFiles: [
+        { change: "edit", path: "src/app.ts", primary: false },
+        { change: "move", path: "src/math.ts", previousPath: "src/core/math.ts", primary: true },
+      ],
+    });
+
+    render(
+      <RefactorHubDialog
+        {...makeProps({
+          activeFilePath: "src/math.ts",
+          activeLanguage: "typescript",
+          typescript: {
+            onOpenSymbolSearch: vi.fn(),
+            canCheckDiagnostics: true,
+            onCheckDiagnostics: vi.fn(),
+            managed: {
+              fileIsTypeScriptOrJs: true,
+              fileDirty: false,
+              cursorLine: 12,
+              cursorColumn: 17,
+              selectionRange: {
+                startLine: 3,
+                startCharacter: 28,
+                endLine: 3,
+                endCharacter: 36,
+              },
+              onInspectCapabilities: vi.fn().mockResolvedValue({
+                available: true,
+                operations: ["typescript.rename.preview", "typescript.relocate.preview"],
+                toolchains: { node: "26.15.1", typescript: "5.9.3" },
+              }),
+              onPreviewOrganizeImports,
+              onPreviewRename,
+              onPreviewExtract,
+              onPreviewRelocateFile,
+              onApplyPlan,
+              onRollbackTransaction,
+            },
+          },
+        })}
+      />,
+    );
+
+    await screen.findAllByText(/Node 26\.15\.1/);
+
+    // 1. Organize Imports with RemoveUnused
+    fireEvent.change(screen.getByLabelText("Organize mode:"), {
+      target: { value: "RemoveUnused" },
+    });
+    const orgRow = screen.getByText("Organize TypeScript / JS Imports (WAL Preview)").closest("li");
+    fireEvent.click(orgRow!.querySelector("button")!);
+    await screen.findByText(/Organize imports \(RemoveUnused\) in src\/math\.ts/);
+    expect(onPreviewOrganizeImports).toHaveBeenCalledWith("RemoveUnused");
+
+    // 2. Rename Symbol
+    fireEvent.change(screen.getByLabelText("New TS/JS symbol name:"), {
+      target: { value: "calculateGrandTotal" },
+    });
+    const renameRow = screen
+      .getByText("Rename TypeScript / JS Symbol (Compiler API)")
+      .closest("li");
+    fireEvent.click(renameRow!.querySelector("button")!);
+    await screen.findByText(/Rename 'computeTotal' to 'calculateGrandTotal'/);
+    expect(onPreviewRename).toHaveBeenCalledWith("calculateGrandTotal");
+
+    // 3. Extract Variable
+    fireEvent.change(screen.getByLabelText("Extracted TypeScript symbol name"), {
+      target: { value: "doubledSeed" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Preview Extract" }));
+    await screen.findByText(/Extract to constant in enclosing scope \('doubledSeed'\)/);
+    expect(onPreviewExtract).toHaveBeenCalledWith("variable", "doubledSeed");
+
+    // 4. Relocate / Move Source File + WAL Apply + Undo / Rollback
+    fireEvent.change(screen.getByLabelText("Target path:"), {
+      target: { value: "src/core/math.ts" },
+    });
+    const relocRow = screen.getByText("Relocate / Move Source File (WAL Preview)").closest("li");
+    fireEvent.click(relocRow!.querySelector("button")!);
+    await screen.findByText(/Relocate src\/math\.ts to src\/core\/math\.ts/);
+    expect(onPreviewRelocateFile).toHaveBeenCalledWith("src/core/math.ts");
+
+    fireEvent.click(screen.getByRole("button", { name: "Apply TypeScript / JS Plan" }));
+    await screen.findByText(/Applied \(applied\)/);
+    expect(onApplyPlan).toHaveBeenCalledWith("ts-reloc-1");
+
+    fireEvent.click(screen.getByRole("button", { name: "Undo / Rollback" }));
+    await screen.findByText(/Rolled back transaction tx-ts-reloc-1/);
+    expect(onRollbackTransaction).toHaveBeenCalledWith("tx-ts-reloc-1");
   });
 });

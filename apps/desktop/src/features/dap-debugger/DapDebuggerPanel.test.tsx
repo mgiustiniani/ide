@@ -1,8 +1,9 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type {
-  DapDebuggerCapabilities,
-  DapSessionSnapshot,
+import {
+  preferredDapAdapterForFile,
+  type DapDebuggerCapabilities,
+  type DapSessionSnapshot,
 } from "@ide/contracts";
 import type { DapDebuggerPort } from "@ide/web-core/ports";
 import { DapDebuggerPanel } from "./DapDebuggerPanel";
@@ -41,6 +42,12 @@ function Harness({
 }
 
 describe("DapDebuggerPanel & useDapDebuggerController", () => {
+  it("selects nodejs-inspector automatically for TypeScript and JavaScript files", () => {
+    expect(preferredDapAdapterForFile("src/index.ts")).toBe("nodejs-inspector");
+    expect(preferredDapAdapterForFile("src/app.tsx")).toBe("nodejs-inspector");
+    expect(preferredDapAdapterForFile("src/worker.mjs")).toBe("nodejs-inspector");
+  });
+
   it("toggles breakpoints, launches DAP session, reveals suspended frame, inspects locals, evaluates, and steps", async () => {
     const caps: DapDebuggerCapabilities = {
       workspaceId: "ws-1",

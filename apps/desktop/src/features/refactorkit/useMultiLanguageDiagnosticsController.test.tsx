@@ -20,12 +20,16 @@ describe("useMultiLanguageDiagnosticsController", () => {
     expect(managedLanguageForFile("src/Helper.groovy")).toBe("groovy");
     expect(managedLanguageForFile("src/Program.cs")).toBe("csharp");
     expect(managedLanguageForFile("src/core.cljc")).toBe("clojure");
+    expect(managedLanguageForFile("src/app.tsx")).toBe("typescript");
+    expect(managedLanguageForFile("src/worker.mjs")).toBe("typescript");
     expect(managedLanguageForFile("src/Main.java")).toBeNull();
 
     expect(supportsManagedFormat("python")).toBe(true);
     expect(supportsManagedFormat("go")).toBe(true);
     expect(supportsManagedFormat("scala")).toBe(false);
-    expect(supportsManagedRename("groovy")).toBe(false);
+    expect(supportsManagedFormat("typescript")).toBe(false);
+    expect(supportsManagedRename("groovy")).toBe(true);
+    expect(supportsManagedRename("typescript")).toBe(true);
     expect(supportsManagedRename("csharp")).toBe(true);
   });
 

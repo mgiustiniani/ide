@@ -30,6 +30,20 @@ fn csharp_roslyn_re() -> &'static Regex {
     })
 }
 
+fn tsc_pretty_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"^\s*([^\r\n:]+):(\d+):(\d+)\s+-\s+(error|warning)\s+(TS\d+:\s*.*)$").unwrap()
+    })
+}
+
+fn v8_stack_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"^\s*at\s+(?:([^\r\n(]+)\s+\()?([^\r\n():]+):(\d+):(\d+)\)?$").unwrap()
+    })
+}
+
 fn python_trace_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| Regex::new(r#"^\s*File "([^"]+)", line (\d+)(?:, in (.*))?$"#).unwrap())
@@ -144,6 +158,50 @@ pub fn extract_output_locations(
                         column,
                         severity: sev,
                         message: caps[5].trim().chars().take(220).collect(),
+                    });
+                }
+            }
+            continue;
+        }
+
+        if let Some(caps) = tsc_pretty_re().captures(raw_line) {
+            if let Some(file) = normalize_workspace_file(&caps[1], working_dir, workspace_root) {
+                let line = caps[2].parse::<u32>().unwrap_or(1).max(1);
+                let column = caps[3].parse::<u32>().unwrap_or(1).max(1);
+                if seen.insert((file.clone(), line, column)) {
+                    let sev = if &caps[4] == "warning" {
+                        "warning"
+                    } else {
+                        "error"
+                    };
+                    results.push(PolyglotOutputLocation {
+                        file,
+                        line,
+                        column,
+                        severity: sev,
+                        message: caps[5].trim().chars().take(220).collect(),
+                    });
+                }
+            }
+            continue;
+        }
+
+        if let Some(caps) = v8_stack_re().captures(raw_line) {
+            let raw_path = caps[2].strip_prefix("file://").unwrap_or(&caps[2]);
+            if let Some(file) = normalize_workspace_file(raw_path, working_dir, workspace_root) {
+                let line = caps[3].parse::<u32>().unwrap_or(1).max(1);
+                let column = caps[4].parse::<u32>().unwrap_or(1).max(1);
+                if seen.insert((file.clone(), line, column)) {
+                    let fn_label = caps
+                        .get(1)
+                        .map(|m| format!("at {}", m.as_str().trim()))
+                        .unwrap_or_else(|| "V8 stack frame".to_string());
+                    results.push(PolyglotOutputLocation {
+                        file,
+                        line,
+                        column,
+                        severity: "error",
+                        message: fn_label.chars().take(220).collect(),
                     });
                 }
             }
