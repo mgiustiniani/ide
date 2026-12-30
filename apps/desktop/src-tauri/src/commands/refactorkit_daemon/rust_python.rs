@@ -19,6 +19,9 @@ use super::transport::{session_call_detailed, SessionCallError, SessionCallError
 
 const LANGUAGE_OP_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_IDENTIFIER_LEN: usize = 128;
+const MAX_OVERLAY_FILES: usize = 16;
+const MAX_OVERLAY_FILE_BYTES: usize = 2 * 1024 * 1024;
+const MAX_TOTAL_OVERLAY_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Clone)]
 struct LanguagePlanGuard {
@@ -82,6 +85,13 @@ pub struct LanguageRenamePreviewRequest {
     pub standard: Option<String>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LanguageUnsavedOverlayInput {
+    pub file: String,
+    pub content: String,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LanguageNavigationRequest {
@@ -93,6 +103,10 @@ pub struct LanguageNavigationRequest {
     pub standard: Option<String>,
     #[serde(default)]
     pub include_declaration: Option<bool>,
+    #[serde(default)]
+    pub unsaved_content: Option<String>,
+    #[serde(default)]
+    pub unsaved_overlays: Option<Vec<LanguageUnsavedOverlayInput>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -102,6 +116,10 @@ pub struct LanguageDocumentSymbolsRequest {
     pub file: String,
     #[serde(default)]
     pub standard: Option<String>,
+    #[serde(default)]
+    pub unsaved_content: Option<String>,
+    #[serde(default)]
+    pub unsaved_overlays: Option<Vec<LanguageUnsavedOverlayInput>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -111,6 +129,94 @@ pub struct LanguageWorkspaceSymbolsRequest {
     pub query: String,
     #[serde(default)]
     pub standard: Option<String>,
+    #[serde(default)]
+    pub unsaved_overlays: Option<Vec<LanguageUnsavedOverlayInput>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LanguageHoverRequest {
+    pub language_id: String,
+    pub file: String,
+    pub line: u32,
+    pub character: u32,
+    #[serde(default)]
+    pub standard: Option<String>,
+    #[serde(default)]
+    pub unsaved_content: Option<String>,
+    #[serde(default)]
+    pub unsaved_overlays: Option<Vec<LanguageUnsavedOverlayInput>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LanguageCompletionRequest {
+    pub language_id: String,
+    pub file: String,
+    pub line: u32,
+    pub character: u32,
+    #[serde(default)]
+    pub trigger_character: Option<String>,
+    #[serde(default)]
+    pub standard: Option<String>,
+    #[serde(default)]
+    pub unsaved_content: Option<String>,
+    #[serde(default)]
+    pub unsaved_overlays: Option<Vec<LanguageUnsavedOverlayInput>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LanguageSignatureHelpRequest {
+    pub language_id: String,
+    pub file: String,
+    pub line: u32,
+    pub character: u32,
+    #[serde(default)]
+    pub trigger_character: Option<String>,
+    #[serde(default)]
+    pub standard: Option<String>,
+    #[serde(default)]
+    pub unsaved_content: Option<String>,
+    #[serde(default)]
+    pub unsaved_overlays: Option<Vec<LanguageUnsavedOverlayInput>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LanguageDiagnosticContextInput {
+    pub message: String,
+    #[serde(default)]
+    pub severity: Option<Value>,
+    #[serde(default)]
+    pub code: Option<String>,
+    pub start_line: u32,
+    pub start_character: u32,
+    #[serde(default)]
+    pub end_line: Option<u32>,
+    #[serde(default)]
+    pub end_character: Option<u32>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LanguageCodeActionsRequest {
+    pub language_id: String,
+    pub file: String,
+    pub start_line: u32,
+    pub start_character: u32,
+    #[serde(default)]
+    pub end_line: Option<u32>,
+    #[serde(default)]
+    pub end_character: Option<u32>,
+    #[serde(default)]
+    pub diagnostics: Option<Vec<LanguageDiagnosticContextInput>>,
+    #[serde(default)]
+    pub standard: Option<String>,
+    #[serde(default)]
+    pub unsaved_content: Option<String>,
+    #[serde(default)]
+    pub unsaved_overlays: Option<Vec<LanguageUnsavedOverlayInput>>,
 }
 
 fn validate_c_cpp_standard(standard: &str) -> Result<String, String> {
@@ -578,6 +684,146 @@ fn sanitize_navigation_locations(raw_locations: Option<&Value>, root: &std::path
     Value::Array(sanitized)
 }
 
+fn insert_validated_overlays(
+    params: &mut Value,
+    root: &std::path::Path,
+    unsaved_content: Option<String>,
+    unsaved_overlays: Option<Vec<LanguageUnsavedOverlayInput>>,
+) -> Result<(), String> {
+    let mut total_bytes: usize = 0;
+    let mut file_count: usize = 0;
+
+    if let Some(content) = unsaved_content {
+        let len = content.len();
+        if len > MAX_OVERLAY_FILE_BYTES {
+            return Err("Unsaved editor buffer exceeds the 2 MiB overlay limit.".to_string());
+        }
+        total_bytes += len;
+        file_count += 1;
+        params["unsavedContent"] = Value::String(content);
+    }
+
+    if let Some(overlays) = unsaved_overlays {
+        let mut sanitized = Vec::with_capacity(overlays.len());
+        for entry in overlays {
+            file_count += 1;
+            if file_count > MAX_OVERLAY_FILES {
+                return Err(format!(
+                    "Too many unsaved overlays (maximum {MAX_OVERLAY_FILES} files)."
+                ));
+            }
+            let len = entry.content.len();
+            if len > MAX_OVERLAY_FILE_BYTES || total_bytes.saturating_add(len) > MAX_TOTAL_OVERLAY_BYTES {
+                return Err("Unsaved editor overlays exceed the 4 MiB memory budget.".to_string());
+            }
+            let safe_file = safe_path(&entry.file, root)?;
+            total_bytes += len;
+            sanitized.push(json!({
+                "file": safe_file,
+                "content": entry.content,
+            }));
+        }
+        if !sanitized.is_empty() {
+            params["unsavedOverlays"] = Value::Array(sanitized);
+        }
+    }
+
+    Ok(())
+}
+
+fn sanitize_code_actions(raw_actions: Option<&Value>, root: &std::path::Path) -> Value {
+    let Some(actions) = raw_actions.and_then(Value::as_array) else {
+        return json!([]);
+    };
+    let mut out = Vec::with_capacity(actions.len());
+    for act in actions.iter().take(64) {
+        let Some(title) = act.get("title").and_then(Value::as_str).map(str::trim) else {
+            continue;
+        };
+        if title.is_empty() {
+            continue;
+        }
+        let Some(raw_file_edits) = act.get("edits").and_then(Value::as_array) else {
+            continue;
+        };
+        let mut valid_action = true;
+        let mut sanitized_files = Vec::with_capacity(raw_file_edits.len());
+        for fe in raw_file_edits.iter().take(32) {
+            let Some(raw_file) = fe.get("file").and_then(Value::as_str) else {
+                valid_action = false;
+                break;
+            };
+            let Ok(safe_file) = safe_path(raw_file, root) else {
+                valid_action = false;
+                break;
+            };
+            let Some(raw_text_edits) = fe.get("textEdits").and_then(Value::as_array) else {
+                valid_action = false;
+                break;
+            };
+            let mut sanitized_edits = Vec::with_capacity(raw_text_edits.len());
+            for te in raw_text_edits.iter().take(512) {
+                let Some(start_line) = te.get("startLine").and_then(Value::as_u64) else {
+                    valid_action = false;
+                    break;
+                };
+                let Some(start_char) = te.get("startCharacter").and_then(Value::as_u64) else {
+                    valid_action = false;
+                    break;
+                };
+                let end_line = te.get("endLine").and_then(Value::as_u64).unwrap_or(start_line);
+                let end_char = te
+                    .get("endCharacter")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(start_char);
+                let Some(new_text) = te.get("newText").and_then(Value::as_str) else {
+                    valid_action = false;
+                    break;
+                };
+                if new_text.len() > 512 * 1024 {
+                    valid_action = false;
+                    break;
+                }
+                sanitized_edits.push(json!({
+                    "startLine": start_line,
+                    "startCharacter": start_char,
+                    "endLine": end_line,
+                    "endCharacter": end_char,
+                    "newText": new_text,
+                }));
+            }
+            if !valid_action {
+                break;
+            }
+            if !sanitized_edits.is_empty() {
+                sanitized_files.push(json!({
+                    "file": safe_file,
+                    "textEdits": sanitized_edits,
+                }));
+            }
+        }
+        if !valid_action || sanitized_files.is_empty() {
+            continue;
+        }
+        let kind = act
+            .get("kind")
+            .and_then(Value::as_str)
+            .map(|k| Value::String(k.chars().take(120).collect()))
+            .unwrap_or(Value::Null);
+        let is_preferred = act
+            .get("isPreferred")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        out.push(json!({
+            "title": title.chars().take(240).collect::<String>(),
+            "kind": kind,
+            "isPreferred": is_preferred,
+            "edits": sanitized_files,
+        }));
+    }
+    Value::Array(out)
+}
+
 fn query_language_navigation(
     method: &str,
     request: LanguageNavigationRequest,
@@ -600,6 +846,12 @@ fn query_language_navigation(
             params["standard"] = Value::String(validate_c_cpp_standard(&raw_std)?);
         }
     }
+    insert_validated_overlays(
+        &mut params,
+        &root,
+        request.unsaved_content,
+        request.unsaved_overlays,
+    )?;
     let (_, _, raw) = call_daemon_json(state, method, params, LANGUAGE_OP_TIMEOUT)?;
     Ok(json!({
         "languageId": raw.get("languageId").and_then(Value::as_str).unwrap_or(language_id),
@@ -683,6 +935,12 @@ pub fn query_language_document_symbols(
             params["standard"] = Value::String(validate_c_cpp_standard(&raw_std)?);
         }
     }
+    insert_validated_overlays(
+        &mut params,
+        &root,
+        request.unsaved_content,
+        request.unsaved_overlays,
+    )?;
     let (_, _, raw) =
         call_daemon_json(state, "language.documentSymbols", params, LANGUAGE_OP_TIMEOUT)?;
     Ok(json!({
@@ -712,12 +970,190 @@ pub fn query_language_workspace_symbols(
             params["standard"] = Value::String(validate_c_cpp_standard(&raw_std)?);
         }
     }
+    insert_validated_overlays(&mut params, &root, None, request.unsaved_overlays)?;
     let (_, _, raw) =
         call_daemon_json(state, "language.workspaceSymbols", params, LANGUAGE_OP_TIMEOUT)?;
     Ok(json!({
         "languageId": raw.get("languageId").and_then(Value::as_str).unwrap_or(language_id),
         "provider": raw.get("provider").and_then(Value::as_str).unwrap_or("lsp"),
         "symbols": sanitize_workspace_symbols(raw.get("symbols"), &root),
+    }))
+}
+
+pub fn query_language_hover(
+    request: LanguageHoverRequest,
+    state: &RefactorKitDaemonState,
+) -> Result<Value, String> {
+    let language_id = validate_navigation_language(&request.language_id)?;
+    let root = canonical_workspace()?;
+    let safe_file = safe_path(&request.file, &root)?;
+    let mut params = json!({
+        "languageId": language_id,
+        "file": safe_file,
+        "line": request.line,
+        "character": request.character,
+    });
+    if matches!(language_id, "cpp" | "objc") {
+        if let Some(raw_std) = request.standard.filter(|s| !s.trim().is_empty()) {
+            params["standard"] = Value::String(validate_c_cpp_standard(&raw_std)?);
+        }
+    }
+    insert_validated_overlays(
+        &mut params,
+        &root,
+        request.unsaved_content,
+        request.unsaved_overlays,
+    )?;
+    let (_, _, raw) = call_daemon_json(state, "language.hover", params, LANGUAGE_OP_TIMEOUT)?;
+    Ok(json!({
+        "languageId": raw.get("languageId").and_then(Value::as_str).unwrap_or(language_id),
+        "provider": raw.get("provider").and_then(Value::as_str).unwrap_or("lsp"),
+        "hover": raw.get("hover").cloned().unwrap_or(Value::Null),
+    }))
+}
+
+pub fn query_language_completion(
+    request: LanguageCompletionRequest,
+    state: &RefactorKitDaemonState,
+) -> Result<Value, String> {
+    let language_id = validate_navigation_language(&request.language_id)?;
+    let root = canonical_workspace()?;
+    let safe_file = safe_path(&request.file, &root)?;
+    let mut params = json!({
+        "languageId": language_id,
+        "file": safe_file,
+        "line": request.line,
+        "character": request.character,
+    });
+    if let Some(ch) = request
+        .trigger_character
+        .and_then(|s| s.chars().next())
+        .map(|c| c.to_string())
+    {
+        params["triggerCharacter"] = Value::String(ch);
+    }
+    if matches!(language_id, "cpp" | "objc") {
+        if let Some(raw_std) = request.standard.filter(|s| !s.trim().is_empty()) {
+            params["standard"] = Value::String(validate_c_cpp_standard(&raw_std)?);
+        }
+    }
+    insert_validated_overlays(
+        &mut params,
+        &root,
+        request.unsaved_content,
+        request.unsaved_overlays,
+    )?;
+    let (_, _, raw) =
+        call_daemon_json(state, "language.completion", params, LANGUAGE_OP_TIMEOUT)?;
+    Ok(json!({
+        "languageId": raw.get("languageId").and_then(Value::as_str).unwrap_or(language_id),
+        "provider": raw.get("provider").and_then(Value::as_str).unwrap_or("lsp"),
+        "isIncomplete": raw.get("isIncomplete").and_then(Value::as_bool).unwrap_or(false),
+        "items": raw.get("items").cloned().unwrap_or_else(|| json!([])),
+    }))
+}
+
+pub fn query_language_signature_help(
+    request: LanguageSignatureHelpRequest,
+    state: &RefactorKitDaemonState,
+) -> Result<Value, String> {
+    let language_id = validate_navigation_language(&request.language_id)?;
+    let root = canonical_workspace()?;
+    let safe_file = safe_path(&request.file, &root)?;
+    let mut params = json!({
+        "languageId": language_id,
+        "file": safe_file,
+        "line": request.line,
+        "character": request.character,
+    });
+    if let Some(ch) = request
+        .trigger_character
+        .and_then(|s| s.chars().next())
+        .map(|c| c.to_string())
+    {
+        params["triggerCharacter"] = Value::String(ch);
+    }
+    if matches!(language_id, "cpp" | "objc") {
+        if let Some(raw_std) = request.standard.filter(|s| !s.trim().is_empty()) {
+            params["standard"] = Value::String(validate_c_cpp_standard(&raw_std)?);
+        }
+    }
+    insert_validated_overlays(
+        &mut params,
+        &root,
+        request.unsaved_content,
+        request.unsaved_overlays,
+    )?;
+    let (_, _, raw) =
+        call_daemon_json(state, "language.signatureHelp", params, LANGUAGE_OP_TIMEOUT)?;
+    Ok(json!({
+        "languageId": raw.get("languageId").and_then(Value::as_str).unwrap_or(language_id),
+        "provider": raw.get("provider").and_then(Value::as_str).unwrap_or("lsp"),
+        "signatureHelp": raw.get("signatureHelp").cloned().unwrap_or(Value::Null),
+    }))
+}
+
+pub fn query_language_code_actions(
+    request: LanguageCodeActionsRequest,
+    state: &RefactorKitDaemonState,
+) -> Result<Value, String> {
+    let language_id = validate_navigation_language(&request.language_id)?;
+    let root = canonical_workspace()?;
+    let safe_file = safe_path(&request.file, &root)?;
+    let end_line = request.end_line.unwrap_or(request.start_line).max(request.start_line);
+    let end_character = match request.end_character {
+        Some(ec) if end_line == request.start_line && ec < request.start_character => {
+            request.start_character
+        }
+        Some(ec) => ec,
+        None => request.start_character,
+    };
+    let mut params = json!({
+        "languageId": language_id,
+        "file": safe_file,
+        "startLine": request.start_line,
+        "startCharacter": request.start_character,
+        "endLine": end_line,
+        "endCharacter": end_character,
+    });
+    if let Some(diags) = request.diagnostics {
+        let serialized: Vec<Value> = diags
+            .into_iter()
+            .take(32)
+            .filter(|d| !d.message.trim().is_empty())
+            .map(|d| {
+                json!({
+                    "message": d.message.chars().take(1024).collect::<String>(),
+                    "severity": d.severity.unwrap_or(Value::Null),
+                    "code": d.code,
+                    "startLine": d.start_line,
+                    "startCharacter": d.start_character,
+                    "endLine": d.end_line.unwrap_or(d.start_line),
+                    "endCharacter": d.end_character.unwrap_or(d.start_character),
+                })
+            })
+            .collect();
+        if !serialized.is_empty() {
+            params["diagnostics"] = Value::Array(serialized);
+        }
+    }
+    if matches!(language_id, "cpp" | "objc") {
+        if let Some(raw_std) = request.standard.filter(|s| !s.trim().is_empty()) {
+            params["standard"] = Value::String(validate_c_cpp_standard(&raw_std)?);
+        }
+    }
+    insert_validated_overlays(
+        &mut params,
+        &root,
+        request.unsaved_content,
+        request.unsaved_overlays,
+    )?;
+    let (_, _, raw) =
+        call_daemon_json(state, "language.codeActions", params, LANGUAGE_OP_TIMEOUT)?;
+    Ok(json!({
+        "languageId": raw.get("languageId").and_then(Value::as_str).unwrap_or(language_id),
+        "provider": raw.get("provider").and_then(Value::as_str).unwrap_or("lsp"),
+        "actions": sanitize_code_actions(raw.get("actions"), &root),
     }))
 }
 
@@ -748,8 +1184,10 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        sanitize_navigation_locations, sanitize_workspace_symbols, validate_c_cpp_standard,
-        validate_identifier, validate_identifier_for_language, validate_navigation_language,
+        insert_validated_overlays, sanitize_code_actions, sanitize_navigation_locations,
+        sanitize_workspace_symbols, validate_c_cpp_standard, validate_identifier,
+        validate_identifier_for_language, validate_navigation_language,
+        LanguageUnsavedOverlayInput,
     };
 
     #[test]
@@ -811,6 +1249,69 @@ mod tests {
         let sym_arr = sanitized_syms.as_array().unwrap();
         assert_eq!(sym_arr.len(), 1);
         assert_eq!(sym_arr[0]["name"], "ComputeSum");
+
+        let mut overlay_params = json!({});
+        insert_validated_overlays(
+            &mut overlay_params,
+            &canonical,
+            Some("package main\nfunc Draft() {}\n".to_string()),
+            Some(vec![LanguageUnsavedOverlayInput {
+                file: "helper.go".to_string(),
+                content: "package main\n".to_string(),
+            }]),
+        )
+        .unwrap();
+        assert_eq!(
+            overlay_params["unsavedOverlays"][0]["file"],
+            "helper.go"
+        );
+
+        let mut escaping_params = json!({});
+        assert!(insert_validated_overlays(
+            &mut escaping_params,
+            &canonical,
+            None,
+            Some(vec![LanguageUnsavedOverlayInput {
+                file: "../outside.go".to_string(),
+                content: "package evil\n".to_string(),
+            }]),
+        )
+        .is_err());
+
+        let raw_actions = json!([
+            {
+                "title": "Organize imports",
+                "kind": "source.organizeImports",
+                "isPreferred": true,
+                "edits": [
+                    {
+                        "file": "main.go",
+                        "textEdits": [
+                            { "startLine": 0, "startCharacter": 0, "endLine": 0, "endCharacter": 0, "newText": "import \"fmt\"\n" }
+                        ]
+                    }
+                ]
+            },
+            {
+                "title": "Escaping action",
+                "kind": "quickfix",
+                "isPreferred": false,
+                "edits": [
+                    {
+                        "file": "../outside.go",
+                        "textEdits": [
+                            { "startLine": 0, "startCharacter": 0, "endLine": 0, "endCharacter": 0, "newText": "bad" }
+                        ]
+                    }
+                ]
+            }
+        ]);
+        let sanitized_actions = sanitize_code_actions(Some(&raw_actions), &canonical);
+        let actions_arr = sanitized_actions.as_array().unwrap();
+        assert_eq!(actions_arr.len(), 1);
+        assert_eq!(actions_arr[0]["title"], "Organize imports");
+        assert_eq!(actions_arr[0]["edits"][0]["file"], "main.go");
+
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

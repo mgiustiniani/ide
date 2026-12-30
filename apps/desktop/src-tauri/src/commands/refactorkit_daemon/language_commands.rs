@@ -247,3 +247,59 @@ pub async fn query_refactorkit_language_workspace_symbols<R: tauri::Runtime>(
     })
     .await
 }
+
+#[tauri::command]
+pub async fn query_refactorkit_language_hover<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    request: rust_python::LanguageHoverRequest,
+) -> Result<Value, String> {
+    crate::commands::blocking::run(move || {
+        rust_python::query_language_hover(
+            request,
+            &app.state::<RefactorKitDaemonState>(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn query_refactorkit_language_completion<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    request: rust_python::LanguageCompletionRequest,
+) -> Result<Value, String> {
+    crate::commands::blocking::run(move || {
+        rust_python::query_language_completion(
+            request,
+            &app.state::<RefactorKitDaemonState>(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn query_refactorkit_language_signature_help<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    request: rust_python::LanguageSignatureHelpRequest,
+) -> Result<Value, String> {
+    crate::commands::blocking::run(move || {
+        rust_python::query_language_signature_help(
+            request,
+            &app.state::<RefactorKitDaemonState>(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn query_refactorkit_language_code_actions<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    request: rust_python::LanguageCodeActionsRequest,
+) -> Result<Value, String> {
+    crate::commands::blocking::run(move || {
+        rust_python::query_language_code_actions(
+            request,
+            &app.state::<RefactorKitDaemonState>(),
+        )
+    })
+    .await
+}

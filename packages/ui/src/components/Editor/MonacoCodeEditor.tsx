@@ -38,6 +38,7 @@ import {
 } from "./kotlinReviewActions";
 import { registerEditorModelActions } from "./editorModelActions";
 import { registerKotlinDraftProviders } from "./kotlinDraftAssist";
+import { registerManagedLanguageAssistProviders } from "./managedLanguageAssist";
 import { registerJavaDefinitionAction } from "./javaDefinitionAction";
 import { registerEditorCursorActions } from "./editorCursorActions";
 import { registerJavaSemanticProviders, registerJavaOnTypeFormattingProvider } from "./javaSemantics";
@@ -87,6 +88,7 @@ type MonacoCodeEditorProps = Pick<
   | "onReviewKotlinInlineVariable"
   | "onReviewKotlinInlineMethod"
   | "kotlinDraftAssist"
+  | "managedLanguageAssist"
   | "kotlinDraftAssistRevision"
   | "kotlinDraftFormatting"
   | "kotlinDraftSelectionFormatting"
@@ -403,6 +405,7 @@ export function MonacoCodeEditor({
   onReviewKotlinInlineVariable,
   onReviewKotlinInlineMethod,
   kotlinDraftAssist,
+  managedLanguageAssist,
   kotlinDraftAssistRevision,
   kotlinDraftFormatting,
   kotlinDraftSelectionFormatting,
@@ -442,6 +445,12 @@ export function MonacoCodeEditor({
   const semanticsRef = useRef<JavaEditorSemantics | undefined>(javaSemantics);
   const kotlinDraftAssistRef = useRef(kotlinDraftAssist);
   kotlinDraftAssistRef.current = kotlinDraftAssist;
+  const managedLanguageAssistRef = useRef(managedLanguageAssist);
+  managedLanguageAssistRef.current = managedLanguageAssist;
+  const hasManagedLanguageAssist = managedLanguageAssist !== undefined;
+  const managedAssistLanguageId = managedLanguageAssist?.languageId;
+  const managedAssistWorkspaceId = managedLanguageAssist?.workspaceId;
+  const managedAssistGeneration = managedLanguageAssist?.workspaceGeneration;
   const kotlinDraftProvidersRef = useRef<ReturnType<typeof registerKotlinDraftProviders>>();
   const showKotlinArgumentHints = workspaceEditorPreferences?.showKotlinArgumentHints !== false;
   const showKotlinTypeHints = workspaceEditorPreferences?.showKotlinTypeHints !== false;
@@ -1509,6 +1518,56 @@ export function MonacoCodeEditor({
       return registrations;
     });
   }, [mounted, filePath, monacoLanguage, modelPath, onGoToJavaDefinition, onGoToKotlinDefinition, onGoToKotlinTypeDefinition]);
+
+  useEffect(() => {
+    const api = monacoRef.current;
+    const editor = editorRef.current;
+    if (
+      !mounted ||
+      !api ||
+      !editor ||
+      readOnly ||
+      !hasManagedLanguageAssist ||
+      monacoLanguage === "java" ||
+      monacoLanguage === "kotlin"
+    ) {
+      return;
+    }
+    let registration: Monaco.IDisposable | undefined;
+    const register = () => {
+      registration?.dispose();
+      registration = undefined;
+      const model = editor.getModel();
+      if (model && model.uri.toString() === api.Uri.parse(modelPath).toString()) {
+        registration = registerManagedLanguageAssistProviders({
+          api,
+          editor,
+          model,
+          filePath,
+          monacoLanguage,
+          getAssist: () => managedLanguageAssistRef.current,
+          onWorkspaceDocumentChanges,
+        });
+      }
+    };
+    const change = editor.onDidChangeModel(register);
+    register();
+    return () => {
+      change.dispose();
+      registration?.dispose();
+    };
+  }, [
+    filePath,
+    hasManagedLanguageAssist,
+    managedAssistGeneration,
+    managedAssistLanguageId,
+    managedAssistWorkspaceId,
+    modelPath,
+    monacoLanguage,
+    mounted,
+    onWorkspaceDocumentChanges,
+    readOnly,
+  ]);
 
   useEffect(() => {
     const api = monacoRef.current;

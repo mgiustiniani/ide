@@ -3,6 +3,7 @@ import type {
   LanguageDocumentSymbolItem,
   LanguageDocumentSymbolsRequest,
   LanguageDocumentSymbolsResult,
+  LanguageUnsavedOverlay,
   ManagedRefactorLanguageId,
 } from "@ide/contracts";
 import type { StructureView, StructureWorkspace } from "./structureActivity";
@@ -13,6 +14,8 @@ export interface ManagedLanguageStructurePanelProps {
   readonly displayName: string;
   readonly filePath: string;
   readonly fileDirty: boolean;
+  readonly unsavedContent?: string;
+  readonly unsavedOverlays?: readonly LanguageUnsavedOverlay[];
   readonly queryDocumentSymbols: (
     request: LanguageDocumentSymbolsRequest,
   ) => Promise<LanguageDocumentSymbolsResult>;
@@ -58,7 +61,16 @@ function filterSymbolTree(
 export function ManagedLanguageStructurePanel(
   props: ManagedLanguageStructurePanelProps,
 ): JSX.Element {
-  const { scope, languageId, displayName, filePath, fileDirty, queryDocumentSymbols } = props;
+  const {
+    scope,
+    languageId,
+    displayName,
+    filePath,
+    fileDirty,
+    unsavedContent,
+    unsavedOverlays,
+    queryDocumentSymbols,
+  } = props;
   const latest = useRef(props);
   latest.current = props;
   const requestRef = useRef<symbol | null>(null);
@@ -66,25 +78,38 @@ export function ManagedLanguageStructurePanel(
   const [filter, setFilter] = useState("");
   const [state, setState] = useState<SymbolLoadState | null>(null);
 
+  const canQueryDraft = !fileDirty || unsavedContent !== undefined;
   const loadKey = `${scope.workspaceId ?? "none"}:${scope.generation}:${languageId}:${filePath}`;
+  const overlaysSignature = useMemo(
+    () =>
+      unsavedOverlays?.length
+        ? unsavedOverlays.map((o) => `${o.file}:${o.content.length}`).join("|")
+        : "",
+    [unsavedOverlays],
+  );
+  const hasLoadedKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     setFilter("");
   }, [filePath, languageId, scope.workspaceId, scope.generation]);
 
   useEffect(() => {
-    if (!scope.active || fileDirty || !scope.workspaceId) {
+    if (!scope.active || !canQueryDraft || !scope.workspaceId) {
       requestRef.current = null;
       return;
     }
     const token = Symbol("managed-structure-query");
     requestRef.current = token;
+    const capturedDraft = fileDirty ? unsavedContent : undefined;
+    const capturedOverlays = unsavedOverlays;
     const isStillValid = () => {
       const cur = latest.current;
+      const curDraft = cur.fileDirty ? cur.unsavedContent : undefined;
       return (
         requestRef.current === token &&
         cur.scope.active &&
-        !cur.fileDirty &&
+        (!cur.fileDirty || cur.unsavedContent !== undefined) &&
+        curDraft === capturedDraft &&
         cur.languageId === languageId &&
         cur.filePath === filePath &&
         cur.scope.workspaceId === scope.workspaceId &&
@@ -93,55 +118,84 @@ export function ManagedLanguageStructurePanel(
       );
     };
 
-    setState({
-      key: loadKey,
-      loading: true,
-      result: null,
-      error: null,
-    });
+    const isFollowUpDraftEdit =
+      fileDirty &&
+      capturedDraft !== undefined &&
+      hasLoadedKeyRef.current === loadKey;
 
-    void queryDocumentSymbols({ languageId, file: filePath })
-      .then((result) => {
-        if (!isStillValid()) return;
-        setState({
-          key: loadKey,
-          loading: false,
-          result,
-          error: null,
-        });
+    const runQuery = () => {
+      if (!isStillValid()) return;
+      setState((prev) => ({
+        key: loadKey,
+        loading: true,
+        result: prev?.key === loadKey ? prev.result : null,
+        error: null,
+      }));
+
+      void queryDocumentSymbols({
+        languageId,
+        file: filePath,
+        ...(capturedDraft !== undefined ? { unsavedContent: capturedDraft } : {}),
+        ...(capturedOverlays && capturedOverlays.length > 0
+          ? { unsavedOverlays: capturedOverlays }
+          : {}),
       })
-      .catch((reason) => {
-        if (!isStillValid()) return;
-        setState({
-          key: loadKey,
-          loading: false,
-          result: null,
-          error: cleanBridgeError(
-            reason,
-            `Could not read ${displayName} declarations for ${filePath}.`,
-          ),
+        .then((result) => {
+          if (!isStillValid()) return;
+          hasLoadedKeyRef.current = loadKey;
+          setState({
+            key: loadKey,
+            loading: false,
+            result,
+            error: null,
+          });
+        })
+        .catch((reason) => {
+          if (!isStillValid()) return;
+          setState({
+            key: loadKey,
+            loading: false,
+            result: null,
+            error: cleanBridgeError(
+              reason,
+              `Could not read ${displayName} declarations for ${filePath}.`,
+            ),
+          });
         });
-      });
+    };
+
+    const delayMs = isFollowUpDraftEdit ? 280 : 0;
+    const timer = delayMs > 0 ? window.setTimeout(runQuery, delayMs) : null;
+    if (timer === null) {
+      runQuery();
+    }
 
     return () => {
+      if (timer !== null) {
+        window.clearTimeout(timer);
+      }
       if (requestRef.current === token) {
         requestRef.current = null;
       }
     };
   }, [
+    canQueryDraft,
     displayName,
     fileDirty,
     filePath,
     languageId,
     loadKey,
+    overlaysSignature,
     queryDocumentSymbols,
     refreshSeq,
     scope.active,
     scope.generation,
     scope.workspaceId,
+    unsavedContent,
+    unsavedOverlays,
   ]);
 
-  const current = !fileDirty && state?.key === loadKey ? state : null;
+  const current = canQueryDraft && state?.key === loadKey ? state : null;
   const trimmedFilter = filter.trim().toLowerCase();
   const visibleSymbols = useMemo(
     () => (current?.result ? filterSymbolTree(current.result.symbols, trimmedFilter) : []),
@@ -151,7 +205,7 @@ export function ManagedLanguageStructurePanel(
 
   const handleReveal = (item: LanguageDocumentSymbolItem) => {
     const cur = latest.current;
-    if (cur.fileDirty || !cur.scope.isCurrent()) return;
+    if ((!cur.unsavedContent && cur.fileDirty) || !cur.scope.isCurrent()) return;
     void cur.scope.reveal(
       cur.filePath,
       {
@@ -164,7 +218,9 @@ export function ManagedLanguageStructurePanel(
           character: Math.max(0, item.selectionRange.endCharacter),
         },
       },
-      () => !latest.current.fileDirty && latest.current.scope.isCurrent(),
+      () =>
+        (!latest.current.fileDirty || latest.current.unsavedContent !== undefined) &&
+        latest.current.scope.isCurrent(),
     );
   };
 
@@ -216,44 +272,47 @@ export function ManagedLanguageStructurePanel(
           {" · "}
           <span title={filePath}>{fileName}</span>
           {current?.result?.provider ? (
-            <span className="ml-1 text-[var(--text-muted)]">({current.result.provider})</span>
+            <span className="ml-1 text-[var(--text-muted)]">
+              ({current.result.provider}
+              {fileDirty && unsavedContent !== undefined ? " · draft" : ""})
+            </span>
           ) : null}
         </div>
         <button
           type="button"
           className="shrink-0 rounded border border-[var(--border-default)] px-2 py-0.5 text-xs disabled:opacity-50"
-          disabled={!scope.active || fileDirty || Boolean(current?.loading)}
+          disabled={!scope.active || !canQueryDraft || Boolean(current?.loading)}
           onClick={() => setRefreshSeq((n) => n + 1)}
         >
           Refresh
         </button>
       </div>
 
-      {fileDirty ? (
+      {!canQueryDraft ? (
         <p role="status" className="text-xs text-[var(--text-secondary)]">
           Save {fileName} to inspect {displayName} declarations from RefactorKit.
         </p>
       ) : null}
 
-      {!fileDirty && current?.loading ? (
+      {canQueryDraft && current?.loading && !current.result ? (
         <p role="status" className="text-xs text-[var(--text-secondary)]">
           Reading {displayName} declarations…
         </p>
       ) : null}
 
-      {!fileDirty && current?.error ? (
+      {canQueryDraft && current?.error ? (
         <p role="alert" className="text-xs text-rose-300">
           {current.error}
         </p>
       ) : null}
 
-      {!fileDirty && current?.result && current.result.symbols.length === 0 ? (
+      {canQueryDraft && current?.result && current.result.symbols.length === 0 ? (
         <p role="status" className="text-xs text-[var(--text-muted)]">
           No declarations found in this file.
         </p>
       ) : null}
 
-      {!fileDirty && current?.result && current.result.symbols.length > 0 ? (
+      {canQueryDraft && current?.result && current.result.symbols.length > 0 ? (
         <>
           <input
             type="search"

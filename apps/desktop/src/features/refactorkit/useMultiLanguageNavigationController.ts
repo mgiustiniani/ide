@@ -5,6 +5,7 @@ import type {
   LanguageNavigationRequest,
   LanguageNavigationResult,
   LanguageRange,
+  LanguageUnsavedOverlay,
   ManagedRefactorLanguageId,
 } from "@ide/contracts";
 import { managedLanguageDisplayName } from "./useMultiLanguageDiagnosticsController";
@@ -33,6 +34,13 @@ export interface UseMultiLanguageNavigationControllerOptions {
     isCurrent?: () => boolean,
   ) => Promise<boolean>;
   isFileDirty: (filePath: string) => boolean;
+  getUnsavedOverlays?: (
+    languageId: ManagedRefactorLanguageId,
+    filePath: string,
+  ) => {
+    readonly unsavedContent?: string;
+    readonly unsavedOverlays?: readonly LanguageUnsavedOverlay[];
+  };
   workspaceId: string | null;
   workspaceGeneration: number;
   getWorkspaceContext: () => {
@@ -102,14 +110,19 @@ export function useMultiLanguageNavigationController(
       point: EditorPoint,
       standard?: string,
     ) => {
-      const { queryDefinition, isFileDirty, getWorkspaceContext, navigateToLocation } =
-        latest.current;
+      const {
+        queryDefinition,
+        isFileDirty,
+        getUnsavedOverlays,
+        getWorkspaceContext,
+        navigateToLocation,
+      } = latest.current;
       const snap = getWorkspaceContext();
       if (!snap.workspaceId || snap.isSwitching || snap.isMetadataLoading) return;
       if (!queryDefinition || !supportsManagedNavigation(languageId)) return;
 
       const displayName = managedLanguageDisplayName(languageId);
-      if (isFileDirty(filePath)) {
+      if (isFileDirty(filePath) && !getUnsavedOverlays) {
         setDialog({
           kind: "definitions",
           languageId,
@@ -123,6 +136,7 @@ export function useMultiLanguageNavigationController(
         return;
       }
 
+      const overlays = getUnsavedOverlays?.(languageId, filePath);
       const seq = ++requestSeq.current;
       setTaskLabel(`Resolving ${displayName} definition…`);
       try {
@@ -132,6 +146,7 @@ export function useMultiLanguageNavigationController(
           line: Math.max(0, point.lineNumber - 1),
           character: Math.max(0, point.column - 1),
           standard,
+          ...overlays,
         });
         const after = getWorkspaceContext();
         if (
@@ -204,13 +219,14 @@ export function useMultiLanguageNavigationController(
       point: EditorPoint,
       standard?: string,
     ) => {
-      const { queryReferences, isFileDirty, getWorkspaceContext } = latest.current;
+      const { queryReferences, isFileDirty, getUnsavedOverlays, getWorkspaceContext } =
+        latest.current;
       const snap = getWorkspaceContext();
       if (!snap.workspaceId || snap.isSwitching || snap.isMetadataLoading) return;
       if (!queryReferences || !supportsManagedNavigation(languageId)) return;
 
       const displayName = managedLanguageDisplayName(languageId);
-      if (isFileDirty(filePath)) {
+      if (isFileDirty(filePath) && !getUnsavedOverlays) {
         setDialog({
           kind: "references",
           languageId,
@@ -224,6 +240,7 @@ export function useMultiLanguageNavigationController(
         return;
       }
 
+      const overlays = getUnsavedOverlays?.(languageId, filePath);
       const seq = ++requestSeq.current;
       setTaskLabel(`Finding ${displayName} references…`);
       try {
@@ -234,6 +251,7 @@ export function useMultiLanguageNavigationController(
           character: Math.max(0, point.column - 1),
           standard,
           includeDeclaration: true,
+          ...overlays,
         });
         const after = getWorkspaceContext();
         if (
