@@ -223,6 +223,14 @@ import {
   RefactorHubDialog,
   detectRefactorHubLanguage,
 } from "./features/refactorkit/RefactorHubDialog";
+import {
+  managedLanguageDisplayName,
+  managedLanguageForFile,
+  supportsManagedFormat,
+  supportsManagedRename,
+  useMultiLanguageDiagnosticsController,
+} from "./features/refactorkit/useMultiLanguageDiagnosticsController";
+import { GoToLineDialog } from "./features/editor/GoToLineDialog";
 import { useJavaProjectModelController } from "./features/refactorkit-java-project-model/useJavaProjectModelController";
 import { JavaProjectModelPanel } from "./features/refactorkit-java-project-model/JavaProjectModelPanel";
 import type { MavenModuleRenameTransaction } from "./features/refactorkit-java-project-model/MavenModuleRenamePreview";
@@ -4044,18 +4052,42 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     (unsynchronizedBuildPath ? (kotlinProjectPath === "." ? "" : kotlinProjectPath) : undefined);
   const activeJavaBuildBlocked = activeLanguage === "java" && javaBuildBlockedPath !== undefined &&
     (!javaBuildBlockedPath || activeFilePath?.startsWith(`${javaBuildBlockedPath}/`));
+  const multiLanguageDiagnostics = useMultiLanguageDiagnosticsController({
+    checkDiagnostics: refactorKitAdapter.checkLanguageDiagnostics
+      ? (languageId, file, standard) => refactorKitAdapter.checkLanguageDiagnostics!(languageId, file, standard)
+      : undefined,
+    workspaceId: workspace.currentWorkspaceId,
+    workspaceGeneration: workspace.generation,
+    getWorkspaceContext,
+  });
+  const activeTabIsDirty = Boolean(
+    activeFilePath && editorState.tabs.some((tab) => tab.filePath === activeFilePath && tab.isDirty),
+  );
+  useEffect(() => {
+    if (activeFilePath && activeTabIsDirty) {
+      multiLanguageDiagnostics.clearFile(activeFilePath);
+    }
+  }, [activeFilePath, activeTabIsDirty, multiLanguageDiagnostics]);
+  const activeManagedLanguage = !libraryDocument ? managedLanguageForFile(activeFilePath) : null;
+  const activeManagedDiagnostics = activeManagedLanguage
+    ? multiLanguageDiagnostics.diagnosticsForFile(activeFilePath)
+    : [];
   const activeDiagnostics = activeJavaBuildBlocked ? [] :
     kotlinDiagnosticResult?.diagnostics ?? (refactorKitDiagnosticsMatchActiveDocument
     ? refactorKitDiagnostics.activeDiagnostics
     : javaCompilerDiagnosticsMatchActiveDocument
       ? [...javaCompilerDiagnostics.activeDiagnostics, ...javaActiveDiagnostics.filter(diagnostic => diagnostic.severity !== "error")]
-      : javaActiveDiagnostics);
+      : activeManagedLanguage && activeManagedDiagnostics.length > 0
+        ? activeManagedDiagnostics
+        : javaActiveDiagnostics);
   const activeDiagnosticDocument = kotlinDiagnosticResult || activeJavaBuildBlocked ? undefined : refactorKitDiagnosticsMatchActiveDocument
     ? refactorKitDiagnostics.activeDiagnosticDocument
-    : javaCompilerDiagnosticsMatchActiveDocument ? javaCompilerDiagnostics.activeDiagnosticDocument : javaActiveDiagnosticDocument;
+    : javaCompilerDiagnosticsMatchActiveDocument ? javaCompilerDiagnostics.activeDiagnosticDocument
+    : activeManagedLanguage && activeManagedDiagnostics.length > 0 ? undefined : javaActiveDiagnosticDocument;
   const activeDiagnosticOwner = kotlinDiagnosticResult ? "refactorkit-kotlin-compiler" : refactorKitDiagnosticsMatchActiveDocument
     ? refactorKitDiagnostics.activeDiagnosticOwner
-    : javaCompilerDiagnosticsMatchActiveDocument ? javaCompilerDiagnostics.activeDiagnosticOwner : javaActiveDiagnosticOwner;
+    : javaCompilerDiagnosticsMatchActiveDocument ? javaCompilerDiagnostics.activeDiagnosticOwner
+    : activeManagedLanguage && activeManagedDiagnostics.length > 0 ? `refactorkit-${activeManagedLanguage}` : javaActiveDiagnosticOwner;
   const kotlinProblemItems = useMemo(() => kotlinDiagnostics.results.flatMap(result =>
     result.diagnostics.map((diagnostic, index) => ({
       ...diagnostic, id: `refactorkit-kotlin-compiler:${result.requestId}:${index}`,
@@ -4063,6 +4095,21 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     }))), [kotlinDiagnostics.results]);
 
   const [showRecovery, setShowRecovery] = useState(false);
+  const [goToLineOpen, setGoToLineOpen] = useState(false);
+  const [refactorHubInitialAction, setRefactorHubInitialAction] = useState<"rename" | "format" | null>(null);
+
+  useEffect(() => {
+    const onWindowKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "g") {
+        if (activeFilePath) {
+          event.preventDefault();
+          setGoToLineOpen(true);
+        }
+      }
+    };
+    window.addEventListener("keydown", onWindowKeyDown);
+    return () => window.removeEventListener("keydown", onWindowKeyDown);
+  }, [activeFilePath]);
   const editorRecovery = useEditorRecoveryController({
     port: editorRecoveryAdapter,
     workspaceId: workspaceInfo?.id ?? null,
@@ -4220,10 +4267,11 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
       ...(javaBuildBlockedPath === undefined ? javaCompilerDiagnostics.problemItems : []),
       ...refactorKitDiagnostics.problemItems,
       ...kotlinProblemItems,
+      ...multiLanguageDiagnostics.problemItems,
       ...buildProblems.map(({ item }) => item),
     ],
     [javaProblemItems, javaBuildBlockedPath, javaCompilerDiagnostics.result, javaCompilerDiagnostics.checkedProjectPath,
-      javaCompilerDiagnostics.problemItems, refactorKitDiagnostics.problemItems, kotlinProblemItems, buildProblems],
+      javaCompilerDiagnostics.problemItems, refactorKitDiagnostics.problemItems, kotlinProblemItems, multiLanguageDiagnostics.problemItems, buildProblems],
   );
   const navigateProblem = async (item: ProblemItem): Promise<boolean> => {
     const workspace = getWorkspaceContext();
@@ -4547,6 +4595,56 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     availableToolIds: bottomTools.filter(({ tab }) => !tab.disabled).map(({ tab }) => tab.id),
   });
   const { activateBottomTab } = shell;
+  const managedEditorCursorCommands = useMemo<readonly EditorCursorCommand[]>(() => {
+    if (!activeFilePath || !activeManagedLanguage || libraryDocument) return [];
+    const displayName = managedLanguageDisplayName(activeManagedLanguage);
+    const cmds: EditorCursorCommand[] = [];
+    const isPlainCWithSavedNav = activeFilePath.endsWith(".c") && savedCCursorCommands.length > 0;
+    if (!isPlainCWithSavedNav && supportsManagedRename(activeManagedLanguage)) {
+      cmds.push({
+        id: `ide.refactorkit.${activeManagedLanguage}.rename`,
+        label: `Rename ${displayName} Symbol…`,
+        kind: "rename",
+        run: () => {
+          setRefactorHubInitialAction("rename");
+          setRefactorHubOpen(true);
+        },
+      });
+    }
+    if (supportsManagedFormat(activeManagedLanguage)) {
+      cmds.push({
+        id: `ide.refactorkit.${activeManagedLanguage}.format`,
+        label: `Format ${displayName} File (Preview)…`,
+        kind: "format",
+        run: () => {
+          setRefactorHubInitialAction("format");
+          setRefactorHubOpen(true);
+        },
+      });
+    }
+    cmds.push({
+      id: `ide.refactorkit.${activeManagedLanguage}.diagnostics`,
+      label: `Check ${displayName} Diagnostics`,
+      kind: "diagnostics",
+      run: async () => {
+        const res = await multiLanguageDiagnostics
+          .checkFile(activeManagedLanguage, activeFilePath)
+          .catch(() => null);
+        if (res && res.diagnostics.length > 0) {
+          revealWorkbenchPanel("bottomPanel");
+          activateBottomTab("problems");
+        }
+      },
+    });
+    return isPlainCWithSavedNav ? [...savedCCursorCommands, ...cmds] : cmds;
+  }, [
+    activateBottomTab,
+    activeFilePath,
+    activeManagedLanguage,
+    libraryDocument,
+    multiLanguageDiagnostics,
+    savedCCursorCommands,
+  ]);
   const handleOpenSettings = useSettingsOpenCoordinator({
     open: settings.open,
     loadAiAgentConfiguration,
@@ -5836,6 +5934,68 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
       run: () => setRefactorHubOpen(true),
     });
   }
+  if (activeFilePath) {
+    commandPaletteCommands.push({
+      id: "editor.go-to-line",
+      label: "Go to Line:Column…",
+      category: "Navigate",
+      shortcut: "Ctrl+G",
+      run: () => setGoToLineOpen(true),
+    });
+  }
+  if (activeFilePath && activeManagedLanguage && !libraryDocument) {
+    const displayName = managedLanguageDisplayName(activeManagedLanguage);
+    commandPaletteCommands.push({
+      id: `refactorkit.${activeManagedLanguage}.check-diagnostics`,
+      label: `Check ${displayName} Diagnostics`,
+      category: `${displayName} · RefactorKit`,
+      shortcut: "Alt+Shift+D",
+      run: () => {
+        void multiLanguageDiagnostics.checkFile(activeManagedLanguage, activeFilePath).then((res) => {
+          if (res.diagnostics.length > 0) {
+            revealWorkbenchPanel("bottomPanel");
+            activateBottomTab("problems");
+          }
+        }).catch(() => undefined);
+      },
+    });
+    if (supportsManagedFormat(activeManagedLanguage)) {
+      commandPaletteCommands.push({
+        id: `refactorkit.${activeManagedLanguage}.format-preview`,
+        label: `Format ${displayName} File (Preview)…`,
+        category: `${displayName} · RefactorKit`,
+        shortcut: "Alt+Shift+F",
+        run: () => {
+          setRefactorHubInitialAction("format");
+          setRefactorHubOpen(true);
+        },
+      });
+    }
+    if (supportsManagedRename(activeManagedLanguage)) {
+      commandPaletteCommands.push({
+        id: `refactorkit.${activeManagedLanguage}.rename-preview`,
+        label: `Rename ${displayName} Symbol…`,
+        category: `${displayName} · RefactorKit`,
+        shortcut: "F2",
+        run: () => {
+          setRefactorHubInitialAction("rename");
+          setRefactorHubOpen(true);
+        },
+      });
+    }
+  }
+
+  const activeBackgroundTask = workspaceSwitching
+    ? "Switching workspace…"
+    : isWorkspaceLoading || workspaceMetadataLoading
+      ? "Loading workspace…"
+      : multiLanguageDiagnostics.isChecking
+        ? `Checking ${activeManagedLanguage ? managedLanguageDisplayName(activeManagedLanguage) : "file"} diagnostics…`
+        : javaLanguage.refreshing
+          ? "Refreshing Java LSP…"
+          : refactorKitStatus.isChecking
+            ? "Checking RefactorKit…"
+            : null;
 
   return (
     <div
@@ -5916,6 +6076,17 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                       : "RefactorKit: unavailable"}
                 </button>
               ) : null}
+              {activeBackgroundTask ? (
+                <span
+                  className="statusbar-item flex items-center gap-1"
+                  role="status"
+                  aria-live="polite"
+                  data-testid="statusbar-background-task"
+                >
+                  <Icon type="spinner" size={11} className="animate-spin" />
+                  <span>{activeBackgroundTask}</span>
+                </span>
+              ) : null}
             </>
           }
           statusBarRight={
@@ -5945,11 +6116,21 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                 Recovery: {editorRecovery.status}
               </button>
               {activeFilePath && activeLanguage ? (
-                <span className="statusbar-item uppercase">{activeLanguage}</span>
+                <button
+                  type="button"
+                  className="statusbar-item uppercase"
+                  title="Open Refactor & Language Tools"
+                  onClick={() => setRefactorHubOpen(true)}
+                >
+                  {activeLanguage}
+                </button>
               ) : null}
               {activeCursorPosition ? (
-                <span
+                <button
+                  type="button"
                   className="statusbar-item"
+                  title="Go to Line:Column… (Ctrl+G)"
+                  onClick={() => setGoToLineOpen(true)}
                   aria-label={`Line ${activeCursorPosition.line}, column ${activeCursorPosition.column}`}
                   data-testid="editor-cursor-position"
                   data-reveal-file-path={documentNavigation.lastEditorRevealRequest?.filePath ?? ""}
@@ -5964,7 +6145,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                   )}
                 >
                   Ln {activeCursorPosition.line}, Col {activeCursorPosition.column}
-                </span>
+                </button>
               ) : null}
             </>
           }
@@ -6639,8 +6820,15 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                         }
                         onGoToKotlinDefinition={kotlinNavigation.definition}
                         onGoToKotlinTypeDefinition={kotlinNavigation.typeDefinition}
-                        cursorNavigationCommands={savedCCursorCommands.length && activeFilePath?.endsWith(".c") &&
-                          !libraryDocument && !javaWritesInProgress ? savedCCursorCommands : undefined}
+                        cursorNavigationCommands={
+                          !libraryDocument && !javaWritesInProgress
+                            ? managedEditorCursorCommands.length > 0
+                              ? managedEditorCursorCommands
+                              : savedCCursorCommands.length && activeFilePath?.endsWith(".c")
+                                ? savedCCursorCommands
+                                : undefined
+                            : undefined
+                        }
                         onShowKotlinCallHierarchy={kotlinNavigation.calls}
                         onShowKotlinTypeHierarchy={kotlinNavigation.types}
                         onFindKotlinImplementations={kotlinNavigation.implementations}
@@ -7117,14 +7305,12 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
               onInspectCppCapabilities: refactorKitAdapter.getCppLanguageCapabilities
                 ? () => refactorKitAdapter.getCppLanguageCapabilities!()
                 : undefined,
-              onCheckCppDiagnostics: refactorKitAdapter.checkLanguageDiagnostics
-                ? (standard) =>
-                    refactorKitAdapter.checkLanguageDiagnostics!(
-                      "cpp",
-                      isCOrCpp ? activeFilePath ?? undefined : undefined,
-                      standard,
-                    )
-                : undefined,
+              onCheckCppDiagnostics: (standard) =>
+                multiLanguageDiagnostics.checkFile(
+                  "cpp",
+                  isCOrCpp ? activeFilePath ?? undefined : undefined,
+                  standard,
+                ),
               onPreviewCppFormat:
                 isCOrCpp && activeFilePath && !libraryDocument && !activeTabDirty && refactorKitAdapter.previewCppFormat
                   ? (standard) => refactorKitAdapter.previewCppFormat!({ file: activeFilePath, standard })
@@ -7282,9 +7468,8 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
               onInspectCapabilities: refactorKitAdapter.getRustLanguageCapabilities
                 ? () => refactorKitAdapter.getRustLanguageCapabilities!()
                 : undefined,
-              onCheckDiagnostics: refactorKitAdapter.checkLanguageDiagnostics
-                ? () => refactorKitAdapter.checkLanguageDiagnostics!("rust", isRust ? activeFilePath ?? undefined : undefined)
-                : undefined,
+              onCheckDiagnostics: () =>
+                multiLanguageDiagnostics.checkFile("rust", isRust ? activeFilePath ?? undefined : undefined),
               onPreviewFormat:
                 isRust && activeFilePath && !libraryDocument && !activeTabDirty && refactorKitAdapter.previewRustFormat
                   ? () => refactorKitAdapter.previewRustFormat!({ file: activeFilePath })
@@ -7364,9 +7549,8 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
               onInspectCapabilities: refactorKitAdapter.getPythonLanguageCapabilities
                 ? () => refactorKitAdapter.getPythonLanguageCapabilities!()
                 : undefined,
-              onCheckDiagnostics: refactorKitAdapter.checkLanguageDiagnostics
-                ? () => refactorKitAdapter.checkLanguageDiagnostics!("python", isPython ? activeFilePath ?? undefined : undefined)
-                : undefined,
+              onCheckDiagnostics: () =>
+                multiLanguageDiagnostics.checkFile("python", isPython ? activeFilePath ?? undefined : undefined),
               onPreviewFormat:
                 isPython && activeFilePath && !libraryDocument && !activeTabDirty && refactorKitAdapter.previewLanguageFormat
                   ? () => refactorKitAdapter.previewLanguageFormat!({ languageId: "python", file: activeFilePath })
@@ -7452,9 +7636,8 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                 onInspectCapabilities: refactorKitAdapter.getLanguageCapabilities
                   ? () => refactorKitAdapter.getLanguageCapabilities!(langId)
                   : undefined,
-                onCheckDiagnostics: refactorKitAdapter.checkLanguageDiagnostics
-                  ? () => refactorKitAdapter.checkLanguageDiagnostics!(langId, matches ? activeFilePath ?? undefined : undefined)
-                  : undefined,
+                onCheckDiagnostics: () =>
+                  multiLanguageDiagnostics.checkFile(langId, matches ? activeFilePath ?? undefined : undefined),
                 onPreviewFormat:
                   supportsFormat &&
                   matches &&
@@ -7527,11 +7710,35 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
               clojure: makeBridge("clojure", /\.(?:clj|cljs|cljc|edn)$/i, false, true),
             };
           })()}
+          initialAction={refactorHubInitialAction}
+          onInitialActionHandled={() => setRefactorHubInitialAction(null)}
           onOpenSettings={handleOpenSettings}
           onOpenCommandPalette={() => setCommandPaletteOpen(true)}
-          onClose={() => setRefactorHubOpen(false)}
+          onClose={() => {
+            setRefactorHubInitialAction(null);
+            setRefactorHubOpen(false);
+          }}
         />
       )}
+      {goToLineOpen && activeFilePath ? (
+        <GoToLineDialog
+          filePath={activeFilePath}
+          currentLine={activeCursorPosition?.line ?? 1}
+          currentColumn={activeCursorPosition?.column ?? 1}
+          onGoTo={(line, column) => {
+            const snap = getWorkspaceContext();
+            void documentNavigation.navigateToLocation(
+              activeFilePath,
+              { kind: "point", point: { lineNumber: line, column } },
+              () => {
+                const now = getWorkspaceContext();
+                return now.workspaceId === snap.workspaceId && now.generation === snap.generation;
+              },
+            );
+          }}
+          onClose={() => setGoToLineOpen(false)}
+        />
+      ) : null}
       {pendingCloseBlockReason ? (
         <WindowCloseConfirmDialog
           reason={pendingCloseBlockReason}

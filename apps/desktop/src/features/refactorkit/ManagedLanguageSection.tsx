@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type {
   GenericLanguageCapabilities,
   LanguageDiagnosticsResult,
@@ -133,12 +133,17 @@ export function ManagedLanguageSection({
   isActiveLanguage,
   activeFilePath,
   bridge,
+  initialAction,
+  onInitialActionHandled,
 }: {
   meta: ManagedLanguageMeta;
   isActiveLanguage: boolean;
   activeFilePath: string | null;
   bridge?: ManagedLanguageBridge;
+  initialAction?: "rename" | "format" | null;
+  onInitialActionHandled?: () => void;
 }) {
+  const renameInputRef = useRef<HTMLInputElement>(null);
   const [caps, setCaps] = useState<GenericLanguageCapabilities | null>(null);
   const [capsError, setCapsError] = useState<string | null>(null);
   const [newName, setNewName] = useState("");
@@ -283,6 +288,20 @@ export function ManagedLanguageSection({
   const canRename =
     Boolean(meta.renameLabel && bridge?.onPreviewRename && fileMatches && !fileDirty && hasCursor) && !busy;
 
+  useEffect(() => {
+    if (!isActiveLanguage || !initialAction) return;
+    if (initialAction === "rename") {
+      renameInputRef.current?.focus();
+      onInitialActionHandled?.();
+    } else if (initialAction === "format") {
+      onInitialActionHandled?.();
+      if (meta.formatLabel && bridge?.onPreviewFormat && fileMatches && !fileDirty) {
+        void handleFormatPreview();
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isActiveLanguage, initialAction]);
+
   return (
     <ul className="space-y-2">
       {caps ? (
@@ -351,9 +370,16 @@ export function ManagedLanguageSection({
           <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
             <span>New {meta.title} symbol name:</span>
             <input
+              ref={renameInputRef}
               type="text"
               value={newName}
               onChange={(event) => setNewName(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && canRename) {
+                  event.preventDefault();
+                  void handleRenamePreview();
+                }
+              }}
               placeholder={meta.renamePlaceholder ?? "newIdentifier"}
               aria-label={`New ${meta.title} symbol name:`}
               className="min-w-0 flex-1 rounded border border-[var(--border-default)] bg-[var(--surface-header)] px-2 py-1 text-xs text-[var(--text-primary)]"
