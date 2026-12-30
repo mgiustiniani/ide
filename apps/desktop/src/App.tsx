@@ -161,8 +161,12 @@ import { useWorkspaceEditorSession } from "./features/editor/useWorkspaceEditorS
 import {
   TauriEditorSessionAdapter,
   TauriLocalDiscoveryAdapter,
+  TauriPolyglotExecutionAdapter,
   TauriSelfUpgradeAdapter,
 } from "@ide/tauri-adapters";
+import { preferredPolyglotToolchainForFile } from "@ide/contracts";
+import { PolyglotExecutionPanel } from "./features/polyglot-execution/PolyglotExecutionPanel";
+import { usePolyglotExecutionController } from "./features/polyglot-execution/usePolyglotExecutionController";
 import { useKeymapPreference } from "./features/keymap/useKeymapPreference";
 import { useWorkbenchShortcuts } from "./features/keymap/useWorkbenchShortcuts";
 import { shortcutLabel } from "./features/keymap/workbenchKeymap";
@@ -349,6 +353,7 @@ const javaProjectScaffoldAdapter = new TauriJavaProjectScaffoldAdapter();
 const javaProjectTextSearchAdapter = new TauriJavaProjectTextSearchAdapter();
 const httpClientAdapter = new TauriHttpClientAdapter();
 const editorRecoveryAdapter = new TauriEditorRecoveryAdapter();
+const polyglotExecutionAdapter = new TauriPolyglotExecutionAdapter();
 
 function applyJavaSemanticEditsToOpenBuffers(
   edits: readonly JavaRenameDocumentEdits[],
@@ -4261,6 +4266,35 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
       kind: "point", point: { lineNumber: diagnostic.line, column: 1 },
     }, current);
   };
+  const polyglotExecution = usePolyglotExecutionController({
+    port: polyglotExecutionAdapter,
+    workspaceId: workspaceInfo?.id ?? null,
+    generation: workspace.generation,
+    activeFilePath,
+    enabled: activeActivity === "polyglot-execution" || commandPaletteOpen,
+    prepareSaveAll: () => editorCommands.saveAll(),
+    getWorkspaceContext,
+  });
+  const openPolyglotExecution = useCallback(() => {
+    revealWorkbenchPanel("leftSidebar");
+    setActiveActivity("polyglot-execution");
+  }, [setActiveActivity]);
+  useEffect(() => {
+    const onPolyglotKeyDown = (event: KeyboardEvent) => {
+      if (!event.altKey || !event.shiftKey || event.ctrlKey || event.metaKey) return;
+      const targetToolchain = preferredPolyglotToolchainForFile(activeFilePath);
+      if (!targetToolchain && activeActivity !== "polyglot-execution") return;
+      const key = event.key.toLowerCase();
+      if (key === "b" || key === "t" || key === "x") {
+        event.preventDefault();
+        openPolyglotExecution();
+        const action = key === "b" ? "build" : key === "t" ? "test" : "run";
+        void polyglotExecution.execute(action, targetToolchain ?? undefined);
+      }
+    };
+    window.addEventListener("keydown", onPolyglotKeyDown);
+    return () => window.removeEventListener("keydown", onPolyglotKeyDown);
+  }, [activeActivity, activeFilePath, openPolyglotExecution, polyglotExecution]);
   const problemItems = useMemo(
     () => [
       ...javaProblemItems.filter(item => {
@@ -4273,10 +4307,11 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
       ...refactorKitDiagnostics.problemItems,
       ...kotlinProblemItems,
       ...multiLanguageDiagnostics.problemItems,
+      ...polyglotExecution.problemItems,
       ...buildProblems.map(({ item }) => item),
     ],
     [javaProblemItems, javaBuildBlockedPath, javaCompilerDiagnostics.result, javaCompilerDiagnostics.checkedProjectPath,
-      javaCompilerDiagnostics.problemItems, refactorKitDiagnostics.problemItems, kotlinProblemItems, multiLanguageDiagnostics.problemItems, buildProblems],
+      javaCompilerDiagnostics.problemItems, refactorKitDiagnostics.problemItems, kotlinProblemItems, multiLanguageDiagnostics.problemItems, polyglotExecution.problemItems, buildProblems],
   );
   const navigateProblem = async (item: ProblemItem): Promise<boolean> => {
     const workspace = getWorkspaceContext();
@@ -5234,6 +5269,36 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
         ),
       } satisfies PanelLayoutActivityContribution),
       Object.freeze({
+        id: "polyglot-execution",
+        group: desktopToolActivities.run,
+        label: "Polyglot build & test",
+        title: "Cargo, Python/pytest, Go, .NET, and CMake/CTest execution",
+        content: (
+          <PolyglotExecutionPanel
+            controller={polyglotExecution}
+            activeFilePath={activeFilePath}
+            onNavigateLocation={(loc) => {
+              const snap = getWorkspaceContext();
+              void documentNavigation.navigateToLocation(
+                loc.file,
+                {
+                  kind: "point",
+                  point: { lineNumber: Math.max(1, loc.line), column: Math.max(1, loc.column) },
+                },
+                () => {
+                  const now = getWorkspaceContext();
+                  return (
+                    !now.isSwitching &&
+                    now.workspaceId === snap.workspaceId &&
+                    now.generation === snap.generation
+                  );
+                },
+              );
+            }}
+          />
+        ),
+      } satisfies PanelLayoutActivityContribution),
+      Object.freeze({
         id: "java-project-model",
         group: desktopToolActivities.project,
         label: "JVM project model",
@@ -5489,6 +5554,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     documentNavigation,
     refactorKitSymbolNavigation,
     javaExecution,
+    polyglotExecution,
     sourceBreakpoints,
   ]);
 
@@ -5772,6 +5838,63 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
         run: openJavaExecution,
       },
       {
+        id: "polyglot.execution.open",
+        label: "Open Polyglot Build, Test & Run",
+        category: "Run",
+        run: openPolyglotExecution,
+      },
+      {
+        id: "polyglot.execution.build",
+        label: `Polyglot Build (${polyglotExecution.selectedToolchain})`,
+        category: "Run",
+        shortcut: "Alt+Shift+B",
+        run: () => {
+          openPolyglotExecution();
+          void polyglotExecution.execute(
+            "build",
+            preferredPolyglotToolchainForFile(activeFilePath) ?? undefined,
+          );
+        },
+      },
+      {
+        id: "polyglot.execution.test",
+        label: `Polyglot Test (${polyglotExecution.selectedToolchain})`,
+        category: "Run",
+        shortcut: "Alt+Shift+T",
+        run: () => {
+          openPolyglotExecution();
+          void polyglotExecution.execute(
+            "test",
+            preferredPolyglotToolchainForFile(activeFilePath) ?? undefined,
+          );
+        },
+      },
+      {
+        id: "polyglot.execution.run",
+        label: `Polyglot Run (${polyglotExecution.selectedToolchain})`,
+        category: "Run",
+        shortcut: "Alt+Shift+X",
+        run: () => {
+          openPolyglotExecution();
+          void polyglotExecution.execute(
+            "run",
+            preferredPolyglotToolchainForFile(activeFilePath) ?? undefined,
+          );
+        },
+      },
+      ...(polyglotExecution.isRunning
+        ? [
+            {
+              id: "polyglot.execution.stop",
+              label: "Stop Active Polyglot Execution",
+              category: "Run",
+              run: () => {
+                void polyglotExecution.stop();
+              },
+            },
+          ]
+        : []),
+      {
         id: "java.project-text-search",
         label: "Find in Java Project",
         category: "Java",
@@ -6054,15 +6177,17 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     ? "Switching workspace…"
     : isWorkspaceLoading || workspaceMetadataLoading
       ? "Loading workspace…"
-      : multiLanguageNavigation.taskLabel
-        ? multiLanguageNavigation.taskLabel
-        : multiLanguageDiagnostics.isChecking
-          ? `Checking ${activeManagedLanguage ? managedLanguageDisplayName(activeManagedLanguage) : "file"} diagnostics…`
-          : javaLanguage.refreshing
-            ? "Refreshing Java LSP…"
-            : refactorKitStatus.isChecking
-              ? "Checking RefactorKit…"
-              : null;
+      : polyglotExecution.taskLabel
+        ? polyglotExecution.taskLabel
+        : multiLanguageNavigation.taskLabel
+          ? multiLanguageNavigation.taskLabel
+          : multiLanguageDiagnostics.isChecking
+            ? `Checking ${activeManagedLanguage ? managedLanguageDisplayName(activeManagedLanguage) : "file"} diagnostics…`
+            : javaLanguage.refreshing
+              ? "Refreshing Java LSP…"
+              : refactorKitStatus.isChecking
+                ? "Checking RefactorKit…"
+                : null;
 
   return (
     <div
@@ -6088,7 +6213,17 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
         openRefactoring={libraryDocument ? undefined : () => setRefactorHubOpen(true)}
         openGit={() => { revealWorkbenchPanel("leftSidebar"); setActiveActivity("git-source-control"); }}
         openStructure={() => { revealWorkbenchPanel("leftSidebar"); setActiveActivity("structure"); }}
-        openExecution={() => { revealWorkbenchPanel("leftSidebar"); setActiveActivity("java-execution"); }}
+        openExecution={() => {
+          revealWorkbenchPanel("leftSidebar");
+          if (
+            polyglotExecution.isRunning ||
+            preferredPolyglotToolchainForFile(activeFilePath) !== null
+          ) {
+            setActiveActivity("polyglot-execution");
+          } else {
+            setActiveActivity("java-execution");
+          }
+        }}
         onToggleLeftSidebar={shell.toggleLeftSidebar}
         onToggleBottomPanel={shell.toggleBottomPanel}
       />

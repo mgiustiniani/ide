@@ -39,6 +39,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(commands::java_language::JavaLanguageServiceState::default())
         .manage(commands::java_execution::JavaExecutionState::new(&java_project_context))
+        .manage(commands::polyglot_execution::PolyglotExecutionState::default())
         .manage(commands::terminal::WorkspaceTerminalState::default())
         .manage(commands::java_database::session::JavaDatabaseSessionState::default())
         .manage(commands::key_value_database::KeyValueDatabaseState::default())
@@ -74,6 +75,7 @@ pub fn run() {
                 webview.state::<commands::refactorkit_daemon::c_symbol_query::SavedCSymbolState>().retire_document();
                 webview.state::<commands::refactorkit_daemon::c_symbol_query::rename::SavedCRenameState>().retire();
                 webview.state::<commands::refactorkit_daemon::RustPythonRefactoringState>().clear();
+                webview.state::<commands::polyglot_execution::PolyglotExecutionState>().shutdown_all();
                 #[cfg(all(feature = "mongodb-metadata", target_os = "linux"))]
                 {
                     let mongo = webview.state::<
@@ -113,6 +115,7 @@ pub fn run() {
                         #[cfg(target_os = "linux")]
                         window.state::<commands::terminal::conversation_history::HistoryState>().retire_document();
                         window.app_handle().state::<commands::java_database::session::JavaDatabaseSessionState>().shutdown_all();
+                        window.app_handle().state::<commands::polyglot_execution::PolyglotExecutionState>().shutdown_all();
                         if let Err(error) = window.state::<commands::key_value_database::KeyValueDatabaseState>().retire_all() {
                             eprintln!("Key browser shutdown failed: {error}");
                         }
@@ -377,6 +380,10 @@ pub fn run() {
             commands::java_execution::get_java_debug_source,
             commands::java_execution::toggle_java_source_breakpoint,
             commands::java_execution::run_java_to_cursor,
+            commands::polyglot_execution::get_polyglot_execution_capabilities,
+            commands::polyglot_execution::start_polyglot_execution,
+            commands::polyglot_execution::get_polyglot_execution_snapshot,
+            commands::polyglot_execution::stop_polyglot_execution,
             commands::java_language::list_java_formatter_profiles,
             commands::java_language::get_java_language_service_status,
             commands::java_language::start_java_language_service,
@@ -496,6 +503,9 @@ pub fn run() {
             native_lifecycle_trace("exit-after-editor-recovery");
             app_handle
                 .state::<commands::java_execution::JavaExecutionState>()
+                .shutdown_all();
+            app_handle
+                .state::<commands::polyglot_execution::PolyglotExecutionState>()
                 .shutdown_all();
             native_lifecycle_trace("exit-after-java-execution");
             app_handle

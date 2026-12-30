@@ -66,6 +66,10 @@ link:../../c4/runtime-java-managed-refactoring.md[Managed saved-source Java refa
 link:../../c4/runtime-java-coverage.md[Java coverage],
 link:../../c4/runtime-java-class-reload.md[Java debugger attachment and class reload]
 
+|Polyglot build, test, and run execution
+|Optional save-all preparation flushes dirty editor tabs; the Rust backend validates workspace binding and relative targets/arguments, spawns `cargo`, `python3`/`pytest`, `go`, `dotnet`, or `cmake`/`ctest` directly in an isolated process group, streams bounded output (256 KiB) with workspace-confined clickable error locations into `PolyglotExecutionPanel` and `Problems`, and kills the process group on Stop, workspace transition, or shutdown.
+|Implemented in `apps/desktop/src/features/polyglot-execution/` and `commands/polyglot_execution/`
+
 |Interactive workspace terminals
 |Backend-owned PTYs stream bounded ANSI output, enforce attachment generations, reattach live sessions with transcript replay on same-workspace renderer reload (while revoking stale clients and terminating sessions on workspace switch), and retire processes on app shutdown.
 |link:../../c4/runtime-workspace-terminal.md[Workspace terminal]
