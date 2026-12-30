@@ -271,6 +271,20 @@ pub struct LanguageCodeActionsRequest {
     pub unsaved_overlays: Option<Vec<LanguageUnsavedOverlayInput>>,
 }
 
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnterpriseInspectRequest {
+    #[serde(default)]
+    pub unsaved_overlays: Option<Vec<LanguageUnsavedOverlayInput>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnterpriseConfigRenamePreviewRequest {
+    pub key: String,
+    pub new_key: String,
+}
+
 fn validate_c_cpp_standard(standard: &str) -> Result<String, String> {
     let normalized = standard.trim().to_ascii_lowercase();
     const ALLOWED: &[&str] = &[
@@ -318,10 +332,32 @@ fn validate_web_identifier(name: &str) -> Result<String, String> {
     Ok(trimmed.to_string())
 }
 
+fn validate_config_key_identifier(name: &str) -> Result<String, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() || trimmed.len() > MAX_IDENTIFIER_LEN {
+        return Err("Enter a valid configuration property key (e.g. `app.payment.timeout-ms`).".to_string());
+    }
+    if trimmed.contains("..") || trimmed.ends_with('.') || trimmed.ends_with('-') {
+        return Err("Configuration property key cannot contain `..` or end with `.` or `-`.".to_string());
+    }
+    let mut chars = trimmed.chars();
+    let first_ok = chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+    let rest_ok = chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
+    if !first_ok || !rest_ok {
+        return Err("Enter a valid configuration property key (ASCII letters, digits, `.`, `-`, or `_`).".to_string());
+    }
+    Ok(trimmed.to_string())
+}
+
 fn validate_identifier_for_language(language_id: &str, name: &str) -> Result<String, String> {
     let trimmed = name.trim();
     if trimmed.is_empty() || trimmed.len() > MAX_IDENTIFIER_LEN {
         return Err("Enter a valid symbol identifier.".to_string());
+    }
+    if matches!(language_id, "yaml" | "yml" | "properties") {
+        return validate_config_key_identifier(trimmed);
     }
     if matches!(language_id, "html" | "css") {
         return validate_web_identifier(trimmed);
@@ -485,6 +521,8 @@ pub fn get_language_capabilities(
         "typescript" | "javascript" => "typescript.capabilities",
         "html" => "html.capabilities",
         "css" => "css.capabilities",
+        "yaml" | "yml" => "yaml.capabilities",
+        "properties" => "properties.capabilities",
         other => return Err(format!("Unsupported language for capabilities: {other}")),
     };
     let (_, _, raw) = call_daemon_json(state, method, json!({}), REQUEST_TIMEOUT)?;
@@ -515,6 +553,8 @@ pub fn check_language_diagnostics(
         "typescript" | "javascript" => "typescript.diagnostics",
         "html" => "html.diagnostics",
         "css" => "css.diagnostics",
+        "yaml" | "yml" => "yaml.diagnostics",
+        "properties" => "properties.diagnostics",
         _ => return Err(format!("Unsupported language for diagnostics: {language_id}")),
     };
     let root = canonical_workspace()?;
@@ -545,6 +585,8 @@ pub fn preview_language_format(
         "go" => "go.format.preview",
         "html" => "html.format.preview",
         "css" => "css.format.preview",
+        "yaml" | "yml" => "yaml.format.preview",
+        "properties" => "properties.format.preview",
         other => return Err(format!("Formatting preview is not supported for language: {other}")),
     };
     let root = canonical_workspace()?;
@@ -619,6 +661,8 @@ pub fn preview_language_rename(
         "typescript" | "javascript" => "typescript.rename.preview",
         "html" => "html.rename.preview",
         "css" => "css.rename.preview",
+        "yaml" | "yml" => "yaml.rename.preview",
+        "properties" => "properties.rename.preview",
         other => return Err(format!("Unsupported language for rename: {other}")),
     };
     let root = canonical_workspace()?;
@@ -906,6 +950,8 @@ fn validate_navigation_language(language_id: &str) -> Result<&'static str, Strin
         "typescript" | "javascript" => Ok("typescript"),
         "html" => Ok("html"),
         "css" => Ok("css"),
+        "yaml" | "yml" => Ok("yaml"),
+        "properties" => Ok("properties"),
         other => Err(format!("Semantic navigation is not supported for language: {other}")),
     }
 }
@@ -1571,6 +1617,159 @@ pub fn query_language_code_actions(
     }))
 }
 
+fn sanitize_enterprise_file_items(
+    raw_items: Option<&Value>,
+    root: &std::path::Path,
+    limit: usize,
+) -> Value {
+    let Some(items) = raw_items.and_then(Value::as_array) else {
+        return json!([]);
+    };
+    let mut out = Vec::with_capacity(items.len());
+    for item in items.iter().take(limit) {
+        let Some(obj) = item.as_object() else {
+            continue;
+        };
+        let Some(raw_file) = obj.get("file").and_then(Value::as_str) else {
+            continue;
+        };
+        let Ok(safe_file) = safe_path(raw_file, root) else {
+            continue;
+        };
+        let mut cloned = obj.clone();
+        cloned.insert("file".to_string(), Value::String(safe_file));
+        out.push(Value::Object(cloned));
+    }
+    Value::Array(out)
+}
+
+fn sanitize_enterprise_inspection(raw: &Value, root: &std::path::Path) -> Value {
+    let frameworks: Vec<Value> = raw
+        .get("frameworks")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .take(16)
+                .filter_map(Value::as_str)
+                .map(|s| Value::String(s.chars().take(64).collect()))
+                .collect()
+        })
+        .unwrap_or_default();
+    let server_port = raw
+        .get("serverPort")
+        .and_then(Value::as_u64)
+        .filter(|&p| (1..=65535).contains(&p))
+        .unwrap_or(8080);
+    let context_path = raw
+        .get("contextPath")
+        .and_then(Value::as_str)
+        .map(|s| s.chars().take(256).collect::<String>())
+        .unwrap_or_default();
+
+    let config_props: Vec<Value> = raw
+        .get("configProperties")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            let mut out = Vec::with_capacity(arr.len());
+            for item in arr.iter().take(1024) {
+                let Some(obj) = item.as_object() else {
+                    continue;
+                };
+                let mut cloned = obj.clone();
+                if let Some(raw_jfile) = obj.get("javaFile").and_then(Value::as_str) {
+                    if let Ok(safe_jfile) = safe_path(raw_jfile, root) {
+                        cloned.insert("javaFile".to_string(), Value::String(safe_jfile));
+                    } else {
+                        cloned.insert("javaFile".to_string(), Value::Null);
+                        cloned.insert("javaLine".to_string(), Value::Null);
+                        cloned.insert("javaCharacter".to_string(), Value::Null);
+                    }
+                }
+                let pvs = sanitize_enterprise_file_items(obj.get("profileValues"), root, 32);
+                cloned.insert("profileValues".to_string(), pvs);
+                out.push(Value::Object(cloned));
+            }
+            out
+        })
+        .unwrap_or_default();
+
+    let inspections: Vec<Value> = raw
+        .get("inspections")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            let mut out = Vec::with_capacity(arr.len());
+            for item in arr.iter().take(256) {
+                let Some(obj) = item.as_object() else {
+                    continue;
+                };
+                let mut cloned = obj.clone();
+                if let Some(raw_file) = obj.get("file").and_then(Value::as_str) {
+                    let Ok(safe_file) = safe_path(raw_file, root) else {
+                        continue;
+                    };
+                    cloned.insert("file".to_string(), Value::String(safe_file));
+                } else {
+                    cloned.insert("file".to_string(), Value::Null);
+                }
+                out.push(Value::Object(cloned));
+            }
+            out
+        })
+        .unwrap_or_default();
+
+    json!({
+        "available": raw.get("available").and_then(Value::as_bool).unwrap_or(true),
+        "provider": raw
+            .get("provider")
+            .and_then(Value::as_str)
+            .unwrap_or("refactorkit-enterprise"),
+        "frameworks": frameworks,
+        "serverPort": server_port,
+        "contextPath": context_path,
+        "beans": sanitize_enterprise_file_items(raw.get("beans"), root, 1024),
+        "injections": sanitize_enterprise_file_items(raw.get("injections"), root, 1024),
+        "endpoints": sanitize_enterprise_file_items(raw.get("endpoints"), root, 1024),
+        "configProperties": config_props,
+        "inspections": inspections,
+    })
+}
+
+pub fn inspect_enterprise_workspace(
+    request: EnterpriseInspectRequest,
+    state: &RefactorKitDaemonState,
+) -> Result<Value, String> {
+    let root = canonical_workspace()?;
+    let mut params = json!({});
+    insert_validated_overlays(&mut params, &root, None, request.unsaved_overlays)?;
+    let (_, _, raw) =
+        call_daemon_json(state, "enterprise.inspect", params, LANGUAGE_OP_TIMEOUT)?;
+    Ok(sanitize_enterprise_inspection(&raw, &root))
+}
+
+pub fn preview_enterprise_config_rename(
+    request: EnterpriseConfigRenamePreviewRequest,
+    state: &RefactorKitDaemonState,
+    lang_state: &RustPythonRefactoringState,
+) -> Result<Value, String> {
+    let old_key = validate_config_key_identifier(&request.key)?;
+    let new_key = validate_config_key_identifier(&request.new_key)?;
+    if old_key == new_key {
+        return Err("New configuration property key must differ from the current key.".to_string());
+    }
+    let params = json!({
+        "key": old_key,
+        "newKey": new_key,
+    });
+    let (workspace_id, canonical_root, raw) = call_daemon_json(
+        state,
+        "enterprise.config.rename.preview",
+        params,
+        LANGUAGE_OP_TIMEOUT,
+    )?;
+    retain_plan_if_present(lang_state, &raw, workspace_id, canonical_root)?;
+    Ok(raw)
+}
+
 fn retain_plan_if_present(
     lang_state: &RustPythonRefactoringState,
     raw: &Value,
@@ -1599,9 +1798,9 @@ mod tests {
 
     use super::{
         insert_validated_overlays, sanitize_call_hierarchy_edges, sanitize_code_actions,
-        sanitize_navigation_locations, sanitize_workspace_symbols, validate_c_cpp_standard,
-        validate_identifier, validate_identifier_for_language, validate_navigation_language,
-        LanguageUnsavedOverlayInput,
+        sanitize_enterprise_inspection, sanitize_navigation_locations, sanitize_workspace_symbols,
+        validate_c_cpp_standard, validate_identifier, validate_identifier_for_language,
+        validate_navigation_language, LanguageUnsavedOverlayInput,
     };
 
     #[test]
@@ -1761,6 +1960,9 @@ mod tests {
 
         assert_eq!(validate_navigation_language("html").unwrap(), "html");
         assert_eq!(validate_navigation_language("css").unwrap(), "css");
+        assert_eq!(validate_navigation_language("yaml").unwrap(), "yaml");
+        assert_eq!(validate_navigation_language("yml").unwrap(), "yaml");
+        assert_eq!(validate_navigation_language("properties").unwrap(), "properties");
         assert_eq!(
             validate_identifier_for_language("css", "--brand-primary").unwrap(),
             "--brand-primary"
@@ -1769,7 +1971,65 @@ mod tests {
             validate_identifier_for_language("html", "hero-cta").unwrap(),
             "hero-cta"
         );
+        assert_eq!(
+            validate_identifier_for_language("yaml", "app.payment.timeout-ms").unwrap(),
+            "app.payment.timeout-ms"
+        );
+        assert_eq!(
+            validate_identifier_for_language("properties", "server.servlet.context_path").unwrap(),
+            "server.servlet.context_path"
+        );
+        assert!(validate_identifier_for_language("yaml", "app..bad").is_err());
+        assert!(validate_identifier_for_language("properties", ".leading").is_err());
+        assert!(validate_identifier_for_language("properties", "trailing.").is_err());
         assert!(validate_identifier_for_language("css", "invalid space").is_err());
+
+        let raw_enterprise = json!({
+            "available": true,
+            "provider": "refactorkit-enterprise-0.8.0",
+            "frameworks": ["spring-boot"],
+            "serverPort": 8081,
+            "contextPath": "/api",
+            "beans": [
+                { "id": "b1", "beanName": "svc", "file": "main.go", "line": 1, "character": 0 },
+                { "id": "b2", "beanName": "evil", "file": "../outside.java", "line": 0, "character": 0 }
+            ],
+            "injections": [],
+            "endpoints": [
+                { "httpMethod": "GET", "fullPath": "/orders", "file": "main.go", "line": 2, "character": 0 },
+                { "httpMethod": "POST", "fullPath": "/escape", "file": "/etc/passwd", "line": 0, "character": 0 }
+            ],
+            "configProperties": [
+                {
+                    "canonicalKey": "app.timeout",
+                    "displayKey": "app.timeout",
+                    "javaFile": "../outside.java",
+                    "javaLine": 5,
+                    "javaCharacter": 2,
+                    "profileValues": [
+                        { "profile": "default", "value": "500", "file": "main.go", "line": 0, "character": 0 },
+                        { "profile": "evil", "value": "999", "file": "../outside.yml", "line": 0, "character": 0 }
+                    ]
+                }
+            ],
+            "inspections": [
+                { "message": "ok", "severity": "WARNING", "file": "main.go", "line": 1, "character": 0 },
+                { "message": "bad", "severity": "ERROR", "file": "../outside.java", "line": 1, "character": 0 }
+            ]
+        });
+        let sanitized_enterprise = sanitize_enterprise_inspection(&raw_enterprise, &canonical);
+        assert_eq!(sanitized_enterprise["serverPort"], 8081);
+        assert_eq!(sanitized_enterprise["beans"].as_array().unwrap().len(), 1);
+        assert_eq!(sanitized_enterprise["endpoints"].as_array().unwrap().len(), 1);
+        assert!(sanitized_enterprise["configProperties"][0]["javaFile"].is_null());
+        assert_eq!(
+            sanitized_enterprise["configProperties"][0]["profileValues"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(sanitized_enterprise["inspections"].as_array().unwrap().len(), 1);
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

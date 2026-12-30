@@ -483,7 +483,9 @@ export type ManagedRefactorLanguageId =
   | "clojure"
   | "typescript"
   | "html"
-  | "css";
+  | "css"
+  | "yaml"
+  | "properties";
 
 export interface GenericLanguageCapabilities {
   readonly available: boolean;
@@ -859,6 +861,104 @@ export interface LanguageCallHierarchyResult {
   readonly target: LanguageCallHierarchyNode | null;
   readonly incoming: readonly LanguageCallHierarchyEdge[];
   readonly outgoing: readonly LanguageCallHierarchyEdge[];
+}
+
+export interface EnterpriseBeanItem {
+  readonly id: string;
+  readonly beanName: string;
+  readonly declaredType: string;
+  readonly packageName: string;
+  readonly supertypes: readonly string[];
+  readonly stereotype: string;
+  readonly qualifiers: readonly string[];
+  readonly profiles: readonly string[];
+  readonly isPrimary: boolean;
+  readonly ownerClass: string;
+  readonly factoryMethod: string | null;
+  readonly dependencies: readonly string[];
+  readonly consumers: readonly string[];
+  readonly file: string;
+  readonly line: number;
+  readonly character: number;
+}
+
+export interface EnterpriseInjectionItem {
+  readonly ownerClass: string;
+  readonly memberName: string;
+  readonly targetType: string;
+  readonly qualifier: string | null;
+  readonly optional: boolean;
+  readonly isConstructorInjection: boolean;
+  readonly candidateBeanNames: readonly string[];
+  readonly status: "RESOLVED" | "AMBIGUOUS" | "UNSATISFIED" | "OPTIONAL_UNRESOLVED" | string;
+  readonly file: string;
+  readonly line: number;
+  readonly character: number;
+}
+
+export interface EnterpriseEndpointParamItem {
+  readonly name: string;
+  readonly kind: "PATH" | "QUERY" | "HEADER" | "BODY" | string;
+  readonly declaredType: string;
+  readonly required: boolean;
+}
+
+export interface EnterpriseEndpointItem {
+  readonly httpMethod: string;
+  readonly fullPath: string;
+  readonly consumes: readonly string[];
+  readonly produces: readonly string[];
+  readonly parameters: readonly EnterpriseEndpointParamItem[];
+  readonly hasRequestBody: boolean;
+  readonly controllerClass: string;
+  readonly handlerMethod: string;
+  readonly framework: string;
+  readonly file: string;
+  readonly line: number;
+  readonly character: number;
+}
+
+export interface EnterpriseConfigProfileValueItem {
+  readonly profile: string;
+  readonly value: string;
+  readonly file: string;
+  readonly line: number;
+  readonly character: number;
+}
+
+export interface EnterpriseConfigPropertyItem {
+  readonly canonicalKey: string;
+  readonly displayKey: string;
+  readonly declaredType: string | null;
+  readonly ownerClass: string | null;
+  readonly javaFile: string | null;
+  readonly javaLine: number | null;
+  readonly javaCharacter: number | null;
+  readonly valueAnnotationCount: number;
+  readonly typeMismatchWarning: string | null;
+  readonly profileValues: readonly EnterpriseConfigProfileValueItem[];
+}
+
+export interface EnterpriseWorkspaceInspectionRequest {
+  readonly unsavedOverlays?: readonly LanguageUnsavedOverlay[];
+}
+
+export interface EnterpriseWorkspaceInspectionResult {
+  readonly available: boolean;
+  readonly provider: string;
+  readonly frameworks: readonly string[];
+  readonly serverPort: number;
+  readonly contextPath: string;
+  readonly beans: readonly EnterpriseBeanItem[];
+  readonly injections: readonly EnterpriseInjectionItem[];
+  readonly endpoints: readonly EnterpriseEndpointItem[];
+  readonly configProperties: readonly EnterpriseConfigPropertyItem[];
+  readonly inspections: readonly LanguageDiagnosticItem[];
+}
+
+export interface EnterpriseConfigRenamePreviewRequest {
+  readonly key: string;
+  readonly newKey: string;
 }
 
 export interface RefactorKitCapabilities {

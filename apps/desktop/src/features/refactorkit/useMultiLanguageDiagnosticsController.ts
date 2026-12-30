@@ -63,6 +63,8 @@ export function managedLanguageForFile(
   }
   if (lower.endsWith(".html") || lower.endsWith(".htm")) return "html";
   if (lower.endsWith(".css") || lower.endsWith(".scss")) return "css";
+  if (lower.endsWith(".yml") || lower.endsWith(".yaml")) return "yaml";
+  if (lower.endsWith(".properties")) return "properties";
   return null;
 }
 
@@ -94,6 +96,10 @@ export function managedLanguageDisplayName(languageId: ManagedRefactorLanguageId
       return "HTML";
     case "css":
       return "CSS";
+    case "yaml":
+      return "YAML";
+    case "properties":
+      return "Properties";
   }
 }
 
@@ -105,7 +111,9 @@ export function supportsManagedFormat(languageId: ManagedRefactorLanguageId): bo
     languageId === "objc" ||
     languageId === "go" ||
     languageId === "html" ||
-    languageId === "css"
+    languageId === "css" ||
+    languageId === "yaml" ||
+    languageId === "properties"
   );
 }
 

@@ -7,7 +7,11 @@ import {
   supportsManagedRename,
   useMultiLanguageDiagnosticsController,
 } from "./useMultiLanguageDiagnosticsController";
-import { collectManagedUnsavedOverlays } from "./managedLanguageOverlays";
+import {
+  collectEnterpriseUnsavedOverlays,
+  collectManagedUnsavedOverlays,
+  listDirtyEnterpriseFiles,
+} from "./managedLanguageOverlays";
 
 describe("useMultiLanguageDiagnosticsController", () => {
   it("maps source extensions to managed RefactorKit language IDs and capabilities", () => {
@@ -26,12 +30,17 @@ describe("useMultiLanguageDiagnosticsController", () => {
     expect(managedLanguageForFile("public/index.html")).toBe("html");
     expect(managedLanguageForFile("styles/Card.module.css")).toBe("css");
     expect(managedLanguageForFile("styles/theme.scss")).toBe("css");
+    expect(managedLanguageForFile("src/main/resources/application.yml")).toBe("yaml");
+    expect(managedLanguageForFile("src/main/resources/application.yaml")).toBe("yaml");
+    expect(managedLanguageForFile("src/main/resources/application-prod.properties")).toBe("properties");
     expect(managedLanguageForFile("src/Main.java")).toBeNull();
 
     expect(supportsManagedFormat("python")).toBe(true);
     expect(supportsManagedFormat("go")).toBe(true);
     expect(supportsManagedFormat("html")).toBe(true);
     expect(supportsManagedFormat("css")).toBe(true);
+    expect(supportsManagedFormat("yaml")).toBe(true);
+    expect(supportsManagedFormat("properties")).toBe(true);
     expect(supportsManagedFormat("scala")).toBe(false);
     expect(supportsManagedFormat("typescript")).toBe(false);
     expect(supportsManagedRename("groovy")).toBe(true);
@@ -64,6 +73,37 @@ describe("useMultiLanguageDiagnosticsController", () => {
       "styles/app.css",
       "src/Button.tsx",
     ]);
+
+    // Enterprise JVM & configuration overlay sharing across dirty .yml, .properties, .java, and .kt tabs
+    const enterpriseState = {
+      tabs: [
+        { filePath: "src/main/resources/application.yml", isDirty: true },
+        { filePath: "src/main/resources/application-dev.properties", isDirty: true },
+        { filePath: "src/main/java/com/acme/PaymentProperties.java", isDirty: true },
+        { filePath: "src/main/kotlin/com/acme/OrderConfig.kt", isDirty: true },
+        { filePath: "src/lib.rs", isDirty: true },
+      ],
+      contents: {
+        "src/main/resources/application.yml": "app:\n  timeout-ms: 5000\n",
+        "src/main/resources/application-dev.properties": "app.timeout-ms=1000\n",
+        "src/main/java/com/acme/PaymentProperties.java": "@ConfigurationProperties(\"app\") class PaymentProperties {}",
+        "src/main/kotlin/com/acme/OrderConfig.kt": "class OrderConfig",
+        "src/lib.rs": "pub fn ignored() {}",
+      },
+    };
+    const yamlOverlays = collectManagedUnsavedOverlays(
+      enterpriseState,
+      "yaml",
+      "src/main/resources/application.yml",
+    );
+    expect(yamlOverlays.unsavedContent).toContain("timeout-ms: 5000");
+    expect(yamlOverlays.unsavedOverlays?.map((o) => o.file)).toEqual([
+      "src/main/resources/application-dev.properties",
+      "src/main/java/com/acme/PaymentProperties.java",
+      "src/main/kotlin/com/acme/OrderConfig.kt",
+    ]);
+    expect(collectEnterpriseUnsavedOverlays(enterpriseState)).toHaveLength(4);
+    expect(listDirtyEnterpriseFiles(enterpriseState)).toHaveLength(4);
   });
 
   it("publishes Monaco diagnostics and ProblemItems, clears dirty files, and resets on workspace generation change", async () => {

@@ -14,10 +14,25 @@ export interface EditorOverlaySourceState {
   readonly contents: Readonly<Record<string, string>>;
 }
 
+function isEnterpriseCompanionPath(filePath: string): boolean {
+  const lower = filePath.toLowerCase();
+  return (
+    lower.endsWith(".yml") ||
+    lower.endsWith(".yaml") ||
+    lower.endsWith(".properties") ||
+    lower.endsWith(".java") ||
+    lower.endsWith(".kt")
+  );
+}
+
 function sameLanguageFamily(
   targetLanguage: ManagedRefactorLanguageId,
-  candidateLanguage: ManagedRefactorLanguageId | null,
+  candidatePath: string,
 ): boolean {
+  if (targetLanguage === "yaml" || targetLanguage === "properties") {
+    return isEnterpriseCompanionPath(candidatePath);
+  }
+  const candidateLanguage = managedLanguageForFile(candidatePath);
   if (!candidateLanguage) return false;
   if (targetLanguage === candidateLanguage) return true;
   if (
@@ -69,7 +84,7 @@ export function collectManagedUnsavedOverlays(
   for (const tab of state.tabs) {
     if (!tab.isDirty || tab.filePath === primaryFile) continue;
     if (fileCount >= MAX_OVERLAY_FILES) break;
-    if (!sameLanguageFamily(languageId, managedLanguageForFile(tab.filePath))) continue;
+    if (!sameLanguageFamily(languageId, tab.filePath)) continue;
     const text = state.contents[tab.filePath];
     if (typeof text !== "string") continue;
     const bytes = UTF8_ENCODER.encode(text).byteLength;
@@ -85,4 +100,34 @@ export function collectManagedUnsavedOverlays(
     ...(unsavedContent !== undefined ? { unsavedContent } : {}),
     ...(companions.length > 0 ? { unsavedOverlays: companions } : {}),
   };
+}
+
+/**
+ * Collects bounded in-memory unsaved `.java`, `.kt`, `.properties`, `.yml`, and `.yaml`
+ * editor buffers for read-only Enterprise JVM inspection (`enterprise.inspect`).
+ */
+export function collectEnterpriseUnsavedOverlays(
+  state: EditorOverlaySourceState,
+): readonly LanguageUnsavedOverlay[] {
+  let totalBytes = 0;
+  const overlays: LanguageUnsavedOverlay[] = [];
+  for (const tab of state.tabs) {
+    if (!tab.isDirty || !isEnterpriseCompanionPath(tab.filePath)) continue;
+    if (overlays.length >= MAX_OVERLAY_FILES) break;
+    const text = state.contents[tab.filePath];
+    if (typeof text !== "string") continue;
+    const bytes = UTF8_ENCODER.encode(text).byteLength;
+    if (bytes > MAX_OVERLAY_FILE_BYTES || totalBytes + bytes > MAX_TOTAL_OVERLAY_BYTES) {
+      continue;
+    }
+    overlays.push({ file: tab.filePath, content: text });
+    totalBytes += bytes;
+  }
+  return overlays;
+}
+
+export function listDirtyEnterpriseFiles(state: EditorOverlaySourceState): readonly string[] {
+  return state.tabs
+    .filter((tab) => tab.isDirty && isEnterpriseCompanionPath(tab.filePath))
+    .map((tab) => tab.filePath);
 }

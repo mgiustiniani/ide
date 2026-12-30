@@ -39,6 +39,7 @@ interface HttpClientPanelProps {
   ) => void;
   activeDocument?: HttpFileDocument | null;
   getActiveDocument?(): HttpFileDocument | null;
+  presetRequest?: HttpPresetRequest | null;
   requestSource?: HttpRequestSource | null;
   supportsExplicitHttp11?: boolean;
   onLoadOpenApi: (source: string) => void;
@@ -46,6 +47,11 @@ interface HttpClientPanelProps {
 
 interface HeaderDraft extends HttpRequestHeader {
   key: number;
+}
+
+export interface HttpPresetRequest {
+  readonly nonce: number;
+  readonly draft: HttpRequestDraft;
 }
 
 export interface HttpRequestDraft {
@@ -73,6 +79,7 @@ export function HttpClientPanel({
   collections,
   activeDocument = null,
   getActiveDocument,
+  presetRequest = null,
   requestSource = null,
   supportsExplicitHttp11 = false,
 }: HttpClientPanelProps): JSX.Element {
@@ -112,6 +119,7 @@ export function HttpClientPanel({
     workspaceAvailable,
   };
   const nextHeaderKey = useRef(0);
+  const lastAppliedPresetNonceRef = useRef<number | null>(null);
   const openApiFile = useOpenApiFileImport({
     workspaceId,
     generation,
@@ -138,6 +146,25 @@ export function HttpClientPanel({
     setPreparedOpenApiOperation(null);
     setSelectedOpenApiOperation("");
   }, [workspaceId, generation]);
+
+  useEffect(() => {
+    if (!presetRequest || !workspaceAvailable) return;
+    if (lastAppliedPresetNonceRef.current === presetRequest.nonce) return;
+    lastAppliedPresetNonceRef.current = presetRequest.nonce;
+    const { draft } = presetRequest;
+    setSelectedOpenApiOperation("");
+    setPreparedOpenApiOperation(null);
+    setMethod(draft.method);
+    setUrl(draft.url);
+    setBody(draft.body);
+    setHeaders(
+      draft.headers.slice(0, 64).map((header) => ({
+        name: header.name,
+        value: header.value,
+        key: nextHeaderKey.current++,
+      })),
+    );
+  }, [presetRequest, workspaceAvailable]);
 
   const bodyAllowed =
     method === "POST" || method === "PUT" || method === "PATCH" || method === "DELETE";

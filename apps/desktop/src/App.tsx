@@ -17,7 +17,13 @@ import type {
   PanelLayoutActivityContribution,
   ProblemItem,
 } from "@ide/ui";
-import { collectManagedUnsavedOverlays } from "./features/refactorkit/managedLanguageOverlays";
+import {
+  collectEnterpriseUnsavedOverlays,
+  collectManagedUnsavedOverlays,
+  listDirtyEnterpriseFiles,
+} from "./features/refactorkit/managedLanguageOverlays";
+import { EnterpriseJvmPanel } from "./features/enterprise-jvm/EnterpriseJvmPanel";
+import type { HttpPresetRequest } from "./features/http-client/HttpClientPanel";
 
 // ── Contracts ────────────────────────────────────────────────────────────
 import {
@@ -4337,6 +4343,16 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     revealWorkbenchPanel("leftSidebar");
     setActiveActivity("dap-debugger");
   }, [setActiveActivity]);
+  const openEnterpriseJvm = useCallback(() => {
+    revealWorkbenchPanel("leftSidebar");
+    setActiveActivity("enterprise-jvm");
+  }, [setActiveActivity]);
+  const httpClientPresetNonceRef = useRef(0);
+  const [httpClientPresetRequest, setHttpClientPresetRequest] = useState<{
+    readonly workspaceId: string | null;
+    readonly generation: number;
+    readonly preset: HttpPresetRequest;
+  } | null>(null);
   const dapDebugger = useDapDebuggerController({
     port: dapDebuggerAdapter,
     workspaceId: workspaceInfo?.id ?? null,
@@ -4760,6 +4776,12 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
         const path = current.activeFilePath;
         return path && /\.(http|rest)$/iu.test(path) ? { path, text: current.contents[path] ?? "" } : null;
       },
+      presetRequest:
+        httpClientPresetRequest &&
+        httpClientPresetRequest.workspaceId === toolWorkspace.workspaceId &&
+        httpClientPresetRequest.generation === toolWorkspace.generation
+          ? httpClientPresetRequest.preset
+          : null,
     },
     database: {
       ...toolWorkspace,
@@ -5206,6 +5228,19 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
           managedLanguageSymbolSource(
             managedWorkspaceSymbolLanguage,
             managedLanguageDisplayName(managedWorkspaceSymbolLanguage),
+            queryManagedWorkspaceSymbols,
+            navigateSearchEverywhereResult,
+          ),
+        ]
+      : []),
+    ...(hasJavaContext &&
+    refactorKitStatus.status?.available &&
+    managedWorkspaceSymbolLanguage !== "yaml" &&
+    managedWorkspaceSymbolLanguage !== "properties"
+      ? [
+          managedLanguageSymbolSource(
+            "properties",
+            "Spring / Jakarta & Config",
             queryManagedWorkspaceSymbols,
             navigateSearchEverywhereResult,
           ),
@@ -5888,6 +5923,112 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
           />
         ),
       } satisfies PanelLayoutActivityContribution),
+      Object.freeze({
+        id: "enterprise-jvm",
+        group: desktopToolActivities.project,
+        label: "Spring / Jakarta",
+        title: "Spring Boot, Jakarta EE, Micronaut, and Quarkus DI graph, HTTP endpoints, and configuration",
+        content: (
+          <EnterpriseJvmPanel
+            workspaceId={workspaceInfo?.id ?? null}
+            workspaceGeneration={workspace.generation}
+            workspaceReady={Boolean(workspaceInfo && !workspace.isLoading && !workspaceSwitching)}
+            dirtyEnterpriseFiles={listDirtyEnterpriseFiles(editorState)}
+            onInspect={() =>
+              refactorKitAdapter.inspectEnterpriseWorkspace({
+                unsavedOverlays: collectEnterpriseUnsavedOverlays(editorStore.getState()),
+              })
+            }
+            onOpenLocation={(filePath, line, character) => {
+              const snap = getWorkspaceContext();
+              void documentNavigation.navigateToLocation(
+                filePath,
+                {
+                  kind: "point",
+                  point: {
+                    lineNumber: Math.max(1, line + 1),
+                    column: Math.max(1, character + 1),
+                  },
+                },
+                () => {
+                  const now = getWorkspaceContext();
+                  return (
+                    !now.isSwitching &&
+                    now.workspaceId === snap.workspaceId &&
+                    now.generation === snap.generation
+                  );
+                },
+              );
+            }}
+            onTryEndpointInHttpClient={(draft) => {
+              const snap = getWorkspaceContext();
+              if (!snap.workspaceId || snap.isSwitching || snap.isMetadataLoading) return;
+              const nonce = ++httpClientPresetNonceRef.current;
+              setHttpClientPresetRequest({
+                workspaceId: snap.workspaceId,
+                generation: snap.generation,
+                preset: { nonce, draft },
+              });
+              revealWorkbenchPanel("bottomPanel");
+              activateBottomTab("http-client");
+            }}
+            onPreviewConfigRename={(key, newKey) =>
+              refactorKitAdapter.previewEnterpriseConfigRename({ key, newKey })
+            }
+            onApplyPlan={async (planId) => {
+              const snap = getWorkspaceContext();
+              const isCurrent = () => {
+                const now = getWorkspaceContext();
+                return now.workspaceId === snap.workspaceId && now.generation === snap.generation;
+              };
+              const res = await refactorKitAdapter.applyLanguageRefactoringPlan(planId);
+              const paths =
+                res.changedFiles?.map((item) => item.path) ??
+                (res.affectedFiles ? [...res.affectedFiles] : []);
+              if (res.transactionId && paths.length > 0) {
+                appliedLanguageTransactionsRef.current.set(res.transactionId, paths);
+              }
+              if (paths.length > 0) {
+                await reconcileSavedRefactoring(
+                  paths.map((path) => ({
+                    path,
+                    change: "edit" as const,
+                    primary: path === activeFilePath,
+                  })),
+                  isCurrent,
+                );
+              }
+              return res;
+            }}
+            onDiscardPlan={(planId) => refactorKitAdapter.discardLanguageRefactoringPlan(planId)}
+            onRollbackTransaction={async (transactionId) => {
+              const snap = getWorkspaceContext();
+              const isCurrent = () => {
+                const now = getWorkspaceContext();
+                return now.workspaceId === snap.workspaceId && now.generation === snap.generation;
+              };
+              const res =
+                await refactorKitAdapter.rollbackLanguageRefactoringTransaction(transactionId);
+              const tracked = appliedLanguageTransactionsRef.current.get(transactionId);
+              appliedLanguageTransactionsRef.current.delete(transactionId);
+              const paths =
+                res.changedFiles?.map((item) => item.path) ??
+                (tracked && tracked.length > 0 ? tracked : []);
+              if (paths.length > 0) {
+                await reconcileSavedRefactoring(
+                  paths.map((path) => ({
+                    path,
+                    change: "edit" as const,
+                    primary: path === activeFilePath,
+                  })),
+                  isCurrent,
+                );
+              }
+              return res;
+            }}
+          />
+        ),
+      } satisfies PanelLayoutActivityContribution),
     ]);
   }, [
     activeActivity,
@@ -6309,6 +6450,12 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
         label: "Open Polyglot DAP Debugger",
         category: "Run",
         run: openDapDebugger,
+      },
+      {
+        id: "enterprise.jvm.open",
+        label: "Open Spring / Jakarta Enterprise Inspector",
+        category: "Project",
+        run: openEnterpriseJvm,
       },
       ...(activeFilePath &&
       activeCursorPosition &&
@@ -8766,7 +8913,18 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
               };
             };
             const makeBridge = (
-              langId: "html" | "css" | "go" | "scala" | "objc" | "swift" | "groovy" | "csharp" | "clojure",
+              langId:
+                | "yaml"
+                | "properties"
+                | "html"
+                | "css"
+                | "go"
+                | "scala"
+                | "objc"
+                | "swift"
+                | "groovy"
+                | "csharp"
+                | "clojure",
               pattern: RegExp,
               supportsFormat: boolean,
               supportsRename: boolean,
@@ -8895,6 +9053,8 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
               };
             };
             return {
+              yaml: makeBridge("yaml", /\.(?:yml|yaml)$/i, true, true),
+              properties: makeBridge("properties", /\.properties$/i, true, true),
               html: makeBridge("html", /\.(?:html|htm)$/i, true, true),
               css: makeBridge("css", /\.(?:css|scss)$/i, true, true),
               go: makeBridge("go", /\.go$/i, true, true),

@@ -1108,4 +1108,81 @@ describe("RefactorHubDialog", () => {
     await screen.findByText(/Rolled back transaction tx-css-1/);
     expect(onRollbackTransaction).toHaveBeenCalledWith("tx-css-1");
   });
+
+  it("supports YAML and Properties configuration detection and WAL cross-language property rename", async () => {
+    expect(detectRefactorHubLanguage("src/main/resources/application.yml")).toBe("yaml");
+    expect(detectRefactorHubLanguage("src/main/resources/application-dev.properties")).toBe(
+      "properties",
+    );
+
+    const onInspectCapabilities = vi.fn().mockResolvedValue({
+      available: true,
+      operations: [
+        "yaml.diagnostics",
+        "yaml.format.preview",
+        "yaml.rename.preview",
+        "enterprise.inspect",
+      ],
+      toolchains: {
+        engine: "refactorkit-enterprise-ast (0.8.0)",
+        springBoot: true,
+        jakartaEe: true,
+      },
+    });
+    const onPreviewRename = vi.fn().mockResolvedValue({
+      planId: "yaml-ren-1",
+      operation: "renameConfigProperty",
+      status: "PREVIEW",
+      summary: "Rename configuration property 'app.payment.timeout-ms' to 'app.payment.read-timeout-ms'",
+      riskLevel: "LOW",
+      evidence: "NATIVE_AST",
+      affectedFiles: [
+        "src/main/resources/application.yml",
+        "src/main/resources/application.properties",
+      ],
+      renderedDiff: "-    timeout-ms: 5000\n+    read-timeout-ms: 5000",
+      diffTruncated: false,
+      warnings: [],
+    });
+    const onApplyPlan = vi.fn().mockResolvedValue({
+      status: "applied",
+      transactionId: "tx-yaml-1",
+      affectedFiles: ["src/main/resources/application.yml"],
+    });
+
+    render(
+      <RefactorHubDialog
+        {...makeProps({
+          activeFilePath: "src/main/resources/application.yml",
+          activeLanguage: "yaml",
+          managedLanguages: {
+            yaml: {
+              fileMatchesLanguage: true,
+              fileDirty: false,
+              cursorLine: 2,
+              cursorColumn: 6,
+              onInspectCapabilities,
+              onPreviewRename,
+              onApplyPlan,
+            },
+          },
+        })}
+      />,
+    );
+
+    await screen.findByText(/refactorkit-enterprise-ast/);
+    fireEvent.change(screen.getByLabelText("New YAML Configuration symbol name:"), {
+      target: { value: "app.payment.read-timeout-ms" },
+    });
+    const renameRow = screen
+      .getByText("Rename Configuration Property Across YAML / Properties / @Value")
+      .closest("li");
+    fireEvent.click(renameRow!.querySelector("button")!);
+    await screen.findByText(/Rename configuration property 'app\.payment\.timeout-ms'/);
+    expect(onPreviewRename).toHaveBeenCalledWith("app.payment.read-timeout-ms");
+
+    fireEvent.click(screen.getByRole("button", { name: "Apply YAML Configuration Plan" }));
+    await screen.findByText(/Applied \(applied\)/);
+    expect(onApplyPlan).toHaveBeenCalledWith("yaml-ren-1");
+  });
 });

@@ -9,6 +9,8 @@ import type {
 import { Button } from "@ide/ui";
 
 export type ExtendedManagedLanguageId =
+  | "yaml"
+  | "properties"
   | "html"
   | "css"
   | "go"
@@ -67,6 +69,26 @@ export interface ManagedLanguageMeta {
 }
 
 export const MANAGED_LANGUAGE_META: readonly ManagedLanguageMeta[] = [
+  {
+    id: "yaml",
+    title: "YAML Configuration",
+    badge: "Spring Boot · Jakarta · Multi-Profile AST",
+    diagnosticsLabel: "Check YAML & Spring/Jakarta Binding Diagnostics",
+    formatLabel: "Format YAML Configuration File",
+    organizeImportsLabel: "Normalize YAML Indentation & Keys",
+    renameLabel: "Rename Configuration Property Across YAML / Properties / @Value",
+    renamePlaceholder: "app.payment.timeout-ms",
+  },
+  {
+    id: "properties",
+    title: "Properties Configuration",
+    badge: "Spring Boot · Jakarta · Relaxed Binding",
+    diagnosticsLabel: "Check Properties & Placeholder Diagnostics",
+    formatLabel: "Format .properties File",
+    organizeImportsLabel: "Sort & Organize .properties Keys Alphabetically",
+    renameLabel: "Rename Configuration Property Across Properties / YAML / @Value",
+    renamePlaceholder: "app.payment.timeout-ms",
+  },
   {
     id: "html",
     title: "HTML",
@@ -166,6 +188,14 @@ export const MANAGED_LANGUAGE_META: readonly ManagedLanguageMeta[] = [
 function isValidLanguageIdentifier(languageId: ExtendedManagedLanguageId, value: string): boolean {
   const trimmed = value.trim();
   if (!trimmed) return false;
+  if (languageId === "yaml" || languageId === "properties") {
+    return (
+      !trimmed.includes("..") &&
+      !trimmed.endsWith(".") &&
+      !trimmed.endsWith("-") &&
+      /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(trimmed)
+    );
+  }
   if (languageId === "html" || languageId === "css") {
     return /^(?:--|\.|#)?[A-Za-z0-9_][A-Za-z0-9_:-]*$/.test(trimmed);
   }
