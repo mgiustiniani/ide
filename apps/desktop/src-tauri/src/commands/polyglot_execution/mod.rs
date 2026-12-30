@@ -720,6 +720,7 @@ fn spawn_session_worker(session: Arc<ExecutionSession>, steps: Vec<PlannedComman
                 ));
             }
             let mut cmd = Command::new(&step.program);
+            toolchains::sanitize_host_toolchain_command(&mut cmd);
             cmd.args(&step.args)
                 .current_dir(&session.working_dir)
                 .stdin(Stdio::null())
