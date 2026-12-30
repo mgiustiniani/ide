@@ -108,6 +108,9 @@ image::../../c4/images/JavaIntelligenceNativeComponents.png[Java Intelligence Na
 
 |Native RefactorKit multi-language bridge (`commands/refactorkit_daemon/language_commands.rs`, `rust_python.rs`)
 |Validate workspace binding, path confinement, language identifiers, and C/C++ standard flags before delegating capabilities, compiler diagnostics, LSP definition/references, formatter previews, and WAL-backed `refactor.apply` / `patch.rollback` to `refactorkit-daemon`.
+
+|Polyglot build, test & run subsystem (`usePolyglotExecutionController`, `PolyglotExecutionPanel`, `commands/polyglot_execution/`)
+|Discover workspace manifests and external build/test binaries (`cargo`, `python3`/`pytest`, `go`, `dotnet`, `cmake`/`ctest`), execute argument-vector child processes in isolated Unix process groups without shell interpolation, stream bounded output and workspace-confined error locations to Monaco/`Problems`, and terminate process trees on Stop, workspace switch, reload, or exit.
 |===
 
 ==== Agent Workbench and Runtime Adapters

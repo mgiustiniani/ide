@@ -23,6 +23,7 @@ pub mod local_discovery;
 #[cfg(all(feature = "mongodb-metadata", target_os = "linux"))]
 pub mod mongodb_metadata_supervisor;
 pub mod pi_workspace_agent;
+pub mod polyglot_execution;
 #[cfg(target_os = "linux")]
 mod pty_io;
 pub mod refactorkit;

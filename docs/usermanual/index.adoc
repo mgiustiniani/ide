@@ -78,14 +78,24 @@ To select an extracted RefactorKit runtime on Linux, open **Settings → Languag
 
 NOTE: TODO (Screenshot): capture `images/05-java-refactoring-review.png` showing a RefactorKit diff preview with Apply/Cancel controls.
 
-== Build, Run, Test, and Debug (JVM)
+== Build, Run, Test, and Debug (JVM & Polyglot)
+
+=== JVM Projects (Java & Kotlin)
 
 1. Open **Project** to select your JDK and synchronize Maven or Gradle metadata.
-2. Open **Run** to configure launch arguments, environment, working directory, or test suites (JUnit/TestNG).
+2. Open **Run → JVM execution** to configure launch arguments, environment, working directory, or test suites (JUnit/TestNG).
 3. Run tests to browse structured reports, rerun failures, or measure JaCoCo coverage.
 4. Start a debugging session using the JDK `jdb` console or the structured **JDI** debugger (breakpoints, stack frames, watches, locals, external JVM attach, and explicit class reload).
 
 NOTE: TODO (Screenshot): capture `images/06-java-run-and-jdi-debug.png` showing a suspended JDI frame, breakpoints, and variables view.
+
+=== Polyglot Build, Test, and Run (Rust, Python, Go, .NET, C/C++)
+
+Open **Run → Polyglot build & test** (or click **Run** in the header while editing a non-JVM source file) to run native build and test toolchains installed on `PATH` (or inside `.venv`/`venv` for Python):
+
+* **Supported toolchains:** **Rust (`cargo`)**, **Python (`python3` / `pytest`)**, **Go (`go`)**, **.NET (`dotnet`)**, and **C / C++ (`cmake` & `ctest`)**.
+* **Actions & shortcuts:** **Build** (`Alt+Shift+B`), **Test** (`Alt+Shift+T`, with test filter support), **Run** (`Alt+Shift+X`, with non-shell tokenized program arguments), and **Stop** (terminates the active process group).
+* **Error navigation:** compiler and test failure locations reported in console output appear both as clickable links in the panel and inside the bottom **Problems** view (`F8` / `Shift+F8`).
 
 == Local Git, HTTP Client, and Database Workbench
 
