@@ -543,6 +543,10 @@ export interface LanguageRefactoringPreviewResult {
   readonly renderedDiff: string;
   readonly diffTruncated: boolean;
   readonly warnings: readonly string[];
+  readonly isOverlayPreview?: boolean;
+  readonly applyAuthority?: "saved-wal" | "editor-draft";
+  readonly draftBufferApplySupported?: boolean;
+  readonly draftFileEdits?: readonly LanguageCodeActionFileEdit[];
 }
 
 export interface LanguageRenamePreviewRequest {
@@ -552,6 +556,8 @@ export interface LanguageRenamePreviewRequest {
   readonly character: number;
   readonly newName: string;
   readonly standard?: string;
+  readonly unsavedContent?: string;
+  readonly unsavedOverlays?: readonly LanguageUnsavedOverlay[];
 }
 
 export interface LanguageFormatPreviewRequest {
@@ -559,6 +565,8 @@ export interface LanguageFormatPreviewRequest {
   readonly file: string;
   readonly standard?: string;
   readonly edition?: string;
+  readonly unsavedContent?: string;
+  readonly unsavedOverlays?: readonly LanguageUnsavedOverlay[];
 }
 
 export interface LanguageOrganizeImportsPreviewRequest {
@@ -566,6 +574,8 @@ export interface LanguageOrganizeImportsPreviewRequest {
   readonly file: string;
   readonly mode?: "All" | "SortAndCombine" | "RemoveUnused";
   readonly standard?: string;
+  readonly unsavedContent?: string;
+  readonly unsavedOverlays?: readonly LanguageUnsavedOverlay[];
 }
 
 export interface LanguageRelocateFilePreviewRequest {
@@ -584,16 +594,125 @@ export interface LanguageExtractPreviewRequest {
   readonly kind: "function" | "variable";
   readonly newName?: string;
   readonly standard?: string;
+  readonly unsavedContent?: string;
+  readonly unsavedOverlays?: readonly LanguageUnsavedOverlay[];
+}
+
+export interface LanguageSafeDeletePreviewRequest {
+  readonly languageId: ManagedRefactorLanguageId;
+  readonly file: string;
+  readonly line: number;
+  readonly character: number;
+  readonly standard?: string;
+  readonly unsavedContent?: string;
+  readonly unsavedOverlays?: readonly LanguageUnsavedOverlay[];
+}
+
+export interface LanguageInlinePreviewRequest {
+  readonly languageId: ManagedRefactorLanguageId;
+  readonly file: string;
+  readonly line: number;
+  readonly character: number;
+  readonly standard?: string;
+  readonly unsavedContent?: string;
+  readonly unsavedOverlays?: readonly LanguageUnsavedOverlay[];
+}
+
+export interface LanguageSignatureInspectRequest {
+  readonly languageId: ManagedRefactorLanguageId;
+  readonly file: string;
+  readonly line: number;
+  readonly character: number;
+  readonly standard?: string;
+  readonly unsavedContent?: string;
+  readonly unsavedOverlays?: readonly LanguageUnsavedOverlay[];
+}
+
+export interface LanguageInspectedParameterItem {
+  readonly index: number;
+  readonly name: string;
+  readonly typeAnnotation: string | null;
+  readonly defaultValue: string | null;
+}
+
+export interface LanguageSignatureInspectResult {
+  readonly languageId: string;
+  readonly callableName: string;
+  readonly declarationFile: string;
+  readonly declarationLine: number;
+  readonly declarationCharacter: number;
+  readonly parameters: readonly LanguageInspectedParameterItem[];
+}
+
+export interface LanguageChangeSignatureParamInput {
+  readonly originalIndex: number | null;
+  readonly name: string;
+  readonly typeAnnotation?: string | null;
+  readonly defaultValue?: string | null;
+}
+
+export interface LanguageChangeSignaturePreviewRequest {
+  readonly languageId: ManagedRefactorLanguageId;
+  readonly file: string;
+  readonly line: number;
+  readonly character: number;
+  readonly parameters: readonly LanguageChangeSignatureParamInput[];
+  readonly standard?: string;
+  readonly unsavedContent?: string;
+  readonly unsavedOverlays?: readonly LanguageUnsavedOverlay[];
+}
+
+export interface JavaAnnotationProcessorItem {
+  readonly id: string;
+  readonly name: string;
+  readonly dependencyDeclared: boolean;
+  readonly processorConfigured: boolean;
+  readonly annotatedFileCount: number;
+  readonly sampleFiles: readonly string[];
+}
+
+export interface JavaAnnotationProcessorsInspectRequest {
+  readonly unsavedOverlays?: readonly LanguageUnsavedOverlay[];
+}
+
+export interface JavaAnnotationProcessorsInspectResult {
+  readonly available: boolean;
+  readonly buildDescriptors: readonly string[];
+  readonly generatedSourceRoots: readonly string[];
+  readonly processors: readonly JavaAnnotationProcessorItem[];
+  readonly diagnostics: readonly LanguageDiagnosticItem[];
+}
+
+export type JavaModernizeTargetJdk = 17 | 21 | 25;
+
+export type JavaModernizeRecipeId =
+  | "boxed-constructors"
+  | "string-formatted"
+  | "stream-to-list"
+  | "collection-factories"
+  | "instanceof-pattern"
+  | "sequenced-collections";
+
+export interface JavaModernizePreviewRequest {
+  readonly file?: string;
+  readonly targetJdk: JavaModernizeTargetJdk;
+  readonly recipes?: readonly JavaModernizeRecipeId[];
+  readonly unsavedContent?: string;
+  readonly unsavedOverlays?: readonly LanguageUnsavedOverlay[];
 }
 
 export interface RustFormatPreviewRequest {
   readonly file: string;
   readonly edition?: string;
+  readonly unsavedContent?: string;
+  readonly unsavedOverlays?: readonly LanguageUnsavedOverlay[];
 }
 
 export interface CppFormatPreviewRequest {
   readonly file: string;
   readonly standard?: string;
+  readonly unsavedContent?: string;
+  readonly unsavedOverlays?: readonly LanguageUnsavedOverlay[];
 }
 
 export interface LanguageRefactoringApplyResult {

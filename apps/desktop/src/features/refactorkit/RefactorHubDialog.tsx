@@ -2,16 +2,22 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type {
   CppLanguageCapabilities,
   GenericLanguageCapabilities,
+  LanguageChangeSignatureParamInput,
   LanguageDiagnosticsResult,
   LanguageRefactoringApplyResult,
   LanguageRefactoringPreviewResult,
   LanguageRefactoringRollbackResult,
+  LanguageSignatureInspectResult,
   PythonLanguageCapabilities,
   RustLanguageCapabilities,
   TypeScriptRefactoringDescriptor,
   TypeScriptRefactoringPreviewResult,
 } from "@ide/contracts";
 import { Button, Icon, ModalDialog } from "@ide/ui";
+import {
+  JavaModernizeAndProcessorsSection,
+  type JavaModernizeBridge,
+} from "./JavaModernizeAndProcessorsSection";
 import {
   MANAGED_LANGUAGE_META,
   ManagedLanguageSection,
@@ -20,6 +26,7 @@ import {
   type ManagedSelectionRange,
   type RefactorHubInitialAction,
 } from "./ManagedLanguageSection";
+import { PolyglotAdvancedActionsSection } from "./PolyglotAdvancedActionsSection";
 
 export type { RefactorHubInitialAction } from "./ManagedLanguageSection";
 
@@ -62,6 +69,7 @@ export interface RefactorHubProps {
     canReopenApplied: boolean;
     onReopenApplied(): void;
     onOpenProjectModel(): void;
+    modernize?: JavaModernizeBridge;
   };
   kotlin: {
     actions: readonly RefactorHubActionItem[];
@@ -92,6 +100,14 @@ export interface RefactorHubProps {
       newName?: string,
       standard?: string,
     ) => Promise<LanguageRefactoringPreviewResult>;
+    onPreviewCppInline?: (standard?: string) => Promise<LanguageRefactoringPreviewResult>;
+    onPreviewCppSafeDelete?: (standard?: string) => Promise<LanguageRefactoringPreviewResult>;
+    onInspectCppSignature?: (standard?: string) => Promise<LanguageSignatureInspectResult>;
+    onPreviewCppChangeSignature?: (
+      parameters: readonly LanguageChangeSignatureParamInput[],
+      standard?: string,
+    ) => Promise<LanguageRefactoringPreviewResult>;
+    onApplyCppDraftPreview?: (preview: LanguageRefactoringPreviewResult) => Promise<readonly string[]>;
     onApplyCppPlan?: (planId: string) => Promise<LanguageRefactoringApplyResult>;
     onDiscardCppPlan?: (planId: string) => Promise<void>;
     onRollbackCppTransaction?: (transactionId: string) => Promise<LanguageRefactoringRollbackResult>;
@@ -127,6 +143,13 @@ export interface RefactorHubProps {
       onPreviewRelocateFile?: (
         targetFile: string,
       ) => Promise<LanguageRefactoringPreviewResult>;
+      onPreviewInline?: () => Promise<LanguageRefactoringPreviewResult>;
+      onPreviewSafeDelete?: () => Promise<LanguageRefactoringPreviewResult>;
+      onInspectSignature?: () => Promise<LanguageSignatureInspectResult>;
+      onPreviewChangeSignature?: (
+        parameters: readonly LanguageChangeSignatureParamInput[],
+      ) => Promise<LanguageRefactoringPreviewResult>;
+      onApplyDraftPreview?: (preview: LanguageRefactoringPreviewResult) => Promise<readonly string[]>;
       onApplyPlan?: (planId: string) => Promise<LanguageRefactoringApplyResult>;
       onDiscardPlan?: (planId: string) => Promise<void>;
       onRollbackTransaction?: (transactionId: string) => Promise<LanguageRefactoringRollbackResult>;
@@ -147,6 +170,13 @@ export interface RefactorHubProps {
       kind: "variable" | "function",
       newName?: string,
     ) => Promise<LanguageRefactoringPreviewResult>;
+    onPreviewInline?: () => Promise<LanguageRefactoringPreviewResult>;
+    onPreviewSafeDelete?: () => Promise<LanguageRefactoringPreviewResult>;
+    onInspectSignature?: () => Promise<LanguageSignatureInspectResult>;
+    onPreviewChangeSignature?: (
+      parameters: readonly LanguageChangeSignatureParamInput[],
+    ) => Promise<LanguageRefactoringPreviewResult>;
+    onApplyDraftPreview?: (preview: LanguageRefactoringPreviewResult) => Promise<readonly string[]>;
     onApplyPlan?: (planId: string) => Promise<LanguageRefactoringApplyResult>;
     onDiscardPlan?: (planId: string) => Promise<void>;
     onRollbackTransaction?: (transactionId: string) => Promise<LanguageRefactoringRollbackResult>;
@@ -166,6 +196,13 @@ export interface RefactorHubProps {
       kind: "variable" | "function",
       newName?: string,
     ) => Promise<LanguageRefactoringPreviewResult>;
+    onPreviewInline?: () => Promise<LanguageRefactoringPreviewResult>;
+    onPreviewSafeDelete?: () => Promise<LanguageRefactoringPreviewResult>;
+    onInspectSignature?: () => Promise<LanguageSignatureInspectResult>;
+    onPreviewChangeSignature?: (
+      parameters: readonly LanguageChangeSignatureParamInput[],
+    ) => Promise<LanguageRefactoringPreviewResult>;
+    onApplyDraftPreview?: (preview: LanguageRefactoringPreviewResult) => Promise<readonly string[]>;
     onApplyPlan?: (planId: string) => Promise<LanguageRefactoringApplyResult>;
     onDiscardPlan?: (planId: string) => Promise<void>;
     onRollbackTransaction?: (transactionId: string) => Promise<LanguageRefactoringRollbackResult>;
@@ -558,17 +595,28 @@ export function RefactorHubDialog(props: RefactorHubProps) {
   };
 
   const handleTsManagedApply = async () => {
-    if (!typescript.managed?.onApplyPlan || !tsManagedPreview) return;
+    if (!tsManagedPreview) return;
     setTsManagedBusy(true);
     setTsManagedError(null);
     setTsManagedNotice(null);
     try {
-      const res = await typescript.managed.onApplyPlan(tsManagedPreview.planId);
-      setTsManagedApplied(res);
-      setTsManagedPreview(null);
-      setTsManagedNotice(
-        `Applied (${res.status})${res.affectedFiles?.length ? `: ${res.affectedFiles.join(", ")}` : "."}`,
-      );
+      if (tsManagedPreview.isOverlayPreview) {
+        if (!typescript.managed?.onApplyDraftPreview) {
+          throw new Error("Draft buffer apply is unavailable.");
+        }
+        const changed = await typescript.managed.onApplyDraftPreview(tsManagedPreview);
+        setTsManagedApplied(null);
+        setTsManagedPreview(null);
+        setTsManagedNotice(`Applied draft refactoring in memory (${changed.join(", ")}).`);
+      } else {
+        if (!typescript.managed?.onApplyPlan) return;
+        const res = await typescript.managed.onApplyPlan(tsManagedPreview.planId);
+        setTsManagedApplied(res);
+        setTsManagedPreview(null);
+        setTsManagedNotice(
+          `Applied (${res.status})${res.affectedFiles?.length ? `: ${res.affectedFiles.join(", ")}` : "."}`,
+        );
+      }
     } catch (reason) {
       setTsManagedError(formatBridgeError(reason, "Could not apply TypeScript/JavaScript refactoring plan."));
     } finally {
@@ -695,17 +743,28 @@ export function RefactorHubDialog(props: RefactorHubProps) {
   };
 
   const handleRustApply = async () => {
-    if (!rust?.onApplyPlan || !rustPreview) return;
+    if (!rustPreview) return;
     setRustBusy(true);
     setRustError(null);
     setRustNotice(null);
     try {
-      const result = await rust.onApplyPlan(rustPreview.planId);
-      setRustApplied(result);
-      setRustPreview(null);
-      setRustNotice(
-        `Applied (${result.status})${result.affectedFiles?.length ? `: ${result.affectedFiles.join(", ")}` : "."}`,
-      );
+      if (rustPreview.isOverlayPreview) {
+        if (!rust?.onApplyDraftPreview) {
+          throw new Error("Draft buffer apply is unavailable.");
+        }
+        const changed = await rust.onApplyDraftPreview(rustPreview);
+        setRustApplied(null);
+        setRustPreview(null);
+        setRustNotice(`Applied draft refactoring in memory (${changed.join(", ")}).`);
+      } else {
+        if (!rust?.onApplyPlan) return;
+        const result = await rust.onApplyPlan(rustPreview.planId);
+        setRustApplied(result);
+        setRustPreview(null);
+        setRustNotice(
+          `Applied (${result.status})${result.affectedFiles?.length ? `: ${result.affectedFiles.join(", ")}` : "."}`,
+        );
+      }
     } catch (reason) {
       setRustError(formatBridgeError(reason, "Could not apply Rust refactoring plan."));
     } finally {
@@ -832,17 +891,28 @@ export function RefactorHubDialog(props: RefactorHubProps) {
   };
 
   const handlePythonApply = async () => {
-    if (!python?.onApplyPlan || !pythonPreview) return;
+    if (!pythonPreview) return;
     setPythonBusy(true);
     setPythonError(null);
     setPythonNotice(null);
     try {
-      const result = await python.onApplyPlan(pythonPreview.planId);
-      setPythonApplied(result);
-      setPythonPreview(null);
-      setPythonNotice(
-        `Applied (${result.status})${result.affectedFiles?.length ? `: ${result.affectedFiles.join(", ")}` : "."}`,
-      );
+      if (pythonPreview.isOverlayPreview) {
+        if (!python?.onApplyDraftPreview) {
+          throw new Error("Draft buffer apply is unavailable.");
+        }
+        const changed = await python.onApplyDraftPreview(pythonPreview);
+        setPythonApplied(null);
+        setPythonPreview(null);
+        setPythonNotice(`Applied draft refactoring in memory (${changed.join(", ")}).`);
+      } else {
+        if (!python?.onApplyPlan) return;
+        const result = await python.onApplyPlan(pythonPreview.planId);
+        setPythonApplied(result);
+        setPythonPreview(null);
+        setPythonNotice(
+          `Applied (${result.status})${result.affectedFiles?.length ? `: ${result.affectedFiles.join(", ")}` : "."}`,
+        );
+      }
     } catch (reason) {
       setPythonError(formatBridgeError(reason, "Could not apply Python refactoring plan."));
     } finally {
@@ -853,9 +923,10 @@ export function RefactorHubDialog(props: RefactorHubProps) {
   const handlePythonDiscard = async () => {
     if (!pythonPreview) return;
     const planId = pythonPreview.planId;
+    const isOverlay = Boolean(pythonPreview.isOverlayPreview);
     setPythonPreview(null);
     setPythonNotice("Preview discarded.");
-    if (python?.onDiscardPlan) {
+    if (!isOverlay && python?.onDiscardPlan) {
       await python.onDiscardPlan(planId).catch(() => undefined);
     }
   };
@@ -971,17 +1042,28 @@ export function RefactorHubDialog(props: RefactorHubProps) {
   };
 
   const handleCppApply = async () => {
-    if (!c.onApplyCppPlan || !cppPreview) return;
+    if (!cppPreview) return;
     setCppBusy(true);
     setCppError(null);
     setCppNotice(null);
     try {
-      const res = await c.onApplyCppPlan(cppPreview.planId);
-      setCppApplied(res);
-      setCppPreview(null);
-      setCppNotice(
-        `Applied (${res.status})${res.affectedFiles?.length ? `: ${res.affectedFiles.join(", ")}` : "."}`,
-      );
+      if (cppPreview.isOverlayPreview) {
+        if (!c.onApplyCppDraftPreview) {
+          throw new Error("Draft buffer apply is unavailable.");
+        }
+        const changed = await c.onApplyCppDraftPreview(cppPreview);
+        setCppApplied(null);
+        setCppPreview(null);
+        setCppNotice(`Applied draft refactoring in memory (${changed.join(", ")}).`);
+      } else {
+        if (!c.onApplyCppPlan) return;
+        const res = await c.onApplyCppPlan(cppPreview.planId);
+        setCppApplied(res);
+        setCppPreview(null);
+        setCppNotice(
+          `Applied (${res.status})${res.affectedFiles?.length ? `: ${res.affectedFiles.join(", ")}` : "."}`,
+        );
+      }
     } catch (reason) {
       setCppError(formatBridgeError(reason, "Could not apply C/C++ refactoring plan."));
     } finally {
@@ -992,9 +1074,10 @@ export function RefactorHubDialog(props: RefactorHubProps) {
   const handleCppDiscard = async () => {
     if (!cppPreview) return;
     const planId = cppPreview.planId;
+    const isOverlay = Boolean(cppPreview.isOverlayPreview);
     setCppPreview(null);
     setCppNotice("Preview discarded.");
-    if (c.onDiscardCppPlan) {
+    if (!isOverlay && c.onDiscardCppPlan) {
       await c.onDiscardCppPlan(planId).catch(() => undefined);
     }
   };
@@ -1255,6 +1338,7 @@ export function RefactorHubDialog(props: RefactorHubProps) {
               java.onOpenProjectModel();
             }}
           />
+          {java.modernize ? <JavaModernizeAndProcessorsSection bridge={java.modernize} /> : null}
         </ul>
       ),
     },
@@ -1402,7 +1486,13 @@ export function RefactorHubDialog(props: RefactorHubProps) {
                         ? "Place the cursor on a symbol in the editor."
                         : `Preview clangd rename at Ln ${c.cursorLine + 1}, Col ${c.cursorColumn + 1} (${selectedCppStandard ?? "auto standard"}; WAL + staged clang/clang++ gate on Apply).`
                 }
-                available={Boolean(c.fileIsCOrCpp && !c.fileDirty && c.cursorLine != null && c.cursorColumn != null && !cppBusy)}
+                available={Boolean(
+                  c.fileIsCOrCpp &&
+                    (!c.fileDirty || c.onApplyCppDraftPreview) &&
+                    c.cursorLine != null &&
+                    c.cursorColumn != null &&
+                    !cppBusy,
+                )}
                 onRun={() => {
                   void handleCppRenamePreview();
                 }}
@@ -1440,7 +1530,7 @@ export function RefactorHubDialog(props: RefactorHubProps) {
                     ? "Save the active C/C++ file before formatting."
                     : "Preview clang-format changes (respects .clang-format) before applying via WAL."
               }
-              available={Boolean(c.fileIsCOrCpp && !c.fileDirty && !cppBusy)}
+              available={Boolean(c.fileIsCOrCpp && (!c.fileDirty || c.onApplyCppDraftPreview) && !cppBusy)}
               onRun={() => {
                 void handleCppFormatPreview();
               }}
@@ -1454,11 +1544,11 @@ export function RefactorHubDialog(props: RefactorHubProps) {
               detail={
                 !c.fileIsCOrCpp
                   ? "Open a saved C or C++ file to preview #include sorting."
-                  : c.fileDirty
+                  : c.fileDirty && !c.onApplyCppDraftPreview
                     ? "Save the active C/C++ file before sorting #include directives."
                     : "Preview clang-format --sort-includes diff before WAL Apply + staged clang gate."
               }
-              available={Boolean(c.fileIsCOrCpp && !c.fileDirty && !cppBusy)}
+              available={Boolean(c.fileIsCOrCpp && (!c.fileDirty || c.onApplyCppDraftPreview) && !cppBusy)}
               onRun={() => {
                 void handleCppOrganizeImportsPreview();
               }}
@@ -1485,7 +1575,7 @@ export function RefactorHubDialog(props: RefactorHubProps) {
                   type="button"
                   size="sm"
                   variant={c.fileIsCOrCpp && !c.fileDirty && c.selectionRange && !cppBusy ? "primary" : "secondary"}
-                  disabled={!c.fileIsCOrCpp || c.fileDirty || !c.selectionRange || cppBusy}
+                  disabled={!c.fileIsCOrCpp || (c.fileDirty && !c.onApplyCppDraftPreview) || !c.selectionRange || cppBusy}
                   onClick={() => {
                     void handleCppExtractPreview();
                   }}
@@ -1523,6 +1613,44 @@ export function RefactorHubDialog(props: RefactorHubProps) {
               </div>
             </li>
           ) : null}
+          <PolyglotAdvancedActionsSection
+            languageTitle="C / C++"
+            supportsCallableSignature={true}
+            fileMatches={Boolean(c.fileIsCOrCpp)}
+            fileDirty={c.fileDirty}
+            allowDirtyOverlay={Boolean(c.onApplyCppDraftPreview)}
+            hasCursor={c.cursorLine != null && c.cursorColumn != null}
+            cursorLine={c.cursorLine ?? null}
+            cursorColumn={c.cursorColumn ?? null}
+            busy={cppBusy}
+            initialAction={activeLanguage === "c" ? props.initialAction : null}
+            onInitialActionHandled={props.onInitialActionHandled}
+            onPreviewInline={
+              c.onPreviewCppInline ? () => c.onPreviewCppInline!(selectedCppStandard) : undefined
+            }
+            onPreviewSafeDelete={
+              c.onPreviewCppSafeDelete
+                ? () => c.onPreviewCppSafeDelete!(selectedCppStandard)
+                : undefined
+            }
+            onInspectSignature={
+              c.onInspectCppSignature
+                ? () => c.onInspectCppSignature!(selectedCppStandard)
+                : undefined
+            }
+            onPreviewChangeSignature={
+              c.onPreviewCppChangeSignature
+                ? (params) => c.onPreviewCppChangeSignature!(params, selectedCppStandard)
+                : undefined
+            }
+            onBusyChange={setCppBusy}
+            onPreviewReady={(plan) => {
+              setCppPreview(plan);
+              setCppApplied(null);
+              setCppNotice(null);
+            }}
+            onError={setCppError}
+          />
           {c.onCheckCppDiagnostics ? (
             <ActionRow
               id="hub-cpp-diagnostics"
@@ -1576,12 +1704,20 @@ export function RefactorHubDialog(props: RefactorHubProps) {
                   type="button"
                   size="sm"
                   variant="primary"
-                  disabled={cppBusy || cppPreview.affectedFiles.length === 0 || !c.onApplyCppPlan}
+                  disabled={
+                    cppBusy ||
+                    cppPreview.affectedFiles.length === 0 ||
+                    (cppPreview.isOverlayPreview
+                      ? !c.onApplyCppDraftPreview
+                      : !c.onApplyCppPlan)
+                  }
                   onClick={() => {
                     void handleCppApply();
                   }}
                 >
-                  Apply C/C++ Plan
+                  {cppPreview.isOverlayPreview
+                    ? "Apply to Open Editor Buffer(s)"
+                    : "Apply C/C++ Plan"}
                 </Button>
               </div>
             </li>
@@ -1613,10 +1749,11 @@ export function RefactorHubDialog(props: RefactorHubProps) {
           : "Search & diagnostics",
       render: () => {
         const tsManaged = typescript.managed;
+        const tsDirtyAllowed = Boolean(!tsManaged?.fileDirty || tsManaged?.onApplyDraftPreview);
         const canTsRename = Boolean(
           tsManaged?.onPreviewRename &&
             tsManaged.fileIsTypeScriptOrJs &&
-            !tsManaged.fileDirty &&
+            tsDirtyAllowed &&
             tsManaged.cursorLine !== null &&
             tsManaged.cursorColumn !== null &&
             !tsManagedBusy,
@@ -1624,13 +1761,13 @@ export function RefactorHubDialog(props: RefactorHubProps) {
         const canTsOrganize = Boolean(
           tsManaged?.onPreviewOrganizeImports &&
             tsManaged.fileIsTypeScriptOrJs &&
-            !tsManaged.fileDirty &&
+            tsDirtyAllowed &&
             !tsManagedBusy,
         );
         const canTsExtract = Boolean(
           tsManaged?.onPreviewExtract &&
             tsManaged.fileIsTypeScriptOrJs &&
-            !tsManaged.fileDirty &&
+            tsDirtyAllowed &&
             tsManaged.selectionRange &&
             !tsManagedBusy,
         );
@@ -1860,6 +1997,31 @@ export function RefactorHubDialog(props: RefactorHubProps) {
                   </li>
                 ) : null}
 
+                <PolyglotAdvancedActionsSection
+                  languageTitle="TypeScript / JS"
+                  supportsCallableSignature={true}
+                  fileMatches={tsManaged.fileIsTypeScriptOrJs}
+                  fileDirty={tsManaged.fileDirty}
+                  allowDirtyOverlay={Boolean(tsManaged.onApplyDraftPreview)}
+                  hasCursor={tsManaged.cursorLine !== null && tsManaged.cursorColumn !== null}
+                  cursorLine={tsManaged.cursorLine}
+                  cursorColumn={tsManaged.cursorColumn}
+                  busy={tsManagedBusy}
+                  initialAction={activeLanguage === "typescript" ? props.initialAction : null}
+                  onInitialActionHandled={props.onInitialActionHandled}
+                  onPreviewInline={tsManaged.onPreviewInline}
+                  onPreviewSafeDelete={tsManaged.onPreviewSafeDelete}
+                  onInspectSignature={tsManaged.onInspectSignature}
+                  onPreviewChangeSignature={tsManaged.onPreviewChangeSignature}
+                  onBusyChange={setTsManagedBusy}
+                  onPreviewReady={(plan) => {
+                    setTsManagedPreview(plan);
+                    setTsManagedApplied(null);
+                    setTsManagedNotice(null);
+                  }}
+                  onError={setTsManagedError}
+                />
+
                 {tsManagedError ? (
                   <li role="alert" className="rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-red-400">
                     {tsManagedError}
@@ -1923,13 +2085,17 @@ export function RefactorHubDialog(props: RefactorHubProps) {
                         disabled={
                           tsManagedBusy ||
                           tsManagedPreview.affectedFiles.length === 0 ||
-                          !tsManaged.onApplyPlan
+                          (tsManagedPreview.isOverlayPreview
+                            ? !tsManaged.onApplyDraftPreview
+                            : !tsManaged.onApplyPlan)
                         }
                         onClick={() => {
                           void handleTsManagedApply();
                         }}
                       >
-                        Apply TypeScript / JS Plan
+                        {tsManagedPreview.isOverlayPreview
+                          ? "Apply to Open Editor Buffer(s)"
+                          : "Apply TypeScript / JS Plan"}
                       </Button>
                     </div>
                   </li>
@@ -2111,16 +2277,17 @@ export function RefactorHubDialog(props: RefactorHubProps) {
           ? "Daemon bridge ready"
           : "Not bridged",
       render: () => {
+        const rustDirtyAllowed = Boolean(!rust?.fileDirty || rust?.onApplyDraftPreview);
         const canRunRustRename = Boolean(
           rust?.onPreviewRename &&
             rust.fileIsRustSource &&
-            !rust.fileDirty &&
+            rustDirtyAllowed &&
             rust.cursorLine !== null &&
             rust.cursorColumn !== null &&
             !rustBusy,
         );
         const canRunRustFormat = Boolean(
-          rust?.onPreviewFormat && rust.fileIsRustSource && !rust.fileDirty && !rustBusy,
+          rust?.onPreviewFormat && rust.fileIsRustSource && rustDirtyAllowed && !rustBusy,
         );
         const canRunRustDiagnostics = Boolean(rust?.onCheckDiagnostics && !rustBusy);
         const rustRenameDetail = !rust?.onPreviewRename
@@ -2209,7 +2376,7 @@ export function RefactorHubDialog(props: RefactorHubProps) {
                       ? "Save the active Rust file before organizing imports."
                       : "Preview rust-analyzer use cleanup diff before WAL Apply + staged cargo check."
                 }
-                available={Boolean(rust.fileIsRustSource && !rust.fileDirty && !rustBusy)}
+                available={Boolean(rust.fileIsRustSource && rustDirtyAllowed && !rustBusy)}
                 onRun={() => {
                   void handleRustOrganizeImportsPreview();
                 }}
@@ -2235,8 +2402,8 @@ export function RefactorHubDialog(props: RefactorHubProps) {
                   <Button
                     type="button"
                     size="sm"
-                    variant={rust.fileIsRustSource && !rust.fileDirty && rust.selectionRange && !rustBusy ? "primary" : "secondary"}
-                    disabled={!rust.fileIsRustSource || rust.fileDirty || !rust.selectionRange || rustBusy}
+                    variant={rust.fileIsRustSource && rustDirtyAllowed && rust.selectionRange && !rustBusy ? "primary" : "secondary"}
+                    disabled={!rust.fileIsRustSource || !rustDirtyAllowed || !rust.selectionRange || rustBusy}
                     onClick={() => {
                       void handleRustExtractPreview();
                     }}
@@ -2273,6 +2440,32 @@ export function RefactorHubDialog(props: RefactorHubProps) {
                   </label>
                 </div>
               </li>
+            ) : null}
+            {rust ? (
+              <PolyglotAdvancedActionsSection
+                languageTitle="Rust"
+                supportsCallableSignature={true}
+                fileMatches={rust.fileIsRustSource}
+                fileDirty={rust.fileDirty}
+                allowDirtyOverlay={Boolean(rust.onApplyDraftPreview)}
+                hasCursor={rust.cursorLine !== null && rust.cursorColumn !== null}
+                cursorLine={rust.cursorLine}
+                cursorColumn={rust.cursorColumn}
+                busy={rustBusy}
+                initialAction={activeLanguage === "rust" ? props.initialAction : null}
+                onInitialActionHandled={props.onInitialActionHandled}
+                onPreviewInline={rust.onPreviewInline}
+                onPreviewSafeDelete={rust.onPreviewSafeDelete}
+                onInspectSignature={rust.onInspectSignature}
+                onPreviewChangeSignature={rust.onPreviewChangeSignature}
+                onBusyChange={setRustBusy}
+                onPreviewReady={(plan) => {
+                  setRustPreview(plan);
+                  setRustApplied(null);
+                  setRustNotice(null);
+                }}
+                onError={setRustError}
+              />
             ) : null}
             <ActionRow
               id="hub-rust-diagnostics"
@@ -2329,12 +2522,20 @@ export function RefactorHubDialog(props: RefactorHubProps) {
                     type="button"
                     size="sm"
                     variant="primary"
-                    disabled={rustBusy || rustPreview.affectedFiles.length === 0 || !rust?.onApplyPlan}
+                    disabled={
+                      rustBusy ||
+                      rustPreview.affectedFiles.length === 0 ||
+                      (rustPreview.isOverlayPreview
+                        ? !rust?.onApplyDraftPreview
+                        : !rust?.onApplyPlan)
+                    }
                     onClick={() => {
                       void handleRustApply();
                     }}
                   >
-                    Apply Rust Plan
+                    {rustPreview.isOverlayPreview
+                      ? "Apply to Open Editor Buffer(s)"
+                      : "Apply Rust Plan"}
                   </Button>
                 </div>
               </li>
@@ -2368,16 +2569,17 @@ export function RefactorHubDialog(props: RefactorHubProps) {
           ? "Daemon bridge ready"
           : "Not bridged",
       render: () => {
+        const pythonDirtyAllowed = Boolean(!python?.fileDirty || python?.onApplyDraftPreview);
         const canRunPythonRename = Boolean(
           python?.onPreviewRename &&
             python.fileIsPythonSource &&
-            !python.fileDirty &&
+            pythonDirtyAllowed &&
             python.cursorLine !== null &&
             python.cursorColumn !== null &&
             !pythonBusy,
         );
         const canRunPythonFormat = Boolean(
-          python?.onPreviewFormat && python.fileIsPythonSource && !python.fileDirty && !pythonBusy,
+          python?.onPreviewFormat && python.fileIsPythonSource && pythonDirtyAllowed && !pythonBusy,
         );
         const canRunPythonDiagnostics = Boolean(python?.onCheckDiagnostics && !pythonBusy);
         const pythonFormatDetail = !python?.onPreviewFormat
@@ -2466,7 +2668,7 @@ export function RefactorHubDialog(props: RefactorHubProps) {
                       ? "Save the active Python file before organizing imports."
                       : "Preview sorted & unused-pruned Python imports before WAL Apply + staged pyright gate."
                 }
-                available={Boolean(python.fileIsPythonSource && !python.fileDirty && !pythonBusy)}
+                available={Boolean(python.fileIsPythonSource && pythonDirtyAllowed && !pythonBusy)}
                 onRun={() => {
                   void handlePythonOrganizeImportsPreview();
                 }}
@@ -2492,8 +2694,8 @@ export function RefactorHubDialog(props: RefactorHubProps) {
                   <Button
                     type="button"
                     size="sm"
-                    variant={python.fileIsPythonSource && !python.fileDirty && python.selectionRange && !pythonBusy ? "primary" : "secondary"}
-                    disabled={!python.fileIsPythonSource || python.fileDirty || !python.selectionRange || pythonBusy}
+                    variant={python.fileIsPythonSource && pythonDirtyAllowed && python.selectionRange && !pythonBusy ? "primary" : "secondary"}
+                    disabled={!python.fileIsPythonSource || !pythonDirtyAllowed || !python.selectionRange || pythonBusy}
                     onClick={() => {
                       void handlePythonExtractPreview();
                     }}
@@ -2530,6 +2732,32 @@ export function RefactorHubDialog(props: RefactorHubProps) {
                   </label>
                 </div>
               </li>
+            ) : null}
+            {python ? (
+              <PolyglotAdvancedActionsSection
+                languageTitle="Python"
+                supportsCallableSignature={true}
+                fileMatches={python.fileIsPythonSource}
+                fileDirty={python.fileDirty}
+                allowDirtyOverlay={Boolean(python.onApplyDraftPreview)}
+                hasCursor={python.cursorLine !== null && python.cursorColumn !== null}
+                cursorLine={python.cursorLine}
+                cursorColumn={python.cursorColumn}
+                busy={pythonBusy}
+                initialAction={activeLanguage === "python" ? props.initialAction : null}
+                onInitialActionHandled={props.onInitialActionHandled}
+                onPreviewInline={python.onPreviewInline}
+                onPreviewSafeDelete={python.onPreviewSafeDelete}
+                onInspectSignature={python.onInspectSignature}
+                onPreviewChangeSignature={python.onPreviewChangeSignature}
+                onBusyChange={setPythonBusy}
+                onPreviewReady={(plan) => {
+                  setPythonPreview(plan);
+                  setPythonApplied(null);
+                  setPythonNotice(null);
+                }}
+                onError={setPythonError}
+              />
             ) : null}
             <ActionRow
               id="hub-python-diagnostics"
@@ -2586,12 +2814,20 @@ export function RefactorHubDialog(props: RefactorHubProps) {
                     type="button"
                     size="sm"
                     variant="primary"
-                    disabled={pythonBusy || pythonPreview.affectedFiles.length === 0 || !python?.onApplyPlan}
+                    disabled={
+                      pythonBusy ||
+                      pythonPreview.affectedFiles.length === 0 ||
+                      (pythonPreview.isOverlayPreview
+                        ? !python?.onApplyDraftPreview
+                        : !python?.onApplyPlan)
+                    }
                     onClick={() => {
                       void handlePythonApply();
                     }}
                   >
-                    Apply Python Plan
+                    {pythonPreview.isOverlayPreview
+                      ? "Apply to Open Editor Buffer(s)"
+                      : "Apply Python Plan"}
                   </Button>
                 </div>
               </li>

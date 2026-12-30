@@ -22,6 +22,7 @@ import {
   collectManagedUnsavedOverlays,
   listDirtyEnterpriseFiles,
 } from "./features/refactorkit/managedLanguageOverlays";
+import { applyDraftRefactoringPreviewToOpenBuffers } from "./features/refactorkit/applyDraftPreviewEdits";
 import { EnterpriseJvmPanel } from "./features/enterprise-jvm/EnterpriseJvmPanel";
 import type { HttpPresetRequest } from "./features/http-client/HttpClientPanel";
 
@@ -45,6 +46,7 @@ import {
   type RefactorKitStatus,
   type JavaCompilerDiagnostic,
   type JavaProjectContextAuthority,
+  type LanguageChangeSignatureParamInput,
   type ManagedRefactorLanguageId,
 } from "@ide/contracts";
 
@@ -4347,6 +4349,15 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     revealWorkbenchPanel("leftSidebar");
     setActiveActivity("enterprise-jvm");
   }, [setActiveActivity]);
+  const applyManagedDraftPreview = useCallback(
+    async (preview: Parameters<typeof applyDraftRefactoringPreviewToOpenBuffers>[0]) =>
+      applyDraftRefactoringPreviewToOpenBuffers(
+        preview,
+        editorStore.getState(),
+        editorCommands.changeOpenDocumentContents,
+      ),
+    [editorCommands.changeOpenDocumentContents],
+  );
   const httpClientPresetNonceRef = useRef(0);
   const [httpClientPresetRequest, setHttpClientPresetRequest] = useState<{
     readonly workspaceId: string | null;
@@ -5027,7 +5038,41 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
           setRefactorHubOpen(true);
         },
       },
+      {
+        id: `ide.refactorkit.${activeManagedLanguage}.inline`,
+        label: `Inline ${displayName} Symbol (Preview)…`,
+        kind: "inline",
+        run: () => {
+          setRefactorHubInitialAction("inline");
+          setRefactorHubOpen(true);
+        },
+      },
+      {
+        id: `ide.refactorkit.${activeManagedLanguage}.safeDelete`,
+        label: `Safe Delete ${displayName} Declaration (Preview)…`,
+        kind: "safeDelete",
+        run: () => {
+          setRefactorHubInitialAction("safeDelete");
+          setRefactorHubOpen(true);
+        },
+      },
     );
+    if (
+      activeManagedLanguage !== "html" &&
+      activeManagedLanguage !== "css" &&
+      activeManagedLanguage !== "yaml" &&
+      activeManagedLanguage !== "properties"
+    ) {
+      cmds.push({
+        id: `ide.refactorkit.${activeManagedLanguage}.changeSignature`,
+        label: `Change ${displayName} Signature (Preview)…`,
+        kind: "changeSignature",
+        run: () => {
+          setRefactorHubInitialAction("changeSignature");
+          setRefactorHubOpen(true);
+        },
+      });
+    }
     if (supportsManagedFormat(activeManagedLanguage)) {
       cmds.push({
         id: `ide.refactorkit.${activeManagedLanguage}.format`,
@@ -8234,6 +8279,103 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
               revealWorkbenchPanel("leftSidebar");
               setActiveActivity("java-project-model");
             },
+            modernize: (() => {
+              const activeJavaFile =
+                activeFilePath && !libraryDocument && activeFilePath.endsWith(".java")
+                  ? activeFilePath
+                  : null;
+              const activeJavaDirty = Boolean(
+                activeJavaFile &&
+                  editorState.tabs.some((tab) => tab.filePath === activeJavaFile && tab.isDirty),
+              );
+              const captureCurrent = () => {
+                const snap = getWorkspaceContext();
+                return () => {
+                  const now = getWorkspaceContext();
+                  return now.workspaceId === snap.workspaceId && now.generation === snap.generation;
+                };
+              };
+              return {
+                activeJavaFile,
+                activeFileDirty: activeJavaDirty,
+                onInspectProcessors: refactorKitAdapter.inspectJavaAnnotationProcessors
+                  ? () =>
+                      refactorKitAdapter.inspectJavaAnnotationProcessors!({
+                        unsavedOverlays: collectEnterpriseUnsavedOverlays(editorStore.getState()),
+                      })
+                  : undefined,
+                onPreviewModernize: refactorKitAdapter.previewJavaModernize
+                  ? ({ targetJdk, scope, recipes }) => {
+                      const state = editorStore.getState();
+                      const fileTarget = scope === "file" && activeJavaFile ? activeJavaFile : undefined;
+                      const fileTabDirty = Boolean(
+                        fileTarget &&
+                          state.tabs.some((tab) => tab.filePath === fileTarget && tab.isDirty),
+                      );
+                      const unsavedContent =
+                        fileTarget && fileTabDirty ? state.contents[fileTarget] : undefined;
+                      return refactorKitAdapter.previewJavaModernize!({
+                        ...(fileTarget ? { file: fileTarget } : {}),
+                        targetJdk,
+                        recipes,
+                        ...(typeof unsavedContent === "string" ? { unsavedContent } : {}),
+                      });
+                    }
+                  : undefined,
+                onApplyDraftPreview: applyManagedDraftPreview,
+                onApplyPlan: refactorKitAdapter.applyLanguageRefactoringPlan
+                  ? async (planId) => {
+                      const isCurrent = captureCurrent();
+                      const res = await refactorKitAdapter.applyLanguageRefactoringPlan!(planId);
+                      const paths =
+                        res.changedFiles?.map((item) => item.path) ??
+                        (res.affectedFiles ? [...res.affectedFiles] : []);
+                      if (res.transactionId && paths.length > 0) {
+                        appliedLanguageTransactionsRef.current.set(res.transactionId, paths);
+                      }
+                      if (paths.length > 0) {
+                        await reconcileSavedRefactoring(
+                          paths.map((path) => ({
+                            path,
+                            change: "edit" as const,
+                            primary: path === activeFilePath,
+                          })),
+                          isCurrent,
+                        );
+                      }
+                      return res;
+                    }
+                  : undefined,
+                onDiscardPlan: refactorKitAdapter.discardLanguageRefactoringPlan
+                  ? (planId) => refactorKitAdapter.discardLanguageRefactoringPlan!(planId)
+                  : undefined,
+                onRollbackTransaction: refactorKitAdapter.rollbackLanguageRefactoringTransaction
+                  ? async (transactionId) => {
+                      const isCurrent = captureCurrent();
+                      const res =
+                        await refactorKitAdapter.rollbackLanguageRefactoringTransaction!(
+                          transactionId,
+                        );
+                      const tracked = appliedLanguageTransactionsRef.current.get(transactionId);
+                      appliedLanguageTransactionsRef.current.delete(transactionId);
+                      const paths =
+                        res.changedFiles?.map((item) => item.path) ??
+                        (tracked && tracked.length > 0 ? tracked : []);
+                      if (paths.length > 0) {
+                        await reconcileSavedRefactoring(
+                          paths.map((path) => ({
+                            path,
+                            change: "edit" as const,
+                            primary: path === activeFilePath,
+                          })),
+                          isCurrent,
+                        );
+                      }
+                      return res;
+                    }
+                  : undefined,
+              };
+            })(),
           }}
           kotlin={{
             actions: kotlinSavedReviewActions.map(({ id, label, available, run }) => ({
@@ -8307,27 +8449,31 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                   standard,
                 ),
               onPreviewCppFormat:
-                isCOrCpp && activeFilePath && !libraryDocument && !activeTabDirty && refactorKitAdapter.previewCppFormat
-                  ? (standard) => refactorKitAdapter.previewCppFormat!({ file: activeFilePath, standard })
+                isCOrCpp && activeFilePath && !libraryDocument && refactorKitAdapter.previewCppFormat
+                  ? (standard) =>
+                      refactorKitAdapter.previewCppFormat!({
+                        file: activeFilePath,
+                        standard,
+                        ...collectManagedUnsavedOverlays(editorStore.getState(), "cpp", activeFilePath),
+                      })
                   : undefined,
               onPreviewCppOrganizeImports:
                 isCOrCpp &&
                 activeFilePath &&
                 !libraryDocument &&
-                !activeTabDirty &&
                 refactorKitAdapter.previewLanguageOrganizeImports
                   ? (standard) =>
                       refactorKitAdapter.previewLanguageOrganizeImports!({
                         languageId: "cpp",
                         file: activeFilePath,
                         standard,
+                        ...collectManagedUnsavedOverlays(editorStore.getState(), "cpp", activeFilePath),
                       })
                   : undefined,
               onPreviewCppRename:
                 isCOrCpp &&
                 activeFilePath &&
                 !libraryDocument &&
-                !activeTabDirty &&
                 cursorLine !== null &&
                 cursorColumn !== null &&
                 refactorKitAdapter.previewLanguageRename
@@ -8339,13 +8485,13 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                         character: cursorColumn,
                         newName,
                         standard,
+                        ...collectManagedUnsavedOverlays(editorStore.getState(), "cpp", activeFilePath),
                       })
                   : undefined,
               onPreviewCppExtract:
                 isCOrCpp &&
                 activeFilePath &&
                 !libraryDocument &&
-                !activeTabDirty &&
                 activeSelectionForManagedFile &&
                 refactorKitAdapter.previewLanguageExtract
                   ? (kind, newName, standard) =>
@@ -8359,8 +8505,79 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                         kind,
                         ...(newName ? { newName } : {}),
                         standard,
+                        ...collectManagedUnsavedOverlays(editorStore.getState(), "cpp", activeFilePath),
                       })
                   : undefined,
+              onPreviewCppInline:
+                isCOrCpp &&
+                activeFilePath &&
+                !libraryDocument &&
+                cursorLine !== null &&
+                cursorColumn !== null &&
+                refactorKitAdapter.previewLanguageInline
+                  ? (standard) =>
+                      refactorKitAdapter.previewLanguageInline!({
+                        languageId: "cpp",
+                        file: activeFilePath,
+                        line: cursorLine,
+                        character: cursorColumn,
+                        standard,
+                        ...collectManagedUnsavedOverlays(editorStore.getState(), "cpp", activeFilePath),
+                      })
+                  : undefined,
+              onPreviewCppSafeDelete:
+                isCOrCpp &&
+                activeFilePath &&
+                !libraryDocument &&
+                cursorLine !== null &&
+                cursorColumn !== null &&
+                refactorKitAdapter.previewLanguageSafeDelete
+                  ? (standard) =>
+                      refactorKitAdapter.previewLanguageSafeDelete!({
+                        languageId: "cpp",
+                        file: activeFilePath,
+                        line: cursorLine,
+                        character: cursorColumn,
+                        standard,
+                        ...collectManagedUnsavedOverlays(editorStore.getState(), "cpp", activeFilePath),
+                      })
+                  : undefined,
+              onInspectCppSignature:
+                isCOrCpp &&
+                activeFilePath &&
+                !libraryDocument &&
+                cursorLine !== null &&
+                cursorColumn !== null &&
+                refactorKitAdapter.inspectLanguageSignature
+                  ? (standard) =>
+                      refactorKitAdapter.inspectLanguageSignature!({
+                        languageId: "cpp",
+                        file: activeFilePath,
+                        line: cursorLine,
+                        character: cursorColumn,
+                        standard,
+                        ...collectManagedUnsavedOverlays(editorStore.getState(), "cpp", activeFilePath),
+                      })
+                  : undefined,
+              onPreviewCppChangeSignature:
+                isCOrCpp &&
+                activeFilePath &&
+                !libraryDocument &&
+                cursorLine !== null &&
+                cursorColumn !== null &&
+                refactorKitAdapter.previewLanguageChangeSignature
+                  ? (parameters, standard) =>
+                      refactorKitAdapter.previewLanguageChangeSignature!({
+                        languageId: "cpp",
+                        file: activeFilePath,
+                        line: cursorLine,
+                        character: cursorColumn,
+                        parameters,
+                        standard,
+                        ...collectManagedUnsavedOverlays(editorStore.getState(), "cpp", activeFilePath),
+                      })
+                  : undefined,
+              onApplyCppDraftPreview: applyManagedDraftPreview,
               onApplyCppPlan: refactorKitAdapter.applyLanguageRefactoringPlan
                 ? async (planId) => {
                     const isCurrent = captureCurrent();
@@ -8520,20 +8737,23 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                   isTsOrJs &&
                   activeFilePath &&
                   !libraryDocument &&
-                  !activeTabDirty &&
                   refactorKitAdapter.previewLanguageOrganizeImports
                     ? (mode) =>
                         refactorKitAdapter.previewLanguageOrganizeImports!({
                           languageId: "typescript",
                           file: activeFilePath,
                           mode,
+                          ...collectManagedUnsavedOverlays(
+                            editorStore.getState(),
+                            "typescript",
+                            activeFilePath,
+                          ),
                         })
                     : undefined,
                 onPreviewRename:
                   isTsOrJs &&
                   activeFilePath &&
                   !libraryDocument &&
-                  !activeTabDirty &&
                   cursorLine !== null &&
                   cursorColumn !== null &&
                   refactorKitAdapter.previewLanguageRename
@@ -8544,13 +8764,17 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                           line: cursorLine,
                           character: cursorColumn,
                           newName,
+                          ...collectManagedUnsavedOverlays(
+                            editorStore.getState(),
+                            "typescript",
+                            activeFilePath,
+                          ),
                         })
                     : undefined,
                 onPreviewExtract:
                   isTsOrJs &&
                   activeFilePath &&
                   !libraryDocument &&
-                  !activeTabDirty &&
                   activeSelectionForManagedFile &&
                   refactorKitAdapter.previewLanguageExtract
                     ? (kind, newName) =>
@@ -8563,6 +8787,11 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                           endCharacter: activeSelectionForManagedFile.endCharacter,
                           kind,
                           ...(newName ? { newName } : {}),
+                          ...collectManagedUnsavedOverlays(
+                            editorStore.getState(),
+                            "typescript",
+                            activeFilePath,
+                          ),
                         })
                     : undefined,
                 onPreviewRelocateFile:
@@ -8578,6 +8807,88 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                           targetFile,
                         })
                     : undefined,
+                onPreviewInline:
+                  isTsOrJs &&
+                  activeFilePath &&
+                  !libraryDocument &&
+                  cursorLine !== null &&
+                  cursorColumn !== null &&
+                  refactorKitAdapter.previewLanguageInline
+                    ? () =>
+                        refactorKitAdapter.previewLanguageInline!({
+                          languageId: "typescript",
+                          file: activeFilePath,
+                          line: cursorLine,
+                          character: cursorColumn,
+                          ...collectManagedUnsavedOverlays(
+                            editorStore.getState(),
+                            "typescript",
+                            activeFilePath,
+                          ),
+                        })
+                    : undefined,
+                onPreviewSafeDelete:
+                  isTsOrJs &&
+                  activeFilePath &&
+                  !libraryDocument &&
+                  cursorLine !== null &&
+                  cursorColumn !== null &&
+                  refactorKitAdapter.previewLanguageSafeDelete
+                    ? () =>
+                        refactorKitAdapter.previewLanguageSafeDelete!({
+                          languageId: "typescript",
+                          file: activeFilePath,
+                          line: cursorLine,
+                          character: cursorColumn,
+                          ...collectManagedUnsavedOverlays(
+                            editorStore.getState(),
+                            "typescript",
+                            activeFilePath,
+                          ),
+                        })
+                    : undefined,
+                onInspectSignature:
+                  isTsOrJs &&
+                  activeFilePath &&
+                  !libraryDocument &&
+                  cursorLine !== null &&
+                  cursorColumn !== null &&
+                  refactorKitAdapter.inspectLanguageSignature
+                    ? () =>
+                        refactorKitAdapter.inspectLanguageSignature!({
+                          languageId: "typescript",
+                          file: activeFilePath,
+                          line: cursorLine,
+                          character: cursorColumn,
+                          ...collectManagedUnsavedOverlays(
+                            editorStore.getState(),
+                            "typescript",
+                            activeFilePath,
+                          ),
+                        })
+                    : undefined,
+                onPreviewChangeSignature:
+                  isTsOrJs &&
+                  activeFilePath &&
+                  !libraryDocument &&
+                  cursorLine !== null &&
+                  cursorColumn !== null &&
+                  refactorKitAdapter.previewLanguageChangeSignature
+                    ? (parameters: readonly LanguageChangeSignatureParamInput[]) =>
+                        refactorKitAdapter.previewLanguageChangeSignature!({
+                          languageId: "typescript",
+                          file: activeFilePath,
+                          line: cursorLine,
+                          character: cursorColumn,
+                          parameters,
+                          ...collectManagedUnsavedOverlays(
+                            editorStore.getState(),
+                            "typescript",
+                            activeFilePath,
+                          ),
+                        })
+                    : undefined,
+                onApplyDraftPreview: applyManagedDraftPreview,
                 onApplyPlan: refactorKitAdapter.applyLanguageRefactoringPlan
                   ? async (planId) => {
                       const isCurrent = captureCurrent();
@@ -8663,26 +8974,29 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
               onCheckDiagnostics: () =>
                 multiLanguageDiagnostics.checkFile("rust", isRust ? activeFilePath ?? undefined : undefined),
               onPreviewFormat:
-                isRust && activeFilePath && !libraryDocument && !activeTabDirty && refactorKitAdapter.previewRustFormat
-                  ? () => refactorKitAdapter.previewRustFormat!({ file: activeFilePath })
+                isRust && activeFilePath && !libraryDocument && refactorKitAdapter.previewRustFormat
+                  ? () =>
+                      refactorKitAdapter.previewRustFormat!({
+                        file: activeFilePath,
+                        ...collectManagedUnsavedOverlays(editorStore.getState(), "rust", activeFilePath),
+                      })
                   : undefined,
               onPreviewOrganizeImports:
                 isRust &&
                 activeFilePath &&
                 !libraryDocument &&
-                !activeTabDirty &&
                 refactorKitAdapter.previewLanguageOrganizeImports
                   ? () =>
                       refactorKitAdapter.previewLanguageOrganizeImports!({
                         languageId: "rust",
                         file: activeFilePath,
+                        ...collectManagedUnsavedOverlays(editorStore.getState(), "rust", activeFilePath),
                       })
                   : undefined,
               onPreviewRename:
                 isRust &&
                 activeFilePath &&
                 !libraryDocument &&
-                !activeTabDirty &&
                 cursorLine !== null &&
                 cursorColumn !== null &&
                 refactorKitAdapter.previewLanguageRename
@@ -8693,13 +9007,13 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                         line: cursorLine,
                         character: cursorColumn,
                         newName,
+                        ...collectManagedUnsavedOverlays(editorStore.getState(), "rust", activeFilePath),
                       })
                   : undefined,
               onPreviewExtract:
                 isRust &&
                 activeFilePath &&
                 !libraryDocument &&
-                !activeTabDirty &&
                 activeSelectionForManagedFile &&
                 refactorKitAdapter.previewLanguageExtract
                   ? (kind, newName) =>
@@ -8712,8 +9026,75 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                         endCharacter: activeSelectionForManagedFile.endCharacter,
                         kind,
                         ...(newName ? { newName } : {}),
+                        ...collectManagedUnsavedOverlays(editorStore.getState(), "rust", activeFilePath),
                       })
                   : undefined,
+              onPreviewInline:
+                isRust &&
+                activeFilePath &&
+                !libraryDocument &&
+                cursorLine !== null &&
+                cursorColumn !== null &&
+                refactorKitAdapter.previewLanguageInline
+                  ? () =>
+                      refactorKitAdapter.previewLanguageInline!({
+                        languageId: "rust",
+                        file: activeFilePath,
+                        line: cursorLine,
+                        character: cursorColumn,
+                        ...collectManagedUnsavedOverlays(editorStore.getState(), "rust", activeFilePath),
+                      })
+                  : undefined,
+              onPreviewSafeDelete:
+                isRust &&
+                activeFilePath &&
+                !libraryDocument &&
+                cursorLine !== null &&
+                cursorColumn !== null &&
+                refactorKitAdapter.previewLanguageSafeDelete
+                  ? () =>
+                      refactorKitAdapter.previewLanguageSafeDelete!({
+                        languageId: "rust",
+                        file: activeFilePath,
+                        line: cursorLine,
+                        character: cursorColumn,
+                        ...collectManagedUnsavedOverlays(editorStore.getState(), "rust", activeFilePath),
+                      })
+                  : undefined,
+              onInspectSignature:
+                isRust &&
+                activeFilePath &&
+                !libraryDocument &&
+                cursorLine !== null &&
+                cursorColumn !== null &&
+                refactorKitAdapter.inspectLanguageSignature
+                  ? () =>
+                      refactorKitAdapter.inspectLanguageSignature!({
+                        languageId: "rust",
+                        file: activeFilePath,
+                        line: cursorLine,
+                        character: cursorColumn,
+                        ...collectManagedUnsavedOverlays(editorStore.getState(), "rust", activeFilePath),
+                      })
+                  : undefined,
+              onPreviewChangeSignature:
+                isRust &&
+                activeFilePath &&
+                !libraryDocument &&
+                cursorLine !== null &&
+                cursorColumn !== null &&
+                refactorKitAdapter.previewLanguageChangeSignature
+                  ? (parameters) =>
+                      refactorKitAdapter.previewLanguageChangeSignature!({
+                        languageId: "rust",
+                        file: activeFilePath,
+                        line: cursorLine,
+                        character: cursorColumn,
+                        parameters,
+                        ...collectManagedUnsavedOverlays(editorStore.getState(), "rust", activeFilePath),
+                      })
+                  : undefined,
+              onApplyDraftPreview: applyManagedDraftPreview,
               onApplyPlan: refactorKitAdapter.applyLanguageRefactoringPlan
                 ? async (planId) => {
                     const isCurrent = captureCurrent();
@@ -8794,26 +9175,30 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
               onCheckDiagnostics: () =>
                 multiLanguageDiagnostics.checkFile("python", isPython ? activeFilePath ?? undefined : undefined),
               onPreviewFormat:
-                isPython && activeFilePath && !libraryDocument && !activeTabDirty && refactorKitAdapter.previewLanguageFormat
-                  ? () => refactorKitAdapter.previewLanguageFormat!({ languageId: "python", file: activeFilePath })
+                isPython && activeFilePath && !libraryDocument && refactorKitAdapter.previewLanguageFormat
+                  ? () =>
+                      refactorKitAdapter.previewLanguageFormat!({
+                        languageId: "python",
+                        file: activeFilePath,
+                        ...collectManagedUnsavedOverlays(editorStore.getState(), "python", activeFilePath),
+                      })
                   : undefined,
               onPreviewOrganizeImports:
                 isPython &&
                 activeFilePath &&
                 !libraryDocument &&
-                !activeTabDirty &&
                 refactorKitAdapter.previewLanguageOrganizeImports
                   ? () =>
                       refactorKitAdapter.previewLanguageOrganizeImports!({
                         languageId: "python",
                         file: activeFilePath,
+                        ...collectManagedUnsavedOverlays(editorStore.getState(), "python", activeFilePath),
                       })
                   : undefined,
               onPreviewRename:
                 isPython &&
                 activeFilePath &&
                 !libraryDocument &&
-                !activeTabDirty &&
                 cursorLine !== null &&
                 cursorColumn !== null &&
                 refactorKitAdapter.previewLanguageRename
@@ -8824,13 +9209,13 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                         line: cursorLine,
                         character: cursorColumn,
                         newName,
+                        ...collectManagedUnsavedOverlays(editorStore.getState(), "python", activeFilePath),
                       })
                   : undefined,
               onPreviewExtract:
                 isPython &&
                 activeFilePath &&
                 !libraryDocument &&
-                !activeTabDirty &&
                 activeSelectionForManagedFile &&
                 refactorKitAdapter.previewLanguageExtract
                   ? (kind, newName) =>
@@ -8843,8 +9228,75 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                         endCharacter: activeSelectionForManagedFile.endCharacter,
                         kind,
                         ...(newName ? { newName } : {}),
+                        ...collectManagedUnsavedOverlays(editorStore.getState(), "python", activeFilePath),
                       })
                   : undefined,
+              onPreviewInline:
+                isPython &&
+                activeFilePath &&
+                !libraryDocument &&
+                cursorLine !== null &&
+                cursorColumn !== null &&
+                refactorKitAdapter.previewLanguageInline
+                  ? () =>
+                      refactorKitAdapter.previewLanguageInline!({
+                        languageId: "python",
+                        file: activeFilePath,
+                        line: cursorLine,
+                        character: cursorColumn,
+                        ...collectManagedUnsavedOverlays(editorStore.getState(), "python", activeFilePath),
+                      })
+                  : undefined,
+              onPreviewSafeDelete:
+                isPython &&
+                activeFilePath &&
+                !libraryDocument &&
+                cursorLine !== null &&
+                cursorColumn !== null &&
+                refactorKitAdapter.previewLanguageSafeDelete
+                  ? () =>
+                      refactorKitAdapter.previewLanguageSafeDelete!({
+                        languageId: "python",
+                        file: activeFilePath,
+                        line: cursorLine,
+                        character: cursorColumn,
+                        ...collectManagedUnsavedOverlays(editorStore.getState(), "python", activeFilePath),
+                      })
+                  : undefined,
+              onInspectSignature:
+                isPython &&
+                activeFilePath &&
+                !libraryDocument &&
+                cursorLine !== null &&
+                cursorColumn !== null &&
+                refactorKitAdapter.inspectLanguageSignature
+                  ? () =>
+                      refactorKitAdapter.inspectLanguageSignature!({
+                        languageId: "python",
+                        file: activeFilePath,
+                        line: cursorLine,
+                        character: cursorColumn,
+                        ...collectManagedUnsavedOverlays(editorStore.getState(), "python", activeFilePath),
+                      })
+                  : undefined,
+              onPreviewChangeSignature:
+                isPython &&
+                activeFilePath &&
+                !libraryDocument &&
+                cursorLine !== null &&
+                cursorColumn !== null &&
+                refactorKitAdapter.previewLanguageChangeSignature
+                  ? (parameters) =>
+                      refactorKitAdapter.previewLanguageChangeSignature!({
+                        languageId: "python",
+                        file: activeFilePath,
+                        line: cursorLine,
+                        character: cursorColumn,
+                        parameters,
+                        ...collectManagedUnsavedOverlays(editorStore.getState(), "python", activeFilePath),
+                      })
+                  : undefined,
+              onApplyDraftPreview: applyManagedDraftPreview,
               onApplyPlan: refactorKitAdapter.applyLanguageRefactoringPlan
                 ? async (planId) => {
                     const isCurrent = captureCurrent();
@@ -8946,20 +9398,24 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                   matches &&
                   activeFilePath &&
                   !libraryDocument &&
-                  !activeTabDirty &&
                   refactorKitAdapter.previewLanguageFormat
-                    ? () => refactorKitAdapter.previewLanguageFormat!({ languageId: langId, file: activeFilePath })
+                    ? () =>
+                        refactorKitAdapter.previewLanguageFormat!({
+                          languageId: langId,
+                          file: activeFilePath,
+                          ...collectManagedUnsavedOverlays(editorStore.getState(), langId, activeFilePath),
+                        })
                     : undefined,
                 onPreviewOrganizeImports:
                   matches &&
                   activeFilePath &&
                   !libraryDocument &&
-                  !activeTabDirty &&
                   refactorKitAdapter.previewLanguageOrganizeImports
                     ? () =>
                         refactorKitAdapter.previewLanguageOrganizeImports!({
                           languageId: langId,
                           file: activeFilePath,
+                          ...collectManagedUnsavedOverlays(editorStore.getState(), langId, activeFilePath),
                         })
                     : undefined,
                 onPreviewRename:
@@ -8967,7 +9423,6 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                   matches &&
                   activeFilePath &&
                   !libraryDocument &&
-                  !activeTabDirty &&
                   cursorLine !== null &&
                   cursorColumn !== null &&
                   refactorKitAdapter.previewLanguageRename
@@ -8978,13 +9433,13 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                           line: cursorLine,
                           character: cursorColumn,
                           newName,
+                          ...collectManagedUnsavedOverlays(editorStore.getState(), langId, activeFilePath),
                         })
                     : undefined,
                 onPreviewExtract:
                   matches &&
                   activeFilePath &&
                   !libraryDocument &&
-                  !activeTabDirty &&
                   activeSelectionForManagedFile &&
                   refactorKitAdapter.previewLanguageExtract
                     ? (kind: "variable" | "function", newName?: string) =>
@@ -8997,8 +9452,83 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                           endCharacter: activeSelectionForManagedFile.endCharacter,
                           kind,
                           ...(newName ? { newName } : {}),
+                          ...collectManagedUnsavedOverlays(editorStore.getState(), langId, activeFilePath),
                         })
                     : undefined,
+                onPreviewInline:
+                  matches &&
+                  activeFilePath &&
+                  !libraryDocument &&
+                  cursorLine !== null &&
+                  cursorColumn !== null &&
+                  refactorKitAdapter.previewLanguageInline
+                    ? () =>
+                        refactorKitAdapter.previewLanguageInline!({
+                          languageId: langId,
+                          file: activeFilePath,
+                          line: cursorLine,
+                          character: cursorColumn,
+                          ...collectManagedUnsavedOverlays(editorStore.getState(), langId, activeFilePath),
+                        })
+                    : undefined,
+                onPreviewSafeDelete:
+                  matches &&
+                  activeFilePath &&
+                  !libraryDocument &&
+                  cursorLine !== null &&
+                  cursorColumn !== null &&
+                  refactorKitAdapter.previewLanguageSafeDelete
+                    ? () =>
+                        refactorKitAdapter.previewLanguageSafeDelete!({
+                          languageId: langId,
+                          file: activeFilePath,
+                          line: cursorLine,
+                          character: cursorColumn,
+                          ...collectManagedUnsavedOverlays(editorStore.getState(), langId, activeFilePath),
+                        })
+                    : undefined,
+                onInspectSignature:
+                  langId !== "html" &&
+                  langId !== "css" &&
+                  langId !== "yaml" &&
+                  langId !== "properties" &&
+                  matches &&
+                  activeFilePath &&
+                  !libraryDocument &&
+                  cursorLine !== null &&
+                  cursorColumn !== null &&
+                  refactorKitAdapter.inspectLanguageSignature
+                    ? () =>
+                        refactorKitAdapter.inspectLanguageSignature!({
+                          languageId: langId,
+                          file: activeFilePath,
+                          line: cursorLine,
+                          character: cursorColumn,
+                          ...collectManagedUnsavedOverlays(editorStore.getState(), langId, activeFilePath),
+                        })
+                    : undefined,
+                onPreviewChangeSignature:
+                  langId !== "html" &&
+                  langId !== "css" &&
+                  langId !== "yaml" &&
+                  langId !== "properties" &&
+                  matches &&
+                  activeFilePath &&
+                  !libraryDocument &&
+                  cursorLine !== null &&
+                  cursorColumn !== null &&
+                  refactorKitAdapter.previewLanguageChangeSignature
+                    ? (parameters: readonly LanguageChangeSignatureParamInput[]) =>
+                        refactorKitAdapter.previewLanguageChangeSignature!({
+                          languageId: langId,
+                          file: activeFilePath,
+                          line: cursorLine,
+                          character: cursorColumn,
+                          parameters,
+                          ...collectManagedUnsavedOverlays(editorStore.getState(), langId, activeFilePath),
+                        })
+                    : undefined,
+                onApplyDraftPreview: applyManagedDraftPreview,
                 onApplyPlan: refactorKitAdapter.applyLanguageRefactoringPlan
                   ? async (planId: string) => {
                       const isCurrent = captureCurrent();

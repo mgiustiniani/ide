@@ -91,34 +91,44 @@ describe("registerEditorCursorActions", () => {
     const api = {
       KeyCode: {
         F12: 70,
+        F6: 64,
         F2: 60,
+        Delete: 20,
         KeyF: 36,
         KeyD: 34,
         KeyH: 38,
         KeyO: 45,
         KeyV: 52,
         KeyM: 43,
+        KeyN: 44,
       },
       KeyMod: { Shift: 1024, Alt: 512, CtrlCmd: 2048 },
     };
     const runImpl = vi.fn();
     const runCalls = vi.fn();
     const runExtract = vi.fn();
+    const runInline = vi.fn();
+    const runSafeDelete = vi.fn();
+    const runChangeSig = vi.fn();
     registerEditorCursorActions(api as never, editor as never, model as never, "Service.groovy", [
       { id: "groovy.impl", label: "Go to Groovy Implementation", kind: "implementation", run: runImpl },
       { id: "groovy.calls", label: "Show Groovy Call Hierarchy", kind: "callHierarchy", run: runCalls },
       { id: "groovy.extract", label: "Extract Groovy Function…", kind: "extractFunction", run: runExtract },
+      { id: "groovy.inline", label: "Inline Groovy Symbol…", kind: "inline", run: runInline },
+      { id: "groovy.safeDelete", label: "Safe Delete Groovy Symbol…", kind: "safeDelete", run: runSafeDelete },
+      { id: "groovy.changeSig", label: "Change Groovy Signature…", kind: "changeSignature", run: runChangeSig },
     ]);
 
     expect(added.map((a) => [a.id, a.contextMenuGroupId])).toEqual([
       ["groovy.impl", "navigation"],
       ["groovy.calls", "navigation"],
       ["groovy.extract", "1_modification"],
+      ["groovy.inline", "1_modification"],
+      ["groovy.safeDelete", "1_modification"],
+      ["groovy.changeSig", "1_modification"],
     ]);
 
-    added[0]!.run();
-    added[1]!.run();
-    added[2]!.run();
+    added.forEach((a) => a.run());
 
     const expectedSpan = {
       startLine: 4,
@@ -130,5 +140,8 @@ describe("registerEditorCursorActions", () => {
     expect(runImpl).toHaveBeenCalledWith("Service.groovy", { line: 5, column: 10 }, expectedSpan);
     expect(runCalls).toHaveBeenCalledWith("Service.groovy", { line: 5, column: 10 }, expectedSpan);
     expect(runExtract).toHaveBeenCalledWith("Service.groovy", { line: 5, column: 10 }, expectedSpan);
+    expect(runInline).toHaveBeenCalledWith("Service.groovy", { line: 5, column: 10 }, expectedSpan);
+    expect(runSafeDelete).toHaveBeenCalledWith("Service.groovy", { line: 5, column: 10 }, expectedSpan);
+    expect(runChangeSig).toHaveBeenCalledWith("Service.groovy", { line: 5, column: 10 }, expectedSpan);
   });
 });

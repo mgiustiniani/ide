@@ -419,3 +419,91 @@ pub async fn preview_refactorkit_enterprise_config_rename<R: tauri::Runtime>(
     })
     .await
 }
+
+#[tauri::command]
+pub async fn preview_refactorkit_language_safe_delete<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    request: rust_python::LanguageCursorRefactorPreviewRequest,
+) -> Result<Value, String> {
+    crate::commands::blocking::run(move || {
+        rust_python::preview_language_safe_delete(
+            request,
+            &app.state::<RefactorKitDaemonState>(),
+            &app.state::<RustPythonRefactoringState>(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn preview_refactorkit_language_inline<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    request: rust_python::LanguageCursorRefactorPreviewRequest,
+) -> Result<Value, String> {
+    crate::commands::blocking::run(move || {
+        rust_python::preview_language_inline(
+            request,
+            &app.state::<RefactorKitDaemonState>(),
+            &app.state::<RustPythonRefactoringState>(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn inspect_refactorkit_language_signature<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    request: rust_python::LanguageCursorRefactorPreviewRequest,
+) -> Result<Value, String> {
+    crate::commands::blocking::run(move || {
+        rust_python::inspect_language_signature(
+            request,
+            &app.state::<RefactorKitDaemonState>(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn preview_refactorkit_language_change_signature<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    request: rust_python::LanguageChangeSignaturePreviewRequest,
+) -> Result<Value, String> {
+    crate::commands::blocking::run(move || {
+        rust_python::preview_language_change_signature(
+            request,
+            &app.state::<RefactorKitDaemonState>(),
+            &app.state::<RustPythonRefactoringState>(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn inspect_refactorkit_java_annotation_processors<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    request: Option<rust_python::JavaAnnotationProcessorsInspectRequest>,
+) -> Result<Value, String> {
+    crate::commands::blocking::run(move || {
+        rust_python::inspect_java_annotation_processors(
+            request.unwrap_or_default(),
+            &app.state::<RefactorKitDaemonState>(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn preview_refactorkit_java_modernize<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    request: rust_python::JavaModernizePreviewRequest,
+) -> Result<Value, String> {
+    crate::commands::blocking::run(move || {
+        rust_python::preview_java_modernize(
+            request,
+            &app.state::<RefactorKitDaemonState>(),
+            &app.state::<RustPythonRefactoringState>(),
+        )
+    })
+    .await
+}

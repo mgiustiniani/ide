@@ -46,6 +46,14 @@ import type {
   LanguageOrganizeImportsPreviewRequest,
   LanguageExtractPreviewRequest,
   LanguageRelocateFilePreviewRequest,
+  LanguageSafeDeletePreviewRequest,
+  LanguageInlinePreviewRequest,
+  LanguageSignatureInspectRequest,
+  LanguageSignatureInspectResult,
+  LanguageChangeSignaturePreviewRequest,
+  JavaAnnotationProcessorsInspectRequest,
+  JavaAnnotationProcessorsInspectResult,
+  JavaModernizePreviewRequest,
   LanguageRefactoringPreviewResult,
   LanguageRenamePreviewRequest,
   RustFormatPreviewRequest,
@@ -131,6 +139,24 @@ export interface RefactorKitPort {
   ): Promise<LanguageRefactoringPreviewResult>;
   previewLanguageRelocateFile?(
     request: LanguageRelocateFilePreviewRequest,
+  ): Promise<LanguageRefactoringPreviewResult>;
+  previewLanguageSafeDelete?(
+    request: LanguageSafeDeletePreviewRequest,
+  ): Promise<LanguageRefactoringPreviewResult>;
+  previewLanguageInline?(
+    request: LanguageInlinePreviewRequest,
+  ): Promise<LanguageRefactoringPreviewResult>;
+  inspectLanguageSignature?(
+    request: LanguageSignatureInspectRequest,
+  ): Promise<LanguageSignatureInspectResult>;
+  previewLanguageChangeSignature?(
+    request: LanguageChangeSignaturePreviewRequest,
+  ): Promise<LanguageRefactoringPreviewResult>;
+  inspectJavaAnnotationProcessors?(
+    request?: JavaAnnotationProcessorsInspectRequest,
+  ): Promise<JavaAnnotationProcessorsInspectResult>;
+  previewJavaModernize?(
+    request: JavaModernizePreviewRequest,
   ): Promise<LanguageRefactoringPreviewResult>;
   applyLanguageRefactoringPlan?(
     planId: string,

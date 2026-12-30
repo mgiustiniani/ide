@@ -93,6 +93,14 @@ import type {
   LanguageOrganizeImportsPreviewRequest,
   LanguageExtractPreviewRequest,
   LanguageRelocateFilePreviewRequest,
+  LanguageSafeDeletePreviewRequest,
+  LanguageInlinePreviewRequest,
+  LanguageSignatureInspectRequest,
+  LanguageSignatureInspectResult,
+  LanguageChangeSignaturePreviewRequest,
+  JavaAnnotationProcessorsInspectRequest,
+  JavaAnnotationProcessorsInspectResult,
+  JavaModernizePreviewRequest,
   LanguageRefactoringPreviewResult,
   LanguageRenamePreviewRequest,
   RustFormatPreviewRequest,
@@ -4162,6 +4170,54 @@ export class TauriRefactorKitAdapter implements RefactorKitPort {
     request: LanguageRelocateFilePreviewRequest,
   ): Promise<LanguageRefactoringPreviewResult> {
     return invokeTauri("preview_refactorkit_language_relocate_file", {
+      request,
+    });
+  }
+
+  previewLanguageSafeDelete(
+    request: LanguageSafeDeletePreviewRequest,
+  ): Promise<LanguageRefactoringPreviewResult> {
+    return invokeTauri("preview_refactorkit_language_safe_delete", {
+      request,
+    });
+  }
+
+  previewLanguageInline(
+    request: LanguageInlinePreviewRequest,
+  ): Promise<LanguageRefactoringPreviewResult> {
+    return invokeTauri("preview_refactorkit_language_inline", {
+      request,
+    });
+  }
+
+  inspectLanguageSignature(
+    request: LanguageSignatureInspectRequest,
+  ): Promise<LanguageSignatureInspectResult> {
+    return invokeTauri("inspect_refactorkit_language_signature", {
+      request,
+    });
+  }
+
+  previewLanguageChangeSignature(
+    request: LanguageChangeSignaturePreviewRequest,
+  ): Promise<LanguageRefactoringPreviewResult> {
+    return invokeTauri("preview_refactorkit_language_change_signature", {
+      request,
+    });
+  }
+
+  inspectJavaAnnotationProcessors(
+    request?: JavaAnnotationProcessorsInspectRequest,
+  ): Promise<JavaAnnotationProcessorsInspectResult> {
+    return invokeTauri("inspect_refactorkit_java_annotation_processors", {
+      request: request ?? {},
+    });
+  }
+
+  previewJavaModernize(
+    request: JavaModernizePreviewRequest,
+  ): Promise<LanguageRefactoringPreviewResult> {
+    return invokeTauri("preview_refactorkit_java_modernize", {
       request,
     });
   }
