@@ -68,6 +68,9 @@ import type {
   LanguageSignatureHelpResult,
   LanguageCodeActionsRequest,
   LanguageCodeActionsResult,
+  EnterpriseWorkspaceInspectionRequest,
+  EnterpriseWorkspaceInspectionResult,
+  EnterpriseConfigRenamePreviewRequest,
   JavaEditorTransactionRequest,
   JavaEditorTransactionResult,
   JavaEditorRenameSelection,
@@ -169,6 +172,12 @@ export interface RefactorKitPort {
   queryLanguageCodeActions?(
     request: LanguageCodeActionsRequest,
   ): Promise<LanguageCodeActionsResult>;
+  inspectEnterpriseWorkspace?(
+    request?: EnterpriseWorkspaceInspectionRequest,
+  ): Promise<EnterpriseWorkspaceInspectionResult>;
+  previewEnterpriseConfigRename?(
+    request: EnterpriseConfigRenamePreviewRequest,
+  ): Promise<LanguageRefactoringPreviewResult>;
   detectSavedCToolchain?(): Promise<Partial<CSavedToolchain>>;
   approveSavedCSymbolSession?(approval: SavedCSymbolApproval): Promise<void>;
   withdrawSavedCSymbolSession?(approvalId: string): Promise<void>;

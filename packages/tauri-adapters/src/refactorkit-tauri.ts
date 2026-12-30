@@ -115,6 +115,9 @@ import type {
   LanguageSignatureHelpResult,
   LanguageCodeActionsRequest,
   LanguageCodeActionsResult,
+  EnterpriseWorkspaceInspectionRequest,
+  EnterpriseWorkspaceInspectionResult,
+  EnterpriseConfigRenamePreviewRequest,
   SavedCSymbolApproval,
   SavedCSymbolRequest,
   SavedCSymbolResult,
@@ -4183,6 +4186,22 @@ export class TauriRefactorKitAdapter implements RefactorKitPort {
     request: LanguageCallHierarchyRequest,
   ): Promise<LanguageCallHierarchyResult> {
     return invokeTauri("query_refactorkit_language_call_hierarchy", {
+      request,
+    });
+  }
+
+  inspectEnterpriseWorkspace(
+    request?: EnterpriseWorkspaceInspectionRequest,
+  ): Promise<EnterpriseWorkspaceInspectionResult> {
+    return invokeTauri("inspect_refactorkit_enterprise_workspace", {
+      request: request ?? {},
+    });
+  }
+
+  previewEnterpriseConfigRename(
+    request: EnterpriseConfigRenamePreviewRequest,
+  ): Promise<LanguageRefactoringPreviewResult> {
+    return invokeTauri("preview_refactorkit_enterprise_config_rename", {
       request,
     });
   }

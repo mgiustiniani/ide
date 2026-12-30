@@ -390,3 +390,32 @@ pub async fn query_refactorkit_language_call_hierarchy<R: tauri::Runtime>(
     })
     .await
 }
+
+#[tauri::command]
+pub async fn inspect_refactorkit_enterprise_workspace<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    request: Option<rust_python::EnterpriseInspectRequest>,
+) -> Result<Value, String> {
+    crate::commands::blocking::run(move || {
+        rust_python::inspect_enterprise_workspace(
+            request.unwrap_or_default(),
+            &app.state::<RefactorKitDaemonState>(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn preview_refactorkit_enterprise_config_rename<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    request: rust_python::EnterpriseConfigRenamePreviewRequest,
+) -> Result<Value, String> {
+    crate::commands::blocking::run(move || {
+        rust_python::preview_enterprise_config_rename(
+            request,
+            &app.state::<RefactorKitDaemonState>(),
+            &app.state::<RustPythonRefactoringState>(),
+        )
+    })
+    .await
+}
