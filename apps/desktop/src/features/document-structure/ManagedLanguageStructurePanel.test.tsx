@@ -10,6 +10,7 @@ import {
 } from "./ManagedLanguageStructurePanel";
 import { structureActivity } from "./structureActivity";
 import { managedLanguageSymbolSource } from "../workspace/workbenchSearchSources";
+import { collectManagedUnsavedOverlays } from "../refactorkit/managedLanguageOverlays";
 
 afterEach(() => {
   cleanup();
@@ -140,6 +141,76 @@ describe("ManagedLanguageStructurePanel", () => {
     expect(
       screen.getByText("Save lib.rs to inspect Rust declarations from RefactorKit."),
     ).toBeTruthy();
+  });
+
+  it("queries live unsaved draft declarations and reveals symbols when unsavedContent is provided", async () => {
+    const queryDocumentSymbols = vi.fn(async () => SAMPLE_GO_SYMBOLS);
+    const reveal = vi.fn((_path, _range, isCurrent) => isCurrent());
+    const draftCode = "package calc\ntype Calculator struct { Offset int }\n";
+
+    render(
+      <ManagedLanguageStructurePanel
+        scope={{
+          active: true,
+          workspaceId: "ws-1",
+          generation: 2,
+          isCurrent: () => true,
+          reveal,
+        }}
+        languageId="go"
+        displayName="Go"
+        filePath="pkg/calc.go"
+        fileDirty={true}
+        unsavedContent={draftCode}
+        unsavedOverlays={[{ file: "pkg/helper.go", content: "package calc\n" }]}
+        queryDocumentSymbols={queryDocumentSymbols}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Open Struct Calculator" })).toBeTruthy();
+    });
+    expect(queryDocumentSymbols).toHaveBeenCalledWith({
+      languageId: "go",
+      file: "pkg/calc.go",
+      unsavedContent: draftCode,
+      unsavedOverlays: [{ file: "pkg/helper.go", content: "package calc\n" }],
+    });
+    expect(screen.getByText("(gopls · draft)")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Open Struct Calculator" }));
+    expect(reveal).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("collectManagedUnsavedOverlays", () => {
+  it("collects dirty primary and same-language-family companion buffers without mixing unrelated languages", () => {
+    const overlays = collectManagedUnsavedOverlays(
+      {
+        tabs: [
+          { filePath: "src/main.cpp", isDirty: true },
+          { filePath: "include/math.hpp", isDirty: true },
+          { filePath: "ios/bridge.mm", isDirty: true },
+          { filePath: "scripts/tool.py", isDirty: true },
+          { filePath: "src/clean.cpp", isDirty: false },
+        ],
+        contents: {
+          "src/main.cpp": "int main() { return 0; }",
+          "include/math.hpp": "int add(int a, int b);",
+          "ios/bridge.mm": "#import \"math.hpp\"",
+          "scripts/tool.py": "print('hi')",
+          "src/clean.cpp": "int clean() { return 1; }",
+        },
+      },
+      "cpp",
+      "src/main.cpp",
+    );
+
+    expect(overlays.unsavedContent).toBe("int main() { return 0; }");
+    expect(overlays.unsavedOverlays).toEqual([
+      { file: "include/math.hpp", content: "int add(int a, int b);" },
+      { file: "ios/bridge.mm", content: "#import \"math.hpp\"" },
+    ]);
   });
 });
 

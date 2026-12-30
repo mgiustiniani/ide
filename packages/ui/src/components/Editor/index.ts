@@ -12,6 +12,7 @@ export type {
   JavaKotlinRenameTarget,
   JavaKotlinReviewKind,
   KotlinDraftAssist,
+  ManagedLanguageEditorAssist,
 } from "./Editor";
 export type {
   DiagnosticCounts,

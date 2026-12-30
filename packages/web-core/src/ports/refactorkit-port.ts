@@ -55,6 +55,14 @@ import type {
   LanguageDocumentSymbolsResult,
   LanguageWorkspaceSymbolsRequest,
   LanguageWorkspaceSymbolsResult,
+  LanguageHoverRequest,
+  LanguageHoverResult,
+  LanguageCompletionRequest,
+  LanguageCompletionResult,
+  LanguageSignatureHelpRequest,
+  LanguageSignatureHelpResult,
+  LanguageCodeActionsRequest,
+  LanguageCodeActionsResult,
   JavaEditorTransactionRequest,
   JavaEditorTransactionResult,
   JavaEditorRenameSelection,
@@ -126,6 +134,18 @@ export interface RefactorKitPort {
   queryLanguageWorkspaceSymbols?(
     request: LanguageWorkspaceSymbolsRequest,
   ): Promise<LanguageWorkspaceSymbolsResult>;
+  queryLanguageHover?(
+    request: LanguageHoverRequest,
+  ): Promise<LanguageHoverResult>;
+  queryLanguageCompletion?(
+    request: LanguageCompletionRequest,
+  ): Promise<LanguageCompletionResult>;
+  queryLanguageSignatureHelp?(
+    request: LanguageSignatureHelpRequest,
+  ): Promise<LanguageSignatureHelpResult>;
+  queryLanguageCodeActions?(
+    request: LanguageCodeActionsRequest,
+  ): Promise<LanguageCodeActionsResult>;
   detectSavedCToolchain?(): Promise<Partial<CSavedToolchain>>;
   approveSavedCSymbolSession?(approval: SavedCSymbolApproval): Promise<void>;
   withdrawSavedCSymbolSession?(approvalId: string): Promise<void>;

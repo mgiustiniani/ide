@@ -10,7 +10,14 @@ import { useProblemNavigation } from "./features/document/useProblemNavigation";
 // ---------------------------------------------------------------------------
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { KotlinDraftAssist, PanelLayoutActivity, PanelLayoutActivityContribution, ProblemItem } from "@ide/ui";
+import type {
+  KotlinDraftAssist,
+  ManagedLanguageEditorAssist,
+  PanelLayoutActivity,
+  PanelLayoutActivityContribution,
+  ProblemItem,
+} from "@ide/ui";
+import { collectManagedUnsavedOverlays } from "./features/refactorkit/managedLanguageOverlays";
 
 // ── Contracts ────────────────────────────────────────────────────────────
 import {
@@ -4750,10 +4757,113 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
       documentNavigation.navigateToLocation(filePath, location, isCurrent),
     isFileDirty: (filePath) =>
       editorStore.getState().tabs.some((tab) => tab.filePath === filePath && tab.isDirty),
+    getUnsavedOverlays: (languageId, filePath) =>
+      collectManagedUnsavedOverlays(editorStore.getState(), languageId, filePath),
     workspaceId: workspaceInfo?.id ?? null,
     workspaceGeneration: workspace.generation,
     getWorkspaceContext,
   });
+  const managedLanguageEditorAssist = useMemo<ManagedLanguageEditorAssist | undefined>(() => {
+    if (
+      libraryDocument ||
+      javaWritesInProgress ||
+      !workspaceInfo ||
+      workspace.isLoading ||
+      workspaceSwitching ||
+      !activeFilePath ||
+      !activeManagedLanguage ||
+      !supportsManagedNavigation(activeManagedLanguage)
+    ) {
+      return undefined;
+    }
+    const languageId = activeManagedLanguage;
+    return {
+      languageId,
+      workspaceId: workspaceInfo.id,
+      workspaceGeneration: workspace.generation,
+      hover: (req) => {
+        const overlays = collectManagedUnsavedOverlays(
+          editorStore.getState(),
+          languageId,
+          req.file,
+          req.unsavedContent,
+        );
+        return refactorKitAdapter.queryLanguageHover({
+          languageId,
+          file: req.file,
+          line: req.line,
+          character: req.character,
+          ...overlays,
+        });
+      },
+      completion: (req) => {
+        const overlays = collectManagedUnsavedOverlays(
+          editorStore.getState(),
+          languageId,
+          req.file,
+          req.unsavedContent,
+        );
+        return refactorKitAdapter.queryLanguageCompletion({
+          languageId,
+          file: req.file,
+          line: req.line,
+          character: req.character,
+          ...(req.triggerCharacter ? { triggerCharacter: req.triggerCharacter } : {}),
+          ...overlays,
+        });
+      },
+      signatureHelp: (req) => {
+        const overlays = collectManagedUnsavedOverlays(
+          editorStore.getState(),
+          languageId,
+          req.file,
+          req.unsavedContent,
+        );
+        return refactorKitAdapter.queryLanguageSignatureHelp({
+          languageId,
+          file: req.file,
+          line: req.line,
+          character: req.character,
+          ...(req.triggerCharacter ? { triggerCharacter: req.triggerCharacter } : {}),
+          ...overlays,
+        });
+      },
+      codeActions: (req) => {
+        const overlays = collectManagedUnsavedOverlays(
+          editorStore.getState(),
+          languageId,
+          req.file,
+          req.unsavedContent,
+        );
+        return refactorKitAdapter.queryLanguageCodeActions({
+          languageId,
+          file: req.file,
+          startLine: req.startLine,
+          startCharacter: req.startCharacter,
+          endLine: req.endLine,
+          endCharacter: req.endCharacter,
+          diagnostics: req.diagnostics,
+          ...overlays,
+        });
+      },
+      readOpenDocument: (targetPath) => {
+        const state = editorStore.getState();
+        const tab = state.tabs.find((t) => t.filePath === targetPath);
+        if (!tab || editorViewModel.bufferLifetime(targetPath) === undefined) return null;
+        const text = state.contents[targetPath];
+        return typeof text === "string" ? text : null;
+      },
+    };
+  }, [
+    activeFilePath,
+    activeManagedLanguage,
+    javaWritesInProgress,
+    libraryDocument,
+    workspace.generation,
+    workspace.isLoading,
+    workspaceInfo,
+    workspaceSwitching,
+  ]);
   const managedEditorCursorCommands = useMemo<readonly EditorCursorCommand[]>(() => {
     if (!activeFilePath || !activeManagedLanguage || libraryDocument) return [];
     const displayName = managedLanguageDisplayName(activeManagedLanguage);
@@ -4965,8 +5075,17 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     }
   }, [activeManagedLanguage, polyglotExecution.capabilities]);
   const queryManagedWorkspaceSymbols = useCallback(
-    (req: Parameters<typeof refactorKitAdapter.queryLanguageWorkspaceSymbols>[0]) =>
-      refactorKitAdapter.queryLanguageWorkspaceSymbols(req),
+    (req: Parameters<typeof refactorKitAdapter.queryLanguageWorkspaceSymbols>[0]) => {
+      const overlays = collectManagedUnsavedOverlays(
+        editorStore.getState(),
+        req.languageId,
+        "",
+      );
+      return refactorKitAdapter.queryLanguageWorkspaceSymbols({
+        ...req,
+        ...(overlays.unsavedOverlays ? { unsavedOverlays: overlays.unsavedOverlays } : {}),
+      });
+    },
     [],
   );
   const queryManagedDocumentSymbols = useCallback(
@@ -5216,6 +5335,19 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
   const activeManagedFileDirty = Boolean(
     activeFilePath && editorState.tabs.some((tab) => tab.filePath === activeFilePath && tab.isDirty),
   );
+  const activeManagedDraftContent =
+    activeManagedStructureLanguage && activeManagedFileDirty ? activeContent : undefined;
+  const activeManagedCompanionOverlays = useMemo(
+    () =>
+      activeManagedStructureLanguage && activeFilePath
+        ? collectManagedUnsavedOverlays(
+            editorState,
+            activeManagedStructureLanguage,
+            activeFilePath,
+          ).unsavedOverlays
+        : undefined,
+    [activeFilePath, activeManagedStructureLanguage, editorState],
+  );
   const activityContributions = useMemo<
     readonly Readonly<PanelLayoutActivityContribution>[]
   >(() => {
@@ -5268,6 +5400,8 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                 displayName: managedLanguageDisplayName(activeManagedStructureLanguage),
                 filePath: activeFilePath,
                 fileDirty: activeManagedFileDirty,
+                unsavedContent: activeManagedDraftContent,
+                unsavedOverlays: activeManagedCompanionOverlays,
                 queryDocumentSymbols: queryManagedDocumentSymbols,
               }),
             ]
@@ -5655,6 +5789,8 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     activeActivity,
     activeLanguage,
     activeFilePath,
+    activeManagedCompanionOverlays,
+    activeManagedDraftContent,
     activeManagedFileDirty,
     activeManagedStructureLanguage,
     queryManagedDocumentSymbols,
@@ -7363,6 +7499,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
                           ((kotlinScriptAssistanceAvailable || kotlinScriptFormattingAvailable || scriptParameterHints ||
                             (kotlinScriptCancellation && (kotlinScriptOutlineAvailable || kotlinScriptDraftOutlineAvailable))) &&
                             activeFilePath?.endsWith(".kts"))) ? assistKotlinDraft : undefined}
+                        managedLanguageAssist={managedLanguageEditorAssist}
                         kotlinDraftAssistRevision={kotlinDraftAssistRevision}
                         kotlinSemanticHighlightingScope={kotlinSemanticHighlightingScope}
                         kotlinParameterHintLines={!libraryDocument && !javaWritesInProgress && Boolean(javaProjectContext.settings.sdkHome) &&

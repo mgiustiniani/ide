@@ -56,9 +56,9 @@ link:../../c4/runtime-java-inlay-hints.md[Java inlay hints]
 |link:../../c4/runtime-java-refactorkit-lsp.md[Java RefactorKit editor review],
 link:../../c4/runtime-java-managed-refactoring.md[Managed saved-source Java refactoring]
 
-|Multi-language RefactorKit diagnostics, LSP navigation, structure outlines, and WAL refactoring
-|Saved-source compiler diagnostics (`Alt+Shift+D`) project workspace-confined markers into Monaco and `Problems` (cleared on dirty edits); `F12` / `Shift+F12`, `Structure` outlines (`language.documentSymbols`), and `Search Everywhere` workspace symbols (`language.workspaceSymbols`) query `refactorkit-daemon` with path confinement and refuse dirty buffers or stale workspace generations; `F2` rename and `Alt+Shift+F` formatter previews execute via RefactorKit's WAL `refactor.apply` and `patch.rollback` with open-tab reconciliation.
-|Implemented in `apps/desktop/src/features/refactorkit/`, `apps/desktop/src/features/document-structure/ManagedLanguageStructurePanel.tsx`, and `commands/refactorkit_daemon/language_commands.rs`
+|Multi-language RefactorKit diagnostics, live Monaco LSP assistance, navigation, structure outlines, and WAL refactoring
+|Saved-source compiler diagnostics (`Alt+Shift+D`) project workspace-confined markers into Monaco and `Problems` (cleared on dirty edits); Monaco `Hover`, `Completion`, `Signature Help`, and `Code Actions` (`Ctrl+.`), `F12` / `Shift+F12`, `Structure` outlines (`language.documentSymbols`), and `Search Everywhere` workspace symbols (`language.workspaceSymbols`) query warm workspace-scoped LSP sessions in `refactorkit-daemon` with bounded in-memory `unsavedContent` / `unsavedOverlays` (`textDocument/didOpen` / `didChange`, never writing dirty buffers to disk) and reject stale workspace generations or closed-file edits; saved-disk `F2` rename and `Alt+Shift+F` formatter previews remain explicitly save-gated and execute via RefactorKit's WAL `refactor.apply` and `patch.rollback` with open-tab reconciliation.
+|Implemented in `packages/ui/src/components/Editor/managedLanguageAssist.ts`, `apps/desktop/src/features/refactorkit/`, `apps/desktop/src/features/document-structure/ManagedLanguageStructurePanel.tsx`, and `commands/refactorkit_daemon/language_commands.rs`
 
 |Java execution, coverage, and debugging
 |Trusted invocations run in owned JDK/Maven/Gradle processes; coverage, JFR, JDI debugging, attach, and class reload isolate their own lifecycles and source checks.

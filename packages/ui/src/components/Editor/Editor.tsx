@@ -68,9 +68,11 @@ import { EditorTab } from "./EditorTab";
 import { loadMonacoCodeEditor } from "./lazyMonaco";
 import { WelcomePage } from "./WelcomePage";
 import type { KotlinDraftAssist } from "./kotlinDraftAssist";
+import type { ManagedLanguageEditorAssist } from "./managedLanguageAssist";
 import type { CommandPaletteCommand } from "../CommandPalette";
 
 export type { KotlinDraftAssist } from "./kotlinDraftAssist";
+export type { ManagedLanguageEditorAssist } from "./managedLanguageAssist";
 
 export interface EditorRevealRequest {
   /** File that should receive focus. Must match the active Editor filePath. */
@@ -232,6 +234,7 @@ export interface EditorProps {
   onReviewKotlinInlineVariable?(filePath: string, position: CursorPosition, text: string): void;
   onReviewKotlinInlineMethod?(filePath: string, position: CursorPosition, text: string): void;
   kotlinDraftAssist?: KotlinDraftAssist;
+  managedLanguageAssist?: ManagedLanguageEditorAssist;
   kotlinDraftAssistRevision?: number | string;
   kotlinDraftFormatting?: boolean;
   kotlinDraftSelectionFormatting?: boolean;
@@ -655,6 +658,7 @@ export function Editor(props: EditorProps): JSX.Element {
                       onReviewKotlinInlineVariable={props.onReviewKotlinInlineVariable}
                       onReviewKotlinInlineMethod={props.onReviewKotlinInlineMethod}
                       kotlinDraftAssist={props.kotlinDraftAssist}
+                      managedLanguageAssist={props.managedLanguageAssist}
                       kotlinDraftAssistRevision={props.kotlinDraftAssistRevision}
                       kotlinDraftFormatting={props.kotlinDraftFormatting}
                       kotlinDraftSelectionFormatting={props.kotlinDraftSelectionFormatting}

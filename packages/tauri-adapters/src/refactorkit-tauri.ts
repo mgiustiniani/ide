@@ -102,6 +102,14 @@ import type {
   LanguageDocumentSymbolsResult,
   LanguageWorkspaceSymbolsRequest,
   LanguageWorkspaceSymbolsResult,
+  LanguageHoverRequest,
+  LanguageHoverResult,
+  LanguageCompletionRequest,
+  LanguageCompletionResult,
+  LanguageSignatureHelpRequest,
+  LanguageSignatureHelpResult,
+  LanguageCodeActionsRequest,
+  LanguageCodeActionsResult,
   SavedCSymbolApproval,
   SavedCSymbolRequest,
   SavedCSymbolResult,
@@ -4090,6 +4098,38 @@ export class TauriRefactorKitAdapter implements RefactorKitPort {
     request: LanguageWorkspaceSymbolsRequest,
   ): Promise<LanguageWorkspaceSymbolsResult> {
     return invokeTauri("query_refactorkit_language_workspace_symbols", {
+      request,
+    });
+  }
+
+  queryLanguageHover(
+    request: LanguageHoverRequest,
+  ): Promise<LanguageHoverResult> {
+    return invokeTauri("query_refactorkit_language_hover", {
+      request,
+    });
+  }
+
+  queryLanguageCompletion(
+    request: LanguageCompletionRequest,
+  ): Promise<LanguageCompletionResult> {
+    return invokeTauri("query_refactorkit_language_completion", {
+      request,
+    });
+  }
+
+  queryLanguageSignatureHelp(
+    request: LanguageSignatureHelpRequest,
+  ): Promise<LanguageSignatureHelpResult> {
+    return invokeTauri("query_refactorkit_language_signature_help", {
+      request,
+    });
+  }
+
+  queryLanguageCodeActions(
+    request: LanguageCodeActionsRequest,
+  ): Promise<LanguageCodeActionsResult> {
+    return invokeTauri("query_refactorkit_language_code_actions", {
       request,
     });
   }

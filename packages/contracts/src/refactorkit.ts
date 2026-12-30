@@ -579,6 +579,11 @@ export interface LanguageRefactoringRollbackResult {
   readonly summary?: string;
 }
 
+export interface LanguageUnsavedOverlay {
+  readonly file: string;
+  readonly content: string;
+}
+
 export interface LanguageNavigationRequest {
   readonly languageId: ManagedRefactorLanguageId;
   readonly file: string;
@@ -586,6 +591,8 @@ export interface LanguageNavigationRequest {
   readonly character: number;
   readonly standard?: string;
   readonly includeDeclaration?: boolean;
+  readonly unsavedContent?: string;
+  readonly unsavedOverlays?: readonly LanguageUnsavedOverlay[];
 }
 
 export interface LanguageNavigationLocation {
@@ -623,6 +630,8 @@ export interface LanguageDocumentSymbolsRequest {
   readonly languageId: ManagedRefactorLanguageId;
   readonly file: string;
   readonly standard?: string;
+  readonly unsavedContent?: string;
+  readonly unsavedOverlays?: readonly LanguageUnsavedOverlay[];
 }
 
 export interface LanguageDocumentSymbolsResult {
@@ -647,12 +656,146 @@ export interface LanguageWorkspaceSymbolsRequest {
   readonly languageId: ManagedRefactorLanguageId;
   readonly query: string;
   readonly standard?: string;
+  readonly unsavedOverlays?: readonly LanguageUnsavedOverlay[];
 }
 
 export interface LanguageWorkspaceSymbolsResult {
   readonly languageId: ManagedRefactorLanguageId;
   readonly provider: string;
   readonly symbols: readonly LanguageWorkspaceSymbolItem[];
+}
+
+export interface LanguageHoverRequest {
+  readonly languageId: ManagedRefactorLanguageId;
+  readonly file: string;
+  readonly line: number;
+  readonly character: number;
+  readonly standard?: string;
+  readonly unsavedContent?: string;
+  readonly unsavedOverlays?: readonly LanguageUnsavedOverlay[];
+}
+
+export interface LanguageHoverContent {
+  readonly markdown: string;
+  readonly range: LanguageDocumentSymbolRange | null;
+}
+
+export interface LanguageHoverResult {
+  readonly languageId: ManagedRefactorLanguageId;
+  readonly provider: string;
+  readonly hover: LanguageHoverContent | null;
+}
+
+export interface LanguageCompletionRequest {
+  readonly languageId: ManagedRefactorLanguageId;
+  readonly file: string;
+  readonly line: number;
+  readonly character: number;
+  readonly triggerCharacter?: string;
+  readonly standard?: string;
+  readonly unsavedContent?: string;
+  readonly unsavedOverlays?: readonly LanguageUnsavedOverlay[];
+}
+
+export interface LanguageCompletionItem {
+  readonly label: string;
+  readonly kind: string;
+  readonly detail: string | null;
+  readonly documentation: string | null;
+  readonly insertText: string;
+  readonly filterText: string | null;
+  readonly sortText: string | null;
+  readonly replaceRange: LanguageDocumentSymbolRange | null;
+}
+
+export interface LanguageCompletionResult {
+  readonly languageId: ManagedRefactorLanguageId;
+  readonly provider: string;
+  readonly isIncomplete: boolean;
+  readonly items: readonly LanguageCompletionItem[];
+}
+
+export interface LanguageSignatureHelpRequest {
+  readonly languageId: ManagedRefactorLanguageId;
+  readonly file: string;
+  readonly line: number;
+  readonly character: number;
+  readonly triggerCharacter?: string;
+  readonly standard?: string;
+  readonly unsavedContent?: string;
+  readonly unsavedOverlays?: readonly LanguageUnsavedOverlay[];
+}
+
+export interface LanguageSignatureParameterInfo {
+  readonly label: string;
+  readonly documentation: string | null;
+}
+
+export interface LanguageSignatureInfo {
+  readonly label: string;
+  readonly documentation: string | null;
+  readonly parameters: readonly LanguageSignatureParameterInfo[];
+}
+
+export interface LanguageSignatureHelpPayload {
+  readonly activeSignature: number;
+  readonly activeParameter: number;
+  readonly signatures: readonly LanguageSignatureInfo[];
+}
+
+export interface LanguageSignatureHelpResult {
+  readonly languageId: ManagedRefactorLanguageId;
+  readonly provider: string;
+  readonly signatureHelp: LanguageSignatureHelpPayload | null;
+}
+
+export interface LanguageDiagnosticContextItem {
+  readonly message: string;
+  readonly severity?: string | number;
+  readonly code?: string | null;
+  readonly startLine: number;
+  readonly startCharacter: number;
+  readonly endLine?: number;
+  readonly endCharacter?: number;
+}
+
+export interface LanguageCodeActionsRequest {
+  readonly languageId: ManagedRefactorLanguageId;
+  readonly file: string;
+  readonly startLine: number;
+  readonly startCharacter: number;
+  readonly endLine?: number;
+  readonly endCharacter?: number;
+  readonly diagnostics?: readonly LanguageDiagnosticContextItem[];
+  readonly standard?: string;
+  readonly unsavedContent?: string;
+  readonly unsavedOverlays?: readonly LanguageUnsavedOverlay[];
+}
+
+export interface LanguageCodeActionTextEdit {
+  readonly startLine: number;
+  readonly startCharacter: number;
+  readonly endLine: number;
+  readonly endCharacter: number;
+  readonly newText: string;
+}
+
+export interface LanguageCodeActionFileEdit {
+  readonly file: string;
+  readonly textEdits: readonly LanguageCodeActionTextEdit[];
+}
+
+export interface LanguageCodeActionItem {
+  readonly title: string;
+  readonly kind: string | null;
+  readonly isPreferred: boolean;
+  readonly edits: readonly LanguageCodeActionFileEdit[];
+}
+
+export interface LanguageCodeActionsResult {
+  readonly languageId: ManagedRefactorLanguageId;
+  readonly provider: string;
+  readonly actions: readonly LanguageCodeActionItem[];
 }
 
 export interface RefactorKitCapabilities {
