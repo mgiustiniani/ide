@@ -1,6 +1,7 @@
 import type {
   JavaDatabaseEstimatedPlanResult,
   JavaDatabaseConnectionResult,
+  JavaDatabaseConstraintsResult,
   JavaDatabaseIndexesResult,
   JavaDatabaseParameter,
   JavaDatabaseQueryResult,
@@ -19,6 +20,7 @@ export type JavaDatabaseBusy =
   | "connect"
   | "refresh"
   | "indexes"
+  | "constraints"
   | "query"
   | "transaction"
   | "disconnect"
@@ -38,6 +40,7 @@ interface State {
   notice: string | null;
   connection: JavaDatabaseConnectionResult | null;
   indexCatalog: JavaDatabaseIndexesResult | null;
+  constraintsCatalog: JavaDatabaseConstraintsResult | null;
   queryResult: JavaDatabaseQueryResult | JavaDatabaseEstimatedPlanResult | null;
   session: JavaDatabaseSessionState | null;
 }
@@ -48,6 +51,7 @@ const empty: State = {
   notice: null,
   connection: null,
   indexCatalog: null,
+  constraintsCatalog: null,
   queryResult: null,
   session: null,
 };
@@ -392,7 +396,7 @@ export function useJavaDatabaseSessionController(
       const result = await port.inspectSession!(request);
       if (!matches(request, task)) return;
       updateSession(result.session);
-      setState((s) => ({ ...s, connection: result }));
+      setState((s) => ({ ...s, connection: result, constraintsCatalog: null }));
     } catch (error) {
       await recover(request, error, task);
     } finally {
@@ -412,6 +416,22 @@ export function useJavaDatabaseSessionController(
       if (current.current.port !== port || !matches(request, task)) return;
       updateSession(result.session);
       setState(s => ({ ...s, indexCatalog: result }));
+    } catch (error) {
+      await recover(request, error, task);
+    } finally {
+      finish(task);
+    }
+  }, [begin, finish, matches, port, recover, scope, updateSession, usableSession]);
+
+  const inspectConstraints = useCallback(async () => {
+    if (!port.inspectConstraints || !usableSession() || busy.current || current.current.port !== port) return;
+    const request = scope();
+    const task = begin("constraints");
+    try {
+      const result = await port.inspectConstraints(request);
+      if (current.current.port !== port || !matches(request, task)) return;
+      updateSession(result.session);
+      setState((s) => ({ ...s, constraintsCatalog: result }));
     } catch (error) {
       await recover(request, error, task);
     } finally {
@@ -569,6 +589,7 @@ export function useJavaDatabaseSessionController(
     ...(ownedView ? state : empty),
     connection: visible ? state.connection : null,
     indexCatalog: visible ? state.indexCatalog : null,
+    constraintsCatalog: visible ? state.constraintsCatalog : null,
     queryResult: visible ? state.queryResult : null,
     preserveQueryDraft: ownedView && (state.preserveQueryDraft || retainedDraft),
     preserveConnectionDraft: retainedDraft || pendingConnectionDraft,
@@ -579,7 +600,7 @@ export function useJavaDatabaseSessionController(
       port.cancelSession &&
       visible &&
       state.busy &&
-      ["connect", "refresh", "indexes", "query", "transaction", "startup-cleanup"].includes(state.busy),
+      ["connect", "refresh", "indexes", "constraints", "query", "transaction", "startup-cleanup"].includes(state.busy),
     ),
     canExplain: Boolean(
       visible &&
@@ -592,6 +613,7 @@ export function useJavaDatabaseSessionController(
     explain,
     refreshSchema,
     inspectIndexes: port.inspectIndexes ? inspectIndexes : undefined,
+    inspectConstraints: port.inspectConstraints ? inspectConstraints : undefined,
     controlTransaction,
     disconnect,
     cancel,

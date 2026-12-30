@@ -44,6 +44,7 @@ export function JavaDatabaseFeature({
       onExplain={controller.explain}
       onRefreshSchema={controller.refreshSchema}
       onInspectIndexes={controller.inspectIndexes}
+      onInspectConstraints={controller.inspectConstraints}
       onTransaction={controller.controlTransaction}
       onCancel={controller.cancel}
     />

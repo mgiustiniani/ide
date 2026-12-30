@@ -1,5 +1,6 @@
 //! A workspace owns one JDBC worker and one physical connection until explicit close.
 mod savepoints;
+pub mod constraints;
 pub mod indexes;
 
 use super::*;

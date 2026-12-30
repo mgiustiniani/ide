@@ -1,6 +1,7 @@
 import {
   isJavaDatabaseIndexTable,
   type JavaDatabaseConnectionResult,
+  type JavaDatabaseConstraintsResult,
   type JavaDatabaseIndexesResult,
   type JavaDatabaseTableIdentity,
 } from "@ide/contracts";
@@ -9,9 +10,12 @@ import { Button } from "@ide/ui";
 interface Props {
   connection: JavaDatabaseConnectionResult;
   indexCatalog?: JavaDatabaseIndexesResult | null;
+  constraintsCatalog?: JavaDatabaseConstraintsResult | null;
   disabled: boolean;
   inspecting: boolean;
+  inspectingConstraints?: boolean;
   inspectIndexes?(table: JavaDatabaseTableIdentity): Promise<void>;
+  inspectConstraints?(): Promise<void>;
 }
 
 function TableIndexes({ result }: { result: JavaDatabaseIndexesResult }) {
@@ -37,13 +41,40 @@ function TableIndexes({ result }: { result: JavaDatabaseIndexesResult }) {
   </section>;
 }
 
-export function SqlSchemaBrowser({ connection, indexCatalog, disabled, inspecting, inspectIndexes }: Props) {
+export function SqlSchemaBrowser({
+  connection,
+  indexCatalog,
+  constraintsCatalog,
+  disabled,
+  inspecting,
+  inspectingConstraints = false,
+  inspectIndexes,
+  inspectConstraints,
+}: Props) {
   return <section aria-label="Database schema" className="flex shrink-0 flex-col gap-2">
-    <div className="rounded border border-[var(--border-default)] p-2">
-      <h3 className="font-medium">{connection.productName} {connection.productVersion}</h3>
-      <p className="text-xs text-[var(--text-secondary)]">
-        {connection.tables.length} tables or views{connection.truncated ? " · schema list truncated" : ""}
-      </p>
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--border-default)] p-2">
+      <div>
+        <h3 className="font-medium">{connection.productName} {connection.productVersion}</h3>
+        <p className="text-xs text-[var(--text-secondary)]">
+          {connection.tables.length} tables or views{connection.truncated ? " · schema list truncated" : ""}
+          {constraintsCatalog
+            ? ` · ${constraintsCatalog.primaryKeys.length} PK(s) · ${constraintsCatalog.foreignKeys.length} FK(s)`
+            : ""}
+        </p>
+      </div>
+      {inspectConstraints ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="secondary"
+          disabled={disabled || inspectingConstraints}
+          onClick={() => {
+            void inspectConstraints();
+          }}
+        >
+          {inspectingConstraints ? "Inspecting PK/FK…" : "Inspect PK / FK"}
+        </Button>
+      ) : null}
     </div>
     {inspecting && <p role="status" className="text-xs">Inspecting table indexes…</p>}
     <div className="max-h-52 overflow-auto rounded border border-[var(--border-default)]">

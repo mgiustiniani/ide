@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from
 import { LocalMongoMetadataController } from "@ide/web-core/database/LocalMongoMetadataController";
 import type { MongoMetadataPort } from "@ide/web-core/ports";
 import { isMongoDocumentId } from "@ide/contracts";
+import { MongoAggregationBuilder } from "./MongoAggregationBuilder";
 import { MongoCollectionControls } from "./MongoCollectionControls";
 import { MongoDocumentSampleView } from "./MongoDocumentSampleView";
 import { MongoIndexCatalogView } from "./MongoIndexCatalogView";
@@ -25,6 +26,7 @@ export function LocalMongoMetadataBrowser(props: Props): JSX.Element {
   const view = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const latest = useRef(props); latest.current = props;
   const [port, setPort] = useState("27017");
+  const [showAggregationBuilder, setShowAggregationBuilder] = useState(false);
   useLayoutEffect(() => {
     const bind = () => controller.setContext(props.available && props.workspaceId && props.authorityRevision && !props.workspaceSwitching
       ? { workspaceId: props.workspaceId, generation: props.generation, authorityRevision: props.authorityRevision } : null);
@@ -81,7 +83,12 @@ export function LocalMongoMetadataBrowser(props: Props): JSX.Element {
         </button>
         <button className={button} type="button" disabled={!active || (view.status !== "preparing" && view.status !== "reading")}
           onClick={() => { if (current()) controller.cancel(); }}>Cancel</button>
+        <button className={button} type="button" disabled={!active}
+          onClick={() => setShowAggregationBuilder((v) => !v)}>
+          {showAggregationBuilder ? "Hide Aggregation Pipeline Builder" : "Aggregation Pipeline Builder"}
+        </button>
       </div>
+      {active && showAggregationBuilder ? <MongoAggregationBuilder selectedCollection={collection} /> : null}
       {view.status === "preparing" ? <p role="status">Preparing request…</p> : null}
       {view.status === "reading" ? <p role="status">Reading {inspectingIndexes ? "indexes"
         : collection !== null ? "documents" : `${metadataKind} names`}…</p> : null}

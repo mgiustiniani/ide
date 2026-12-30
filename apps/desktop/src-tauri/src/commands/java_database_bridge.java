@@ -120,6 +120,8 @@ public final class IdeDatabaseBridge {
               IdeJdbcIndexes.Table table = new IdeJdbcIndexes.Table(readField(input), readField(input), readField(input));
               if (!schemaTables.contains(table)) throw new ParameterException("Refresh the schema before inspecting this table's indexes.");
               result = IdeJdbcIndexes.inspect(connection.getMetaData(), table); break;
+            case "constraints":
+              result = IdeJdbcConstraints.inspect(connection.getMetaData(), schemaTables); break;
             case "execute":
               String sql = readField(input);
               List<Parameter> parameters = readParameters(input);

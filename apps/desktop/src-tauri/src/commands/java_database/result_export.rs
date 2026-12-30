@@ -91,12 +91,18 @@ pub(super) fn remember(
 pub enum Format {
     Csv,
     Json,
+    Xml,
+    Sql,
+    Tsv,
 }
 impl Format {
     fn extension(self) -> &'static str {
         match self {
             Self::Csv => "csv",
             Self::Json => "json",
+            Self::Xml => "xml",
+            Self::Sql => "sql",
+            Self::Tsv => "tsv",
         }
     }
 }
@@ -195,6 +201,148 @@ fn encode(
                         .join(","),
                 );
                 output.push_str("\r\n");
+                if output.len() > MAX_EXPORT {
+                    return Err("The SQL export exceeds 2 MiB.".into());
+                }
+            }
+            output.into_bytes()
+        }
+        Format::Tsv => {
+            fn tsv_cell(value: &str) -> String {
+                let mut out = String::with_capacity(value.len());
+                for ch in value.chars() {
+                    match ch {
+                        '\\' => out.push_str("\\\\"),
+                        '\t' => out.push_str("\\t"),
+                        '\r' => out.push_str("\\r"),
+                        '\n' => out.push_str("\\n"),
+                        other => out.push(other),
+                    }
+                }
+                out
+            }
+            let mut output = query
+                .columns
+                .iter()
+                .map(|c| tsv_cell(&c.name))
+                .collect::<Vec<_>>()
+                .join("\t");
+            output.push('\n');
+            for row in &query.rows {
+                output.push_str(
+                    &row.iter()
+                        .map(|v| v.as_deref().map(tsv_cell).unwrap_or_else(|| "\\N".to_owned()))
+                        .collect::<Vec<_>>()
+                        .join("\t"),
+                );
+                output.push('\n');
+                if output.len() > MAX_EXPORT {
+                    return Err("The SQL export exceeds 2 MiB.".into());
+                }
+            }
+            output.into_bytes()
+        }
+        Format::Xml => {
+            fn xml_escape(value: &str) -> String {
+                let mut out = String::with_capacity(value.len());
+                for ch in value.chars() {
+                    match ch {
+                        '&' => out.push_str("&amp;"),
+                        '<' => out.push_str("&lt;"),
+                        '>' => out.push_str("&gt;"),
+                        '"' => out.push_str("&quot;"),
+                        '\'' => out.push_str("&apos;"),
+                        other => out.push(other),
+                    }
+                }
+                out
+            }
+            let mut output = format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<resultSet rowCount=\"{}\" rowsTruncated=\"{}\">\n  <columns>\n",
+                query.rows.len(),
+                query.rows_truncated
+            );
+            for (idx, col) in query.columns.iter().enumerate() {
+                output.push_str(&format!(
+                    "    <column index=\"{idx}\" name=\"{}\" typeName=\"{}\"/>\n",
+                    xml_escape(&col.name),
+                    xml_escape(&col.type_name)
+                ));
+            }
+            output.push_str("  </columns>\n  <rows>\n");
+            for row in &query.rows {
+                output.push_str("    <row>\n");
+                for (idx, cell) in row.iter().enumerate() {
+                    let col_name = xml_escape(&query.columns[idx].name);
+                    match cell {
+                        Some(val) => output.push_str(&format!(
+                            "      <cell index=\"{idx}\" name=\"{col_name}\">{}</cell>\n",
+                            xml_escape(val)
+                        )),
+                        None => output.push_str(&format!(
+                            "      <cell index=\"{idx}\" name=\"{col_name}\" null=\"true\"/>\n"
+                        )),
+                    }
+                }
+                output.push_str("    </row>\n");
+                if output.len() > MAX_EXPORT {
+                    return Err("The SQL export exceeds 2 MiB.".into());
+                }
+            }
+            output.push_str("  </rows>\n</resultSet>\n");
+            output.into_bytes()
+        }
+        Format::Sql => {
+            fn sql_ident(name: &str) -> String {
+                format!("\"{}\"", name.replace('"', "\"\""))
+            }
+            fn sql_literal(val: Option<&str>, type_name: &str) -> String {
+                let Some(v) = val else {
+                    return "NULL".to_owned();
+                };
+                let upper = type_name.to_ascii_uppercase();
+                let is_numeric_type = upper.contains("INT")
+                    || upper.contains("NUMERIC")
+                    || upper.contains("DECIMAL")
+                    || upper.contains("FLOAT")
+                    || upper.contains("DOUBLE")
+                    || upper.contains("REAL");
+                if is_numeric_type && v.parse::<f64>().is_ok() && !v.trim().is_empty() {
+                    let valid_num = v
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || matches!(b, b'-' | b'+' | b'.' | b'e' | b'E'));
+                    if valid_num {
+                        return v.to_owned();
+                    }
+                }
+                if (upper == "BOOLEAN" || upper == "BOOL")
+                    && (v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("false"))
+                {
+                    return v.to_ascii_uppercase();
+                }
+                format!("'{}'", v.replace('\'', "''"))
+            }
+            let cols = query
+                .columns
+                .iter()
+                .map(|c| sql_ident(&c.name))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let mut output = format!(
+                "-- Exported JDBC Result Set ({} row(s){})\n",
+                query.rows.len(),
+                if query.rows_truncated { ", partial" } else { "" }
+            );
+            for row in &query.rows {
+                let vals = row
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, v)| sql_literal(v.as_deref(), &query.columns[idx].type_name))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                output.push_str(&format!(
+                    "INSERT INTO \"exported_result\" ({cols}) VALUES ({vals});\n"
+                ));
                 if output.len() > MAX_EXPORT {
                     return Err("The SQL export exceeds 2 MiB.".into());
                 }
@@ -417,6 +565,21 @@ mod tests {
         assert_eq!(json["columns"][0]["name"], json["columns"][1]["name"]);
         assert_eq!(json.as_object().unwrap().len(), 7);
         assert_eq!(json["rowsTruncated"], false);
+
+        let xml = String::from_utf8(encode(&query, Format::Xml, false, false).unwrap()).unwrap();
+        assert!(xml.contains("<resultSet rowCount=\"2\" rowsTruncated=\"false\">"));
+        assert!(xml.contains("null=\"true\""));
+        assert!(xml.contains("&quot;Ada&quot;"));
+
+        let sql_dump =
+            String::from_utf8(encode(&query, Format::Sql, false, false).unwrap()).unwrap();
+        assert!(sql_dump.contains("INSERT INTO \"exported_result\" (\"same\", \"same\") VALUES ("));
+        assert!(sql_dump.contains("9007199254740993"));
+        assert!(sql_dump.contains("VALUES (NULL, '')"));
+
+        let tsv = String::from_utf8(encode(&query, Format::Tsv, false, false).unwrap()).unwrap();
+        assert!(tsv.starts_with("same\tsame\n"));
+        assert!(tsv.contains("\\N\t\n"));
     }
     #[test]
     fn partial_results_require_acknowledgment_and_non_tabular_or_oversized_results_are_refused() {

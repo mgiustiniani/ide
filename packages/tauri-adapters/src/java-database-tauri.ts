@@ -1,10 +1,14 @@
 import type {
   JavaDatabaseConnectionInput,
+  JavaDatabaseConstraintsResult,
   JavaDatabaseEstimatedPlanResult,
+  JavaDatabaseForeignKey,
   JavaDatabaseIndex,
   JavaDatabaseIndexesRequest,
   JavaDatabaseIndexesResult,
   JavaDatabasePlanDialect,
+  JavaDatabasePrimaryKey,
+  JavaDatabaseReferentialRule,
   JavaDatabaseResultExportRequest,
   JavaDatabaseResultExport,
   JavaDatabaseCancelRequest,
@@ -83,6 +87,93 @@ function normalizeIndexes(value: unknown): JavaDatabaseIndex[] {
       return { name, direction };
     }) };
   });
+}
+
+function normalizeTableIdentity(value: unknown, invalidMessage: string) {
+  const t = object(value);
+  if (
+    !requiredText(t.name, 511) ||
+    (t.catalog !== null && !requiredText(t.catalog, 511)) ||
+    (t.schema !== null && !requiredText(t.schema, 511))
+  ) {
+    throw new Error(invalidMessage);
+  }
+  return {
+    catalog: t.catalog as string | null,
+    schema: t.schema as string | null,
+    name: t.name,
+  };
+}
+
+function isReferentialRule(value: unknown): value is JavaDatabaseReferentialRule {
+  return (
+    value === "cascade" ||
+    value === "restrict" ||
+    value === "set-null" ||
+    value === "set-default" ||
+    value === "no-action"
+  );
+}
+
+function normalizeConstraints(data: Record<string, unknown>): {
+  primaryKeys: JavaDatabasePrimaryKey[];
+  foreignKeys: JavaDatabaseForeignKey[];
+  truncated: boolean;
+} {
+  const invalid = "Invalid JDBC constraint metadata from the desktop host.";
+  if (
+    !Array.isArray(data.primaryKeys) ||
+    data.primaryKeys.length > 256 ||
+    !Array.isArray(data.foreignKeys) ||
+    data.foreignKeys.length > 512 ||
+    typeof data.truncated !== "boolean"
+  ) {
+    throw new Error(invalid);
+  }
+  const primaryKeys: JavaDatabasePrimaryKey[] = data.primaryKeys.map((entry) => {
+    const pk = object(entry);
+    if (
+      (pk.constraintName !== null && !requiredText(pk.constraintName, 511)) ||
+      !Array.isArray(pk.columns) ||
+      pk.columns.length === 0 ||
+      pk.columns.length > 32 ||
+      !pk.columns.every((c) => requiredText(c, 511))
+    ) {
+      throw new Error(invalid);
+    }
+    return {
+      table: normalizeTableIdentity(pk.table, invalid),
+      constraintName: pk.constraintName as string | null,
+      columns: pk.columns as string[],
+    };
+  });
+  const foreignKeys: JavaDatabaseForeignKey[] = data.foreignKeys.map((entry) => {
+    const fk = object(entry);
+    if (
+      (fk.name !== null && !requiredText(fk.name, 511)) ||
+      !Array.isArray(fk.fkColumns) ||
+      !Array.isArray(fk.pkColumns) ||
+      fk.fkColumns.length === 0 ||
+      fk.fkColumns.length > 32 ||
+      fk.fkColumns.length !== fk.pkColumns.length ||
+      !fk.fkColumns.every((c) => requiredText(c, 511)) ||
+      !fk.pkColumns.every((c) => requiredText(c, 511)) ||
+      (fk.updateRule !== null && !isReferentialRule(fk.updateRule)) ||
+      (fk.deleteRule !== null && !isReferentialRule(fk.deleteRule))
+    ) {
+      throw new Error(invalid);
+    }
+    return {
+      name: fk.name as string | null,
+      fkTable: normalizeTableIdentity(fk.fkTable, invalid),
+      fkColumns: fk.fkColumns as string[],
+      pkTable: normalizeTableIdentity(fk.pkTable, invalid),
+      pkColumns: fk.pkColumns as string[],
+      updateRule: fk.updateRule as JavaDatabaseReferentialRule | null,
+      deleteRule: fk.deleteRule as JavaDatabaseReferentialRule | null,
+    };
+  });
+  return { primaryKeys, foreignKeys, truncated: data.truncated };
 }
 
 function elapsed(value: unknown): value is number {
@@ -393,6 +484,20 @@ export class TauriJavaDatabaseAdapter implements JavaDatabasePort {
       throw new Error("The JDBC index metadata does not match the selected table.");
     }
     return { ...request, indexes: normalizeIndexes(data.indexes), session: normalizeSession(data.session, request.sessionId) };
+  }
+
+  async inspectConstraints(
+    request: JavaDatabaseSessionScope,
+  ): Promise<JavaDatabaseConstraintsResult> {
+    const data = object(await invokeTauri("inspect_java_database_constraints", { request }));
+    if (!identityMatches(data, request) || data.sessionId !== request.sessionId) {
+      throw new Error("Uncorrelated JDBC constraint metadata from the desktop host.");
+    }
+    return {
+      ...request,
+      ...normalizeConstraints(data),
+      session: normalizeSession(data.session, request.sessionId),
+    };
   }
 
   async executeSession(

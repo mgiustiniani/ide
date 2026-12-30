@@ -1,5 +1,6 @@
 import type {
   JavaDatabaseConnectionInput,
+  JavaDatabaseConstraintsResult,
   JavaDatabaseEstimatedPlanResult,
   JavaDatabaseIndexesRequest,
   JavaDatabaseIndexesResult,
@@ -31,6 +32,7 @@ export interface JavaDatabasePort {
   ): Promise<JavaDatabaseSessionConnectionResult>;
   inspectSession?(request: JavaDatabaseSessionScope): Promise<JavaDatabaseSessionConnectionResult>;
   inspectIndexes?(request: JavaDatabaseIndexesRequest): Promise<JavaDatabaseIndexesResult>;
+  inspectConstraints?(request: JavaDatabaseSessionScope): Promise<JavaDatabaseConstraintsResult>;
   executeSession?(
     request: JavaDatabaseSessionQueryRequest,
   ): Promise<JavaDatabaseSessionQueryResult>;

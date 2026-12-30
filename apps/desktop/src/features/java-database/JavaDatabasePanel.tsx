@@ -1,5 +1,6 @@
 import type {
   JavaDatabaseConnectionResult,
+  JavaDatabaseConstraintsResult,
   JavaDatabaseEstimatedPlanResult,
   JavaDatabaseIndexesResult,
   JavaDatabaseQueryResult,
@@ -10,7 +11,12 @@ import type {
   JavaDatabaseTransactionAction,
 } from "@ide/contracts";
 import type { JavaDatabasePort } from "@ide/web-core/ports";
+import type { SchemaSnapshot } from "@ide/web-core/database/schemaDiffSync";
 import { hasJavaDatabasePendingWork } from "@ide/contracts";
+import { NavicatDataGridEditorPanel } from "./NavicatDataGridEditorPanel";
+import { NavicatErAndDesignerPanel } from "./NavicatErAndDesignerPanel";
+import { NavicatSchemaSyncAndImportPanel } from "./NavicatSchemaSyncAndImportPanel";
+import { NavicatVisualQueryBuilderPanel } from "./NavicatVisualQueryBuilderPanel";
 import { SqlResultExportPanel } from "./SqlResultExportPanel";
 import { SqlResultTable } from "./SqlResultTable";
 import { SqlEstimatedPlan } from "./SqlEstimatedPlan";
@@ -37,7 +43,9 @@ interface JavaDatabasePanelProps {
   onTransaction?(action: JavaDatabaseTransactionAction, savepointId?: number): Promise<void>;
   connection: JavaDatabaseConnectionResult | null;
   indexCatalog?: JavaDatabaseIndexesResult | null;
+  constraintsCatalog?: JavaDatabaseConstraintsResult | null;
   onInspectIndexes?(table: JavaDatabaseTableIdentity): Promise<void>;
+  onInspectConstraints?(): Promise<void>;
   error: string | null;
   jdkHome: string;
   queryResult: JavaDatabaseQueryResult | JavaDatabaseEstimatedPlanResult | null;
@@ -56,7 +64,9 @@ export function JavaDatabasePanel({
   resultExportPort,
   connection,
   indexCatalog,
+  constraintsCatalog = null,
   onInspectIndexes,
+  onInspectConstraints,
   error,
   jdkHome,
   queryResult,
@@ -87,6 +97,10 @@ export function JavaDatabasePanel({
   const [trusted, setTrusted] = useState(false);
   const [useParameters, setUseParameters] = useState(false);
   const [parameters, setParameters] = useState<JavaDatabaseParameter[]>([]);
+  const [workbenchTab, setWorkbenchTab] = useState<
+    "console" | "er-designer" | "visual-query" | "data-grid" | "sync-import"
+  >("console");
+  const [baselineSnapshot, setBaselineSnapshot] = useState<SchemaSnapshot | null>(null);
   const sqlInput = useRef<HTMLTextAreaElement>(null);
   const [suggestions, setSuggestions] = useState<{
     metadata: JavaDatabaseConnectionResult;
@@ -178,6 +192,8 @@ export function JavaDatabasePanel({
     setTrusted(false);
     setUseParameters(false);
     setParameters([]);
+    setWorkbenchTab("console");
+    setBaselineSnapshot(null);
   }, [workspaceId]);
 
   useEffect(() => {
@@ -187,6 +203,7 @@ export function JavaDatabasePanel({
     setUsername("");
     setPassword("");
     setTrusted(false);
+    setWorkbenchTab("console");
     if (!preserveQueryDraft) {
       setSql("SELECT 1");
       setUseParameters(false);
@@ -453,9 +470,132 @@ export function JavaDatabasePanel({
         </p>
       ) : null}
 
-      {connection && <SqlSchemaBrowser connection={connection} indexCatalog={indexCatalog}
-        disabled={busy !== null || !visible} inspecting={busy === "indexes"} inspectIndexes={onInspectIndexes} />}
+      {connection ? (
+        <nav
+          aria-label="Relational database workbench views"
+          className="flex shrink-0 flex-wrap gap-1.5 border-b border-[var(--border-default)] pb-2"
+        >
+          {(
+            [
+              ["console", "SQL Console"],
+              ["er-designer", "ER Model & Designer"],
+              ["visual-query", "Visual Query Builder"],
+              ["data-grid", "Data Grid Editor"],
+              ["sync-import", "Schema Sync & Import"],
+            ] as const
+          ).map(([id, label]) => {
+            const activeTab = workbenchTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={activeTab}
+                className={
+                  buttonClass +
+                  (activeTab
+                    ? " bg-[var(--button-bg)] font-medium text-[var(--button-text)]"
+                    : "")
+                }
+                onClick={() => setWorkbenchTab(id)}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </nav>
+      ) : null}
 
+      {connection && workbenchTab === "er-designer" ? (
+        <NavicatErAndDesignerPanel
+          connection={connection}
+          constraintsCatalog={constraintsCatalog}
+          indexCatalog={indexCatalog ?? null}
+          disabled={busy !== null || !visible || !trusted}
+          inspectingConstraints={busy === "constraints"}
+          onInspectConstraints={onInspectConstraints}
+          onLoadSqlIntoConsole={(nextSql) => {
+            setSql(nextSql);
+            setUseParameters(false);
+            setParameters([]);
+            setWorkbenchTab("console");
+          }}
+          onExecuteApprovedDdl={async (statements) => {
+            for (const stmt of statements) {
+              await onExecute(stmt);
+            }
+          }}
+        />
+      ) : null}
+
+      {connection && workbenchTab === "visual-query" ? (
+        <NavicatVisualQueryBuilderPanel
+          connection={connection}
+          constraintsCatalog={constraintsCatalog}
+          queryResult={queryResult && !("planDialect" in queryResult) ? queryResult : null}
+          resultExportPort={resultExportPort}
+          workspaceId={workspaceId}
+          generation={generation}
+          disabled={busy !== null || !visible || !trusted}
+          onLoadSqlIntoConsole={(nextSql, nextParams) => {
+            setSql(nextSql);
+            if (nextParams && nextParams.length > 0) {
+              setUseParameters(true);
+              setParameters(nextParams.map((p) => ({ ...p })));
+            } else {
+              setUseParameters(false);
+              setParameters([]);
+            }
+            setWorkbenchTab("console");
+          }}
+          onExecuteQuery={(nextSql, nextParams) =>
+            onExecute(nextSql, nextParams.length > 0 ? nextParams : undefined)
+          }
+        />
+      ) : null}
+
+      {connection && workbenchTab === "data-grid" ? (
+        <NavicatDataGridEditorPanel
+          connection={connection}
+          constraintsCatalog={constraintsCatalog}
+          queryResult={queryResult && !("planDialect" in queryResult) ? queryResult : null}
+          disabled={busy !== null || !visible || !trusted}
+          inspectingConstraints={busy === "constraints"}
+          onInspectConstraints={onInspectConstraints}
+          onExecuteSql={onExecute}
+        />
+      ) : null}
+
+      {connection && workbenchTab === "sync-import" ? (
+        <NavicatSchemaSyncAndImportPanel
+          connection={connection}
+          constraintsCatalog={constraintsCatalog}
+          disabled={busy !== null || !visible || !trusted}
+          baselineSnapshot={baselineSnapshot}
+          onCaptureBaselineSnapshot={setBaselineSnapshot}
+          onLoadSqlIntoConsole={(nextSql) => {
+            setSql(nextSql);
+            setUseParameters(false);
+            setParameters([]);
+            setWorkbenchTab("console");
+          }}
+          onExecuteSql={onExecute}
+        />
+      ) : null}
+
+      {connection && workbenchTab === "console" && (
+        <SqlSchemaBrowser
+          connection={connection}
+          indexCatalog={indexCatalog}
+          constraintsCatalog={constraintsCatalog}
+          disabled={busy !== null || !visible}
+          inspecting={busy === "indexes"}
+          inspectingConstraints={busy === "constraints"}
+          inspectIndexes={onInspectIndexes}
+          inspectConstraints={onInspectConstraints}
+        />
+      )}
+
+      {(!connection || workbenchTab === "console") ? (
       <section aria-label="SQL console" className="flex shrink-0 flex-col gap-2">
         <label className="text-xs font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
           SQL statement
@@ -667,6 +807,7 @@ export function JavaDatabasePanel({
           </div>
         ) : null}
       </section>
+      ) : null}
     </section>
   );
 }
