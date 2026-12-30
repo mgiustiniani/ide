@@ -50,6 +50,7 @@ export * from "./mongodb-metadata";
 export * from "./mongodb-index-catalog";
 export * from "./mongodb-document-id";
 export * from "./java-debugger";
+export * from "./dap-debugger";
 export * from "./xcom2";
 export * from "./xcom2-setup";
 export * from "./workspace-terminal";

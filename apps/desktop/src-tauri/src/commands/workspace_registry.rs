@@ -312,8 +312,8 @@ fn transition_workspace<R: Runtime>(
     activate: impl FnOnce(&Path) -> Result<WorkspaceInfo, String>,
 ) -> Result<WorkspaceActivation, String> {
     use super::{
-        editor_recovery::EditorRecoveryState, java_execution::JavaExecutionState,
-        polyglot_execution::PolyglotExecutionState,
+        dap_debugger::DapDebuggerState, editor_recovery::EditorRecoveryState,
+        java_execution::JavaExecutionState, polyglot_execution::PolyglotExecutionState,
         refactorkit_daemon::{RefactorKitDaemonState, SavedSnapshotSemanticState},
         terminal::WorkspaceTerminalState,
         xcom2_native_activation::{ActivationRevocationCode, Xcom2NativeActivationState},
@@ -328,6 +328,7 @@ fn transition_workspace<R: Runtime>(
         // Retire ongoing work before publishing authorization for a different root.
         app.state::<JavaExecutionState>().shutdown_all();
         app.state::<PolyglotExecutionState>().shutdown_all();
+        app.state::<DapDebuggerState>().shutdown_all();
         app.state::<WorkspaceTerminalState>().shutdown_all();
         app.state::<EditorRecoveryState>().shutdown_all();
         app.state::<RefactorKitDaemonState>().shutdown_all();

@@ -159,6 +159,7 @@ import { UpdatesSettings } from "./features/self-upgrade/UpdatesSettings";
 import { LocalDiscoverySettings } from "./features/local-discovery/LocalDiscoverySettings";
 import { useWorkspaceEditorSession } from "./features/editor/useWorkspaceEditorSession";
 import {
+  TauriDapDebuggerAdapter,
   TauriEditorSessionAdapter,
   TauriLocalDiscoveryAdapter,
   TauriPolyglotExecutionAdapter,
@@ -166,9 +167,12 @@ import {
   TauriSelfUpgradeAdapter,
 } from "@ide/tauri-adapters";
 import {
+  preferredDapAdapterForFile,
   preferredPolyglotToolchainForFile,
   type PolyglotProjectScaffoldResult,
 } from "@ide/contracts";
+import { DapDebuggerPanel } from "./features/dap-debugger/DapDebuggerPanel";
+import { useDapDebuggerController } from "./features/dap-debugger/useDapDebuggerController";
 import { PolyglotExecutionPanel } from "./features/polyglot-execution/PolyglotExecutionPanel";
 import { usePolyglotExecutionController } from "./features/polyglot-execution/usePolyglotExecutionController";
 import { useKeymapPreference } from "./features/keymap/useKeymapPreference";
@@ -359,6 +363,7 @@ const httpClientAdapter = new TauriHttpClientAdapter();
 const editorRecoveryAdapter = new TauriEditorRecoveryAdapter();
 const polyglotExecutionAdapter = new TauriPolyglotExecutionAdapter();
 const polyglotProjectScaffoldAdapter = new TauriPolyglotProjectScaffoldAdapter();
+const dapDebuggerAdapter = new TauriDapDebuggerAdapter();
 
 function applyJavaSemanticEditsToOpenBuffers(
   edits: readonly JavaRenameDocumentEdits[],
@@ -4284,6 +4289,73 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     revealWorkbenchPanel("leftSidebar");
     setActiveActivity("polyglot-execution");
   }, [setActiveActivity]);
+  const openDapDebugger = useCallback(() => {
+    revealWorkbenchPanel("leftSidebar");
+    setActiveActivity("dap-debugger");
+  }, [setActiveActivity]);
+  const dapDebugger = useDapDebuggerController({
+    port: dapDebuggerAdapter,
+    workspaceId: workspaceInfo?.id ?? null,
+    generation: workspace.generation,
+    activeFilePath,
+    activeCursorLine: activeCursorPosition?.line ?? null,
+    enabled: activeActivity === "dap-debugger" || commandPaletteOpen,
+    prepareSaveAll: () => editorCommands.saveAll(),
+    onRevealSourceLocation: (filePath, line, column = 1) => {
+      const snap = getWorkspaceContext();
+      void documentNavigation.navigateToLocation(
+        filePath,
+        {
+          kind: "point",
+          point: { lineNumber: Math.max(1, line), column: Math.max(1, column) },
+        },
+        () => {
+          const now = getWorkspaceContext();
+          return (
+            !now.isSwitching &&
+            now.workspaceId === snap.workspaceId &&
+            now.generation === snap.generation
+          );
+        },
+      );
+    },
+    getWorkspaceContext,
+  });
+  useEffect(() => {
+    const onDapKeyDown = (event: KeyboardEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (
+        event.key === "F9" &&
+        !event.shiftKey &&
+        activeFilePath &&
+        activeCursorPosition &&
+        preferredDapAdapterForFile(activeFilePath) !== null
+      ) {
+        event.preventDefault();
+        dapDebugger.toggleBreakpoint(activeFilePath, activeCursorPosition.line);
+        return;
+      }
+      if (!dapDebugger.isSessionActive) return;
+      if (event.key === "F5" && event.shiftKey) {
+        event.preventDefault();
+        void dapDebugger.stop();
+      } else if (event.key === "F5" && !event.shiftKey) {
+        event.preventDefault();
+        void dapDebugger.control("continue");
+      } else if (event.key === "F10" && !event.shiftKey) {
+        event.preventDefault();
+        void dapDebugger.control("stepOver");
+      } else if (event.key === "F11" && !event.shiftKey) {
+        event.preventDefault();
+        void dapDebugger.control("stepIn");
+      } else if (event.key === "F11" && event.shiftKey) {
+        event.preventDefault();
+        void dapDebugger.control("stepOut");
+      }
+    };
+    window.addEventListener("keydown", onDapKeyDown);
+    return () => window.removeEventListener("keydown", onDapKeyDown);
+  }, [activeCursorPosition, activeFilePath, dapDebugger]);
   const adoptCreatedPolyglotProject = useCallback(
     async (result: PolyglotProjectScaffoldResult) => {
       const isCurrent = () => {
@@ -5332,6 +5404,34 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
         ),
       } satisfies PanelLayoutActivityContribution),
       Object.freeze({
+        id: "dap-debugger",
+        group: desktopToolActivities.run,
+        label: "DAP debugger",
+        title: "Multi-language Debug Adapter Protocol debugger",
+        content: (
+          <DapDebuggerPanel
+            controller={dapDebugger}
+            activeFilePath={activeFilePath}
+            activeCursorLine={activeCursorPosition?.line ?? null}
+            onOpenLocation={(filePath, line) => {
+              const snap = getWorkspaceContext();
+              void documentNavigation.navigateToLocation(
+                filePath,
+                { kind: "point", point: { lineNumber: Math.max(1, line), column: 1 } },
+                () => {
+                  const now = getWorkspaceContext();
+                  return (
+                    !now.isSwitching &&
+                    now.workspaceId === snap.workspaceId &&
+                    now.generation === snap.generation
+                  );
+                },
+              );
+            }}
+          />
+        ),
+      } satisfies PanelLayoutActivityContribution),
+      Object.freeze({
         id: "java-project-model",
         group: desktopToolActivities.project,
         label: "JVM project model",
@@ -5588,6 +5688,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     refactorKitSymbolNavigation,
     javaExecution,
     polyglotExecution,
+    dapDebugger,
     sourceBreakpoints,
   ]);
 
@@ -5876,6 +5977,76 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
         category: "Run",
         run: openPolyglotExecution,
       },
+      {
+        id: "dap.debugger.open",
+        label: "Open Polyglot DAP Debugger",
+        category: "Run",
+        run: openDapDebugger,
+      },
+      ...(activeFilePath &&
+      activeCursorPosition &&
+      preferredDapAdapterForFile(activeFilePath) !== null
+        ? [
+            {
+              id: "dap.debugger.toggle-breakpoint",
+              label: "DAP: Toggle Breakpoint at Cursor",
+              category: "Run",
+              shortcut: "F9",
+              run: () => {
+                dapDebugger.toggleBreakpoint(activeFilePath, activeCursorPosition.line);
+              },
+            },
+          ]
+        : []),
+      ...(dapDebugger.isSessionActive
+        ? [
+            {
+              id: "dap.debugger.continue",
+              label: "DAP: Continue",
+              category: "Run",
+              shortcut: "F5",
+              run: () => {
+                void dapDebugger.control("continue");
+              },
+            },
+            {
+              id: "dap.debugger.step-over",
+              label: "DAP: Step Over",
+              category: "Run",
+              shortcut: "F10",
+              run: () => {
+                void dapDebugger.control("stepOver");
+              },
+            },
+            {
+              id: "dap.debugger.step-in",
+              label: "DAP: Step Into",
+              category: "Run",
+              shortcut: "F11",
+              run: () => {
+                void dapDebugger.control("stepIn");
+              },
+            },
+            {
+              id: "dap.debugger.step-out",
+              label: "DAP: Step Out",
+              category: "Run",
+              shortcut: "Shift+F11",
+              run: () => {
+                void dapDebugger.control("stepOut");
+              },
+            },
+            {
+              id: "dap.debugger.stop",
+              label: "DAP: Stop Debugging",
+              category: "Run",
+              shortcut: "Shift+F5",
+              run: () => {
+                void dapDebugger.stop();
+              },
+            },
+          ]
+        : []),
       {
         id: "polyglot.execution.build",
         label: `Polyglot Build (${polyglotExecution.selectedToolchain})`,
@@ -6210,8 +6381,10 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     ? "Switching workspace…"
     : isWorkspaceLoading || workspaceMetadataLoading
       ? "Loading workspace…"
-      : polyglotExecution.taskLabel
-        ? polyglotExecution.taskLabel
+      : dapDebugger.taskLabel
+        ? dapDebugger.taskLabel
+        : polyglotExecution.taskLabel
+          ? polyglotExecution.taskLabel
         : multiLanguageNavigation.taskLabel
           ? multiLanguageNavigation.taskLabel
           : multiLanguageDiagnostics.isChecking
