@@ -579,6 +579,30 @@ export interface LanguageRefactoringRollbackResult {
   readonly summary?: string;
 }
 
+export interface LanguageNavigationRequest {
+  readonly languageId: ManagedRefactorLanguageId;
+  readonly file: string;
+  readonly line: number;
+  readonly character: number;
+  readonly standard?: string;
+  readonly includeDeclaration?: boolean;
+}
+
+export interface LanguageNavigationLocation {
+  readonly file: string;
+  readonly line: number;
+  readonly character: number;
+  readonly endLine: number;
+  readonly endCharacter: number;
+  readonly preview: string | null;
+}
+
+export interface LanguageNavigationResult {
+  readonly languageId: ManagedRefactorLanguageId;
+  readonly provider: string;
+  readonly locations: readonly LanguageNavigationLocation[];
+}
+
 export interface RefactorKitCapabilities {
   api: string;
   apiVersion: string;

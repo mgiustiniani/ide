@@ -191,3 +191,31 @@ pub async fn rollback_refactorkit_language_transaction<R: tauri::Runtime>(
     })
     .await
 }
+
+#[tauri::command]
+pub async fn query_refactorkit_language_definition<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    request: rust_python::LanguageNavigationRequest,
+) -> Result<Value, String> {
+    crate::commands::blocking::run(move || {
+        rust_python::query_language_definition(
+            request,
+            &app.state::<RefactorKitDaemonState>(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn query_refactorkit_language_references<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    request: rust_python::LanguageNavigationRequest,
+) -> Result<Value, String> {
+    crate::commands::blocking::run(move || {
+        rust_python::query_language_references(
+            request,
+            &app.state::<RefactorKitDaemonState>(),
+        )
+    })
+    .await
+}

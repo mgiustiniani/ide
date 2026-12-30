@@ -96,6 +96,8 @@ import type {
   CppFormatPreviewRequest,
   LanguageRefactoringApplyResult,
   LanguageRefactoringRollbackResult,
+  LanguageNavigationRequest,
+  LanguageNavigationResult,
   SavedCSymbolApproval,
   SavedCSymbolRequest,
   SavedCSymbolResult,
@@ -4058,6 +4060,18 @@ export class TauriRefactorKitAdapter implements RefactorKitPort {
     return invokeTauri("rollback_refactorkit_language_transaction", {
       transactionId,
     });
+  }
+
+  queryLanguageDefinition(
+    request: LanguageNavigationRequest,
+  ): Promise<LanguageNavigationResult> {
+    return invokeTauri("query_refactorkit_language_definition", { request });
+  }
+
+  queryLanguageReferences(
+    request: LanguageNavigationRequest,
+  ): Promise<LanguageNavigationResult> {
+    return invokeTauri("query_refactorkit_language_references", { request });
   }
 
   detectSavedCToolchain(): Promise<Partial<CSavedToolchain>> {
