@@ -295,10 +295,36 @@ fn validate_c_cpp_standard(standard: &str) -> Result<String, String> {
     }
 }
 
+fn validate_web_identifier(name: &str) -> Result<String, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() || trimmed.len() > MAX_IDENTIFIER_LEN {
+        return Err("Enter a valid HTML/CSS selector or custom property identifier.".to_string());
+    }
+    let body = if let Some(rest) = trimmed.strip_prefix("--") {
+        rest
+    } else if let Some(rest) = trimmed.strip_prefix('.').or_else(|| trimmed.strip_prefix('#')) {
+        rest
+    } else {
+        trimmed
+    };
+    let mut chars = body.chars();
+    let first_ok = chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+    let rest_ok = chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | ':'));
+    if !first_ok || !rest_ok {
+        return Err("Enter a valid HTML/CSS selector or `--custom-property` name.".to_string());
+    }
+    Ok(trimmed.to_string())
+}
+
 fn validate_identifier_for_language(language_id: &str, name: &str) -> Result<String, String> {
     let trimmed = name.trim();
     if trimmed.is_empty() || trimmed.len() > MAX_IDENTIFIER_LEN {
         return Err("Enter a valid symbol identifier.".to_string());
+    }
+    if matches!(language_id, "html" | "css") {
+        return validate_web_identifier(trimmed);
     }
     if language_id == "clojure" {
         let mut chars = trimmed.chars();
@@ -457,6 +483,8 @@ pub fn get_language_capabilities(
         "csharp" => "csharp.capabilities",
         "clojure" => "clojure.capabilities",
         "typescript" | "javascript" => "typescript.capabilities",
+        "html" => "html.capabilities",
+        "css" => "css.capabilities",
         other => return Err(format!("Unsupported language for capabilities: {other}")),
     };
     let (_, _, raw) = call_daemon_json(state, method, json!({}), REQUEST_TIMEOUT)?;
@@ -485,6 +513,8 @@ pub fn check_language_diagnostics(
         "csharp" => "csharp.diagnostics",
         "clojure" => "clojure.diagnostics",
         "typescript" | "javascript" => "typescript.diagnostics",
+        "html" => "html.diagnostics",
+        "css" => "css.diagnostics",
         _ => return Err(format!("Unsupported language for diagnostics: {language_id}")),
     };
     let root = canonical_workspace()?;
@@ -513,6 +543,8 @@ pub fn preview_language_format(
         "cpp" => "cpp.format.preview",
         "objc" => "objc.format.preview",
         "go" => "go.format.preview",
+        "html" => "html.format.preview",
+        "css" => "css.format.preview",
         other => return Err(format!("Formatting preview is not supported for language: {other}")),
     };
     let root = canonical_workspace()?;
@@ -585,11 +617,20 @@ pub fn preview_language_rename(
         "csharp" => "csharp.rename.preview",
         "clojure" => "clojure.rename.preview",
         "typescript" | "javascript" => "typescript.rename.preview",
+        "html" => "html.rename.preview",
+        "css" => "css.rename.preview",
         other => return Err(format!("Unsupported language for rename: {other}")),
     };
     let root = canonical_workspace()?;
     let safe = safe_path(&request.file, &root)?;
-    let new_name = validate_identifier_for_language(&request.language_id, &request.new_name)?;
+    let is_jsx_file = matches!(request.language_id.as_str(), "typescript" | "javascript")
+        && (safe.ends_with(".tsx") || safe.ends_with(".jsx"));
+    let new_name = if is_jsx_file {
+        validate_identifier_for_language(&request.language_id, &request.new_name)
+            .or_else(|_| validate_web_identifier(&request.new_name))?
+    } else {
+        validate_identifier_for_language(&request.language_id, &request.new_name)?
+    };
     let mut params = json!({
         "file": safe,
         "line": request.line,
@@ -863,6 +904,8 @@ fn validate_navigation_language(language_id: &str) -> Result<&'static str, Strin
         "csharp" => Ok("csharp"),
         "clojure" => Ok("clojure"),
         "typescript" | "javascript" => Ok("typescript"),
+        "html" => Ok("html"),
+        "css" => Ok("css"),
         other => Err(format!("Semantic navigation is not supported for language: {other}")),
     }
 }
@@ -1715,6 +1758,18 @@ mod tests {
         assert_eq!(edges_arr.len(), 1);
         assert_eq!(edges_arr[0]["node"]["name"], "Caller");
         assert_eq!(edges_arr[0]["node"]["file"], "main.go");
+
+        assert_eq!(validate_navigation_language("html").unwrap(), "html");
+        assert_eq!(validate_navigation_language("css").unwrap(), "css");
+        assert_eq!(
+            validate_identifier_for_language("css", "--brand-primary").unwrap(),
+            "--brand-primary"
+        );
+        assert_eq!(
+            validate_identifier_for_language("html", "hero-cta").unwrap(),
+            "hero-cta"
+        );
+        assert!(validate_identifier_for_language("css", "invalid space").is_err());
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

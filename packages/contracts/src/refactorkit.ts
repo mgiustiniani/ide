@@ -481,7 +481,9 @@ export type ManagedRefactorLanguageId =
   | "groovy"
   | "csharp"
   | "clojure"
-  | "typescript";
+  | "typescript"
+  | "html"
+  | "css";
 
 export interface GenericLanguageCapabilities {
   readonly available: boolean;

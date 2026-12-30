@@ -20,10 +20,15 @@ function sameLanguageFamily(
 ): boolean {
   if (!candidateLanguage) return false;
   if (targetLanguage === candidateLanguage) return true;
-  return (
+  if (
     (targetLanguage === "cpp" || targetLanguage === "objc") &&
     (candidateLanguage === "cpp" || candidateLanguage === "objc")
-  );
+  ) {
+    return true;
+  }
+  const isWeb = (id: ManagedRefactorLanguageId) =>
+    id === "html" || id === "css" || id === "typescript";
+  return isWeb(targetLanguage) && isWeb(candidateLanguage);
 }
 
 /**

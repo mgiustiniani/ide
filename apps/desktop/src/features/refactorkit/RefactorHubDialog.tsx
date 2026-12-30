@@ -239,6 +239,8 @@ export function detectRefactorHubLanguage(filePath: string | null | undefined): 
   ) {
     return "clojure";
   }
+  if (lower.endsWith(".html") || lower.endsWith(".htm")) return "html";
+  if (lower.endsWith(".css") || lower.endsWith(".scss")) return "css";
   return "other";
 }
 
@@ -427,6 +429,15 @@ export function RefactorHubDialog(props: RefactorHubProps) {
 
   const isValidIdentifier = (value: string) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(value.trim());
   const isValidTsIdentifier = (value: string) => /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(value.trim());
+  const isValidJsxOrTsRenameIdentifier = (value: string) => {
+    const trimmed = value.trim();
+    if (isValidTsIdentifier(trimmed)) return true;
+    const lower = activeFilePath?.toLowerCase() ?? "";
+    if (lower.endsWith(".tsx") || lower.endsWith(".jsx")) {
+      return /^[A-Za-z_][A-Za-z0-9_-]*$/.test(trimmed);
+    }
+    return false;
+  };
 
   const handleTsManagedDiagnostics = async () => {
     if (!typescript.managed?.onCheckDiagnostics) return;
@@ -463,9 +474,9 @@ export function RefactorHubDialog(props: RefactorHubProps) {
   const handleTsManagedRenamePreview = async () => {
     if (!typescript.managed?.onPreviewRename) return;
     const trimmed = tsManagedNewName.trim();
-    if (!isValidTsIdentifier(trimmed)) {
+    if (!isValidJsxOrTsRenameIdentifier(trimmed)) {
       setTsManagedError(
-        "Enter a valid TypeScript/JavaScript identifier (letters, digits, '_', or '$', not starting with a digit).",
+        "Enter a valid TypeScript/JavaScript identifier (or kebab-case CSS class/ID when renaming a JSX attribute).",
       );
       return;
     }

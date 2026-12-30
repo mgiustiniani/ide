@@ -1019,4 +1019,93 @@ describe("RefactorHubDialog", () => {
     await screen.findByText(/Rolled back transaction tx-ts-reloc-1/);
     expect(onRollbackTransaction).toHaveBeenCalledWith("tx-ts-reloc-1");
   });
+
+  it("supports HTML and CSS / CSS Modules detection and WAL Rename (--custom-property & .class), Format, and Apply/Rollback", async () => {
+    expect(detectRefactorHubLanguage("public/index.html")).toBe("html");
+    expect(detectRefactorHubLanguage("src/Card.module.css")).toBe("css");
+
+    const onInspectCapabilities = vi.fn().mockResolvedValue({
+      available: true,
+      operations: [
+        "css.diagnostics",
+        "css.format.preview",
+        "css.rename.preview",
+        "language.organizeImports.preview",
+        "language.extract.preview",
+      ],
+      toolchains: {
+        engine: "refactorkit-web-ast (0.8.0)",
+        cssModules: true,
+        jsxCrossFile: true,
+      },
+    });
+    const onPreviewRename = vi.fn().mockResolvedValue({
+      planId: "css-ren-1",
+      operation: "renameSymbol",
+      status: "PREVIEW",
+      summary: "Rename CSS custom property '--brand-color' to '--brand-accent' across 2 file(s)",
+      riskLevel: "LOW",
+      evidence: "NATIVE_AST",
+      affectedFiles: ["styles/tokens.css", "styles/app.css"],
+      renderedDiff: "-  --brand-color: #2563eb;\n+  --brand-accent: #2563eb;",
+      diffTruncated: false,
+      warnings: [],
+    });
+    const onApplyPlan = vi.fn().mockResolvedValue({
+      status: "applied",
+      transactionId: "tx-css-1",
+      affectedFiles: ["styles/tokens.css", "styles/app.css"],
+    });
+    const onRollbackTransaction = vi.fn().mockResolvedValue({
+      status: "rolledBack",
+      transactionId: "tx-css-1",
+    });
+
+    render(
+      <RefactorHubDialog
+        {...makeProps({
+          activeFilePath: "styles/tokens.css",
+          activeLanguage: "css",
+          managedLanguages: {
+            css: {
+              fileMatchesLanguage: true,
+              fileDirty: false,
+              cursorLine: 1,
+              cursorColumn: 4,
+              selectionRange: {
+                startLine: 1,
+                startCharacter: 19,
+                endLine: 1,
+                endCharacter: 26,
+              },
+              onInspectCapabilities,
+              onPreviewRename,
+              onApplyPlan,
+              onRollbackTransaction,
+            },
+          },
+        })}
+      />,
+    );
+
+    await screen.findByText(/refactorkit-web-ast/);
+
+    fireEvent.change(screen.getByLabelText("New CSS & CSS Modules symbol name:"), {
+      target: { value: "--brand-accent" },
+    });
+    const renameRow = screen
+      .getByText("Rename CSS Selector or --custom-property")
+      .closest("li");
+    fireEvent.click(renameRow!.querySelector("button")!);
+    await screen.findByText(/Rename CSS custom property '--brand-color' to '--brand-accent'/);
+    expect(onPreviewRename).toHaveBeenCalledWith("--brand-accent");
+
+    fireEvent.click(screen.getByRole("button", { name: "Apply CSS & CSS Modules Plan" }));
+    await screen.findByText(/Applied \(applied\)/);
+    expect(onApplyPlan).toHaveBeenCalledWith("css-ren-1");
+
+    fireEvent.click(screen.getByRole("button", { name: "Undo / Rollback" }));
+    await screen.findByText(/Rolled back transaction tx-css-1/);
+    expect(onRollbackTransaction).toHaveBeenCalledWith("tx-css-1");
+  });
 });

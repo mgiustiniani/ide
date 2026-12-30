@@ -7,6 +7,7 @@ import {
   supportsManagedRename,
   useMultiLanguageDiagnosticsController,
 } from "./useMultiLanguageDiagnosticsController";
+import { collectManagedUnsavedOverlays } from "./managedLanguageOverlays";
 
 describe("useMultiLanguageDiagnosticsController", () => {
   it("maps source extensions to managed RefactorKit language IDs and capabilities", () => {
@@ -22,15 +23,47 @@ describe("useMultiLanguageDiagnosticsController", () => {
     expect(managedLanguageForFile("src/core.cljc")).toBe("clojure");
     expect(managedLanguageForFile("src/app.tsx")).toBe("typescript");
     expect(managedLanguageForFile("src/worker.mjs")).toBe("typescript");
+    expect(managedLanguageForFile("public/index.html")).toBe("html");
+    expect(managedLanguageForFile("styles/Card.module.css")).toBe("css");
+    expect(managedLanguageForFile("styles/theme.scss")).toBe("css");
     expect(managedLanguageForFile("src/Main.java")).toBeNull();
 
     expect(supportsManagedFormat("python")).toBe(true);
     expect(supportsManagedFormat("go")).toBe(true);
+    expect(supportsManagedFormat("html")).toBe(true);
+    expect(supportsManagedFormat("css")).toBe(true);
     expect(supportsManagedFormat("scala")).toBe(false);
     expect(supportsManagedFormat("typescript")).toBe(false);
     expect(supportsManagedRename("groovy")).toBe(true);
     expect(supportsManagedRename("typescript")).toBe(true);
+    expect(supportsManagedRename("html")).toBe(true);
+    expect(supportsManagedRename("css")).toBe(true);
     expect(supportsManagedRename("csharp")).toBe(true);
+
+    // Full-stack web overlay sharing across dirty .html, .css, and .tsx tabs
+    const webOverlays = collectManagedUnsavedOverlays(
+      {
+        tabs: [
+          { filePath: "public/index.html", isDirty: true },
+          { filePath: "styles/app.css", isDirty: true },
+          { filePath: "src/Button.tsx", isDirty: true },
+          { filePath: "src/lib.rs", isDirty: true },
+        ],
+        contents: {
+          "public/index.html": "<button class=\"draft-cta\">Go</button>",
+          "styles/app.css": ".draft-cta { color: red; }",
+          "src/Button.tsx": "export const Button = () => <button className=\"draft-cta\" />;",
+          "src/lib.rs": "pub fn ignored() {}",
+        },
+      },
+      "html",
+      "public/index.html",
+    );
+    expect(webOverlays.unsavedContent).toContain("draft-cta");
+    expect(webOverlays.unsavedOverlays?.map((o) => o.file)).toEqual([
+      "styles/app.css",
+      "src/Button.tsx",
+    ]);
   });
 
   it("publishes Monaco diagnostics and ProblemItems, clears dirty files, and resets on workspace generation change", async () => {
