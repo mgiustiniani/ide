@@ -28,6 +28,9 @@ describe("useMultiLanguageDiagnosticsController", () => {
     expect(managedLanguageForFile("src/app.tsx")).toBe("typescript");
     expect(managedLanguageForFile("src/worker.mjs")).toBe("typescript");
     expect(managedLanguageForFile("public/index.html")).toBe("html");
+    expect(managedLanguageForFile("src/Counter.vue")).toBe("html");
+    expect(managedLanguageForFile("src/Widget.svelte")).toBe("html");
+    expect(managedLanguageForFile("src/orders.component.html")).toBe("html");
     expect(managedLanguageForFile("styles/Card.module.css")).toBe("css");
     expect(managedLanguageForFile("styles/theme.scss")).toBe("css");
     expect(managedLanguageForFile("src/main/resources/application.yml")).toBe("yaml");
@@ -49,17 +52,21 @@ describe("useMultiLanguageDiagnosticsController", () => {
     expect(supportsManagedRename("css")).toBe(true);
     expect(supportsManagedRename("csharp")).toBe(true);
 
-    // Full-stack web overlay sharing across dirty .html, .css, and .tsx tabs
+    // Full-stack web overlay sharing across dirty .html, .vue, .svelte, .css, and .tsx/.ts tabs
     const webOverlays = collectManagedUnsavedOverlays(
       {
         tabs: [
           { filePath: "public/index.html", isDirty: true },
+          { filePath: "src/Counter.vue", isDirty: true },
+          { filePath: "src/Widget.svelte", isDirty: true },
           { filePath: "styles/app.css", isDirty: true },
           { filePath: "src/Button.tsx", isDirty: true },
           { filePath: "src/lib.rs", isDirty: true },
         ],
         contents: {
           "public/index.html": "<button class=\"draft-cta\">Go</button>",
+          "src/Counter.vue": "<template><span class=\"draft-cta\">{{ count }}</span></template>",
+          "src/Widget.svelte": "<span class=\"draft-cta\">{score}</span>",
           "styles/app.css": ".draft-cta { color: red; }",
           "src/Button.tsx": "export const Button = () => <button className=\"draft-cta\" />;",
           "src/lib.rs": "pub fn ignored() {}",
@@ -70,6 +77,8 @@ describe("useMultiLanguageDiagnosticsController", () => {
     );
     expect(webOverlays.unsavedContent).toContain("draft-cta");
     expect(webOverlays.unsavedOverlays?.map((o) => o.file)).toEqual([
+      "src/Counter.vue",
+      "src/Widget.svelte",
       "styles/app.css",
       "src/Button.tsx",
     ]);

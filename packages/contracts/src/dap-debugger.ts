@@ -7,7 +7,8 @@ export type DapAdapterKind =
   | "python-debugpy"
   | "go-delve"
   | "dotnet-netcoredbg"
-  | "nodejs-inspector";
+  | "nodejs-inspector"
+  | "browser-chromium-cdp";
 
 export type DapSessionStatus =
   | "starting"
@@ -142,6 +143,14 @@ export function preferredDapAdapterForFile(
     lower.endsWith("cmakelists.txt")
   ) {
     return "native-lldb-gdb";
+  }
+  if (
+    lower.endsWith(".html") ||
+    lower.endsWith(".htm") ||
+    lower.endsWith(".vue") ||
+    lower.endsWith(".svelte")
+  ) {
+    return "browser-chromium-cdp";
   }
   if (
     lower.endsWith(".ts") ||

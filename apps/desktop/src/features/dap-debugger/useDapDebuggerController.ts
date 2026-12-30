@@ -232,10 +232,20 @@ export function useDapDebuggerController(options: UseDapDebuggerControllerOption
       activeFilePath
     ) {
       effectiveProgram = activeFilePath;
+    } else if (
+      !effectiveProgram &&
+      selectedAdapter === "browser-chromium-cdp" &&
+      activeFilePath &&
+      (activeFilePath.toLowerCase().endsWith(".html") ||
+        activeFilePath.toLowerCase().endsWith(".htm"))
+    ) {
+      effectiveProgram = activeFilePath;
     }
     if (!effectiveProgram) {
       setError(
-        "Enter the workspace-relative binary or script path to debug (for example `build/my_app`, `target/debug/my_app`, or `app.py`).",
+        selectedAdapter === "browser-chromium-cdp"
+          ? "Enter a loopback dev-server URL (for example `http://localhost:5173`) or workspace-relative `.html` file to debug."
+          : "Enter the workspace-relative binary or script path to debug (for example `build/my_app`, `target/debug/my_app`, or `app.py`).",
       );
       return;
     }

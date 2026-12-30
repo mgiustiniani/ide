@@ -4,6 +4,7 @@ import { Button, Icon } from "@ide/ui";
 import type { DapDebuggerController } from "./useDapDebuggerController";
 
 const ADAPTER_OPTIONS: ReadonlyArray<{ id: DapAdapterKind; label: string }> = [
+  { id: "browser-chromium-cdp", label: "Browser Chromium / Chrome / Edge (CDP → DAP)" },
   { id: "nodejs-inspector", label: "Node.js / TypeScript (V8 Inspector DAP)" },
   { id: "native-lldb-gdb", label: "Rust / C / C++ (LLDB / GDB DAP)" },
   { id: "python-debugpy", label: "Python (debugpy)" },
@@ -13,6 +14,8 @@ const ADAPTER_OPTIONS: ReadonlyArray<{ id: DapAdapterKind; label: string }> = [
 
 function programPlaceholderFor(adapter: DapAdapterKind): string {
   switch (adapter) {
+    case "browser-chromium-cdp":
+      return "http://localhost:5173 or index.html";
     case "native-lldb-gdb":
       return "target/debug/my_app or build/my_app (compile with -g)";
     case "python-debugpy":
@@ -89,7 +92,7 @@ export function DapDebuggerPanel({
             Polyglot DAP Debugger
           </h2>
           <p className="truncate text-[11px] text-[var(--text-secondary)]">
-            Debug Adapter Protocol · Node V8 Inspector · LLDB / GDB · debugpy · Delve · NetCoreDbg
+            Debug Adapter Protocol · Browser CDP · Node V8 Inspector · LLDB / GDB · debugpy · Delve · NetCoreDbg
           </p>
         </div>
         <Button
@@ -157,17 +160,35 @@ export function DapDebuggerPanel({
               htmlFor={`${idPrefix}-program`}
               className="text-[11px] font-medium text-[var(--text-secondary)]"
             >
-              Program / Binary / Script
+              {selectedAdapter === "browser-chromium-cdp"
+                ? "Loopback URL or Workspace HTML"
+                : "Program / Binary / Script"}
             </label>
-            {activeFilePath && program !== activeFilePath ? (
-              <button
-                type="button"
-                onClick={() => setProgram(activeFilePath)}
-                className="text-[11px] text-[var(--accent-primary)] hover:underline"
-              >
-                Use active file
-              </button>
-            ) : null}
+            <div className="flex items-center gap-2">
+              {selectedAdapter === "browser-chromium-cdp" &&
+              program !== "http://localhost:5173" ? (
+                <button
+                  type="button"
+                  onClick={() => setProgram("http://localhost:5173")}
+                  className="text-[11px] text-[var(--accent-primary)] hover:underline"
+                >
+                  localhost:5173
+                </button>
+              ) : null}
+              {activeFilePath &&
+              program !== activeFilePath &&
+              (selectedAdapter !== "browser-chromium-cdp" ||
+                activeFilePath.toLowerCase().endsWith(".html") ||
+                activeFilePath.toLowerCase().endsWith(".htm")) ? (
+                <button
+                  type="button"
+                  onClick={() => setProgram(activeFilePath)}
+                  className="text-[11px] text-[var(--accent-primary)] hover:underline"
+                >
+                  Use active file
+                </button>
+              ) : null}
+            </div>
           </div>
           <input
             id={`${idPrefix}-program`}
