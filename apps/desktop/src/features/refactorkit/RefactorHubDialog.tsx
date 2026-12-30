@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type {
   CppLanguageCapabilities,
   LanguageDiagnosticsResult,
@@ -124,6 +124,8 @@ export interface RefactorHubProps {
     onRollbackTransaction?: (transactionId: string) => Promise<LanguageRefactoringRollbackResult>;
   };
   managedLanguages?: Partial<Record<ExtendedManagedLanguageId, ManagedLanguageBridge>>;
+  initialAction?: "rename" | "format" | null;
+  onInitialActionHandled?: () => void;
   onOpenSettings(): void;
   onOpenCommandPalette(): void;
   onClose(): void;
@@ -263,6 +265,9 @@ export function RefactorHubDialog(props: RefactorHubProps) {
   const [cppDiagnostics, setCppDiagnostics] = useState<LanguageDiagnosticsResult | null>(null);
   const [cppError, setCppError] = useState<string | null>(null);
   const [cppNotice, setCppNotice] = useState<string | null>(null);
+  const rustRenameInputRef = useRef<HTMLInputElement>(null);
+  const pythonRenameInputRef = useRef<HTMLInputElement>(null);
+  const cppRenameInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -622,6 +627,42 @@ export function RefactorHubDialog(props: RefactorHubProps) {
     }
   };
 
+  useEffect(() => {
+    if (!props.initialAction) return;
+    if (activeLanguage === "rust") {
+      if (props.initialAction === "rename") {
+        rustRenameInputRef.current?.focus();
+        props.onInitialActionHandled?.();
+      } else if (props.initialAction === "format") {
+        props.onInitialActionHandled?.();
+        if (rust?.onPreviewFormat && rust.fileIsRustSource && !rust.fileDirty) {
+          void handleRustFormatPreview();
+        }
+      }
+    } else if (activeLanguage === "python") {
+      if (props.initialAction === "rename") {
+        pythonRenameInputRef.current?.focus();
+        props.onInitialActionHandled?.();
+      } else if (props.initialAction === "format") {
+        props.onInitialActionHandled?.();
+        if (python?.onPreviewFormat && python.fileIsPythonSource && !python.fileDirty) {
+          void handlePythonFormatPreview();
+        }
+      }
+    } else if (activeLanguage === "c") {
+      if (props.initialAction === "rename") {
+        cppRenameInputRef.current?.focus();
+        props.onInitialActionHandled?.();
+      } else if (props.initialAction === "format") {
+        props.onInitialActionHandled?.();
+        if (c.onPreviewCppFormat && c.fileIsCOrCpp && !c.fileDirty) {
+          void handleCppFormatPreview();
+        }
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeLanguage, props.initialAction]);
+
   const handlePreviewTsRelocation = async () => {
     if (!typescript.onPreviewSourceFileRelocation) return;
     const target = tsRelocationTarget.trim();
@@ -922,10 +963,17 @@ export function RefactorHubDialog(props: RefactorHubProps) {
                 <li className="flex flex-wrap items-center gap-2 rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-secondary)]">
                   <label htmlFor={`${titleId}-cpp-new-name`}>New C/C++ symbol name:</label>
                   <input
+                    ref={cppRenameInputRef}
                     id={`${titleId}-cpp-new-name`}
                     type="text"
                     value={cppNewName}
                     onChange={(event) => setCppNewName(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" && c.fileIsCOrCpp && !c.fileDirty && c.cursorLine != null && c.cursorColumn != null && !cppBusy) {
+                        event.preventDefault();
+                        void handleCppRenamePreview();
+                      }
+                    }}
                     placeholder="new_identifier"
                     className="min-w-0 flex-1 rounded border border-[var(--border-default)] bg-[var(--surface-header)] px-2 py-1 font-mono text-xs text-[var(--text-primary)]"
                   />
@@ -1270,10 +1318,17 @@ export function RefactorHubDialog(props: RefactorHubProps) {
               <li className="flex flex-wrap items-center gap-2 rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-secondary)]">
                 <label htmlFor={`${titleId}-rust-new-name`}>New Rust symbol name:</label>
                 <input
+                  ref={rustRenameInputRef}
                   id={`${titleId}-rust-new-name`}
                   type="text"
                   value={rustNewName}
                   onChange={(event) => setRustNewName(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && canRunRustRename) {
+                      event.preventDefault();
+                      void handleRustRenamePreview();
+                    }
+                  }}
                   placeholder="new_identifier"
                   className="min-w-0 flex-1 rounded border border-[var(--border-default)] bg-[var(--surface-header)] px-2 py-1 font-mono text-xs text-[var(--text-primary)]"
                 />
@@ -1451,10 +1506,17 @@ export function RefactorHubDialog(props: RefactorHubProps) {
               <li className="flex flex-wrap items-center gap-2 rounded-md border border-[var(--border-default)] bg-[var(--surface-panel)] px-3 py-2 text-xs text-[var(--text-secondary)]">
                 <label htmlFor={`${titleId}-python-new-name`}>New Python symbol name:</label>
                 <input
+                  ref={pythonRenameInputRef}
                   id={`${titleId}-python-new-name`}
                   type="text"
                   value={pythonNewName}
                   onChange={(event) => setPythonNewName(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && canRunPythonRename) {
+                      event.preventDefault();
+                      void handlePythonRenamePreview();
+                    }
+                  }}
                   placeholder="new_identifier"
                   className="min-w-0 flex-1 rounded border border-[var(--border-default)] bg-[var(--surface-header)] px-2 py-1 font-mono text-xs text-[var(--text-primary)]"
                 />
@@ -1560,6 +1622,8 @@ export function RefactorHubDialog(props: RefactorHubProps) {
           isActiveLanguage={activeLanguage === meta.id}
           activeFilePath={activeFilePath}
           bridge={managedLanguages?.[meta.id]}
+          initialAction={activeLanguage === meta.id ? props.initialAction : null}
+          onInitialActionHandled={props.onInitialActionHandled}
         />
       ),
     })),

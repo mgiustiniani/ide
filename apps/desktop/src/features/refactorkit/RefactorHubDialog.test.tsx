@@ -697,4 +697,86 @@ describe("RefactorHubDialog", () => {
     await screen.findByText(/renameSymbol — PREVIEW/);
     expect(onCljRename).toHaveBeenCalledWith("compute-total!");
   });
+
+  it("handles initialAction='rename' (focusing input + Enter submit) and initialAction='format' (auto-preview)", async () => {
+    const onInitialActionHandled = vi.fn();
+    const onPreviewPythonRename = vi.fn().mockResolvedValue({
+      planId: "py-plan-1",
+      operation: "renameSymbol",
+      status: "PREVIEW",
+      summary: "Preview pyright rename to 'calculate_sum'",
+      riskLevel: "LOW",
+      evidence: "LANGUAGE_SERVER",
+      affectedFiles: ["app.py"],
+      renderedDiff: "-def add():\n+def calculate_sum():\n",
+      diffTruncated: false,
+      warnings: [],
+    });
+
+    const { unmount } = render(
+      <RefactorHubDialog
+        {...makeProps({
+          activeFilePath: "app.py",
+          activeLanguage: "python",
+          initialAction: "rename",
+          onInitialActionHandled,
+          python: {
+            fileIsPythonSource: true,
+            fileDirty: false,
+            cursorLine: 0,
+            cursorColumn: 4,
+            onPreviewRename: onPreviewPythonRename,
+          },
+        })}
+      />,
+    );
+
+    const pyInput = screen.getByLabelText("New Python symbol name:") as HTMLInputElement;
+    expect(document.activeElement).toBe(pyInput);
+    expect(onInitialActionHandled).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(pyInput, { target: { value: "calculate_sum" } });
+    fireEvent.keyDown(pyInput, { key: "Enter" });
+    await screen.findByText(/Preview pyright rename to 'calculate_sum'/);
+    expect(onPreviewPythonRename).toHaveBeenCalledWith("calculate_sum");
+    unmount();
+
+    const onPreviewGoFormat = vi.fn().mockResolvedValue({
+      planId: "go-fmt-1",
+      operation: "formatFile",
+      status: "PREVIEW",
+      summary: "Preview gofmt formatting",
+      riskLevel: "LOW",
+      evidence: "FORMATTER",
+      affectedFiles: ["main.go"],
+      renderedDiff: "-func main(){\n+func main() {\n",
+      diffTruncated: false,
+      warnings: [],
+    });
+    const onGoActionHandled = vi.fn();
+
+    render(
+      <RefactorHubDialog
+        {...makeProps({
+          activeFilePath: "main.go",
+          activeLanguage: "go",
+          initialAction: "format",
+          onInitialActionHandled: onGoActionHandled,
+          managedLanguages: {
+            go: {
+              fileMatchesLanguage: true,
+              fileDirty: false,
+              cursorLine: 0,
+              cursorColumn: 0,
+              onPreviewFormat: onPreviewGoFormat,
+            },
+          },
+        })}
+      />,
+    );
+
+    await screen.findByText(/Preview gofmt formatting/);
+    expect(onPreviewGoFormat).toHaveBeenCalledTimes(1);
+    expect(onGoActionHandled).toHaveBeenCalledTimes(1);
+  });
 });
