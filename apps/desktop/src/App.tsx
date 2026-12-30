@@ -230,6 +230,11 @@ import {
   supportsManagedRename,
   useMultiLanguageDiagnosticsController,
 } from "./features/refactorkit/useMultiLanguageDiagnosticsController";
+import { LanguageLocationsDialog } from "./features/refactorkit/LanguageLocationsDialog";
+import {
+  supportsManagedNavigation,
+  useMultiLanguageNavigationController,
+} from "./features/refactorkit/useMultiLanguageNavigationController";
 import { GoToLineDialog } from "./features/editor/GoToLineDialog";
 import { useJavaProjectModelController } from "./features/refactorkit-java-project-model/useJavaProjectModelController";
 import { JavaProjectModelPanel } from "./features/refactorkit-java-project-model/JavaProjectModelPanel";
@@ -4595,11 +4600,46 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     availableToolIds: bottomTools.filter(({ tab }) => !tab.disabled).map(({ tab }) => tab.id),
   });
   const { activateBottomTab } = shell;
+  const multiLanguageNavigation = useMultiLanguageNavigationController({
+    queryDefinition: (req) => refactorKitAdapter.queryLanguageDefinition(req),
+    queryReferences: (req) => refactorKitAdapter.queryLanguageReferences(req),
+    navigateToLocation: (filePath, location, isCurrent) =>
+      documentNavigation.navigateToLocation(filePath, location, isCurrent),
+    isFileDirty: (filePath) =>
+      editorStore.getState().tabs.some((tab) => tab.filePath === filePath && tab.isDirty),
+    workspaceId: workspaceInfo?.id ?? null,
+    workspaceGeneration: workspace.generation,
+    getWorkspaceContext,
+  });
   const managedEditorCursorCommands = useMemo<readonly EditorCursorCommand[]>(() => {
     if (!activeFilePath || !activeManagedLanguage || libraryDocument) return [];
     const displayName = managedLanguageDisplayName(activeManagedLanguage);
     const cmds: EditorCursorCommand[] = [];
     const isPlainCWithSavedNav = activeFilePath.endsWith(".c") && savedCCursorCommands.length > 0;
+    if (!isPlainCWithSavedNav && supportsManagedNavigation(activeManagedLanguage)) {
+      cmds.push(
+        {
+          id: `ide.refactorkit.${activeManagedLanguage}.definition`,
+          label: `Go to ${displayName} Definition`,
+          kind: "definition",
+          run: (path, point) =>
+            multiLanguageNavigation.goToDefinition(activeManagedLanguage, path, {
+              lineNumber: point.line,
+              column: point.column,
+            }),
+        },
+        {
+          id: `ide.refactorkit.${activeManagedLanguage}.references`,
+          label: `Find ${displayName} References`,
+          kind: "references",
+          run: (path, point) =>
+            multiLanguageNavigation.findReferences(activeManagedLanguage, path, {
+              lineNumber: point.line,
+              column: point.column,
+            }),
+        },
+      );
+    }
     if (!isPlainCWithSavedNav && supportsManagedRename(activeManagedLanguage)) {
       cmds.push({
         id: `ide.refactorkit.${activeManagedLanguage}.rename`,
@@ -4643,6 +4683,7 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     activeManagedLanguage,
     libraryDocument,
     multiLanguageDiagnostics,
+    multiLanguageNavigation,
     savedCCursorCommands,
   ]);
   const handleOpenSettings = useSettingsOpenCoordinator({
@@ -5945,6 +5986,30 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
   }
   if (activeFilePath && activeManagedLanguage && !libraryDocument) {
     const displayName = managedLanguageDisplayName(activeManagedLanguage);
+    const isPlainCWithSavedNav = activeFilePath.endsWith(".c") && savedCCursorCommands.length > 0;
+    if (!isPlainCWithSavedNav && activeCursorPosition && supportsManagedNavigation(activeManagedLanguage)) {
+      const point = { lineNumber: activeCursorPosition.line, column: activeCursorPosition.column };
+      commandPaletteCommands.push(
+        {
+          id: `refactorkit.${activeManagedLanguage}.definition`,
+          label: `Go to ${displayName} Definition`,
+          category: `${displayName} · RefactorKit`,
+          shortcut: "F12",
+          run: () => {
+            void multiLanguageNavigation.goToDefinition(activeManagedLanguage, activeFilePath, point);
+          },
+        },
+        {
+          id: `refactorkit.${activeManagedLanguage}.references`,
+          label: `Find ${displayName} References`,
+          category: `${displayName} · RefactorKit`,
+          shortcut: "Shift+F12",
+          run: () => {
+            void multiLanguageNavigation.findReferences(activeManagedLanguage, activeFilePath, point);
+          },
+        },
+      );
+    }
     commandPaletteCommands.push({
       id: `refactorkit.${activeManagedLanguage}.check-diagnostics`,
       label: `Check ${displayName} Diagnostics`,
@@ -5989,13 +6054,15 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
     ? "Switching workspace…"
     : isWorkspaceLoading || workspaceMetadataLoading
       ? "Loading workspace…"
-      : multiLanguageDiagnostics.isChecking
-        ? `Checking ${activeManagedLanguage ? managedLanguageDisplayName(activeManagedLanguage) : "file"} diagnostics…`
-        : javaLanguage.refreshing
-          ? "Refreshing Java LSP…"
-          : refactorKitStatus.isChecking
-            ? "Checking RefactorKit…"
-            : null;
+      : multiLanguageNavigation.taskLabel
+        ? multiLanguageNavigation.taskLabel
+        : multiLanguageDiagnostics.isChecking
+          ? `Checking ${activeManagedLanguage ? managedLanguageDisplayName(activeManagedLanguage) : "file"} diagnostics…`
+          : javaLanguage.refreshing
+            ? "Refreshing Java LSP…"
+            : refactorKitStatus.isChecking
+              ? "Checking RefactorKit…"
+              : null;
 
   return (
     <div
@@ -7720,6 +7787,13 @@ export function App({ projectFoundry }: AppProps = {}): JSX.Element {
           }}
         />
       )}
+      {multiLanguageNavigation.dialog ? (
+        <LanguageLocationsDialog
+          state={multiLanguageNavigation.dialog}
+          onSelectLocation={multiLanguageNavigation.selectLocation}
+          onClose={multiLanguageNavigation.closeDialog}
+        />
+      ) : null}
       {goToLineOpen && activeFilePath ? (
         <GoToLineDialog
           filePath={activeFilePath}

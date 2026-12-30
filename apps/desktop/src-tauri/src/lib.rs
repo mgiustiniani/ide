@@ -272,6 +272,8 @@ pub fn run() {
             commands::refactorkit_daemon::language_commands::apply_refactorkit_language_plan,
             commands::refactorkit_daemon::language_commands::discard_refactorkit_language_plan,
             commands::refactorkit_daemon::language_commands::rollback_refactorkit_language_transaction,
+            commands::refactorkit_daemon::language_commands::query_refactorkit_language_definition,
+            commands::refactorkit_daemon::language_commands::query_refactorkit_language_references,
             commands::refactorkit_daemon::java_context_commands::query_refactorkit_java_navigation,
             commands::refactorkit_daemon::c_symbol_query::approve_saved_c_symbol_session,
             commands::refactorkit_daemon::c_symbol_query::detect_saved_c_toolchain,

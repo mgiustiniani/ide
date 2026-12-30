@@ -82,6 +82,19 @@ pub struct LanguageRenamePreviewRequest {
     pub standard: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LanguageNavigationRequest {
+    pub language_id: String,
+    pub file: String,
+    pub line: u32,
+    pub character: u32,
+    #[serde(default)]
+    pub standard: Option<String>,
+    #[serde(default)]
+    pub include_declaration: Option<bool>,
+}
+
 fn validate_c_cpp_standard(standard: &str) -> Result<String, String> {
     let normalized = standard.trim().to_ascii_lowercase();
     const ALLOWED: &[&str] = &[
@@ -496,6 +509,101 @@ pub fn rollback_language_transaction(
     }))
 }
 
+fn validate_navigation_language(language_id: &str) -> Result<&'static str, String> {
+    match language_id.trim() {
+        "rust" => Ok("rust"),
+        "python" => Ok("python"),
+        "cpp" => Ok("cpp"),
+        "objc" => Ok("objc"),
+        "go" => Ok("go"),
+        "scala" => Ok("scala"),
+        "swift" => Ok("swift"),
+        "csharp" => Ok("csharp"),
+        "clojure" => Ok("clojure"),
+        other => Err(format!("LSP navigation is not supported for language: {other}")),
+    }
+}
+
+fn sanitize_navigation_locations(raw_locations: Option<&Value>, root: &std::path::Path) -> Value {
+    let Some(items) = raw_locations.and_then(Value::as_array) else {
+        return json!([]);
+    };
+    let mut sanitized = Vec::with_capacity(items.len());
+    for item in items.iter().take(500) {
+        let Some(raw_file) = item.get("file").and_then(Value::as_str) else {
+            continue;
+        };
+        let Ok(safe_file) = safe_path(raw_file, root) else {
+            continue;
+        };
+        let line = item.get("line").and_then(Value::as_u64).unwrap_or(0);
+        let character = item.get("character").and_then(Value::as_u64).unwrap_or(0);
+        let end_line = item.get("endLine").and_then(Value::as_u64).unwrap_or(line);
+        let end_character = item
+            .get("endCharacter")
+            .and_then(Value::as_u64)
+            .unwrap_or(character);
+        let preview = item
+            .get("preview")
+            .and_then(Value::as_str)
+            .map(|p| Value::String(p.chars().take(240).collect()))
+            .unwrap_or(Value::Null);
+        sanitized.push(json!({
+            "file": safe_file,
+            "line": line,
+            "character": character,
+            "endLine": end_line,
+            "endCharacter": end_character,
+            "preview": preview,
+        }));
+    }
+    Value::Array(sanitized)
+}
+
+fn query_language_navigation(
+    method: &str,
+    request: LanguageNavigationRequest,
+    state: &RefactorKitDaemonState,
+) -> Result<Value, String> {
+    let language_id = validate_navigation_language(&request.language_id)?;
+    let root = canonical_workspace()?;
+    let safe_file = safe_path(&request.file, &root)?;
+    let mut params = json!({
+        "languageId": language_id,
+        "file": safe_file,
+        "line": request.line,
+        "character": request.character,
+    });
+    if let Some(include_decl) = request.include_declaration {
+        params["includeDeclaration"] = Value::Bool(include_decl);
+    }
+    if matches!(language_id, "cpp" | "objc") {
+        if let Some(raw_std) = request.standard.filter(|s| !s.trim().is_empty()) {
+            params["standard"] = Value::String(validate_c_cpp_standard(&raw_std)?);
+        }
+    }
+    let (_, _, raw) = call_daemon_json(state, method, params, LANGUAGE_OP_TIMEOUT)?;
+    Ok(json!({
+        "languageId": raw.get("languageId").and_then(Value::as_str).unwrap_or(language_id),
+        "provider": raw.get("provider").and_then(Value::as_str).unwrap_or("lsp"),
+        "locations": sanitize_navigation_locations(raw.get("locations"), &root),
+    }))
+}
+
+pub fn query_language_definition(
+    request: LanguageNavigationRequest,
+    state: &RefactorKitDaemonState,
+) -> Result<Value, String> {
+    query_language_navigation("language.definition", request, state)
+}
+
+pub fn query_language_references(
+    request: LanguageNavigationRequest,
+    state: &RefactorKitDaemonState,
+) -> Result<Value, String> {
+    query_language_navigation("language.references", request, state)
+}
+
 fn retain_plan_if_present(
     lang_state: &RustPythonRefactoringState,
     raw: &Value,
@@ -520,7 +628,12 @@ fn retain_plan_if_present(
 
 #[cfg(test)]
 mod tests {
-    use super::{validate_c_cpp_standard, validate_identifier, validate_identifier_for_language};
+    use serde_json::json;
+
+    use super::{
+        sanitize_navigation_locations, validate_c_cpp_standard, validate_identifier,
+        validate_identifier_for_language, validate_navigation_language,
+    };
 
     #[test]
     fn validates_rust_and_python_identifiers() {
@@ -548,5 +661,30 @@ mod tests {
         }
         assert!(validate_c_cpp_standard("c++999").is_err());
         assert!(validate_c_cpp_standard("c17; rm -rf /").is_err());
+    }
+
+    #[test]
+    fn validates_supported_navigation_languages_and_sanitizes_locations() {
+        for lang in ["rust", "python", "cpp", "objc", "go", "scala", "swift", "csharp", "clojure"] {
+            assert_eq!(validate_navigation_language(lang).unwrap(), lang);
+        }
+        assert!(validate_navigation_language("groovy").is_err());
+        assert!(validate_navigation_language("unknown").is_err());
+
+        let tmp = std::env::temp_dir().join(format!("ide-nav-sanitize-{}", std::process::id()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        std::fs::write(tmp.join("main.go"), "package main\n").unwrap();
+        let canonical = tmp.canonicalize().unwrap();
+        let raw = json!([
+            { "file": "main.go", "line": 3, "character": 5, "endLine": 3, "endCharacter": 12, "preview": "func main()" },
+            { "file": "../outside.go", "line": 0, "character": 0 },
+            { "file": "/etc/passwd", "line": 0, "character": 0 }
+        ]);
+        let sanitized = sanitize_navigation_locations(Some(&raw), &canonical);
+        let arr = sanitized.as_array().unwrap();
+        assert_eq!(arr.len(), 1);
+        assert_eq!(arr[0]["file"], "main.go");
+        assert_eq!(arr[0]["line"], 3);
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

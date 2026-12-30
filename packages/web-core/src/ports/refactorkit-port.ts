@@ -49,6 +49,8 @@ import type {
   CppFormatPreviewRequest,
   LanguageRefactoringApplyResult,
   LanguageRefactoringRollbackResult,
+  LanguageNavigationRequest,
+  LanguageNavigationResult,
   JavaEditorTransactionRequest,
   JavaEditorTransactionResult,
   JavaEditorRenameSelection,
@@ -108,6 +110,12 @@ export interface RefactorKitPort {
   rollbackLanguageRefactoringTransaction?(
     transactionId: string,
   ): Promise<LanguageRefactoringRollbackResult>;
+  queryLanguageDefinition?(
+    request: LanguageNavigationRequest,
+  ): Promise<LanguageNavigationResult>;
+  queryLanguageReferences?(
+    request: LanguageNavigationRequest,
+  ): Promise<LanguageNavigationResult>;
   detectSavedCToolchain?(): Promise<Partial<CSavedToolchain>>;
   approveSavedCSymbolSession?(approval: SavedCSymbolApproval): Promise<void>;
   withdrawSavedCSymbolSession?(approvalId: string): Promise<void>;
