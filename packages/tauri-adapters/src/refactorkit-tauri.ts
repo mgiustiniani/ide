@@ -98,6 +98,10 @@ import type {
   LanguageRefactoringRollbackResult,
   LanguageNavigationRequest,
   LanguageNavigationResult,
+  LanguageDocumentSymbolsRequest,
+  LanguageDocumentSymbolsResult,
+  LanguageWorkspaceSymbolsRequest,
+  LanguageWorkspaceSymbolsResult,
   SavedCSymbolApproval,
   SavedCSymbolRequest,
   SavedCSymbolResult,
@@ -4072,6 +4076,22 @@ export class TauriRefactorKitAdapter implements RefactorKitPort {
     request: LanguageNavigationRequest,
   ): Promise<LanguageNavigationResult> {
     return invokeTauri("query_refactorkit_language_references", { request });
+  }
+
+  queryLanguageDocumentSymbols(
+    request: LanguageDocumentSymbolsRequest,
+  ): Promise<LanguageDocumentSymbolsResult> {
+    return invokeTauri("query_refactorkit_language_document_symbols", {
+      request,
+    });
+  }
+
+  queryLanguageWorkspaceSymbols(
+    request: LanguageWorkspaceSymbolsRequest,
+  ): Promise<LanguageWorkspaceSymbolsResult> {
+    return invokeTauri("query_refactorkit_language_workspace_symbols", {
+      request,
+    });
   }
 
   detectSavedCToolchain(): Promise<Partial<CSavedToolchain>> {

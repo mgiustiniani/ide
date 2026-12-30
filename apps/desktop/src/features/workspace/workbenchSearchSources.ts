@@ -1,4 +1,11 @@
-import type { JavaWorkspaceSymbolsResponse, LanguageRange, WorkspaceFileSearchResult } from "@ide/contracts";
+import type {
+  JavaWorkspaceSymbolsResponse,
+  LanguageRange,
+  LanguageWorkspaceSymbolsRequest,
+  LanguageWorkspaceSymbolsResult,
+  ManagedRefactorLanguageId,
+  WorkspaceFileSearchResult,
+} from "@ide/contracts";
 import type { JavaProjectTextSearchSnapshot } from "../refactorkit-java-project-model/useJavaProjectTextSearchController";
 
 export const searchOrder = { commands: 0, files: 1, symbols: 2, text: 3 };
@@ -94,6 +101,65 @@ export function projectTextSource(
         notice: result.truncated ? "Project text search reached its result limit." : undefined,
         error: result.error ?? undefined,
       };
+    },
+  };
+}
+
+export function managedLanguageSymbolSource(
+  languageId: ManagedRefactorLanguageId,
+  displayName: string,
+  querySymbols: (
+    request: LanguageWorkspaceSymbolsRequest,
+  ) => Promise<LanguageWorkspaceSymbolsResult>,
+  navigate: Navigate,
+): WorkbenchSearchSource {
+  return {
+    name: `${displayName} symbols`,
+    order: searchOrder.symbols,
+    async search(query, generation, signal) {
+      const trimmed = query.trim();
+      if (!trimmed) return { entries: [] };
+      try {
+        const result = await querySymbols({ languageId, query: trimmed });
+        if (signal.aborted) return { entries: [] };
+        const limited = result.symbols.slice(0, resultLimitPerSource);
+        return {
+          entries: limited.map((sym, index) => {
+            const range: LanguageRange = {
+              start: { line: Math.max(0, sym.line), character: Math.max(0, sym.character) },
+              end: { line: Math.max(0, sym.endLine), character: Math.max(0, sym.endCharacter) },
+            };
+            return {
+              id: JSON.stringify([
+                "managed-symbol",
+                languageId,
+                sym.file,
+                sym.line,
+                sym.character,
+                sym.name,
+                index,
+              ]),
+              category: `${displayName} symbol`,
+              label: sym.name,
+              detail: [sym.kind, sym.containerName, sym.file, `line ${sym.line + 1}`]
+                .filter(Boolean)
+                .join(" · "),
+              run: (runSignal) => navigate(sym.file, { kind: "range", range }, generation, runSignal),
+            };
+          }),
+          notice:
+            result.symbols.length > resultLimitPerSource
+              ? `${displayName} symbol search reached its result limit.`
+              : undefined,
+        };
+      } catch (error) {
+        if (signal.aborted) return { entries: [] };
+        const message =
+          error instanceof Error
+            ? error.message.replace(/^\[tauri:[^\]]+\]\s*/, "")
+            : `${displayName} workspace symbol search failed.`;
+        return { entries: [], error: message };
+      }
     },
   };
 }

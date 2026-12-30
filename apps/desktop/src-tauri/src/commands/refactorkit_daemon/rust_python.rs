@@ -95,6 +95,24 @@ pub struct LanguageNavigationRequest {
     pub include_declaration: Option<bool>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LanguageDocumentSymbolsRequest {
+    pub language_id: String,
+    pub file: String,
+    #[serde(default)]
+    pub standard: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LanguageWorkspaceSymbolsRequest {
+    pub language_id: String,
+    pub query: String,
+    #[serde(default)]
+    pub standard: Option<String>,
+}
+
 fn validate_c_cpp_standard(standard: &str) -> Result<String, String> {
     let normalized = standard.trim().to_ascii_lowercase();
     const ALLOWED: &[&str] = &[
@@ -604,6 +622,105 @@ pub fn query_language_references(
     query_language_navigation("language.references", request, state)
 }
 
+fn sanitize_workspace_symbols(raw_symbols: Option<&Value>, root: &std::path::Path) -> Value {
+    let Some(items) = raw_symbols.and_then(Value::as_array) else {
+        return json!([]);
+    };
+    let mut sanitized = Vec::with_capacity(items.len());
+    for item in items.iter().take(100) {
+        let Some(name) = item.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(raw_file) = item.get("file").and_then(Value::as_str) else {
+            continue;
+        };
+        let Ok(safe_file) = safe_path(raw_file, root) else {
+            continue;
+        };
+        let kind = item
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or("symbol");
+        let container = item
+            .get("containerName")
+            .and_then(Value::as_str)
+            .map(|c| Value::String(c.chars().take(160).collect()))
+            .unwrap_or(Value::Null);
+        let line = item.get("line").and_then(Value::as_u64).unwrap_or(0);
+        let character = item.get("character").and_then(Value::as_u64).unwrap_or(0);
+        let end_line = item.get("endLine").and_then(Value::as_u64).unwrap_or(line);
+        let end_character = item
+            .get("endCharacter")
+            .and_then(Value::as_u64)
+            .unwrap_or(character);
+        sanitized.push(json!({
+            "name": name.chars().take(160).collect::<String>(),
+            "kind": kind,
+            "containerName": container,
+            "file": safe_file,
+            "line": line,
+            "character": character,
+            "endLine": end_line,
+            "endCharacter": end_character,
+        }));
+    }
+    Value::Array(sanitized)
+}
+
+pub fn query_language_document_symbols(
+    request: LanguageDocumentSymbolsRequest,
+    state: &RefactorKitDaemonState,
+) -> Result<Value, String> {
+    let language_id = validate_navigation_language(&request.language_id)?;
+    let root = canonical_workspace()?;
+    let safe_file = safe_path(&request.file, &root)?;
+    let mut params = json!({
+        "languageId": language_id,
+        "file": safe_file,
+    });
+    if matches!(language_id, "cpp" | "objc") {
+        if let Some(raw_std) = request.standard.filter(|s| !s.trim().is_empty()) {
+            params["standard"] = Value::String(validate_c_cpp_standard(&raw_std)?);
+        }
+    }
+    let (_, _, raw) =
+        call_daemon_json(state, "language.documentSymbols", params, LANGUAGE_OP_TIMEOUT)?;
+    Ok(json!({
+        "languageId": raw.get("languageId").and_then(Value::as_str).unwrap_or(language_id),
+        "provider": raw.get("provider").and_then(Value::as_str).unwrap_or("lsp"),
+        "file": safe_file,
+        "symbols": raw.get("symbols").cloned().unwrap_or_else(|| json!([])),
+    }))
+}
+
+pub fn query_language_workspace_symbols(
+    request: LanguageWorkspaceSymbolsRequest,
+    state: &RefactorKitDaemonState,
+) -> Result<Value, String> {
+    let language_id = validate_navigation_language(&request.language_id)?;
+    let query = request.query.trim();
+    if query.len() > 256 || query.contains('\0') {
+        return Err("Invalid workspace symbol query.".to_string());
+    }
+    let root = canonical_workspace()?;
+    let mut params = json!({
+        "languageId": language_id,
+        "query": query,
+    });
+    if matches!(language_id, "cpp" | "objc") {
+        if let Some(raw_std) = request.standard.filter(|s| !s.trim().is_empty()) {
+            params["standard"] = Value::String(validate_c_cpp_standard(&raw_std)?);
+        }
+    }
+    let (_, _, raw) =
+        call_daemon_json(state, "language.workspaceSymbols", params, LANGUAGE_OP_TIMEOUT)?;
+    Ok(json!({
+        "languageId": raw.get("languageId").and_then(Value::as_str).unwrap_or(language_id),
+        "provider": raw.get("provider").and_then(Value::as_str).unwrap_or("lsp"),
+        "symbols": sanitize_workspace_symbols(raw.get("symbols"), &root),
+    }))
+}
+
 fn retain_plan_if_present(
     lang_state: &RustPythonRefactoringState,
     raw: &Value,
@@ -631,8 +748,8 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        sanitize_navigation_locations, validate_c_cpp_standard, validate_identifier,
-        validate_identifier_for_language, validate_navigation_language,
+        sanitize_navigation_locations, sanitize_workspace_symbols, validate_c_cpp_standard,
+        validate_identifier, validate_identifier_for_language, validate_navigation_language,
     };
 
     #[test]
@@ -685,6 +802,15 @@ mod tests {
         assert_eq!(arr.len(), 1);
         assert_eq!(arr[0]["file"], "main.go");
         assert_eq!(arr[0]["line"], 3);
+
+        let raw_syms = json!([
+            { "name": "ComputeSum", "kind": "function", "containerName": "navdemo", "file": "main.go", "line": 2, "character": 5 },
+            { "name": "Escaped", "kind": "function", "file": "../outside.go", "line": 0, "character": 0 }
+        ]);
+        let sanitized_syms = sanitize_workspace_symbols(Some(&raw_syms), &canonical);
+        let sym_arr = sanitized_syms.as_array().unwrap();
+        assert_eq!(sym_arr.len(), 1);
+        assert_eq!(sym_arr[0]["name"], "ComputeSum");
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

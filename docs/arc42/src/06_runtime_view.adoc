@@ -56,9 +56,9 @@ link:../../c4/runtime-java-inlay-hints.md[Java inlay hints]
 |link:../../c4/runtime-java-refactorkit-lsp.md[Java RefactorKit editor review],
 link:../../c4/runtime-java-managed-refactoring.md[Managed saved-source Java refactoring]
 
-|Multi-language RefactorKit diagnostics, LSP navigation, and WAL refactoring
-|Saved-source compiler diagnostics (`Alt+Shift+D`) project workspace-confined markers into Monaco and `Problems` (cleared on dirty edits); `F12` / `Shift+F12` query `language.definition` and `language.references` through `refactorkit-daemon` and refuse dirty buffers or stale workspace generations; `F2` rename and `Alt+Shift+F` formatter previews execute via RefactorKit's WAL `refactor.apply` and `patch.rollback` with open-tab reconciliation.
-|Implemented in `apps/desktop/src/features/refactorkit/` and `commands/refactorkit_daemon/language_commands.rs`
+|Multi-language RefactorKit diagnostics, LSP navigation, structure outlines, and WAL refactoring
+|Saved-source compiler diagnostics (`Alt+Shift+D`) project workspace-confined markers into Monaco and `Problems` (cleared on dirty edits); `F12` / `Shift+F12`, `Structure` outlines (`language.documentSymbols`), and `Search Everywhere` workspace symbols (`language.workspaceSymbols`) query `refactorkit-daemon` with path confinement and refuse dirty buffers or stale workspace generations; `F2` rename and `Alt+Shift+F` formatter previews execute via RefactorKit's WAL `refactor.apply` and `patch.rollback` with open-tab reconciliation.
+|Implemented in `apps/desktop/src/features/refactorkit/`, `apps/desktop/src/features/document-structure/ManagedLanguageStructurePanel.tsx`, and `commands/refactorkit_daemon/language_commands.rs`
 
 |Java execution, coverage, and debugging
 |Trusted invocations run in owned JDK/Maven/Gradle processes; coverage, JFR, JDI debugging, attach, and class reload isolate their own lifecycles and source checks.
